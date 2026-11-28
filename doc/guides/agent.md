@@ -517,8 +517,8 @@ cosmic agent ask --budget turns=6 'go on'
 >
 > The repo has no tidy source code, only docs and `.git`, and a search of every file found no other mention of `[ignore]`. So I could not check the wording against the implementation. It comes from your description. The table's key format and whether matching is by exact name or pattern are not documented, because I couldn't confirm them. Tell me the format and I'll add an example.
 
-`--model sonnet` costs less than the default, `opus`, and `--model haiku`
-costs least: its list price is a twentieth of sonnet's. A session keeps
+`--model sonnet`, the default, costs less than `--model opus`, and
+`--model haiku` costs least: its list price is a twentieth of sonnet's. A session keeps
 the model it used last, until `--model` names another. `--effort low`
 to `max` sets how hard the model thinks (default `low` for haiku, which
 cost a quarter more at `medium` on the same evals and passed no more, and

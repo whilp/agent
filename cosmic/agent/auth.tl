@@ -26,7 +26,7 @@
 ---
 --- ANTHROPIC_BASE_URL, where set, replaces https://api.anthropic.com.
 ---
---- --model opus (the default) is claude-opus-5-5, --model sonnet is
+--- --model opus is claude-opus-5-5, --model sonnet (the default) is
 --- claude-sonnet-5-5, and --model haiku is claude-haiku-5-5: the latest
 --- of each. --effort is low for haiku and medium for the rest, unless it
 --- says another.
