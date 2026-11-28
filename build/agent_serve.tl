@@ -172,7 +172,7 @@ local INDEX <const> = [==[<!doctype html>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header><span id="session"></span><span id="status"></span><span id="cost"></span>
+<header><span id="session"></span><span id="model"></span><span id="status"></span><span id="tokens"></span><span id="cost"></span>
 <button id="sessions" class="ghost" type="button">Sessions</button>
 <button id="config" class="ghost" type="button">Settings</button></header>
 <nav id="list" hidden></nav>
@@ -342,6 +342,8 @@ function onEvent(e) {
       const r = e.request || {};
       cost += r.cost || 0;
       tokens += (r.input_tokens || 0) + (r.output_tokens || 0);
+      if (r.model) $("model").textContent = r.model;
+      $("tokens").textContent = tokens.toLocaleString() + " tokens";
       $("cost").textContent = "$" + cost.toFixed(2);
       $("cost").title = tokens + " tokens, $" + cost.toFixed(4);
       break;
