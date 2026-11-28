@@ -31,7 +31,8 @@ local LIBRARY <const>: Serve.Library = {
     if id ~= 4 then return nil, "no session " .. tostring(id) end
     return { model = "m", restarts = 0, ended = false, messages = {
       { role = "user", content = "hi" },
-      { role = "assistant", content = { { type = "tool_use", id = "t1", name = "run", input = { code = "1" } } } },
+      { role = "assistant", content = { { type = "text", text = "**ok** <b>" },
+        { type = "tool_use", id = "t1", name = "run", input = { code = "1" } } } },
       { role = "user", content = { { type = "tool_result", tool_use_id = "t1", content = "1" } } },
     } }, ""
   end,
@@ -291,14 +292,89 @@ local function test_the_oldest_events_go_past_the_most_kept()
   assert(fx.built.kept() == Serve.KEPT)
 end
 
-local function test_the_script_writes_no_markup()
+local function test_the_script_writes_no_markup_but_the_servers()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     local script = get(client, "/app.js").body
-    for _, word in ipairs({ "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(" }) do
+    for _, word in ipairs({ "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(",
+        "createContextualFragment" }) do
       assert(script:find(word, 1, true) == nil, word)
     end
+    -- Markup is parsed in one place, from the html the server made of a message.
+    local _, parses = script:gsub("parseFromString", "")
+    local _, uses = script:gsub("nodes%(", "")
+    assert(parses == 1 and uses == 2, tostring(parses) .. " " .. tostring(uses))
+  end)
+end
+
+local function test_a_messages_words_are_its_text_blocks()
+  assert(Serve.words("plain") == "plain")
+  assert(Serve.words(Json.array({ { type = "text", text = "a" }, { type = "tool_use", id = "t" },
+    { type = "text", text = "" }, { type = "text", text = "b" } })) == "a\n\nb")
+  assert(Serve.words(Json.array({})) == "")
+  assert(Serve.words(42) == "")
+end
+
+local function test_an_assistants_words_reach_the_page_as_safe_html()
+  local line = Json.encode({ type = "message", message = { role = "assistant", content = Json.array({
+    { type = "text", text = "# Hi\n\n- *one*\n- `two`\n\n```lua\nx = 1 < 2\n```\n\n[a](https://x.example) " ..
+      "[b](javascript:alert) <script>alert(1)</script>" } }) } })!
+  local shown = Serve.with_html(line)
+  local object = Json.decode_object(shown)!
+  assert(Json.object_of(object["message"]) ~= nil, shown)
+  local html = Json.string_of(object["html"])!
+  for _, part in ipairs({ "<h1>Hi</h1>", "<li><em>one</em></li>", "<code>two</code>",
+      '<pre><code class="language-lua">x = 1 &lt; 2\n</code></pre>', 'href="https://x.example"', 'href="about:invalid"',
+      "&lt;script&gt;" }) do
+    assert(html:find(part, 1, true) ~= nil, part .. " in " .. html)
+  end
+  assert(html:find("<script", 1, true) == nil and html:find("javascript:", 1, true) == nil, html)
+  -- What is not an assistant's words is left as it is.
+  for _, other in ipairs({ '{"type":"message","message":{"role":"user","content":"# hi"}}',
+      '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"t"}]}}',
+      '{"type":"end","ok":true}', "not json" }) do
+    assert(Serve.with_html(other) == other, other)
+  end
+end
+
+local function test_the_page_is_sent_the_html_and_a_late_page_too()
+  local fx = fixture()
+  fx.built.feed('{"type":"message","message":{"role":"assistant","content":"**b**"}}')
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local body = events(client)
+    local first = wrote(body, 1)
+    assert(first:find('"html":"<p><strong>b</strong></p>\\n"}', 1, true) ~= nil, first)
+    assert(body:close())
+  end)
+end
+
+local function test_deltas_are_sent_but_not_kept()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local body = events(client)
+    fx.built.feed('{"type":"delta","text":"he","index":0}')
+    fx.built.feed('{"type":"message","message":{"role":"assistant","content":"hello"}}')
+    local got = wrote(body, 2)
+    assert(got:find('data: {"type":"delta","text":"he","index":0}', 1, true) ~= nil, got)
+    assert(got:find('"html":"<p>hello</p>', 1, true) ~= nil, got)
+    assert(fx.built.kept() == 1)
+    assert(body:close())
+  end)
+end
+
+local function test_a_message_whose_html_is_too_long_is_sent_without_it()
+  local fx = fixture()
+  local words = ("*a* "):rep(Serve.MAX_EVENT // 6)
+  fx.built.feed('{"type":"message","message":{"role":"assistant","content":"' .. words .. '"}}')
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local body = events(client)
+    local first = wrote(body, 1)
+    assert(first:find('"html"', 1, true) == nil and first:find('"role":"assistant"', 1, true) ~= nil, #first)
+    assert(body:close())
   end)
 end
 
@@ -349,6 +425,9 @@ local function test_the_page_shows_one_kept_session()
     assert(res.status == 200, tostring(res.status))
     local got = assert(Json.decode_object(res.body))
     assert(got["id"] == 4 and got["ended"] == false and #Json.array_of(got["messages"])! == 3)
+    local html = Json.array_of(got["html"])!
+    assert(#html == 3 and html[1] == "" and html[3] == "" and html[2] == "<p><strong>ok</strong> &lt;b&gt;</p>\n",
+      tostring(html[2]))
     assert(get(client, "/sessions/9").status == 404)
     assert(get(client, "/sessions/x").status == 404)
     assert(get(client, "/sessions/1e3").status == 404)

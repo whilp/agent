@@ -7,6 +7,13 @@
 --- object a line) to the page, as server-sent events. A page that loads
 --- late, or comes back, gets the events kept so far first.
 ---
+--- The model's words are made into HTML here, not in the page: an
+--- assistant's `message` event gets an `html` member, its text as
+--- [`cosmic.markdown`] renders it (raw HTML in the text stays text), and a
+--- kept session's messages come with the same. A `delta` (the words as
+--- they arrive) is sent but not kept, so a page that loads late gets the
+--- messages and not the pieces of them.
+---
 --- Who may use the page: whoever holds the token that `serve` printed in
 --- its URL. `/login?token=...` swaps the token for a cookie of this server
 --- (HttpOnly, SameSite=Strict), and every other path needs that cookie,
@@ -26,7 +33,9 @@ local Cookies = require("cosmic.web.cookies")
 local Csp = require("cosmic.web.csp")
 local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
+local Html = require("cosmic.html")
 local Json = require("cosmic.json")
+local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
@@ -146,6 +155,10 @@ local record Serve
   drain: function(still: function(): boolean, limit_ns: integer): boolean
 
   build: function(options: Serve.Options): Serve.Built
+  --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
+  words: function(content: Json.Value): string
+  --- `line` with an `html` member where it is an assistant's message with words, else as it is.
+  with_html: function(line: string): string
   --- `text` as an origin: `http` or `https`, a host, and maybe a port,
   --- lowercased and with no trailing slash. Nil and why where it is a URL
   --- with more (a path, query, fragment or user) or not one.
@@ -239,6 +252,24 @@ main { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: 
 .msg.bad { color: var(--bad); }
 .note { color: var(--dim); font-size: 14px; }
 .note button { margin-left: 8px; padding: 2px 12px; font-size: 14px; }
+.msg.md { white-space: normal; }
+.msg.md > :first-child { margin-top: 0; }
+.msg.md > :last-child { margin-bottom: 0; }
+.msg.md p, .msg.md ul, .msg.md ol, .msg.md blockquote, .msg.md table { margin: 8px 0; }
+.msg.md h1, .msg.md h2, .msg.md h3, .msg.md h4, .msg.md h5, .msg.md h6 { margin: 16px 0 8px; line-height: 1.25; }
+.msg.md h1 { font-size: 1.4em; } .msg.md h2 { font-size: 1.25em; } .msg.md h3 { font-size: 1.1em; }
+.msg.md h4, .msg.md h5, .msg.md h6 { font-size: 1em; }
+.msg.md ul, .msg.md ol { padding-left: 1.5em; }
+.msg.md li > p { margin: 4px 0; }
+.msg.md code { font: 0.9em ui-monospace, monospace; background: var(--tool); padding: 1px 4px; border-radius: 4px; }
+.msg.md pre { background: var(--tool); padding: 8px 12px; border-radius: 8px; white-space: pre; }
+.msg.md pre code { background: none; padding: 0; font-size: inherit; }
+.msg.md blockquote { border-left: 3px solid var(--line); padding-left: 12px; color: var(--dim); }
+.msg.md table { border-collapse: collapse; display: block; overflow-x: auto; }
+.msg.md th, .msg.md td { border: 1px solid var(--line); padding: 4px 8px; }
+.msg.md hr { border: 0; border-top: 1px solid var(--line); }
+.msg.md a { color: #0a60ff; }
+.msg.live { color: var(--dim); }
 details.tool { max-width: 48rem; background: var(--tool); border-radius: 8px; padding: 4px 12px; }
 details.tool summary { cursor: pointer; color: var(--dim); font-size: 14px; }
 details.tool.bad summary { color: var(--bad); }
@@ -261,7 +292,7 @@ local SCRIPT <const> = [==[
 const $ = (id) => document.getElementById(id);
 const log = $("log"), past = $("past"), list = $("list"), form = $("form"), box = $("text");
 const send = $("send"), abort = $("abort"), settings = $("settings");
-let busy = false, cost = 0, tokens = 0, model = "", resume = null;
+let busy = false, cost = 0, tokens = 0, model = "", resume = null, live = null;
 const tools = new Map();
 const LIMIT = 4000;
 
@@ -272,10 +303,20 @@ function setBusy(on) {
   $("status").textContent = on ? "working..." : "";
 }
 
-function add(cls, text, into = log) {
+// The server's HTML of a message (cosmic.markdown made it, with raw HTML in the text as text) as nodes.
+// A parsed document runs no script.
+function nodes(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const f = document.createDocumentFragment();
+  f.append(...doc.body.childNodes);
+  return f;
+}
+
+function add(cls, text, into = log, html = "") {
   const el = document.createElement("div");
-  el.className = "msg " + cls;
-  el.textContent = text;
+  el.className = "msg " + cls + (html ? " md" : "");
+  if (html) el.append(nodes(html));
+  else el.textContent = text;
   const stick = into.scrollTop + into.clientHeight >= into.scrollHeight - 40;
   into.appendChild(el);
   if (stick) into.scrollTop = into.scrollHeight;
@@ -311,11 +352,12 @@ function output(d, r) {
 }
 
 // Draws one message into `into`; `boxes` maps a tool_use id to its box, so a result finds its call.
-function draw(m, into, boxes) {
+// `html` is the server's HTML of an assistant's words, where it sent it.
+function draw(m, into, boxes, html) {
   const blocks = Array.isArray(m.content) ? m.content : [];
   if (m.role === "assistant") {
     const t = textOf(m.content);
-    if (t) add("assistant", t, into);
+    if (t || html) add("assistant", t, into, typeof html === "string" ? html : "");
     for (const b of blocks) if (b && b.type === "tool_use") boxes.set(b.id, toolBox(b.name, b.input, into));
     return "assistant";
   }
@@ -353,8 +395,18 @@ function onEvent(e) {
       $("session").textContent = "session " + e.id;
       if (e.unfinished) offerResume();
       break;
+    case "delta": {
+      // The words as they arrive, as text: the message that holds them replaces them.
+      if (typeof e.text !== "string") break;
+      if (!live) live = add("assistant live", "");
+      const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+      live.textContent += e.text;
+      if (stick) log.scrollTop = log.scrollHeight;
+      break;
+    }
     case "message":
-      if (draw(e.message, log, tools) === "user") { dropResume(); setBusy(true); }
+      if (e.message && e.message.role === "assistant" && live) { live.remove(); live = null; }
+      if (draw(e.message, log, tools, e.html) === "user") { dropResume(); setBusy(true); }
       break;
     case "blocked": add("note", "blocked: " + e.name + ": " + e.reason); break;
     case "request": {
@@ -366,6 +418,7 @@ function onEvent(e) {
       break;
     }
     case "end":
+      live = null;
       setBusy(false);
       dropResume();
       if (!e.ok) add("bad", e.error || "the turn failed");
@@ -419,7 +472,8 @@ async function showPast(s) {
   back.addEventListener("click", showLive);
   top.appendChild(back);
   const boxes = new Map();
-  for (const m of Array.isArray(got.messages) ? got.messages : []) draw(m, past, boxes);
+  const html = Array.isArray(got.html) ? got.html : [];
+  (Array.isArray(got.messages) ? got.messages : []).forEach((m, i) => draw(m, past, boxes, html[i]));
   log.hidden = true;
   form.hidden = true;
   past.hidden = false;
@@ -607,6 +661,41 @@ local function random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
 end
 
+function Serve.words(content: Json.Value): string
+  if content is string then return content end
+  local blocks = Json.array_of(content)
+  if blocks == nil then return "" end
+  local out: mut {string} = {}
+  for _, one in ipairs(blocks) do
+    local block = Json.object_of(one)
+    if block ~= nil and block["type"] == "text" then
+      local text = Json.string_of(block["text"])
+      if text ~= nil and text ~= "" then out[#out + 1] = text end
+    end
+  end
+  return table.concat(out, "\n\n")
+end
+
+--- The HTML of an assistant's message, or nil for any other message or one with no words.
+local function message_html(m: Json.Value): string?
+  local message = Json.object_of(m)
+  if message == nil or message["role"] ~= "assistant" then return nil end
+  local words = Serve.words(message["content"])
+  if words == "" then return nil end
+  return Html.raw(Markdown.html(words))
+end
+
+function Serve.with_html(line: string): string
+  local object, _ = Json.decode_object(line)
+  if object == nil or object["type"] ~= "message" or object["html"] ~= nil then return line end
+  local html = message_html(object["message"])
+  if html == nil then return line end
+  local quoted, _ = Json.encode(html)
+  local body = line:match("^%s*(.*)}%s*$")
+  if quoted == nil or body == nil then return line end
+  return body .. ',"html":' .. quoted .. "}"
+end
+
 function Serve.build(options: Serve.Options): Serve.Built
   local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
   local sid = options.sid or random_text()
@@ -640,10 +729,10 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
   end
 
-  local function publish(data: string)
+  local function publish(data: string, kept_too?: boolean)
     seq = seq + 1
     local ev: Sse.Event = { id = tostring(seq), event = "agent", data = data }
-    keep(ev)
+    if kept_too ~= false then keep(ev) end
     hub:publish(TOPIC, ev)
   end
 
@@ -720,7 +809,10 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local loaded, why = options.library.load(id)
       if loaded == nil then return Web.text(why .. "\n", { status = 404 }) end
-      return Web.json({ id = id, model = loaded.model, ended = loaded.ended, messages = Json.array(loaded.messages) },
+      local html: mut {Json.Value} = {}
+      for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
+      return Web.json({ id = id, model = loaded.model, ended = loaded.ended, messages = Json.array(loaded.messages),
+        html = Json.array(html) },
         { headers = { ["cache-control"] = "no-store" } })
     end),
     Web.get("/settings", function(_req: Web.Request): Web.Response
@@ -830,7 +922,12 @@ function Serve.build(options: Serve.Options): Serve.Built
     app = app,
     feed = function(line: string)
       if line:match("^%s*$") then return end
-      publish(if #line > Serve.MAX_EVENT then stub(line) else line end)
+      if #line > Serve.MAX_EVENT then publish(stub(line)) return end
+      -- A delta is told and let go: the message it is part of is kept, and many deltas would push older events out.
+      local object, _ = Json.decode_object(line)
+      if object ~= nil and object["type"] == "delta" then publish(line, false) return end
+      local shown = Serve.with_html(line)
+      publish(if #shown > Serve.MAX_EVENT then line else shown end)
     end,
     finish = function(why: string)
       if ended then return end
