@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>net.whilp.cosmic-agent-container</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>/usr/local/bin/container system start &amp;&amp; /usr/local/bin/container start cosmic-agent</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/wcm/Library/Logs/cosmic-agent/container-start.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/wcm/Library/Logs/cosmic-agent/container-start.log</string>
+</dict>
+</plist>
