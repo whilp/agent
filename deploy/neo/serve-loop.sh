@@ -9,6 +9,11 @@
 #   /work/run/serve-loop.log this loop's decisions
 #   /work/run/login          the tailnet login serve signs in (one line)
 #
+# A rollback is taken once: if the release it went back to fails too
+# before it has run 60 s, the loop keeps that one and retries it, waiting
+# 30 s, then twice as long each time up to 5 min, rather than flip between
+# two broken releases. A reload, or a run of 60 s or more, resets this.
+#
 # The agent asks for a reload with a file rather than a signal, so that
 # it never has to find serve's pid.
 set -u
@@ -22,6 +27,8 @@ log=$run/serve-loop.log
 starts=""
 child=""
 watcher=""
+rolled=""
+backoff=30
 
 say() { printf '%s serve-loop: %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$log" >&2; }
 
@@ -36,16 +43,27 @@ trap stop TERM INT
 
 rollback() {
   cur=$(readlink "$live" || true)
+  if [ -n "$rolled" ]; then
+    say "$cur fails too, after a rollback; not flipping back: retrying it in $backoff s"
+    sleep "$backoff" & wait $!  # so a container stop is not held for the whole wait
+    backoff=$((backoff * 2)); [ "$backoff" -gt 300 ] && backoff=300
+    return
+  fi
   old=$(readlink "$prev" || true)
   if [ -z "$old" ] || [ "$old" = "$cur" ] || [ ! -x "$old" ]; then
     say "would roll back from $cur, but no usable previous release; retrying it in 30 s"
-    sleep 30
+    sleep 30 & wait $!
     return
   fi
   ln -sfn "$old" "$live.new" && mv -f "$live.new" "$live"
   ln -sfn "$cur" "$prev.new" && mv -f "$prev.new" "$prev"
   say "rolled back: $cur -> $old (previous now $cur)"
+  rolled=1
 }
+
+# Whether the checkout's own tool is what runs (see dev-reload.sh), and the way back to `live`.
+dev_active() { [ -f "$run/dev" ] && [ -x "$(cat "$run/dev" 2>/dev/null)" ]; }
+drop_dev() { say "dev tool failed: back to $(readlink "$live")"; rm -f "$run/dev"; }
 
 # TERM serve when /work/run/reload appears.
 watch_reload() {
@@ -75,25 +93,33 @@ while :; do
   starts="$recent $now"
   if [ "$(echo $starts | wc -w)" -gt 3 ]; then
     say "more than 3 starts in 60 s"
-    rollback
+    if dev_active; then drop_dev; else rollback; fi
     starts=""
   fi
-  say "starting $(readlink "$live")"
+  # Dev mode: $run/dev names the checkout's own tool (it rebuilds itself when
+  # the .tl files changed); else the release `live`.
+  prog=$live
+  dev_active && prog=$(cat "$run/dev")
+  say "starting $(dev_active && echo "dev $prog" || readlink "$live")"
   # Will chose --sandbox off here (2026-11-28): the Linux VM is the boundary.
   # Behind the container's own `tailscale serve` (node neo-cosmic), at a
   # unix socket: serve trusts Tailscale-User-Login only there.
   rm -f /run/cosmic/cosmic.sock
-  "$live" agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
+  COSMIC_AUTO_BOOT=0 "$prog" agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
     --assets /work/cosmic/cmd/cosmic/static/agent --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net &
   child=$!
+  began=$(date +%s)
   echo "$child" > "$pidfile"
   wait "$child"
   status=$?
   child=""
   rm -f "$pidfile"
+  if [ $(($(date +%s) - began)) -ge 60 ]; then rolled=""; backoff=30; fi
   case $status in
-    0|143) say "serve exited $status: reloading" ;;
-    *) say "serve exited $status: failed release"; rollback; starts="" ;;
+    0|143) say "serve exited $status: reloading"; rolled=""; backoff=30 ;;
+    *) if dev_active; then say "serve exited $status: failed dev tool"; drop_dev; else
+         say "serve exited $status: failed release"; rollback; fi
+       starts="" ;;
   esac
   sleep 0.2
 done

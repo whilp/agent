@@ -51,6 +51,7 @@ local record Auth
 
   --- Where requests for a model go and what signs them ([`Auth.route`]).
   record Route
+    --- What signs a request to it.
     sign: Auth.Sign
     --- The API root.
     base: string

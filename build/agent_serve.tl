@@ -244,8 +244,8 @@ local DIRECTORY <const> = "cmd/cosmic/static/agent"
 function Serve.assets(dir?: string): Assets.Source
   if dir ~= nil then return Assets.directory(dir) end
   local carried = Assets.embedded()
-  local index, _ = carried:get("index.html")
-  if index ~= nil then return carried end
+  local found, _ = carried:get("index.html")
+  if found ~= nil then return carried end
   return Assets.directory(DIRECTORY)
 end
 
