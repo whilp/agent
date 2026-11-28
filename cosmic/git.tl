@@ -263,6 +263,12 @@ local record Git
     --- no error names. It does not delete refs, push tags, follow
     --- redirects, or push to a shallow remote.
     push: function(Repo, url: string, updates: {Update}, opts: PushOptions): (true) | (nil, Failure)
+    --- Makes the branch `name` (`refs/heads/name`) at HEAD's commit and
+    --- moves HEAD to it, as `git switch -c name` does: the index and the
+    --- worktree are left as they are, and both reflogs are written. A
+    --- branch that exists, or HEAD before the first commit, is refused.
+    --- The reflogs name `who`, by default the committer `commit` names.
+    branch: function(Repo, name: string, who?: Person): (true) | (nil, Failure)
   end
 end
 
@@ -2982,8 +2988,10 @@ local class Repository is Git.Repo
 
   --- Moves `ref` from `old` (an oid, or nil for one that must not
   --- exist) to `new` under its lock, and logs the move.
+  --- `head_log` false leaves HEAD's reflog alone (a branch made, not
+  --- one HEAD names).
   function update_ref(self, ref: string, old: string?, new: string, reason: string,
-                      who: Git.Person): (true) | (nil, Failure)
+                      who: Git.Person, head_log?: boolean): (true) | (nil, Failure)
     if not valid_ref(ref) then return refuse("not a ref name: " .. ref) end
     local path = self:ref_path(ref)
     local made, mtrouble = Fs.mkdirs(Fs.dirname(path))
@@ -3004,7 +3012,7 @@ local class Repository is Git.Repo
     local line = (old or ZERO_OID) .. " " .. new .. " " .. format_person(who) .. "\t" ..
       reason:gsub("\n.*", "") .. "\n"
     local logs: {string} = { ref }
-    if ref ~= "HEAD" then logs = { ref, "HEAD" } end
+    if ref ~= "HEAD" and head_log ~= false then logs = { ref, "HEAD" } end
     local log_all = config_bool(self.config, "core.logallrefupdates", true)
     for _, name in ipairs(logs) do
       local log_path = (if name == "HEAD" then self.gitdir else self.commondir end) .. "/logs/" .. name
@@ -3021,6 +3029,43 @@ local class Repository is Git.Repo
           return nil, atrouble
         end
       end
+    end
+    return commit_lock(lock)
+  end
+
+  function branch(self, name: string, given?: Git.Person): (true) | (nil, Failure)
+    local ref = "refs/heads/" .. name
+    if name == "" or name == "HEAD" or name:sub(1, 1) == "-" or not valid_ref(ref) then
+      return refuse("not a branch name: " .. name)
+    end
+    local from, ftrouble = self:head_ref()
+    if from == nil then return nil, ftrouble end
+    local oid, otrouble = self:head()
+    if oid == nil then return nil, otrouble end
+    if oid == false then return refuse("HEAD has no commit yet to make a branch at") end
+    local present, ptrouble = self:ref_value(ref)
+    if present == nil then return nil, ptrouble end
+    if present ~= false then return refuse("the branch " .. name .. " exists") end
+    local who = given
+    if who == nil then
+      local found, wtrouble = self:identity("committer")
+      if found == nil then return nil, wtrouble end
+      who = found
+    end
+    local head_path = self:ref_path("HEAD")
+    local lock, ltrouble = take_lock(head_path, "ref: " .. ref .. "\n")
+    if lock == nil then return nil, ltrouble end
+    local made, mtrouble = self:update_ref(ref, nil, oid, "branch: Created from HEAD", who, false)
+    if not made then
+      drop_lock(lock)
+      return nil, mtrouble
+    end
+    local was = if from ~= false then from:gsub("^refs/heads/", "") else oid end
+    local logged, atrouble = Fs.append(self.gitdir .. "/logs/HEAD", oid .. " " .. oid .. " " .. format_person(who) ..
+        "\tcheckout: moving from " .. was .. " to " .. name .. "\n")
+    if not logged then
+      drop_lock(lock)
+      return nil, atrouble
     end
     return commit_lock(lock)
   end

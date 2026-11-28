@@ -401,6 +401,34 @@ local function test_diff_is_what_git_writes(tmp: string)
   assert(assert(repo:diff({ "./" })) == got)
 end
 
+--- `branch` makes a branch at HEAD and moves HEAD to it, as `git switch -c` does: the next commit lands there and the
+--- branch left behind stays. A branch that exists, a name git refuses and an unborn HEAD are refused.
+local function test_branch_moves_head_to_a_new_branch(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  assert(repo:branch("agent/work", WHO))
+  assert(repo:head_ref()! == "refs/heads/agent/work")
+  assert(repo:head()! == THIRD and clean(assert(repo:status())))
+  local reflog = assert(Fs.read(root .. "/.git/logs/HEAD"))
+  assert(reflog:find(THIRD .. " " .. THIRD .. " Test <test@example.com> 1767225900 +0000\tcheckout: moving from main to agent/work\n",
+    1, true) ~= nil, reflog)
+  local made = assert(Fs.read(root .. "/.git/logs/refs/heads/agent/work"))
+  assert(made:find("\tbranch: Created from HEAD\n", 1, true) ~= nil, made)
+  put(root, "a.txt", "on the branch\n")
+  assert(repo:add({ "a.txt" }))
+  local oid = assert(repo:commit({ message = "on the branch", author = WHO, committer = WHO }))
+  assert(repo:rev("agent/work")! == oid and repo:rev("main")! == THIRD)
+  for _, bad in ipairs({ "main", "agent/work", "", "-x", "a..b", "HEAD", "a b" }) do
+    local refused, why = repo:branch(bad, WHO)
+    assert(refused == nil, bad)
+    assert(tostring(why):find("git: ", 1, true) ~= nil, tostring(why))
+  end
+  local unborn = tmp .. "/unborn"
+  empty(unborn, "trunk")
+  local none, none_why = assert(Git.open(unborn)):branch("x", WHO)
+  assert(none == nil and tostring(none_why):find("no commit", 1, true) ~= nil, tostring(none_why))
+end
+
 --- The first commit of an unborn branch has no parent and an initial
 --- reflog line.
 local function test_first_commit_of_an_empty_repository(tmp: string)

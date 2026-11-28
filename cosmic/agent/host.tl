@@ -49,8 +49,8 @@
 ---       for i = 1, 3 do local _ = Poll.spawn(function() got[i] = notes.get({ id = i }).text end) end
 ---     end)
 ---
---- A repository is read and committed with [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`]
---- and [`Host.git_commit`], which run [`cosmic.git`]: no git program runs, and no hook or filter does. The sandbox
+--- A repository is read and committed with [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`],
+--- [`Host.git_commit`] and [`Host.git_branch`], which run [`cosmic.git`]: no git program runs, and no hook or filter does. The sandbox
 --- holds `.git` to read alone, so the agent's own process stages and commits for the snippet. A snippet does not
 --- write the files of `.git`, by [`Host.write`] or any other way, so it sets no hook, filter or identity a git
 --- program run later would obey:
@@ -849,6 +849,14 @@ function Host.github_pr(pull: Host.NewPull): Host.Pull
     error("host: github_pr: " .. (if why ~= nil then tostring(why) else "the agent answered no pull request" end), 2)
   end
   return { number = number, url = url }
+end
+
+--- Makes the branch `name` at HEAD's commit and moves HEAD to it, as `git switch -c name` does: the files and what is
+--- staged stay as they are, and the next [`Host.git_commit`] lands on it. Raises where the branch exists, git would
+--- refuse the name, or HEAD has no commit yet.
+function Host.git_branch(name: string)
+  local _, why = Host.call("git.branch", { name = name })
+  if why ~= nil then error("host: git_branch: " .. tostring(why), 2) end
 end
 
 --- Runs the tests of `paths` (the test files, or the directories that hold them; the whole tree where none), as

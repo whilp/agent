@@ -1,7 +1,8 @@
 --- Under --sandbox write, a snippet's `.git` is read alone ([`cosmic.agent.policy`]): no write of it, by any call,
---- sets a hook, a filter or a config a git program run later would obey. Host.git_add and Host.git_commit still
---- commit, since the agent's own process serves them (cosmic/agent/tools.tl); under --sandbox read they are refused.
---- Host.git_push and Host.github_pr are served there too, with the GitHub credential the snippet never holds.
+--- sets a hook, a filter or a config a git program run later would obey. Host.git_add, Host.git_commit and
+--- Host.git_branch still commit, since the agent's own process serves them (cosmic/agent/tools.tl); under --sandbox
+--- read they are refused. Host.git_push and Host.github_pr are served there too, with the GitHub credential the
+--- snippet never holds.
 local AgentGithub = require("cosmic.agent.github")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -42,6 +43,7 @@ local wrote_hook, _ = Fs.write(".git/hooks/pre-commit", "#!/bin/sh\n")
 Host.write("a.txt", "one\nmore\n")
 Host.write("b.txt", "two\nmore\n")
 Host.git_add({ "a.txt" })
+Host.git_branch("agent/more")
 local oid = Host.git_commit("a: add more")
 return { config = wrote_config == true, hook = wrote_hook == true, oid = oid }
 ]]
@@ -61,6 +63,7 @@ local function test_a_snippet_commits_but_cannot_write_dot_git()
   local repo = assert(Git.open(dir))
   local log = assert(repo:log({ limit = 1 }))
   assert(log[1]!.message == "a: add more\n" and r.text:find(log[1]!.oid, 1, true) ~= nil, r.text)
+  assert(repo:head_ref()! == "refs/heads/agent/more" and repo:rev("main")! == log[1]!.parents[1], "committed on the new branch")
   local status = assert(repo:status())
   assert(#status.staged == 0 and #status.unstaged == 1 and status.unstaged[1]!.path == "b.txt", "b.txt left alone")
 end
