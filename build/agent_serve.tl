@@ -197,10 +197,12 @@ local INDEX <const> = [==[<!doctype html>
 <main id="log" aria-live="polite"></main>
 <main id="past" hidden></main>
 <form id="form">
+<div class="field">
 <textarea id="text" rows="3" placeholder="Ask the agent (Enter sends, Shift+Enter adds a line)" autofocus></textarea>
 <div class="row">
-<button id="send" type="submit">Send</button>
 <button id="abort" type="button" hidden>Stop</button>
+<button id="send" type="submit">Send</button>
+</div>
 </div>
 </form>
 <script src="/app.js"></script>
@@ -243,8 +245,10 @@ details.tool.bad summary { color: var(--bad); }
 pre { margin: 8px 0; overflow-x: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
 form { border-top: 1px solid var(--line); padding: 12px 16px; }
 textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
-  border-radius: 8px; padding: 8px; resize: vertical; }
-.row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  border-radius: 8px; padding: 8px 8px 44px; resize: none; }
+.field { position: relative; }
+.row { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 8px; align-items: center; }
+.row button { padding: 4px 14px; }
 button { font: inherit; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--tool); color: inherit; cursor: pointer; }
 button[type=submit] { background: #0a60ff; border-color: #0a60ff; color: #fff; }
