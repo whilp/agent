@@ -9,6 +9,11 @@
 #   /work/run/serve-loop.log this loop's decisions
 #   /work/run/login          the tailnet login serve signs in (one line)
 #
+# A rollback is taken once: if the release it went back to fails too
+# before it has run 60 s, the loop keeps that one and retries it, waiting
+# 30 s, then twice as long each time up to 5 min, rather than flip between
+# two broken releases. A reload, or a run of 60 s or more, resets this.
+#
 # The agent asks for a reload with a file rather than a signal, so that
 # it never has to find serve's pid.
 set -u
@@ -22,6 +27,8 @@ log=$run/serve-loop.log
 starts=""
 child=""
 watcher=""
+rolled=""
+backoff=30
 
 say() { printf '%s serve-loop: %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$log" >&2; }
 
@@ -36,15 +43,22 @@ trap stop TERM INT
 
 rollback() {
   cur=$(readlink "$live" || true)
+  if [ -n "$rolled" ]; then
+    say "$cur fails too, after a rollback; not flipping back: retrying it in $backoff s"
+    sleep "$backoff" & wait $!  # so a container stop is not held for the whole wait
+    backoff=$((backoff * 2)); [ "$backoff" -gt 300 ] && backoff=300
+    return
+  fi
   old=$(readlink "$prev" || true)
   if [ -z "$old" ] || [ "$old" = "$cur" ] || [ ! -x "$old" ]; then
     say "would roll back from $cur, but no usable previous release; retrying it in 30 s"
-    sleep 30
+    sleep 30 & wait $!
     return
   fi
   ln -sfn "$old" "$live.new" && mv -f "$live.new" "$live"
   ln -sfn "$cur" "$prev.new" && mv -f "$prev.new" "$prev"
   say "rolled back: $cur -> $old (previous now $cur)"
+  rolled=1
 }
 
 # TERM serve when /work/run/reload appears.
@@ -86,13 +100,15 @@ while :; do
   "$live" agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
     --assets /work/cosmic/cmd/cosmic/static/agent --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net &
   child=$!
+  began=$(date +%s)
   echo "$child" > "$pidfile"
   wait "$child"
   status=$?
   child=""
   rm -f "$pidfile"
+  if [ $(($(date +%s) - began)) -ge 60 ]; then rolled=""; backoff=30; fi
   case $status in
-    0|143) say "serve exited $status: reloading" ;;
+    0|143) say "serve exited $status: reloading"; rolled=""; backoff=30 ;;
     *) say "serve exited $status: failed release"; rollback; starts="" ;;
   esac
   sleep 0.2
