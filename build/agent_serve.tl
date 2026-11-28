@@ -245,7 +245,8 @@ local DIRECTORY <const> = "cmd/cosmic/static/agent"
 function Serve.assets(dir?: string): Assets.Source
   if dir ~= nil then return Assets.directory(dir) end
   local carried = Assets.embedded()
-  if carried:get("index.html") ~= nil then return carried end
+  local found, _ = carried:get("index.html")
+  if found ~= nil then return carried end
   return Assets.directory(DIRECTORY)
 end
 
@@ -264,7 +265,7 @@ local function version(source: Assets.Source): string
   if not source:dynamic() then return "" end
   local parts: mut {string} = {}
   for _, one in ipairs(FILES) do
-    local file = source:get(one[2] or "")
+    local file, _ = source:get(one[2] or "")
     parts[#parts + 1] = if file ~= nil then file.sha256 else "-" end
   end
   return Hash.hex_sha256(table.concat(parts, ","))
