@@ -705,6 +705,12 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
   return shown, ""
 end
 
+--- Whether `s` calls OpenRouter ([`Auth.OPENROUTER`]), which is sent only what the Messages API's plainest
+--- request has: no betas, effort, fallbacks, compaction or diagnostics.
+local function routed(s: Agent.Session): boolean
+  return s.base_url == Auth.OPENROUTER
+end
+
 --- The body of the next request of `s`.
 local function request_body(s: Agent.Session): Json.Value
   local body: mut {string: Json.Value} = {
@@ -737,6 +743,11 @@ local function request_body(s: Agent.Session): Json.Value
   -- none still asks, so that the API keeps this one to name next.
   local last = s.last_reply
   body["diagnostics"] = { previous_message_id = if last ~= nil and last ~= "" then last else Json.null end }
+  if routed(s) then
+    for _, k in ipairs({ "thinking", "output_config", "fallbacks", "context_management", "diagnostics" }) do
+      body[k] = nil
+    end
+  end
   return body
 end
 
@@ -747,6 +758,7 @@ local function headers(s: Agent.Session): {string: string}?, string
   if signed == nil then return nil, why end
   local h: mut {string: string} = { ["content-type"] = "application/json", ["anthropic-version"] = VERSION }
   for k, v in pairs(signed) do h[k] = v end
+  if routed(s) then return h, "" end
   local more = signed["anthropic-beta"]
   h["anthropic-beta"] = if more ~= nil then BETAS .. "," .. more else BETAS end
   return h, ""
@@ -1013,7 +1025,8 @@ end
 --- Sends `s`'s conversation as its last request sent it, asking for no
 --- reply, and keeps that request: true, or false and why.
 local function warm(s: Agent.Session): boolean, string
-  if s.sent_ns == nil then return true, "" end
+  -- OpenRouter is not asked for a reply of no tokens: it may not take one, nor read the cache for it.
+  if s.sent_ns == nil or routed(s) then return true, "" end
   -- The last request ended at the user's last word: the API takes no
   -- conversation that ends in the model's.
   local last = #s.messages

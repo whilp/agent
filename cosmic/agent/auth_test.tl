@@ -54,3 +54,17 @@ local function test_federation_exchanges_the_identity_token()
   end, "https://api.test")
   assert(partial == nil and partial_why:find("no credential") ~= nil)
 end
+
+local function test_a_model_openrouter_names_goes_to_openrouter_with_its_key()
+  local env: {string: string} = { OPENROUTER_API_KEY = "sk-or-1", ANTHROPIC_API_KEY = "sk-ant-1" }
+  local function get(name: string): string? return env[name] end
+  assert(Auth.routed("openai/gpt-5") and not Auth.routed("claude-sonnet-5-5"))
+  local sign, base = Auth.route(get, "https://api.test", "openai/gpt-5")
+  assert(base == Auth.OPENROUTER and assert(sign)()["authorization"] == "Bearer sk-or-1")
+  assert(assert(sign)()["x-api-key"] == nil)
+  local plain, plain_base = Auth.route(get, "https://api.test", "claude-sonnet-5-5")
+  assert(plain_base == "https://api.test" and assert(plain)()["x-api-key"] == "sk-ant-1")
+  local none, _, why = Auth.route(function(_name: string): string? return nil end, "https://api.test", "openai/gpt-5")
+  assert(none == nil and why:find("OPENROUTER_API_KEY", 1, true) ~= nil, why)
+  assert(why:find("sk-or", 1, true) == nil)
+end

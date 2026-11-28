@@ -60,7 +60,8 @@
 ---
 --- Model and session:
 ---
---- - `--model opus|sonnet|haiku` picks the latest of each (default sonnet).
+--- - `--model opus|sonnet|haiku` picks the latest of each (default sonnet). A name with a slash
+---   (`openai/gpt-5`) is an OpenRouter model, called with OPENROUTER_API_KEY.
 --- - `--effort low|medium|high|xhigh|max` sets how hard it thinks
 ---   (default low for haiku, medium for the rest).
 --- - `--budget tokens=N,cost=USD,turns=N,time=N[s|m|h]` caps what each
@@ -159,7 +160,7 @@
 
 local Flags = require("cosmic.flags")
 
-local model: Flags.Option = { value = "name", about = "the latest of opus, sonnet or haiku (default sonnet, or the session's own)",
+local model: Flags.Option = { value = "name", about = "the latest of opus, sonnet or haiku, or an OpenRouter model such as openai/gpt-5 (needs OPENROUTER_API_KEY; default sonnet, or the session's own)",
   choices = { "opus", "sonnet", "haiku" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }

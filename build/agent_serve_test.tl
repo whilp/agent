@@ -38,6 +38,7 @@ local LIBRARY <const>: Serve.Library = {
   end,
   settings = function(): {string: boolean}?, string return {}, "" end,
   set = function(_name: string, _value?: string): boolean, string return true, "" end,
+  models = function(): {Json.Value}?, string return { { id = "openai/gpt-5", name = "GPT-5" } }, "" end,
 }
 
 --- The socket a test's tailnet server is reached at.
@@ -540,6 +541,34 @@ local function test_the_page_says_which_settings_are_set_but_not_their_values()
     assert(first["name"] == "ANTHROPIC_API_KEY" and first["set"] == true, res.body)
     assert(got["started"] == true, res.body)
   end)
+end
+
+local function test_the_page_lists_models_and_takes_a_model_command()
+  local fx = fixture()
+  local sent = fx.sent
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    assert(get(client, "/models").status ~= 200)
+    signed_in(client)
+    local res = get(client, "/models")
+    assert(res.status == 200 and res.body:find("openai/gpt-5", 1, true) ~= nil, res.body)
+    assert(command(client, { type = "model", text = "openai/gpt-5" }).status == 204)
+    assert(command(client, { type = "model" }).status == 400)
+    assert(#sent == 1 and sent[1]:find('"model"', 1, true) ~= nil, tostring(#sent))
+  end)
+end
+
+local function test_models_keeps_those_that_take_tools_with_prices_a_million_tokens()
+  local body = assert(Json.encode({ data = {
+    { id = "openai/gpt-5", name = "GPT-5", context_length = 400000, supported_parameters = { "tools", "seed" },
+      pricing = { prompt = "0.000001", completion = "0.00001" } },
+    { id = "x/no-tools", name = "No", supported_parameters = { "seed" } },
+    { id = "bare", name = "not maker/model" },
+  } }))
+  local list = assert(Serve.models(body))
+  assert(#list == 1)
+  local one = assert(Json.object_of(list[1]))
+  assert(one["id"] == "openai/gpt-5" and one["context"] == 400000 and one["prompt"] == 1 and one["completion"] == 10)
+  assert(Serve.models("[]") == nil)
 end
 
 local function test_the_page_sets_and_forgets_a_setting()

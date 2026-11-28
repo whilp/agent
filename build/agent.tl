@@ -100,6 +100,7 @@ local Grant = require("cosmic.relay.grant")
 local sys = require("cosmic.sys")
 local Hash = require("cosmic.hash")
 local Worker = require("cosmic.agent.worker")
+local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Number = require("cosmic.number")
 local String = require("cosmic.string")
@@ -481,6 +482,14 @@ end
 --- A session and the descriptor of its lock ([`hold_session`]), or nil where none was held.
 local type Opened = {session: Agent.Session, lock: integer?}
 
+--- The model `name` names: opus, sonnet or haiku is the latest of each ([`Agent.MODELS`]), and a name with a
+--- slash is OpenRouter's (openai/gpt-5) as it is, as is a Claude API name (claude-opus-5-5). Nil for any other.
+local function model_of(name: string): string?
+  if Auth.routed(name) or name:match("^claude%-") then return if name:match("^[%w._:/-]+$") then name else nil end end
+  return if name == "opus" then Agent.MODELS.opus elseif name == "sonnet" then Agent.MODELS.sonnet
+    elseif name == "haiku" then Agent.MODELS.haiku else nil end
+end
+
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
 --- unless --new, and a fresh one starts where there is none, or another run holds it.
@@ -493,13 +502,14 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if b == nil then return nil, budget_why end
     budget = b
   end
-  local name = got.values["--model"] or Agent.MODEL
-  local model = if name == "opus" then Agent.MODELS.opus elseif name == "sonnet" then Agent.MODELS.sonnet
-    elseif name == "haiku" then Agent.MODELS.haiku else nil end
-  if model == nil then return nil, "--model is opus, sonnet or haiku" end
-  local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
-  local sign, sign_why = Auth.from(env_of(r), base)
-  if sign == nil then return nil, sign_why end
+  local model = model_of(got.values["--model"] or Agent.MODEL)
+  if model == nil then return nil, "--model is opus, sonnet, haiku or an OpenRouter model (maker/model)" end
+  local env = env_of(r)
+  local anthropic = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
+  -- With only an OpenRouter key, a session the command line names no model for goes to OpenRouter.
+  if got.values["--model"] == nil and Auth.from(env, anthropic) == nil and Auth.openrouter(env) ~= nil then
+    model = Auth.OPENROUTER_MODEL
+  end
   local forge, forge_why = AgentGithub.from(r.io.env)
   if forge == nil then return nil, tostring(forge_why) end
   local github = if forge ~= false then forge else nil end
@@ -559,6 +569,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local commands = got.set["--commands"] == true
   local modules, modules_why = modules_of(got)
   if modules == nil and modules_why ~= "" then return refused(modules_why) end
+  local sign, base, sign_why = Auth.route(env, anthropic, model)
+  if sign == nil then return refused(sign_why) end
   local now = Clock.now_ns() // Clock.seconds(1)
   if id == nil then
     -- A fork copies all the other session kept; this run goes on in the copy, and the other is left as it was.
@@ -890,6 +902,19 @@ local function resume(r: Run, got: Flags.Parsed): integer
   end, true)
 end
 
+--- Points `s` at the model `name` names ([`model_of`]) from its next request, at the API and with the credential
+--- that model takes: true, or false and why, with `s` as it was.
+local function switch(r: Run, s: Agent.Session, name: string): boolean, string
+  local model = model_of(name)
+  if model == nil then return false, "a model is opus, sonnet, haiku, claude-..., or an OpenRouter model (maker/model)" end
+  local sign, base, why = Auth.route(env_of(r), r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com", model)
+  if sign == nil then return false, why end
+  s.model, s.sign, s.base_url, s.effort = model, sign, base, Agent.effort(model)
+  -- The last reply is the old API's: the next asks for no diagnosis against it.
+  s.last_reply = ""
+  return true, ""
+end
+
 local function rpc(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("rpc: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "rpc" }))
@@ -929,7 +954,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         end
       end
     end
-    emit(r, { type = "session", id = s.id or 0, unfinished = s:unfinished() })
+    emit(r, { type = "session", id = s.id or 0, unfinished = s:unfinished(), model = s.model })
     while true do
       local c = table.remove(queue, 1)
       if c == nil then
@@ -946,9 +971,13 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         elseif kind == "resume" then
           go = resuming
         end
-        if go == nil then
-          emit(r, { type = "error", error = "not a command: prompt, steer, follow_up (each with text), abort " ..
-              "or resume" })
+        if kind == "model" and text is string then
+          -- Between turns: the next one goes to the model named.
+          local ok, why = switch(r, s, text)
+          if ok then emit(r, { type = "model", model = s.model }) else emit(r, { type = "error", error = why }) end
+        elseif go == nil then
+          emit(r, { type = "error", error = "not a command: prompt, steer, follow_up, model (each with text), " ..
+              "abort or resume" })
         else
           stopping = false
           local ok, trouble = turn(r, s, events, go, poll, steers)
@@ -1157,6 +1186,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   local connect: mut {string} = {}
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
   if api ~= nil then connect[#connect + 1] = api end
+  -- A session may be pointed at an OpenRouter model between turns ([`switch`]).
+  connect[#connect + 1] = assert(target_of(Auth.OPENROUTER))
   for _, target in ipairs(AgentGithub.reaches(r.io.env)) do connect[#connect + 1] = target end
   local held_servers: mut {Sandbox.Policy} = {}
   for _, server in ipairs(servers) do
@@ -1437,6 +1468,9 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   end
   -- Each read opens the store and closes it again, so the page holds no handle while the child writes.
   local here = cwd(r)
+  local Page = require("build.agent_serve")
+  local models_kept: {Json.Value}? = nil
+  local models_at = 0
   local library: Serve.Library = {
     list = function(): {Sessions.Summary}?, string
       local db, why = store(r)
@@ -1466,6 +1500,18 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       end
       local _, _ = db:close()
       return out, ""
+    end,
+    models = function(): {Json.Value}?, string
+      -- OpenRouter's list is public (no key), and the same for a while: it is asked for once in ten minutes.
+      if models_kept ~= nil and Clock.now_ns() - models_at < Clock.minutes(10) then return models_kept, "" end
+      local got, why = Http.request("GET", Auth.OPENROUTER .. "/v1/models?supported_parameters=tools",
+        { timeout_ns = Clock.seconds(30) })
+      if got == nil then return nil, "OpenRouter: " .. tostring(why) end
+      if got.status ~= 200 then return nil, "OpenRouter: HTTP " .. tostring(got.status) end
+      local list, bad = Page.models(got.body)
+      if list == nil then return nil, "OpenRouter: " .. bad end
+      models_kept, models_at = list, Clock.now_ns()
+      return list, ""
     end,
     set = function(name: string, value?: string): boolean, string
       local path, why = settings_path(r)
@@ -1507,12 +1553,12 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end
   end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
-  return require("build.agent_serve").main{
+  return Page.main{
     command = command, port = port, say = r.complain, library = library, origin = origin,
     socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"],
     ready = function(): boolean
-      local sign, _ = Auth.from(env_of(r), base)
-      return sign ~= nil
+      local env = env_of(r)
+      return Auth.from(env, base) ~= nil or Auth.openrouter(env) ~= nil
     end,
   }
 end

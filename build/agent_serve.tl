@@ -35,6 +35,7 @@ local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
+local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
 local Clock = require("cosmic.clock")
@@ -94,6 +95,8 @@ local record Serve
     settings: function(): {string: boolean}?, string
     --- Sets a setting, or lets it go with no value: true, or false and why.
     set: function(name: string, value?: string): boolean, string
+    --- The OpenRouter models a session may use, as [`Serve.models`] gives them; nil where none are offered.
+    models?: function(): {Json.Value}?, string
   end
 
   --- What [`Serve.main`] takes.
@@ -159,6 +162,9 @@ local record Serve
   words: function(content: Json.Value): string
   --- `line` with an `html` member where it is an assistant's message with words, else as it is.
   with_html: function(line: string): string
+  --- The models of OpenRouter's /v1/models reply `body` that take tools, each as {id, name, context, prompt,
+  --- completion} (USD a million tokens), by id. Nil and why where it is not that reply.
+  models: function(body: string): {Json.Value}?, string
   --- `text` as an origin: `http` or `https`, a host, and maybe a port,
   --- lowercased and with no trailing slash. Nil and why where it is a URL
   --- with more (a path, query, fragment or user) or not one.
@@ -168,7 +174,7 @@ local record Serve
   main: function(setup: Serve.Setup): integer
 end
 
-Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, abort = false, resume = false }
+Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, model = true, abort = false, resume = false }
 Serve.KEPT = 2000
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
@@ -187,6 +193,42 @@ function Serve.drain(still: function(): boolean, limit_ns: integer): boolean
     waited = waited + DRAIN_STEP_NS
   end
   return true
+end
+
+function Serve.models(body: string): {Json.Value}?, string
+  local reply, bad = Json.decode_object(body)
+  if reply == nil then return nil, "the models are not JSON: " .. tostring(bad) end
+  local data = reply["data"]
+  if not data is {Json.Value} then return nil, "the models' reply has no data" end
+  local function million(v?: Json.Value): Json.Value
+    local n = if v is string then tonumber(v) elseif v is number then v else nil end
+    return if n == nil then Json.null else n * 1000000 end
+  end
+  local out: mut {Json.Value} = {}
+  for _, one in ipairs(data) do
+    local m, _ = Json.to_object(one)
+    local id = m and m["id"]
+    if m ~= nil and id is string and Auth.routed(id) then
+      -- A model that says what it takes is kept only where that is tools: the agent's one tool is all it does.
+      local params = m["supported_parameters"]
+      local tools = not params is {Json.Value}
+      if params is {Json.Value} then
+        for _, p in ipairs(params) do if p == "tools" then tools = true end end
+      end
+      if tools then
+        local pricing, _ = Json.to_object(m["pricing"])
+        local name, context = m["name"], m["context_length"]
+        out[#out + 1] = { id = id, name = if name is string then name else id end,
+          context = if context is number then context else Json.null end,
+          prompt = million(pricing and pricing["prompt"]), completion = million(pricing and pricing["completion"]) }
+      end
+    end
+  end
+  table.sort(out, function(a: Json.Value, b: Json.Value): boolean
+    local x, y = Json.to_object(a), Json.to_object(b)
+    return tostring(x and x["id"]) < tostring(y and y["id"])
+  end)
+  return Json.array(out), ""
 end
 
 local INDEX <const> = [==[<!doctype html>
@@ -393,6 +435,7 @@ function onEvent(e) {
   switch (e.type) {
     case "session":
       $("session").textContent = "session " + e.id;
+      if (e.model) { model = e.model; $("meta").textContent = model; }
       if (e.unfinished) offerResume();
       break;
     case "delta": {
@@ -408,6 +451,7 @@ function onEvent(e) {
       if (e.message && e.message.role === "assistant" && live) { live.remove(); live = null; }
       if (draw(e.message, log, tools, e.html) === "user") { dropResume(); setBusy(true); }
       break;
+    case "model": model = e.model; $("meta").textContent = model; add("note", "the next turn uses " + e.model); break;
     case "blocked": add("note", "blocked: " + e.name + ": " + e.reason); break;
     case "request": {
       const r = e.request || {};
@@ -517,6 +561,7 @@ async function showSettings(note) {
   if (note) add("note", note, settings);
   else if (got.started === false) add("note", "The session starts once the API key is set.", settings);
   else add("note", "A new value is used by the next session.", settings);
+  modelForm();
   for (const one of Array.isArray(got.settings) ? got.settings : []) {
     const f = document.createElement("form");
     const label = document.createElement("label");
@@ -546,6 +591,40 @@ async function showSettings(note) {
   }
   settings.hidden = false;
   return got;
+}
+
+// The model of the next turn: opus, sonnet, haiku, or an OpenRouter model (the list loads when it can).
+function modelForm() {
+  const f = document.createElement("form");
+  const label = document.createElement("label");
+  label.textContent = "Model" + (model ? " (" + model + ")" : "");
+  const about = document.createElement("small");
+  about.textContent = "opus, sonnet, haiku, or an OpenRouter model such as openai/gpt-5. It needs the OPENROUTER_API_KEY setting. Used from the next turn.";
+  const input = document.createElement("input");
+  input.setAttribute("list", "models");
+  input.autocomplete = "off";
+  input.placeholder = "sonnet";
+  const options = document.createElement("datalist");
+  options.id = "models";
+  for (const m of ["opus", "sonnet", "haiku"]) options.appendChild(new Option(m));
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "Use";
+  f.append(label, about, input, options, save);
+  f.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (busy) { add("bad", "wait for the turn to end", settings); return; }
+    if (input.value.trim() && await command({ type: "model", text: input.value.trim() })) input.value = "";
+  });
+  settings.appendChild(f);
+  getJson("/models").then((got) => {
+    for (const m of got.models || []) {
+      const price = m.prompt == null ? "" : " $" + m.prompt.toFixed(2) + "/$" + (m.completion || 0).toFixed(2) + " per M";
+      const o = new Option(m.id, m.id);
+      o.label = m.id + " " + (m.name || "") + price;
+      options.appendChild(o);
+    }
+  }).catch(() => {});
 }
 
 async function setting(name, value) {
@@ -829,6 +908,13 @@ function Serve.build(options: Serve.Options): Serve.Built
       return Web.json({ settings = Json.array(out), started = started == nil or started() },
         { headers = { ["cache-control"] = "no-store" } })
     end),
+    Web.get("/models", function(_req: Web.Request): Web.Response
+      local models = options.library.models
+      if models == nil then return Web.json({ models = Json.array({}) }) end
+      local list, why = models()
+      if list == nil then return Web.text(why .. "\n", { status = 502 }) end
+      return Web.json({ models = Json.array(list) }, { headers = { ["cache-control"] = "no-store" } })
+    end),
     Web.post("/settings", function(req: Web.Request): Web.Response
       if not from_page(req) then
         return Web.text("a setting comes from the page\n", { status = 403 })
@@ -886,7 +972,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local kind, text = command["type"], command["text"]
       if not kind is string or Serve.COMMANDS[kind] == nil then
-        return Web.text("type is prompt, steer, follow_up, abort or resume\n", { status = 400 })
+        return Web.text("type is prompt, steer, follow_up, model, abort or resume\n", { status = 400 })
       end
       local line: string?
       if Serve.COMMANDS[kind] == true then

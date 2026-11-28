@@ -26,6 +26,11 @@
 ---
 --- ANTHROPIC_BASE_URL, where set, replaces https://api.anthropic.com.
 ---
+--- A model named as OpenRouter names it, with its maker before a slash
+--- (openai/gpt-5, anthropic/claude-sonnet-4.5), goes to OpenRouter's
+--- Anthropic-compatible API at https://openrouter.ai/api, signed with
+--- OPENROUTER_API_KEY as a bearer token ([`Auth.openrouter`]).
+---
 --- --model opus is claude-opus-5-5, --model sonnet (the default) is
 --- claude-sonnet-5-5, and --model haiku is claude-haiku-5-5: the latest
 --- of each. --effort is low for haiku and medium for the rest, unless it
@@ -45,7 +50,14 @@ local record Auth
   type Sign = function(): {string: string}?, string
   --- The clock, in nanoseconds. A test stands in for it.
   mut now_ns: function(): integer
+  --- OpenRouter's API root: its /v1/messages takes the Claude API's requests.
+  OPENROUTER: string
+  --- The model a session is started with where only OPENROUTER_API_KEY is set.
+  OPENROUTER_MODEL: string
 end
+
+Auth.OPENROUTER = "https://openrouter.ai/api"
+Auth.OPENROUTER_MODEL = "anthropic/claude-sonnet-4.5"
 
 Auth.now_ns = Clock.now_ns
 
@@ -134,6 +146,29 @@ function Auth.from(env: function(string): string?, base: string, send?: Auth.Sen
     end
     return { authorization = "Bearer " .. now.token }, ""
   end, ""
+end
+
+--- Whether `model` is named as OpenRouter names it (maker/model), so it goes to OpenRouter.
+function Auth.routed(model: string): boolean
+  return model:find("/", 1, true) ~= nil
+end
+
+--- What signs requests to OpenRouter, with OPENROUTER_API_KEY from `env`: nil and why where it is unset.
+function Auth.openrouter(env: function(string): string?): Auth.Sign?, string
+  local key = env("OPENROUTER_API_KEY")
+  if key == nil or key == "" then return nil, "no credential: set OPENROUTER_API_KEY for an OpenRouter model" end
+  return fixed({ authorization = "Bearer " .. key }), ""
+end
+
+--- The API root and what signs requests for `model`: OpenRouter's for a model it names, else the Claude API's
+--- at `base` ([`Auth.from`]). Nil and why where the credential it needs is unset.
+function Auth.route(env: function(string): string?, base: string, model: string, send?: Auth.Send): Auth.Sign?, string, string
+  if Auth.routed(model) then
+    local sign, why = Auth.openrouter(env)
+    return sign, Auth.OPENROUTER, why
+  end
+  local sign, why = Auth.from(env, base, send)
+  return sign, base, why
 end
 
 return Auth

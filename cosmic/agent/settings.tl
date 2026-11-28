@@ -31,6 +31,7 @@ end
 
 Settings.NAMES = {
   ANTHROPIC_API_KEY = "the Anthropic API key the agent signs its requests with",
+  OPENROUTER_API_KEY = "the OpenRouter API key, for the models OpenRouter names (openai/gpt-5, say)",
 }
 Settings.MAX_VALUE = 4096
 
