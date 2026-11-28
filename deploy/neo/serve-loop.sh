@@ -61,6 +61,10 @@ rollback() {
   rolled=1
 }
 
+# Whether the checkout's own tool is what runs (see dev-reload.sh), and the way back to `live`.
+dev_active() { [ -f "$run/dev" ] && [ -x "$(cat "$run/dev" 2>/dev/null)" ]; }
+drop_dev() { say "dev tool failed: back to $(readlink "$live")"; rm -f "$run/dev"; }
+
 # TERM serve when /work/run/reload appears.
 watch_reload() {
   while :; do
@@ -89,15 +93,19 @@ while :; do
   starts="$recent $now"
   if [ "$(echo $starts | wc -w)" -gt 3 ]; then
     say "more than 3 starts in 60 s"
-    rollback
+    if dev_active; then drop_dev; else rollback; fi
     starts=""
   fi
-  say "starting $(readlink "$live")"
+  # Dev mode: $run/dev names the checkout's own tool (it rebuilds itself when
+  # the .tl files changed); else the release `live`.
+  prog=$live
+  dev_active && prog=$(cat "$run/dev")
+  say "starting $(dev_active && echo "dev $prog" || readlink "$live")"
   # Will chose --sandbox off here (2026-11-28): the Linux VM is the boundary.
   # Behind the container's own `tailscale serve` (node neo-cosmic), at a
   # unix socket: serve trusts Tailscale-User-Login only there.
   rm -f /run/cosmic/cosmic.sock
-  "$live" agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
+  COSMIC_AUTO_BOOT=0 "$prog" agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
     --assets /work/cosmic/cmd/cosmic/static/agent --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net &
   child=$!
   began=$(date +%s)
@@ -109,7 +117,9 @@ while :; do
   if [ $(($(date +%s) - began)) -ge 60 ]; then rolled=""; backoff=30; fi
   case $status in
     0|143) say "serve exited $status: reloading"; rolled=""; backoff=30 ;;
-    *) say "serve exited $status: failed release"; rollback; starts="" ;;
+    *) if dev_active; then say "serve exited $status: failed dev tool"; drop_dev; else
+         say "serve exited $status: failed release"; rollback; fi
+       starts="" ;;
   esac
   sleep 0.2
 done

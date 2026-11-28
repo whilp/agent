@@ -30,7 +30,21 @@ small and check the page with `curl` or the browser. Commit when it works.
 
 Only a change to a .tl file needs the steps below.
 
-## To reload with a change you made to a .tl file
+## To reload with a change you made to a .tl file (the fast way)
+
+Run `/work/cosmic/deploy/neo/dev-reload.sh` as the last step of your turn.
+It rebuilds the checkout's own tool where a .tl file changed (5 to 10 s,
+serve keeps running meanwhile), then reloads serve on that tool: no `fix`,
+no tests, no release. If the checker refuses the build it prints why and
+nothing restarts: fix and run it again. If the new tool fails to start,
+the loop drops back to the release `live` and logs "failed dev tool" in
+/work/run/serve-loop.log: read it in your next turn. A change to the C
+core is refused (exit 3): make a release as below.
+
+Run `bin/cosmic fix <paths>` and the tests before you commit, not before
+each reload.
+
+## To make a release (before a risky change, or for the C core)
 
 1. Build and check: `bin/cosmic fix <changed paths>` and the tests that
    cover them (`bin/cosmic test <file>`). Don't go on if they fail.
@@ -42,8 +56,7 @@ Only a change to a .tl file needs the steps below.
 4. Keep the current release as previous, then flip live:
    `ln -sfn "$(readlink /work/releases/live)" /work/releases/previous.new && mv -f /work/releases/previous.new /work/releases/previous`
    `ln -sfn /work/releases/$sha/cosmic /work/releases/live.new && mv -f /work/releases/live.new /work/releases/live`
-5. Reload: `touch /work/run/reload`. Your turn ends first; the page
-   reconnects to the new release.
+5. `rm -f /work/run/dev` (a release runs only without it), then reload: `touch /work/run/reload`.
 6. In your next turn, read the end of /work/run/serve-loop.log: a "rolled
    back" line means the new release failed and the old one runs again.
 
