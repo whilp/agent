@@ -40,7 +40,9 @@ local LIBRARY <const>: Serve.Library = {
   end,
   settings = function(): {string: boolean}?, string return {}, "" end,
   set = function(_name: string, _value?: string): boolean, string return true, "" end,
-  models = function(): {Json.Value}?, string return { { id = "openai/gpt-5", name = "GPT-5" } }, "" end,
+  models = function(): {Json.Value}?, string
+    return { { id = "openai/gpt-5", name = "GPT-5" } }, ""
+  end,
 }
 
 --- The socket a test's tailnet server is reached at.
@@ -323,7 +325,7 @@ end
 local function test_an_assistants_words_reach_the_page_as_safe_html()
   local line = Json.encode({ type = "message", message = { role = "assistant", content = Json.array({
     { type = "text", text = "# Hi\n\n- *one*\n- `two`\n\n```lua\nx = 1 < 2\n```\n\n[a](https://x.example) " ..
-      "[b](javascript:alert) <script>alert(1)</script>" } }) } })!
+        "[b](javascript:alert) <script>alert(1)</script>" } }) } })!
   local shown = Serve.with_html(line)
   local object = Json.decode_object(shown)!
   assert(Json.object_of(object["message"]) ~= nil, shown)

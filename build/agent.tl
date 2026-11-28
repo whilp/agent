@@ -485,7 +485,9 @@ local type Opened = {session: Agent.Session, lock: integer?}
 --- The model `name` names: opus, sonnet or haiku is the latest of each ([`Agent.MODELS`]), and a name with a
 --- slash is OpenRouter's (openai/gpt-5) as it is, as is a Claude API name (claude-opus-5-5). Nil for any other.
 local function model_of(name: string): string?
-  if Auth.routed(name) or name:match("^claude%-") then return if name:match("^[%w._:/-]+$") then name else nil end end
+  if Auth.routed(name) or name:match("^claude%-") ~= nil then
+    return if name:match("^[%w._:/-]+$") then name else nil end
+  end
   return if name == "opus" then Agent.MODELS.opus elseif name == "sonnet" then Agent.MODELS.sonnet
     elseif name == "haiku" then Agent.MODELS.haiku else nil end
 end
@@ -503,12 +505,16 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     budget = b
   end
   local model = model_of(got.values["--model"] or Agent.MODEL)
-  if model == nil then return nil, "--model is opus, sonnet, haiku or an OpenRouter model (maker/model)" end
+  if model == nil then
+    return nil, "--model is opus, sonnet, haiku or an OpenRouter model (maker/model)"
+  end
   local env = env_of(r)
   local anthropic = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   -- With only an OpenRouter key, a session the command line names no model for goes to OpenRouter.
-  if got.values["--model"] == nil and Auth.from(env, anthropic) == nil and Auth.openrouter(env) ~= nil then
-    model = Auth.OPENROUTER_MODEL
+  if got.values["--model"] == nil then
+    local own, _ = Auth.from(env, anthropic)
+    local other, _ = Auth.openrouter(env)
+    if own == nil and other ~= nil then model = Auth.OPENROUTER_MODEL end
   end
   local forge, forge_why = AgentGithub.from(r.io.env)
   if forge == nil then return nil, tostring(forge_why) end
@@ -569,8 +575,9 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local commands = got.set["--commands"] == true
   local modules, modules_why = modules_of(got)
   if modules == nil and modules_why ~= "" then return refused(modules_why) end
-  local sign, base, sign_why = Auth.route(env, anthropic, model)
-  if sign == nil then return refused(sign_why) end
+  local routed, sign_why = Auth.route(env, anthropic, model)
+  if routed == nil then return refused(sign_why) end
+  local sign, base = routed.sign, routed.base
   local now = Clock.now_ns() // Clock.seconds(1)
   if id == nil then
     -- A fork copies all the other session kept; this run goes on in the copy, and the other is left as it was.
@@ -906,10 +913,12 @@ end
 --- that model takes: true, or false and why, with `s` as it was.
 local function switch(r: Run, s: Agent.Session, name: string): boolean, string
   local model = model_of(name)
-  if model == nil then return false, "a model is opus, sonnet, haiku, claude-..., or an OpenRouter model (maker/model)" end
-  local sign, base, why = Auth.route(env_of(r), r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com", model)
-  if sign == nil then return false, why end
-  s.model, s.sign, s.base_url, s.effort = model, sign, base, Agent.effort(model)
+  if model == nil then
+    return false, "a model is opus, sonnet, haiku, claude-..., or an OpenRouter model (maker/model)"
+  end
+  local routed, why = Auth.route(env_of(r), r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com", model)
+  if routed == nil then return false, why end
+  s.model, s.sign, s.base_url, s.effort = model, routed.sign, routed.base, Agent.effort(model)
   -- The last reply is the old API's: the next asks for no diagnosis against it.
   s.last_reply = ""
   return true, ""
@@ -974,7 +983,11 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if kind == "model" and text is string then
           -- Between turns: the next one goes to the model named.
           local ok, why = switch(r, s, text)
-          if ok then emit(r, { type = "model", model = s.model }) else emit(r, { type = "error", error = why }) end
+          if ok then
+            emit(r, { type = "model", model = s.model })
+          else
+            emit(r, { type = "error", error = why })
+          end
         elseif go == nil then
           emit(r, { type = "error", error = "not a command: prompt, steer, follow_up, model (each with text), " ..
               "abort or resume" })
@@ -1503,12 +1516,14 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end,
     models = function(): {Json.Value}?, string
       -- OpenRouter's list is public (no key), and the same for a while: it is asked for once in ten minutes.
-      if models_kept ~= nil and Clock.now_ns() - models_at < Clock.minutes(10) then return models_kept, "" end
-      local got, why = Http.request("GET", Auth.OPENROUTER .. "/v1/models?supported_parameters=tools",
+      if models_kept ~= nil and Clock.now_ns() - models_at < Clock.minutes(10) then
+        return models_kept, ""
+      end
+      local reply, why = Http.request("GET", Auth.OPENROUTER .. "/v1/models?supported_parameters=tools",
         { timeout_ns = Clock.seconds(30) })
-      if got == nil then return nil, "OpenRouter: " .. tostring(why) end
-      if got.status ~= 200 then return nil, "OpenRouter: HTTP " .. tostring(got.status) end
-      local list, bad = Page.models(got.body)
+      if reply == nil then return nil, "OpenRouter: " .. tostring(why) end
+      if reply.status ~= 200 then return nil, "OpenRouter: HTTP " .. tostring(reply.status) end
+      local list, bad = Page.models(reply.body)
       if list == nil then return nil, "OpenRouter: " .. bad end
       models_kept, models_at = list, Clock.now_ns()
       return list, ""
@@ -1558,7 +1573,9 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"], assets = got.values["--assets"],
     ready = function(): boolean
       local env = env_of(r)
-      return Auth.from(env, base) ~= nil or Auth.openrouter(env) ~= nil
+      local own, _ = Auth.from(env, base)
+      local other, _ = Auth.openrouter(env)
+      return own ~= nil or other ~= nil
     end,
   }
 end

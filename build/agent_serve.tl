@@ -35,7 +35,6 @@ local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
-local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
 local Clock = require("cosmic.clock")
@@ -171,7 +170,7 @@ local record Serve
 
   build: function(options: Serve.Options): Serve.Built
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
-  words: function(content: Json.Value): string
+  words: function(content?: Json.Value): string
   --- `line` with an `html` member where it is an assistant's message with words, else as it is.
   with_html: function(line: string): string
   --- The models of OpenRouter's /v1/models reply `body` that take tools, each as {id, name, context, prompt,
@@ -245,7 +244,8 @@ local DIRECTORY <const> = "cmd/cosmic/static/agent"
 function Serve.assets(dir?: string): Assets.Source
   if dir ~= nil then return Assets.directory(dir) end
   local carried = Assets.embedded()
-  if carried:get("index.html") ~= nil then return carried end
+  local index, _ = carried:get("index.html")
+  if index ~= nil then return carried end
   return Assets.directory(DIRECTORY)
 end
 
@@ -264,7 +264,7 @@ local function version(source: Assets.Source): string
   if not source:dynamic() then return "" end
   local parts: mut {string} = {}
   for _, one in ipairs(FILES) do
-    local file = source:get(one[2] or "")
+    local file, _ = source:get(one[2] or "")
     parts[#parts + 1] = if file ~= nil then file.sha256 else "-" end
   end
   return Hash.hex_sha256(table.concat(parts, ","))
@@ -292,7 +292,8 @@ local function random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
 end
 
-function Serve.words(content: Json.Value): string
+function Serve.words(content?: Json.Value): string
+  if content == nil then return "" end
   if content is string then return content end
   local blocks = Json.array_of(content)
   if blocks == nil then return "" end
@@ -308,7 +309,7 @@ function Serve.words(content: Json.Value): string
 end
 
 --- The HTML of an assistant's message, or nil for any other message or one with no words.
-local function message_html(m: Json.Value): string?
+local function message_html(m?: Json.Value): string?
   local message = Json.object_of(m)
   if message == nil or message["role"] ~= "assistant" then return nil end
   local words = Serve.words(message["content"])
@@ -553,10 +554,16 @@ function Serve.build(options: Serve.Options): Serve.Built
     app = app,
     feed = function(line: string)
       if line:match("^%s*$") then return end
-      if #line > Serve.MAX_EVENT then publish(stub(line)) return end
+      if #line > Serve.MAX_EVENT then
+        publish(stub(line))
+        return
+      end
       -- A delta is told and let go: the message it is part of is kept, and many deltas would push older events out.
       local object, _ = Json.decode_object(line)
-      if object ~= nil and object["type"] == "delta" then publish(line, false) return end
+      if object ~= nil and object["type"] == "delta" then
+        publish(line, false)
+        return
+      end
       local shown = Serve.with_html(line)
       publish(if #shown > Serve.MAX_EVENT then line else shown end)
     end,

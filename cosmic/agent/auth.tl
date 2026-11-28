@@ -48,6 +48,13 @@ local record Auth
   type Send = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
   --- The headers that sign the next request, or nil and why.
   type Sign = function(): {string: string}?, string
+
+  --- Where requests for a model go and what signs them ([`Auth.route`]).
+  record Route
+    sign: Auth.Sign
+    --- The API root.
+    base: string
+  end
   --- The clock, in nanoseconds. A test stands in for it.
   mut now_ns: function(): integer
   --- OpenRouter's API root: its /v1/messages takes the Claude API's requests.
@@ -156,19 +163,23 @@ end
 --- What signs requests to OpenRouter, with OPENROUTER_API_KEY from `env`: nil and why where it is unset.
 function Auth.openrouter(env: function(string): string?): Auth.Sign?, string
   local key = env("OPENROUTER_API_KEY")
-  if key == nil or key == "" then return nil, "no credential: set OPENROUTER_API_KEY for an OpenRouter model" end
+  if key == nil or key == "" then
+    return nil, "no credential: set OPENROUTER_API_KEY for an OpenRouter model"
+  end
   return fixed({ authorization = "Bearer " .. key }), ""
 end
 
 --- The API root and what signs requests for `model`: OpenRouter's for a model it names, else the Claude API's
 --- at `base` ([`Auth.from`]). Nil and why where the credential it needs is unset.
-function Auth.route(env: function(string): string?, base: string, model: string, send?: Auth.Send): Auth.Sign?, string, string
+function Auth.route(env: function(string): string?, base: string, model: string, send?: Auth.Send): Auth.Route?, string
   if Auth.routed(model) then
     local sign, why = Auth.openrouter(env)
-    return sign, Auth.OPENROUTER, why
+    if sign == nil then return nil, why end
+    return { sign = sign, base = Auth.OPENROUTER }, ""
   end
   local sign, why = Auth.from(env, base, send)
-  return sign, base, why
+  if sign == nil then return nil, why end
+  return { sign = sign, base = base }, ""
 end
 
 return Auth
