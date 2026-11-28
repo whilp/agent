@@ -163,28 +163,26 @@ local INDEX <const> = [==[<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0a60ff">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1c1e">
 <title>cosmic agent</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header><strong>cosmic agent</strong> <span id="session"></span><span id="status"></span>
-<button id="sessions" type="button">Sessions</button>
-<button id="config" type="button">Settings</button></header>
+<header><span id="session"></span><span id="status"></span><span id="cost"></span>
+<button id="sessions" class="ghost" type="button">Sessions</button>
+<button id="config" class="ghost" type="button">Settings</button></header>
 <nav id="list" hidden></nav>
 <section id="settings" hidden></section>
 <main id="log" aria-live="polite"></main>
 <main id="past" hidden></main>
 <form id="form">
-<textarea id="text" rows="3" placeholder="Ask the agent (Enter sends, Shift+Enter adds a line)" autofocus></textarea>
-<div class="row">
-<button id="send" type="submit">Send</button>
+<textarea id="text" rows="1" placeholder="Ask the agent" title="Enter sends, Shift+Enter adds a line" autofocus></textarea>
 <button id="abort" type="button" hidden>Stop</button>
-<span id="cost"></span>
-</div>
+<button id="send" type="submit">Send</button>
 </form>
 <script src="/app.js"></script>
 </body>
@@ -192,17 +190,21 @@ local INDEX <const> = [==[<!doctype html>
 ]==]
 
 local STYLE <const> = [==[
+/* --bg matches the theme-color meta tags, so the installed app's title bar is the page's own color. */
 :root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --dim: #6e6e73; --line: #d2d2d7; --me: #e8f0fe;
-  --tool: #f5f5f7; --bad: #b3261e; }
+  --tool: #f5f5f7; --bad: #b3261e; --accent: #0a60ff; }
 @media (prefers-color-scheme: dark) {
   :root { --fg: #f5f5f7; --bg: #1c1c1e; --dim: #98989d; --line: #3a3a3c; --me: #1f3350; --tool: #2c2c2e; --bad: #ff6b60; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg);
-  display: flex; flex-direction: column; height: 100dvh; }
-header { padding: 8px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
-header span { color: var(--dim); font-size: 14px; }
-header #sessions { margin-left: auto; padding: 2px 12px; font-size: 14px; }
+  display: flex; flex-direction: column; height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+header { padding: 4px 12px; display: flex; align-items: center; gap: 10px; min-height: 36px; }
+header span { color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header #sessions { margin-left: auto; }
+button.ghost { border: 0; background: none; color: var(--dim); padding: 4px 8px; font-size: 13px; }
+button.ghost:hover { color: var(--fg); background: var(--tool); }
 nav#list { border-bottom: 1px solid var(--line); max-height: 40dvh; overflow-y: auto; padding: 8px 16px;
   display: flex; flex-direction: column; gap: 4px; }
 nav#list button { text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 6px;
@@ -224,14 +226,13 @@ details.tool { max-width: 48rem; background: var(--tool); border-radius: 8px; pa
 details.tool summary { cursor: pointer; color: var(--dim); font-size: 14px; }
 details.tool.bad summary { color: var(--bad); }
 pre { margin: 8px 0; overflow-x: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
-form { border-top: 1px solid var(--line); padding: 12px 16px; }
-textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
-  border-radius: 8px; padding: 8px; resize: vertical; }
-.row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
-.row #cost { color: var(--dim); font-size: 14px; margin-left: auto; }
-button { font: inherit; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--line);
+form#form { padding: 8px 12px 12px; display: flex; gap: 8px; align-items: flex-end; }
+textarea { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--tool); border: 1px solid transparent;
+  border-radius: 18px; padding: 7px 14px; resize: none; max-height: 40dvh; }
+textarea:focus { outline: none; border-color: var(--line); }
+button { font: inherit; padding: 6px 16px; border-radius: 18px; border: 1px solid var(--line);
   background: var(--tool); color: inherit; cursor: pointer; }
-button[type=submit] { background: #0a60ff; border-color: #0a60ff; color: #fff; }
+button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
 [hidden] { display: none !important; }
 ]==]
@@ -330,7 +331,7 @@ function offerResume() {
 function onEvent(e) {
   switch (e.type) {
     case "session":
-      $("session").textContent = "session " + e.id;
+      $("session").textContent = "#" + e.id;
       if (e.unfinished) offerResume();
       break;
     case "message":
@@ -341,7 +342,8 @@ function onEvent(e) {
       const r = e.request || {};
       cost += r.cost || 0;
       tokens += (r.input_tokens || 0) + (r.output_tokens || 0);
-      $("cost").textContent = tokens + " tokens, $" + cost.toFixed(4);
+      $("cost").textContent = "$" + cost.toFixed(2);
+      $("cost").title = tokens + " tokens, $" + cost.toFixed(4);
       break;
     }
     case "end":
@@ -427,8 +429,14 @@ form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const text = box.value;
   if (!text.trim()) return;
-  if (await command({ type: busy ? "steer" : "prompt", text })) box.value = "";
+  if (await command({ type: busy ? "steer" : "prompt", text })) { box.value = ""; grow(); }
 });
+// The box starts one line tall and grows with its text, up to its max-height.
+function grow() {
+  box.style.height = "auto";
+  box.style.height = box.scrollHeight + 2 + "px";
+}
+box.addEventListener("input", grow);
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
 });
@@ -531,7 +539,7 @@ local MANIFEST <const> = [==[{
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#0a60ff",
+  "theme_color": "#1c1c1e",
   "background_color": "#1c1c1e",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }
