@@ -19,7 +19,18 @@ What keeps you running is /work/serve-loop.sh. It runs
 Use the absolute paths below. Never signal the loop or pid 1: that stops
 the container.
 
-## To reload with a change you made
+## The page: edit and see it at once
+
+The page is plain files in /work/cosmic/cmd/cosmic/static/agent/
+(index.html, app.css, app.js, sw.js, manifest.webmanifest, icon.svg).
+Serve reads them from there on every request (`--assets`), and a page open
+in the browser reloads itself within a second of an edit. So to change the
+page: edit those files. No build, no release, no reload. Keep the change
+small and check the page with `curl` or the browser. Commit when it works.
+
+Only a change to a .tl file needs the steps below.
+
+## To reload with a change you made to a .tl file
 
 1. Build and check: `bin/cosmic fix <changed paths>` and the tests that
    cover them (`bin/cosmic test <file>`). Don't go on if they fail.

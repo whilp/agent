@@ -20,7 +20,7 @@ tailscaled, as its own node.
 - `serve-loop.sh`: keeps serve up. `touch /work/run/reload` reloads (TERM,
   exit 143, start again); a failed start, or more than 3 starts in 60 s,
   points /work/releases/live back at /work/releases/previous. Logs to
-  /work/run/serve-loop.log. Serve runs `--sandbox off` (the VM is the
+  /work/run/serve-loop.log. Serve runs `--assets /work/cosmic/cmd/cosmic/static/agent` (the page is read from those files on each request, and an open page reloads on an edit) and `--sandbox off` (the VM is the
   boundary) on /run/cosmic/cosmic.sock with `--login` and `--origin`.
 - `CLAUDE.md`: the agent's own steps, installed (untracked) at
   /work/cosmic/CLAUDE.md.

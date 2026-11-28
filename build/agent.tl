@@ -1421,7 +1421,7 @@ end
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
 --- to the sandbox the line names, as any rpc is.
 --- The options of `serve` alone, which its rpc child is not given.
-local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true }
+local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true }
 
 local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   if #got.words > 0 then
@@ -1555,7 +1555,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   return Page.main{
     command = command, port = port, say = r.complain, library = library, origin = origin,
-    socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"],
+    socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"], assets = got.values["--assets"],
     ready = function(): boolean
       local env = env_of(r)
       return Auth.from(env, base) ~= nil or Auth.openrouter(env) ~= nil

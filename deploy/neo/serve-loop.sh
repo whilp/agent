@@ -58,7 +58,7 @@ watch_reload() {
         kill -TERM "$p" 2>/dev/null
       fi
     fi
-    sleep 1
+    sleep 0.2
   done
 }
 
@@ -84,7 +84,7 @@ while :; do
   # unix socket: serve trusts Tailscale-User-Login only there.
   rm -f /run/cosmic/cosmic.sock
   "$live" agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
-    --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net &
+    --assets /work/cosmic/cmd/cosmic/static/agent --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net &
   child=$!
   echo "$child" > "$pidfile"
   wait "$child"
@@ -95,5 +95,5 @@ while :; do
     0|143) say "serve exited $status: reloading" ;;
     *) say "serve exited $status: failed release"; rollback; starts="" ;;
   esac
-  sleep 2
+  sleep 0.2
 done

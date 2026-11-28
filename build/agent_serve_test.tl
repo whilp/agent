@@ -7,6 +7,8 @@ local type Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
 local Net = require("cosmic.net")
+local Assets = require("cosmic.web.assets")
+local Fs = require("cosmic.fs")
 local type Failure = require("cosmic.failure")
 local type Tailscale = require("cosmic.tailscale")
 
@@ -54,7 +56,7 @@ local OWN <const>: Tailscale.WhoIs = {
   own = true,
 }
 
-local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string, sid?: string): Fixture
+local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string, sid?: string, assets?: Assets.Source): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
@@ -65,6 +67,7 @@ local function fixture(library?: Serve.Library, origin?: string, changed?: funct
     changed = changed,
     login = login,
     sid = sid,
+    assets = assets,
     socket = if login ~= nil then SOCKET else nil end,
     whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
       if address == "100.64.0.1" then return OWN end
@@ -388,7 +391,7 @@ local function test_the_manifest_and_icon_open_without_the_cookie()
     assert(parsed["start_url"] == "/" and parsed["display"] == "standalone")
     local icon = get(client, "/icon.svg")
     assert(icon.status == 200 and icon.headers["content-type"] == "image/svg+xml" and icon.body:find("<svg", 1, true) ~= nil)
-    for _, path in ipairs({ "/sw.js", "/sessions", "/sessions/4" }) do
+    for _, path in ipairs({ "/sw.js", "/version", "/sessions", "/sessions/4" }) do
       assert(get(client, path).status == 401, path)
     end
   end)
@@ -643,6 +646,35 @@ local function test_a_server_with_no_login_takes_no_header()
 end
 
 --- A drain ends once the turn does, and gives up once its time runs out.
+local function test_a_page_read_from_a_directory_shows_an_edit_and_says_so(tmp: string)
+  for _, name in ipairs({ "index.html", "app.js", "app.css", "sw.js", "manifest.webmanifest", "icon.svg" }) do
+    assert(Fs.write(tmp .. "/" .. name, "one " .. name))
+  end
+  local fx = fixture(nil, nil, nil, nil, nil, Assets.directory(tmp))
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(get(client, "/app.js").body == "one app.js")
+    local before = get(client, "/version").body
+    assert(#before == 64 and get(client, "/version").body == before)
+    assert(Fs.write(tmp .. "/app.js", "two"))
+    assert(get(client, "/app.js").body == "two")
+    assert(get(client, "/version").body ~= before)
+  end)
+end
+
+local function test_a_page_of_no_directory_has_no_version()
+  local files: mut {string: string} = {}
+  for _, name in ipairs({ "index.html", "app.js", "app.css", "sw.js", "manifest.webmanifest", "icon.svg" }) do
+    files[name] = name
+  end
+  local fx = fixture(nil, nil, nil, nil, nil, Assets.memory(files))
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(get(client, "/version").body == "")
+    assert(get(client, "/").body == "index.html")
+  end)
+end
+
 local function test_a_drain_waits_for_the_turn_and_no_longer_than_its_limit()
   assert(Serve.drain(function(): boolean return false end, 0) == true)
   local left = 2

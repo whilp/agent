@@ -46,6 +46,7 @@ local Url = require("cosmic.url")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
 local Web = require("cosmic.web")
+local Assets = require("cosmic.web.assets")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local type Tailscale = require("cosmic.tailscale")
@@ -82,6 +83,10 @@ local record Serve
     --- [`Settings.secret`]), a page stays signed in when the server starts again;
     --- nil makes a new one, which signs every page out.
     sid?: string
+    --- Where the page's files are read from ([`FILES`]); nil for [`Serve.assets`]. A source
+    --- that reads a directory ([`Assets.directory`]) is dynamic: an edit to a file shows at
+    --- the next request, and a page open in a browser reloads itself (`/version`).
+    assets?: Assets.Source
     --- As in [`Web.TailnetOptions`]: a test's stand-in for the daemon.
     whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
   end
@@ -122,6 +127,9 @@ local record Serve
     --- The address the port is bound at (default 127.0.0.1): 0.0.0.0 in a container whose
     --- port the host publishes, which reaches its address and not its loopback.
     bind?: string
+    --- The directory the page's files are read from, in place of the ones the tool carries:
+    --- an edit to one shows in the browser at once, with no rebuild or restart.
+    assets?: string
     --- Opens the login URL in a browser, where no page has come back [`Serve.OPEN_WAIT_NS`]
     --- after the server is up: so a restart under a page that is open opens no other.
     open?: function(url: string)
@@ -156,6 +164,10 @@ local record Serve
   DRAIN_NS: integer
   --- Waits while `still()` is true, for at most `limit_ns`: true where it ended, false where the time ran out.
   drain: function(still: function(): boolean, limit_ns: integer): boolean
+
+  --- The source of the page's files: the directory `dir` where given, else the ones the tool
+  --- carries, else (a tool that carries none) `cmd/cosmic/static/agent` of the working directory.
+  assets: function(dir?: string): Assets.Source
 
   build: function(options: Serve.Options): Serve.Built
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
@@ -195,508 +207,22 @@ function Serve.drain(still: function(): boolean, limit_ns: integer): boolean
   return true
 end
 
-function Serve.models(body: string): {Json.Value}?, string
-  local reply, bad = Json.decode_object(body)
-  if reply == nil then return nil, "the models are not JSON: " .. tostring(bad) end
-  local data = reply["data"]
-  if not data is {Json.Value} then return nil, "the models' reply has no data" end
-  local function million(v?: Json.Value): Json.Value
-    local n = if v is string then tonumber(v) elseif v is number then v else nil end
-    return if n == nil then Json.null else n * 1000000 end
-  end
-  local out: mut {Json.Value} = {}
-  for _, one in ipairs(data) do
-    local m, _ = Json.to_object(one)
-    local id = m and m["id"]
-    if m ~= nil and id is string and Auth.routed(id) then
-      -- A model that says what it takes is kept only where that is tools: the agent's one tool is all it does.
-      local params = m["supported_parameters"]
-      local tools = not params is {Json.Value}
-      if params is {Json.Value} then
-        for _, p in ipairs(params) do if p == "tools" then tools = true end end
-      end
-      if tools then
-        local pricing, _ = Json.to_object(m["pricing"])
-        local name, context = m["name"], m["context_length"]
-        out[#out + 1] = { id = id, name = if name is string then name else id end,
-          context = if context is number then context else Json.null end,
-          prompt = million(pricing and pricing["prompt"]), completion = million(pricing and pricing["completion"]) }
-      end
-    end
-  end
-  table.sort(out, function(a: Json.Value, b: Json.Value): boolean
-    local x, y = Json.to_object(a), Json.to_object(b)
-    return tostring(x and x["id"]) < tostring(y and y["id"])
-  end)
-  return Json.array(out), ""
-end
-
-local INDEX <const> = [==[<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
-<title>cosmic agent</title>
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/app.css">
-</head>
-<body>
-<header><strong>cosmic agent</strong> <span id="session"></span><span id="meta"></span><span id="status"></span>
-<button id="sessions" type="button">Sessions</button>
-<button id="config" type="button">Settings</button></header>
-<nav id="list" hidden></nav>
-<section id="settings" hidden></section>
-<main id="log" aria-live="polite"></main>
-<main id="past" hidden></main>
-<form id="form">
-<div class="field">
-<textarea id="text" rows="3" placeholder="Ask the agent (Enter sends, Shift+Enter adds a line)" autofocus></textarea>
-<div class="row">
-<button id="abort" type="button" hidden>Stop</button>
-<button id="send" type="submit">Send</button>
-</div>
-</div>
-</form>
-<script src="/app.js"></script>
-</body>
-</html>
-]==]
-
-local STYLE <const> = [==[
-:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --dim: #6e6e73; --line: #d2d2d7; --me: #e8f0fe;
-  --tool: #f5f5f7; --bad: #b3261e; }
-@media (prefers-color-scheme: dark) {
-  :root { --fg: #f5f5f7; --bg: #1c1c1e; --dim: #98989d; --line: #3a3a3c; --me: #1f3350; --tool: #2c2c2e; --bad: #ff6b60; }
+--- The page's files, by the path each is served at: their name under the
+--- page's directory, `cmd/cosmic/static/agent/` (the tool carries them, as
+--- [`Assets.embedded`] reads them), and the type each is served with.
+--- The service worker, `sw.js`, keeps the page's shell, so the installed app
+--- opens (and says the server is gone) when the server is not running. It
+--- asks the network first, so a page never runs an old script while the
+--- server is up. Events, commands and sessions always go to the network.
+local FILES <const>: {{string}} = {
+  { "/", "index.html", "text/html; charset=utf-8" },
+  { "/app.js", "app.js", "text/javascript; charset=utf-8" },
+  { "/app.css", "app.css", "text/css; charset=utf-8" },
+  { "/sw.js", "sw.js", "text/javascript; charset=utf-8" },
+  -- TODO: add PNG icons (192 and 512) if a browser will not install the app from the SVG alone.
+  { "/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json" },
+  { "/icon.svg", "icon.svg", "image/svg+xml" },
 }
-* { box-sizing: border-box; }
-body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg);
-  display: flex; flex-direction: column; height: 100dvh; }
-header { padding: 8px 16px; background: var(--bg); display: flex; align-items: center; gap: 12px; }
-header span { color: var(--dim); font-size: 14px; }
-header #sessions { margin-left: auto; padding: 2px 12px; font-size: 14px; }
-nav#list { border-bottom: 1px solid var(--line); max-height: 40dvh; overflow-y: auto; padding: 8px 16px;
-  display: flex; flex-direction: column; gap: 4px; }
-nav#list button { text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 6px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-nav#list button:hover { background: var(--tool); }
-nav#list small { color: var(--dim); margin-right: 8px; }
-section#settings { border-bottom: 1px solid var(--line); padding: 8px 16px; }
-section#settings form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
-section#settings label { font-weight: 600; }
-section#settings small { color: var(--dim); flex-basis: 100%; }
-section#settings input { flex: 1; min-width: 12em; font: inherit; padding: 6px; }
-main { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.msg { max-width: 48rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.user { align-self: flex-end; background: var(--me); padding: 8px 12px; border-radius: 12px; }
-.msg.bad { color: var(--bad); }
-.note { color: var(--dim); font-size: 14px; }
-.note button { margin-left: 8px; padding: 2px 12px; font-size: 14px; }
-.msg.md { white-space: normal; }
-.msg.md > :first-child { margin-top: 0; }
-.msg.md > :last-child { margin-bottom: 0; }
-.msg.md p, .msg.md ul, .msg.md ol, .msg.md blockquote, .msg.md table { margin: 8px 0; }
-.msg.md h1, .msg.md h2, .msg.md h3, .msg.md h4, .msg.md h5, .msg.md h6 { margin: 16px 0 8px; line-height: 1.25; }
-.msg.md h1 { font-size: 1.4em; } .msg.md h2 { font-size: 1.25em; } .msg.md h3 { font-size: 1.1em; }
-.msg.md h4, .msg.md h5, .msg.md h6 { font-size: 1em; }
-.msg.md ul, .msg.md ol { padding-left: 1.5em; }
-.msg.md li > p { margin: 4px 0; }
-.msg.md code { font: 0.9em ui-monospace, monospace; background: var(--tool); padding: 1px 4px; border-radius: 4px; }
-.msg.md pre { background: var(--tool); padding: 8px 12px; border-radius: 8px; white-space: pre; }
-.msg.md pre code { background: none; padding: 0; font-size: inherit; }
-.msg.md blockquote { border-left: 3px solid var(--line); padding-left: 12px; color: var(--dim); }
-.msg.md table { border-collapse: collapse; display: block; overflow-x: auto; }
-.msg.md th, .msg.md td { border: 1px solid var(--line); padding: 4px 8px; }
-.msg.md hr { border: 0; border-top: 1px solid var(--line); }
-.msg.md a { color: #0a60ff; }
-.msg.live { color: var(--dim); }
-details.tool { max-width: 48rem; background: var(--tool); border-radius: 8px; padding: 4px 12px; }
-details.tool summary { cursor: pointer; color: var(--dim); font-size: 14px; }
-details.tool.bad summary { color: var(--bad); }
-pre { margin: 8px 0; overflow-x: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
-form { border-top: 1px solid var(--line); padding: 12px 16px; }
-textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
-  border-radius: 8px; padding: 8px 8px 44px; resize: none; }
-.field { position: relative; }
-.row { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 8px; align-items: center; }
-.row button { padding: 4px 14px; }
-button { font: inherit; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--line);
-  background: var(--tool); color: inherit; cursor: pointer; }
-button[type=submit] { background: #0a60ff; border-color: #0a60ff; color: #fff; }
-button:disabled { opacity: .5; cursor: default; }
-[hidden] { display: none !important; }
-]==]
-
-local SCRIPT <const> = [==[
-"use strict";
-const $ = (id) => document.getElementById(id);
-const log = $("log"), past = $("past"), list = $("list"), form = $("form"), box = $("text");
-const send = $("send"), abort = $("abort"), settings = $("settings");
-let busy = false, cost = 0, tokens = 0, model = "", resume = null, live = null;
-const tools = new Map();
-const LIMIT = 4000;
-
-function setBusy(on) {
-  busy = on;
-  abort.hidden = !on;
-  send.textContent = on ? "Steer" : "Send";
-  $("status").textContent = on ? "working..." : "";
-}
-
-// The server's HTML of a message (cosmic.markdown made it, with raw HTML in the text as text) as nodes.
-// A parsed document runs no script.
-function nodes(html) {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  const f = document.createDocumentFragment();
-  f.append(...doc.body.childNodes);
-  return f;
-}
-
-function add(cls, text, into = log, html = "") {
-  const el = document.createElement("div");
-  el.className = "msg " + cls + (html ? " md" : "");
-  if (html) el.append(nodes(html));
-  else el.textContent = text;
-  const stick = into.scrollTop + into.clientHeight >= into.scrollHeight - 40;
-  into.appendChild(el);
-  if (stick) into.scrollTop = into.scrollHeight;
-  return el;
-}
-
-function toolBox(name, input, into) {
-  const d = document.createElement("details");
-  d.className = "tool";
-  const s = document.createElement("summary");
-  s.textContent = name;
-  const pre = document.createElement("pre");
-  pre.textContent = input && typeof input.code === "string" ? input.code : JSON.stringify(input, null, 2);
-  d.append(s, pre);
-  into.appendChild(d);
-  into.scrollTop = into.scrollHeight;
-  return d;
-}
-
-function textOf(content) {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.filter((b) => b && b.type === "text").map((b) => b.text).join("\n");
-}
-
-function output(d, r) {
-  if (r.is_error) d.classList.add("bad");
-  const out = textOf(r.content);
-  if (!out) return;
-  const pre = document.createElement("pre");
-  pre.textContent = out.length > LIMIT ? out.slice(0, LIMIT) + "\n... " + (out.length - LIMIT) + " more bytes" : out;
-  d.appendChild(pre);
-}
-
-// Draws one message into `into`; `boxes` maps a tool_use id to its box, so a result finds its call.
-// `html` is the server's HTML of an assistant's words, where it sent it.
-function draw(m, into, boxes, html) {
-  const blocks = Array.isArray(m.content) ? m.content : [];
-  if (m.role === "assistant") {
-    const t = textOf(m.content);
-    if (t || html) add("assistant", t, into, typeof html === "string" ? html : "");
-    for (const b of blocks) if (b && b.type === "tool_use") boxes.set(b.id, toolBox(b.name, b.input, into));
-    return "assistant";
-  }
-  const results = blocks.filter((b) => b && b.type === "tool_result");
-  if (results.length > 0) {
-    for (const r of results) {
-      const d = boxes.get(r.tool_use_id);
-      boxes.delete(r.tool_use_id);
-      if (d) output(d, r);
-    }
-    return "results";
-  }
-  add("user", textOf(m.content), into);
-  return "user";
-}
-
-function dropResume() {
-  if (resume) resume.remove();
-  resume = null;
-}
-
-function offerResume() {
-  dropResume();
-  resume = add("note", "This session's last turn did not finish.");
-  const b = document.createElement("button");
-  b.type = "button";
-  b.textContent = "Finish it";
-  b.addEventListener("click", async () => { if (await command({ type: "resume" })) { dropResume(); setBusy(true); } });
-  resume.appendChild(b);
-}
-
-function onEvent(e) {
-  switch (e.type) {
-    case "session":
-      $("session").textContent = "session " + e.id;
-      if (e.model) { model = e.model; $("meta").textContent = model; }
-      if (e.unfinished) offerResume();
-      break;
-    case "delta": {
-      // The words as they arrive, as text: the message that holds them replaces them.
-      if (typeof e.text !== "string") break;
-      if (!live) live = add("assistant live", "");
-      const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
-      live.textContent += e.text;
-      if (stick) log.scrollTop = log.scrollHeight;
-      break;
-    }
-    case "message":
-      if (e.message && e.message.role === "assistant" && live) { live.remove(); live = null; }
-      if (draw(e.message, log, tools, e.html) === "user") { dropResume(); setBusy(true); }
-      break;
-    case "model": model = e.model; $("meta").textContent = model; add("note", "the next turn uses " + e.model); break;
-    case "blocked": add("note", "blocked: " + e.name + ": " + e.reason); break;
-    case "request": {
-      const r = e.request || {};
-      cost += r.cost || 0;
-      tokens += (r.input_tokens || 0) + (r.output_tokens || 0);
-      if (r.model) model = r.model;
-      $("meta").textContent = [model, tokens + " tokens", "$" + cost.toFixed(4)].filter(Boolean).join(" · ");
-      break;
-    }
-    case "end":
-      live = null;
-      setBusy(false);
-      dropResume();
-      if (!e.ok) add("bad", e.error || "the turn failed");
-      break;
-    case "error": add("bad", e.error); break;
-    case "large": add("note", "(an event of " + e.bytes + " bytes was not sent)"); break;
-    case "exit": setBusy(false); add("bad", "the session ended: " + e.why); send.disabled = true; break;
-  }
-}
-
-const events = new EventSource("/events");
-events.addEventListener("agent", (ev) => {
-  try { onEvent(JSON.parse(ev.data)); } catch (err) { add("bad", String(err)); }
-});
-events.addEventListener("reset", () => location.reload());
-events.addEventListener("open", () => { if (!busy) $("status").textContent = ""; });
-events.addEventListener("error", () => { $("status").textContent = "not connected"; });
-
-async function command(body) {
-  const res = await fetch("/command", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-agent-ui": "1" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) add("bad", (await res.text()).trim());
-  return res.ok;
-}
-
-async function getJson(path) {
-  const res = await fetch(path);
-  if (!res.ok) throw new Error((await res.text()).trim());
-  return res.json();
-}
-
-function showLive() {
-  past.hidden = true;
-  log.hidden = false;
-  form.hidden = false;
-}
-
-async function showPast(s) {
-  list.hidden = true;
-  let got;
-  try { got = await getJson("/sessions/" + s.id); } catch (err) { add("bad", String(err.message || err)); return; }
-  past.replaceChildren();
-  const top = add("note", "session " + got.id + (got.model ? " (" + got.model + ")" : "") + ", read only", past);
-  const back = document.createElement("button");
-  back.type = "button";
-  back.id = "live";
-  back.textContent = "Back to this session";
-  back.addEventListener("click", showLive);
-  top.appendChild(back);
-  const boxes = new Map();
-  const html = Array.isArray(got.html) ? got.html : [];
-  (Array.isArray(got.messages) ? got.messages : []).forEach((m, i) => draw(m, past, boxes, html[i]));
-  log.hidden = true;
-  form.hidden = true;
-  past.hidden = false;
-}
-
-$("sessions").addEventListener("click", async () => {
-  if (!list.hidden) { list.hidden = true; return; }
-  let all;
-  try { all = await getJson("/sessions"); } catch (err) { add("bad", String(err.message || err)); return; }
-  if (!Array.isArray(all)) all = [];
-  list.replaceChildren();
-  if (all.length === 0) add("note", "no sessions kept in this directory yet", list);
-  for (const s of all) {
-    const b = document.createElement("button");
-    b.type = "button";
-    const when = document.createElement("small");
-    when.textContent = "#" + s.id + " " + (s.started || "");
-    b.append(when, document.createTextNode(s.first || "(no prompt)"));
-    b.addEventListener("click", () => showPast(s));
-    list.appendChild(b);
-  }
-  list.hidden = false;
-});
-
-form.addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const text = box.value;
-  if (!text.trim()) return;
-  if (await command({ type: busy ? "steer" : "prompt", text })) box.value = "";
-});
-box.addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
-});
-abort.addEventListener("click", () => command({ type: "abort" }));
-
-// Settings: each is shown as set or not, never with its value; a new value replaces it.
-async function showSettings(note) {
-  let got;
-  try { got = await getJson("/settings"); } catch (err) { add("bad", String(err.message || err)); return; }
-  settings.replaceChildren();
-  if (note) add("note", note, settings);
-  else if (got.started === false) add("note", "The session starts once the API key is set.", settings);
-  else add("note", "A new value is used by the next session.", settings);
-  modelForm();
-  for (const one of Array.isArray(got.settings) ? got.settings : []) {
-    const f = document.createElement("form");
-    const label = document.createElement("label");
-    label.textContent = one.name + (one.set ? " (set)" : " (not set)");
-    const about = document.createElement("small");
-    about.textContent = one.about || "";
-    const input = document.createElement("input");
-    input.type = "password";
-    input.autocomplete = "off";
-    input.placeholder = one.set ? "a new value" : "the value";
-    const save = document.createElement("button");
-    save.type = "submit";
-    save.textContent = "Save";
-    f.append(label, about, input, save);
-    if (one.set) {
-      const forget = document.createElement("button");
-      forget.type = "button";
-      forget.textContent = "Forget";
-      forget.addEventListener("click", () => setting(one.name, null));
-      f.appendChild(forget);
-    }
-    f.addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      if (input.value.trim()) setting(one.name, input.value.trim());
-    });
-    settings.appendChild(f);
-  }
-  settings.hidden = false;
-  return got;
-}
-
-// The model of the next turn: opus, sonnet, haiku, or an OpenRouter model (the list loads when it can).
-function modelForm() {
-  const f = document.createElement("form");
-  const label = document.createElement("label");
-  label.textContent = "Model" + (model ? " (" + model + ")" : "");
-  const about = document.createElement("small");
-  about.textContent = "opus, sonnet, haiku, or an OpenRouter model such as openai/gpt-5. It needs the OPENROUTER_API_KEY setting. Used from the next turn.";
-  const input = document.createElement("input");
-  input.setAttribute("list", "models");
-  input.autocomplete = "off";
-  input.placeholder = "sonnet";
-  const options = document.createElement("datalist");
-  options.id = "models";
-  for (const m of ["opus", "sonnet", "haiku"]) options.appendChild(new Option(m));
-  const save = document.createElement("button");
-  save.type = "submit";
-  save.textContent = "Use";
-  f.append(label, about, input, options, save);
-  f.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    if (busy) { add("bad", "wait for the turn to end", settings); return; }
-    if (input.value.trim() && await command({ type: "model", text: input.value.trim() })) input.value = "";
-  });
-  settings.appendChild(f);
-  getJson("/models").then((got) => {
-    for (const m of got.models || []) {
-      const price = m.prompt == null ? "" : " $" + m.prompt.toFixed(2) + "/$" + (m.completion || 0).toFixed(2) + " per M";
-      const o = new Option(m.id, m.id);
-      o.label = m.id + " " + (m.name || "") + price;
-      options.appendChild(o);
-    }
-  }).catch(() => {});
-}
-
-async function setting(name, value) {
-  const res = await fetch("/settings", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-agent-ui": "1" },
-    body: JSON.stringify({ name, value }),
-  });
-  if (!res.ok) { add("bad", (await res.text()).trim(), settings); return; }
-  await showSettings(value === null ? name + " is forgotten." : name + " is saved.");
-}
-
-$("config").addEventListener("click", () => {
-  if (!settings.hidden) { settings.hidden = true; return; }
-  showSettings();
-});
-
-getJson("/settings").then((got) => {
-  if (got && got.started === false) showSettings();
-}).catch(() => {});
-
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-]==]
-
---- The service worker: it keeps the page's shell, so the installed app opens
---- (and says the server is gone) when the server is not running. It asks the
---- network first, so a page never runs an old script while the server is up.
---- Events, commands and sessions always go to the network.
-local WORKER <const> = [==[
-"use strict";
-const CACHE = "cosmic-agent-v1";
-const SHELL = ["/", "/app.js", "/app.css", "/icon.svg", "/manifest.webmanifest"];
-
-self.addEventListener("install", (ev) => {
-  ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
-});
-
-self.addEventListener("activate", (ev) => {
-  ev.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
-});
-
-self.addEventListener("fetch", (ev) => {
-  const url = new URL(ev.request.url);
-  if (ev.request.method !== "GET" || url.origin !== self.location.origin || !SHELL.includes(url.pathname)) return;
-  ev.respondWith(fetch(ev.request).then((res) => {
-    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(ev.request, copy)); }
-    return res;
-  }).catch(() => caches.match(ev.request)));
-});
-]==]
-
--- TODO: add PNG icons (192 and 512) if a browser will not install the app from the SVG alone.
-local MANIFEST <const> = [==[{
-  "name": "cosmic agent",
-  "short_name": "agent",
-  "start_url": "/",
-  "scope": "/",
-  "display": "standalone",
-  "theme_color": "#1c1c1e",
-  "background_color": "#1c1c1e",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
-}
-]==]
-
-local ICON <const> = [==[<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-<rect width="64" height="64" rx="14" fill="#0a60ff"/>
-<circle cx="32" cy="32" r="14" fill="none" stroke="#fff" stroke-width="5"/>
-<circle cx="47" cy="17" r="5" fill="#fff"/>
-</svg>
-]==]
 
 --- The paths a request without the cookie may have: the login, and the
 --- manifest and icon, which a browser fetches without credentials.
@@ -713,9 +239,35 @@ local function stub(line: string): string
   return text or '{"type":"large"}'
 end
 
---- The page, as a response of its own type and a cache of none.
-local function asset(body: string, content_type: string): Web.Response
-  return Web.text(body, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
+--- The directory of the page's files in a checkout.
+local DIRECTORY <const> = "cmd/cosmic/static/agent"
+
+function Serve.assets(dir?: string): Assets.Source
+  if dir ~= nil then return Assets.directory(dir) end
+  local carried = Assets.embedded()
+  if carried:get("index.html") ~= nil then return carried end
+  return Assets.directory(DIRECTORY)
+end
+
+--- A file of the page, as a response of its own type and a cache of none.
+local function page(source: Assets.Source, name: string, content_type: string): Web.Response
+  local file, why = source:get(name)
+  if file == nil then
+    return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
+  end
+  return Web.text(file.data, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
+end
+
+--- What the page's files are now, as one text, so a page open in a browser knows an edit was
+--- made: "" where the source is no directory, which no edit changes.
+local function version(source: Assets.Source): string
+  if not source:dynamic() then return "" end
+  local parts: mut {string} = {}
+  for _, one in ipairs(FILES) do
+    local file = source:get(one[2] or "")
+    parts[#parts + 1] = if file ~= nil then file.sha256 else "-" end
+  end
+  return Hash.hex_sha256(table.concat(parts, ","))
 end
 
 function Serve.origin(text: string): string?, string
@@ -839,7 +391,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     return from ~= nil and (from == origin or from == origin_name or from == public)
   end
 
-  local routes: {Web.Route} = {
+  local files = options.assets or Serve.assets()
+  local routes: mut {Web.Route} = {
     Web.get("/login", function(req: Web.Request): Web.Response
       local query, why = req:query()
       if query == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
@@ -852,23 +405,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       if not ok then return Web.text(tostring(trouble) .. "\n", { status = 500 }) end
       return res
     end),
-    Web.get("/", function(_req: Web.Request): Web.Response
-      return asset(INDEX, "text/html; charset=utf-8")
-    end),
-    Web.get("/app.js", function(_req: Web.Request): Web.Response
-      return asset(SCRIPT, "text/javascript; charset=utf-8")
-    end),
-    Web.get("/app.css", function(_req: Web.Request): Web.Response
-      return asset(STYLE, "text/css; charset=utf-8")
-    end),
-    Web.get("/sw.js", function(_req: Web.Request): Web.Response
-      return asset(WORKER, "text/javascript; charset=utf-8")
-    end),
-    Web.get("/manifest.webmanifest", function(_req: Web.Request): Web.Response
-      return asset(MANIFEST, "application/manifest+json")
-    end),
-    Web.get("/icon.svg", function(_req: Web.Request): Web.Response
-      return asset(ICON, "image/svg+xml")
+    Web.get("/version", function(_req: Web.Request): Web.Response
+      return Web.text(version(files), { headers = { ["cache-control"] = "no-store" } })
     end),
     Web.get("/sessions", function(_req: Web.Request): Web.Response
       local list, why = options.library.list()
@@ -990,6 +528,13 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
   }
 
+  for _, one in ipairs(FILES) do
+    local path, name, kind = one[1] or "", one[2] or "", one[3] or ""
+    routes[#routes + 1] = Web.get(path, function(_req: Web.Request): Web.Response
+      return page(files, name, kind)
+    end)
+  end
+
   local middleware: mut {Web.Middleware} = { Headers.middleware{ csp = Csp.htmx_default(), referrer_policy = "no-referrer" } }
   if options.login ~= nil then
     -- Who asked, from the daemon's headers at the socket alone; elsewhere nobody, and the token as before.
@@ -1089,6 +634,7 @@ function Serve.main(setup: Serve.Setup): integer
     login = setup.login,
     socket = socket,
     sid = setup.sid,
+    assets = if setup.assets ~= nil then Serve.assets(setup.assets) else nil end,
     started = function(): boolean return child ~= nil end,
     changed = function()
       local ok, why = begin()

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<title>cosmic agent</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header><strong>cosmic agent</strong> <span id="session"></span><span id="meta"></span><span id="status"></span>
+<button id="sessions" type="button">Sessions</button>
+<button id="config" type="button">Settings</button></header>
+<nav id="list" hidden></nav>
+<section id="settings" hidden></section>
+<main id="log" aria-live="polite"></main>
+<main id="past" hidden></main>
+<form id="form">
+<div class="field">
+<textarea id="text" rows="3" placeholder="Ask the agent (Enter sends, Shift+Enter adds a line)" autofocus></textarea>
+<div class="row">
+<button id="abort" type="button" hidden>Stop</button>
+<button id="send" type="submit">Send</button>
+</div>
+</div>
+</form>
+<script src="/app.js"></script>
+</body>
+</html>
