@@ -141,7 +141,7 @@ local record Agent
     sign: Auth.Sign
     --- Where the tools run from.
     cwd: string
-    --- The model, as the API names it; the latest Opus ([`Agent.MODELS`]) by default.
+    --- The model, as the API names it; the latest Sonnet ([`Agent.MODELS`]) by default.
     model?: string
     --- How hard it thinks: low, medium, high, xhigh or max; the model's ([`Agent.effort`]) by default.
     effort?: string
@@ -509,7 +509,7 @@ local record Agent
 end
 
 Agent.MODELS = { opus = "claude-opus-5-5", sonnet = "claude-sonnet-5-5", haiku = "claude-haiku-5-5" }
-Agent.MODEL = "opus"
+Agent.MODEL = "sonnet"
 Agent.EFFORT = "medium"
 -- Haiku 5.5, eval/agent with run only, 12 tasks x3 in two rounds (2026-11-25): medium $0.0013-0.0014 a run, low
 -- $0.0010-0.0011, every run passed at both.
@@ -1454,13 +1454,13 @@ end
 --- here: call `settle` before its next prompt.
 ---
 ---     local agent = Agent.new({ sign = sign, cwd = "/src", effort = "low", system = "Be brief." })
----     print(agent.model, agent.effort) -- claude-opus-5-5  low
+---     print(agent.model, agent.effort) -- claude-sonnet-5-5  low
 function Agent.new(options: Agent.Options): Agent.Session
   local held: mut {Json.Value} = {}
   for _, m in ipairs(options.messages or {}) do held[#held + 1] = m end
   local tools: mut {Tools.Tool} = {}
   for _, t in ipairs(options.tools or Tools.all()) do tools[#tools + 1] = t end
-  local model = options.model or Agent.MODELS.opus
+  local model = options.model or Agent.MODELS.sonnet
   local agent: AgentSession = {
     model = model, effort = options.effort or Agent.effort(model), sign = options.sign, base_url = options.base_url,
     tools = tools,
