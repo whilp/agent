@@ -181,14 +181,15 @@ local INDEX <const> = [==[<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0a60ff">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
 <title>cosmic agent</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header><strong>cosmic agent</strong> <span id="session"></span><span id="status"></span>
+<header><strong>cosmic agent</strong> <span id="session"></span><span id="meta"></span><span id="status"></span>
 <button id="sessions" type="button">Sessions</button>
 <button id="config" type="button">Settings</button></header>
 <nav id="list" hidden></nav>
@@ -200,7 +201,6 @@ local INDEX <const> = [==[<!doctype html>
 <div class="row">
 <button id="send" type="submit">Send</button>
 <button id="abort" type="button" hidden>Stop</button>
-<span id="cost"></span>
 </div>
 </form>
 <script src="/app.js"></script>
@@ -217,7 +217,7 @@ local STYLE <const> = [==[
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--fg); background: var(--bg);
   display: flex; flex-direction: column; height: 100dvh; }
-header { padding: 8px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
+header { padding: 8px 16px; background: var(--bg); display: flex; align-items: center; gap: 12px; }
 header span { color: var(--dim); font-size: 14px; }
 header #sessions { margin-left: auto; padding: 2px 12px; font-size: 14px; }
 nav#list { border-bottom: 1px solid var(--line); max-height: 40dvh; overflow-y: auto; padding: 8px 16px;
@@ -245,7 +245,6 @@ form { border-top: 1px solid var(--line); padding: 12px 16px; }
 textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 8px; resize: vertical; }
 .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
-.row #cost { color: var(--dim); font-size: 14px; margin-left: auto; }
 button { font: inherit; padding: 6px 16px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--tool); color: inherit; cursor: pointer; }
 button[type=submit] { background: #0a60ff; border-color: #0a60ff; color: #fff; }
@@ -258,7 +257,7 @@ local SCRIPT <const> = [==[
 const $ = (id) => document.getElementById(id);
 const log = $("log"), past = $("past"), list = $("list"), form = $("form"), box = $("text");
 const send = $("send"), abort = $("abort"), settings = $("settings");
-let busy = false, cost = 0, tokens = 0, resume = null;
+let busy = false, cost = 0, tokens = 0, model = "", resume = null;
 const tools = new Map();
 const LIMIT = 4000;
 
@@ -358,7 +357,8 @@ function onEvent(e) {
       const r = e.request || {};
       cost += r.cost || 0;
       tokens += (r.input_tokens || 0) + (r.output_tokens || 0);
-      $("cost").textContent = tokens + " tokens, $" + cost.toFixed(4);
+      if (r.model) model = r.model;
+      $("meta").textContent = [model, tokens + " tokens", "$" + cost.toFixed(4)].filter(Boolean).join(" · ");
       break;
     }
     case "end":
@@ -548,7 +548,7 @@ local MANIFEST <const> = [==[{
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#0a60ff",
+  "theme_color": "#1c1c1e",
   "background_color": "#1c1c1e",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }
