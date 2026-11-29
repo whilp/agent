@@ -132,10 +132,10 @@ function showStats() {
     el.classList.toggle("warn", !!warn);
   };
   const pct = used > 0 ? Math.round(100 * used / target) : null;
-  put("st-ctx", pct === null ? "" : "ctx " + pct + "%",
-    used.toLocaleString() + " tokens of context; the target is " + target.toLocaleString() + " (setting CONTEXT_TARGET)", pct !== null && pct >= 100);
-  put("st-cache", hit === null ? "" : "cache " + hit + "%", "share of input tokens read from the cache", false);
-  put("st-budget", budget === null ? "" : "budget " + budget + "%", bal ? bal.dataset.left || "" : "", budget !== null && budget >= 80);
+  put("st-ctx", pct === null ? "" : "◔" + pct + "%",
+    "◔ context: " + used.toLocaleString() + " tokens; the target is " + target.toLocaleString() + " (setting CONTEXT_TARGET)", pct !== null && pct >= 100);
+  put("st-cache", hit === null ? "" : "↻" + hit + "%", "↻ cache: share of input tokens read from the cache", false);
+  put("st-budget", budget === null ? "" : "$" + budget + "%", "$ budget: " + (bal ? bal.dataset.left || "" : ""), budget !== null && budget >= 80);
   stats.hidden = $("st-ctx").hidden && $("st-cache").hidden && $("st-budget").hidden;
 }
 document.body.addEventListener("htmx:afterSwap", (ev) => { if (ev.target && ev.target.id === "st-load") showStats(); });
