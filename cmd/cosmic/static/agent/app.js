@@ -55,11 +55,14 @@ new MutationObserver(() => {
   else jump.hidden = false;
 }).observe(scroller, { childList: true, subtree: true, characterData: true });
 
-// The live answer. The server sends every whole block so far each time one ends; the page keeps the
-// blocks it already shows and adds only the new ones, which fade in one after another. Blocks that
-// were not rebuilt do not flash, keep a selection, and do not move.
-const live = $("live"), parse = new DOMParser();
+// The live answer. The server sends only the blocks that just ended and htmx appends them, so the blocks
+// already shown are never rebuilt (no flash, a selection stays, nothing moves). They fade in one after another.
+const live = $("live");
 let shown = 0;
+document.body.addEventListener("htmx:sseBeforeMessage", (ev) => {
+  const e = ev.detail;
+  if (ev.target === live && e && e.type === "log") shown = [...live.children].filter((n) => !n.classList.contains("typing")).length;
+});
 // When the message replaces the live box, the blocks the reader saw stay as they were; the ones that had not
 // settled (the last, which has no blank line after it) fade in, as the live ones did.
 document.body.addEventListener("htmx:sseMessage", (ev) => {
@@ -68,28 +71,6 @@ document.body.addEventListener("htmx:sseMessage", (ev) => {
   const last = document.querySelector("#log > .msg.assistant.md:last-child");
   if (last) [...last.children].slice(shown).forEach((n) => n.classList.add("late"));
   shown = 0;
-});
-document.body.addEventListener("htmx:sseBeforeMessage", (ev) => {
-  const e = ev.detail;
-  if (ev.target === live && e && e.type === "log") shown = [...live.children].filter((n) => !n.classList.contains("typing")).length;
-  if (ev.target !== live || !e || e.type !== "delta" || typeof e.data !== "string") return;
-  ev.preventDefault();
-  const next = [...parse.parseFromString("<body>" + e.data + "</body>", "text/html").body.children];
-  const caret = next.find((n) => n.classList.contains("typing")) || null;
-  const blocks = next.filter((n) => n !== caret);
-  const have = [...live.children].filter((n) => !n.classList.contains("typing"));
-  let at = 0;
-  while (at < have.length && at < blocks.length && have[at]._src === blocks[at].outerHTML) at++;
-  for (const n of have.slice(at)) n.remove();
-  let tail = live.querySelector(":scope > .typing");
-  if (caret && !tail) tail = live.appendChild(document.importNode(caret, true));
-  if (!caret && tail) { tail.remove(); tail = null; }
-  blocks.slice(at).forEach((b, i) => {
-    const el = document.importNode(b, true);
-    el._src = b.outerHTML;
-    el.style.animationDelay = Math.min(i, 5) * 80 + "ms";
-    live.insertBefore(el, tail);
-  });
 });
 jump.addEventListener("click", () => { scroller.scrollTop = scroller.scrollHeight; stuck = true; jump.hidden = true; });
 
@@ -153,8 +134,11 @@ form.addEventListener("pointerdown", (ev) => {
 // (The server swaps #meta whole, so watch the header and read it afresh.)
 const modelChip = $("model-chip"), effortChip = $("effort-chip"), stats = $("stats");
 function showModel() {
-  const meta = $("meta");
+  // A kept session's page shows that session's model and effort, from its bar; the live session's are not its.
+  const own = document.querySelector("#past #pastbar[data-model]");
+  const meta = own || $("meta");
   if (!meta) return;
+  form.classList.toggle("kept", !!own);
   // The server names the model as people say it ("Sonnet 4.5"); the id is in the title.
   const id = meta.dataset.model || "";
   const name = meta.dataset.name || id;
@@ -170,13 +154,18 @@ function showModel() {
   effortChip.title = "effort " + level + " (change how hard the next turn thinks)";
   effortChip.setAttribute("aria-label", effortChip.title);
   effortChip.classList.toggle("unset", !effort);
+  if (own) {
+    modelChip.title = (id ? id + " · " : "") + "/continue first to change it";
+    effortChip.title = "effort " + level + " · /continue first to change it";
+  }
   showStats();
 }
 // The footer's indicators, in whole percent: the context against the session's target length (a setting), the
 // share of input read from the cache, and the budget spent. The meta has the first two; the balance fragment
 // (#bal, in the hidden #st-load) has the target and the budget. A tap shows the budget's details.
 function showStats() {
-  const meta = $("meta"), bal = $("bal");
+  // A kept session's page leaves out the live session's context and cache; the budget is the account's.
+  const meta = form.classList.contains("kept") ? null : $("meta"), bal = $("bal");
   const used = Number(meta && meta.dataset.context || 0);
   const target = Number(bal && bal.dataset.target || 250000);
   const hit = meta && meta.dataset.cache !== undefined && meta.dataset.cache !== "" ? Number(meta.dataset.cache) : null;
@@ -197,6 +186,7 @@ function showStats() {
 }
 document.body.addEventListener("htmx:afterSwap", (ev) => { if (ev.target && ev.target.id === "st-load") showStats(); });
 new MutationObserver(showModel).observe($("top"), { childList: true, subtree: true, characterData: true, attributes: true });
+new MutationObserver(showModel).observe($("past"), { childList: true });
 showModel();
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
@@ -435,8 +425,9 @@ notice.addEventListener("click", dismiss);
 
 // The footer's words and ⌘K put a call in the line ("/" below): the model, the effort, another session.
 $("fn").addEventListener("click", () => line("/"));
-modelChip.addEventListener("click", () => line("/model "));
-effortChip.addEventListener("click", () => line("/effort "));
+// On a kept session's page the chips are that session's, which changes once it is live: they offer /continue.
+modelChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/model "));
+effortChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/effort "));
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); line("/go "); }
 });
@@ -814,3 +805,23 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
   if (ev.target !== form || !asking || !slash.hidden) return;
   if (val().trim() === "") { ev.preventDefault(); answer(true); } else answer(false);
 });
+// Hide the mouse pointer while typing and after 3 s without movement. Fine pointers only.
+(() => {
+  if (!matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+  const body = document.body;
+  let timer = 0, lx = -1, ly = -1;
+  const hide = () => { clearTimeout(timer); body.classList.add("nocursor"); };
+  const idle = () => { clearTimeout(timer); timer = setTimeout(hide, 3000); };
+  addEventListener("mousemove", (ev) => {
+    if (ev.screenX === lx && ev.screenY === ly) return;
+    lx = ev.screenX; ly = ev.screenY;
+    body.classList.remove("nocursor");
+    idle();
+  }, true);
+  addEventListener("mousedown", () => { body.classList.remove("nocursor"); idle(); }, true);
+  addEventListener("keydown", (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey || ["Shift", "Control", "Alt", "Meta"].includes(ev.key)) return;
+    hide();
+  }, true);
+  idle();
+})();

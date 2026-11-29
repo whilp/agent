@@ -112,14 +112,16 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 /* messages: the person's words sit on the composer's ground, so they read as what was typed there */
 .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user, .msg.sending { margin-top: 12px; padding: 10px 14px; background: var(--bg-subtle); border-radius: var(--radius); }
+.msg.user.steer { border-left: 3px solid var(--accent); }
 #log > .msg.user:first-child, #past > .msg.user:first-of-type { margin-top: 0; }
 .msg.bad { color: var(--bad); }
 .note { color: var(--dim); font: var(--t-small)/1.4 var(--sans); }
 .note.bad { color: var(--bad); }
 .note button { margin-left: 8px; }
 #live:empty { display: none; }
-.msg.live .typing { display: block; position: relative; height: 0; }
-.msg.live .typing::before { content: ""; position: absolute; left: 0; top: 4px; width: 7px; height: 15px; background: var(--accent); animation: pulse 1s steps(1) infinite; }
+.msg.live .typing { display: none; }
+/* The caret takes no room: its height is taken back by a negative margin. */
+.msg.live:not(:empty)::after { content: ""; display: block; width: 7px; height: 15px; margin: 4px 0 -19px; background: var(--accent); animation: pulse 1s steps(1) infinite; }
 /* A block of the live answer fades in and rises a little; it is added once and never rebuilt, so this plays once. */
 .msg.live > :not(.typing) { animation: reveal .24s ease-out backwards; }
 @keyframes reveal { from { opacity: 0; transform: translateY(6px); } }
@@ -512,3 +514,5 @@ details.msg.report[open] > summary .gist { display: none; }
 #ask button.run { margin-left: auto; color: var(--warn); }
 #form.ask .field { border-color: var(--warn); }
 @media (pointer: coarse), (hover: none) { #ask button { min-height: var(--tap); padding: 0 10px; } #ask { align-items: center; padding-top: 4px; } }
+/* Mouse pointer hides while typing and after a few idle seconds (app.js sets the class). */
+body.nocursor, body.nocursor * { cursor: none !important; }

@@ -108,6 +108,31 @@ local function test_calls_search_and_changes()
   assert(not ok and tostring(why):find("3 characters", 1, true) ~= nil)
 end
 
+local function test_requests_show_cache_usage_and_page_without_raw_request_body()
+  local db, root, a = tree()
+  local base = { started = 123456, ms = 12, model = "m", effort = "low", max_tokens = 100,
+    betas = "", system = "sys", status = 200, headers = "{}", shape = "{\"tools\":[]}" }
+  local first = assert(Sessions.request(db, root, { started = base.started, ms = base.ms, model = base.model,
+    effort = base.effort, max_tokens = base.max_tokens, betas = base.betas, system = base.system,
+    status = base.status, headers = base.headers, shape = base.shape, seq = 2,
+    input_tokens = 3, cache_read = 6, cache_write_5m = 4, cache_write_1h = 0,
+    output_tokens = 2, cost = 0.25 }))
+  local second = assert(Sessions.request(db, a, { started = 123500, ms = 9, model = "m", effort = "low",
+    max_tokens = 100, betas = "", system = "sys", status = 200, headers = "{}", shape = "{}",
+    input_tokens = 1, cache_read = 10, cache_write_5m = 0, cache_write_1h = 2 }))
+  local run = History.on(db, root)
+  local page = History.requests(run, { tree = 0, limit = 1 })
+  local last = page.items[1]!
+  assert(last.id == second and last.session == a and last.context == 13 and last.cache_write_1h == 2,
+    string.format("id=%d want=%d session=%d want=%d context=%s write=%s", last.id, second, last.session, a,
+      tostring(last.context), tostring(last.cache_write_1h)))
+  local previous = History.requests(run, { tree = 0, limit = 1, after = page.next })
+  local before = previous.items[1]!
+  assert(before.id == first and before.seq == 2 and before.context == 13 and before.cache_read == 6)
+  assert(before.cache_write_5m == 4 and before.cost == 0.25 and previous.next == nil)
+  assert(#History.requests(run, { session = 0 }).items == 1)
+end
+
 local function test_a_version_5_database_gains_typed_messages(tmp: string)
   local path = tmp .. "/old.db"
   local db = assert(Sessions.open(path))

@@ -167,7 +167,7 @@ local record View
   --- The palette's Theme rows, `current` marked.
   theme_items: function(current: string): {View.Item}
   --- A kept session, read only; `html` holds each assistant message's rendered words, by its index.
-  past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean): string
+  past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string): string
   --- A kept session's messages as the live log draws them, with no bar.
   history: function(id: integer, messages: {Json.Value}, html: {Json.Value}): string
   --- The session list.
@@ -834,9 +834,11 @@ function View.render(state: View.State, line: string): {View.Out}
     local cut = settled_length(state.live)
     if cut > state.settled then
       -- A block has ended: the page's #live is the whole blocks so far, rendered.
+      -- The page appends it: only the blocks that ended since the last one are sent.
+      local from = state.settled
       state.settled = cut
-      local html = Highlight.markdown(Html.raw(Markdown.html(state.live:sub(1, cut))))
-      return { { event = "delta", data = html .. '<span class="typing"></span>', keep = false } }
+      local html = Highlight.markdown(Html.raw(Markdown.html(state.live:sub(from + 1, cut))))
+      return { { event = "delta", data = (if first then '<span class="typing"></span>' else "" end) .. html, keep = false } }
     end
     if first then
       return { { event = "delta", data = '<span class="typing"></span>', keep = false } }
@@ -903,6 +905,13 @@ function View.render(state: View.State, line: string): {View.Out}
       end
     end
     if blocks ~= nil and #blocks > 0 and Json.object_of(blocks[1]) ~= nil and (Json.object_of(blocks[1]) or {})["type"] == "tool_result" then
+      -- What the user sent while the model worked rides after the results (a steer): shown here, where the model reads it.
+      local steered = words(message["content"])
+      if steered:match("%S") ~= nil then
+        local bubble = View.user(steered, pictures_of(message["content"], state.session))
+        bubble = bubble:gsub('<div class="msg user"', '<div class="msg user steer"', 1)
+        results[#results + 1] = bubble
+      end
       return log(table.concat(results))
     end
     state.busy = true
@@ -1341,11 +1350,15 @@ function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}): 
 end
 
 --- A kept session, read only: its bar, then its messages.
-function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean): string
+--- The bar carries the session's own model and effort (`effort` "" for the default), which the composer bar shows
+--- on this page in place of the live session's.
+function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string): string
   -- One bar of flat buttons: what this is, then what can be done from here.
   -- One bar: what this is, then Info. The line under it talks to this session: /continue makes it live.
   local kept = if can_continue == true then ' data-kept="' .. tostring(id) .. '"' else "" end
-  local bar = '<div class="note" id="pastbar"' .. kept .. '><span class="where">Read only · <span class="sid">' .. tostring(id) .. "</span>" ..
+  local own = ' data-model="' .. esc(model) .. '" data-name="' .. esc(if model ~= "" then model_name(model) else "" end) ..
+    '" data-effort="' .. esc(effort or "") .. '"'
+  local bar = '<div class="note" id="pastbar"' .. kept .. own .. '><span class="where">Read only · <span class="sid">' .. tostring(id) .. "</span>" ..
     (if model ~= "" then " · " .. esc(model_name(model)) else "" end) .. "</span>" ..
     ' <button type="button" class="flat" hx-get="/ui/info/' .. tostring(id) ..
     '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button></div>'

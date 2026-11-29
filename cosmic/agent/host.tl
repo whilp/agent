@@ -105,6 +105,8 @@ local record Host
   type Message = History.Message
   --- A tool's run, as [`Host.calls`] lists it.
   type Call = History.Call
+  --- One API request, as [`Host.requests`] lists it.
+  type Request = History.Request
   --- A place [`Host.recall`] found.
   type Hit = History.Hit
   --- A file a run changed, as [`Host.changes`] lists it.
@@ -731,7 +733,11 @@ function Host.git_status(): Git.Status
 end
 
 --- The newest `limit` commits (all where none) from HEAD, or from the revision `from` (`main`, `HEAD~2`), newest first,
---- as [`Git.Commit`]: `message`, `author.name`, `parents`. Raises where there is no such revision.
+--- as [`Git.Commit`]: `oid`, `message`, `author.name`, `parents`. Raises where there is no such revision.
+---
+---     for _, c in ipairs(Host.git_log(10)) do
+---       print(c.oid:sub(1, 7), c.message:match("[^\n]+") or "") -- git log -10 --oneline
+---     end
 function Host.git_log(limit?: integer, from?: string): {Git.Commit}
   local commits, why = repo_here("git_log"):log({ limit = limit, from = from })
   if commits == nil then error("host: git_log: " .. tostring(why), 2) end
@@ -908,8 +914,9 @@ function Host.write(path: string, text: string | {string})
   end
 end
 
---- The lines of `paths` that hold `pattern` ([`Shell.grep`]); raises where a file cannot
---- be read or the pattern is malformed.
+--- The lines of `paths` that hold `pattern` ([`Shell.grep`]); `pattern` is a Lua pattern, not a
+--- regular expression (`|` does not mean alternation). Use `plain = true` for literal text. Raises where a file
+--- cannot be read or the pattern is malformed.
 function Host.grep(pattern: string, paths: {string}, plain?: boolean): mut {Host.Hit}
   local hits, why = Shell.grep(pattern, paths, plain)
   if hits == nil then raise("grep", why) end
@@ -967,6 +974,19 @@ end
 --- those that changed a file.
 function Host.calls(q?: Host.Query): History.Calls
   return History.calls(history_run, q)
+end
+
+--- Recorded API requests, newest first: `session` (0: this one), `tree`, `limit`, `after`.
+--- For cache usage: `cache_read` is the provider's cached input; `cache_write_5m` and `cache_write_1h`
+--- are newly cached input; `context` includes those and `input_tokens`. Compare adjacent requests in a
+--- session to see reuse. `system` identifies stored system text; `shape` identifies the body apart from messages,
+--- system and diagnostics, NOT the raw outbound request or the provider's cache key.
+---
+---     for _, r in ipairs(Host.requests({ session = 0 }).items) do
+---       print(r.id, r.model, r.cache_read or 0, r.cache_write_5m or 0, r.context or 0)
+---     end
+function Host.requests(q?: Host.Query): History.Requests
+  return History.requests(history_run, q)
 end
 
 --- Where `text` (3 characters or more) was said or seen, newest first: messages' words and tools' outputs, less
