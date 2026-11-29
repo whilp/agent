@@ -14,7 +14,9 @@
   color-scheme: dark;
   --bg: #0d1117; --bg-subtle: #161b22; --bg-inset: #010409; --fg: #e6edf3; --dim: #8d96a0;
   --line: #30363d; --line-muted: #21262d; --accent: #4493f8; --accent-bg: #1f6feb; --on-accent: #ffffff;
-  --me: #1c2d41; --pick: #1f2a3a; --ok: #58a6ff; --bad: #f0883e; --warn: #d29922;
+  /* the chrome's blue, muted: filled buttons (Send, Save), and indicators (the working dot, the cursor, a picked row) */
+  --accent-muted: #6f93c2; --accent-muted-bg: #24405f; --on-accent-muted: #d5e2f2;
+  --me: #1c2d41; --pick: #1f2a3a; --ok: #6f93c2; --bad: #f0883e; --warn: #d29922;
   --add-bg: rgba(56, 139, 253, .15); --del-bg: rgba(219, 109, 40, .15); --add-fg: #79c0ff; --del-fg: #ffa657;
   --bad-bg: rgba(219, 109, 40, .10); --backdrop: rgba(1, 4, 9, .6); --shadow: 0 12px 40px rgba(1, 4, 9, .8);
   --hl-k: #ec8e2c; --hl-s: #a5d6ff; --hl-n: #79c0ff; --hl-f: #d2a8ff; --hl-t: #fdac54; --hl-p: #79c0ff; --hl-c: #8b949e; --hl-h: #58a6ff;
@@ -23,7 +25,8 @@
   color-scheme: light;
   --bg: #ffffff; --bg-subtle: #f6f8fa; --bg-inset: #f6f8fa; --fg: #1f2328; --dim: #656d76;
   --line: #d0d7de; --line-muted: #eaeef2; --accent: #0969da; --accent-bg: #0969da; --on-accent: #ffffff;
-  --me: #ddf4ff; --pick: #eaf3ff; --ok: #0969da; --bad: #bc4c00; --warn: #9a6700;
+  --accent-muted: #3f6ea3; --accent-muted-bg: #d6e4f4; --on-accent-muted: #1d3f66;
+  --me: #ddf4ff; --pick: #eaf3ff; --ok: #3f6ea3; --bad: #bc4c00; --warn: #9a6700;
   --add-bg: rgba(84, 174, 255, .2); --del-bg: rgba(255, 158, 74, .2); --add-fg: #0550ae; --del-fg: #953800;
   --bad-bg: rgba(255, 158, 74, .12); --backdrop: rgba(31, 35, 40, .3); --shadow: 0 12px 40px rgba(31, 35, 40, .18);
   --hl-k: #b35900; --hl-s: #0a3069; --hl-n: #0550ae; --hl-f: #8250df; --hl-t: #953800; --hl-p: #0550ae; --hl-c: #6e7781; --hl-h: #0550ae;
@@ -33,7 +36,8 @@
     color-scheme: light;
     --bg: #ffffff; --bg-subtle: #f6f8fa; --bg-inset: #f6f8fa; --fg: #1f2328; --dim: #656d76;
     --line: #d0d7de; --line-muted: #eaeef2; --accent: #0969da; --accent-bg: #0969da; --on-accent: #ffffff;
-    --me: #ddf4ff; --pick: #eaf3ff; --ok: #0969da; --bad: #bc4c00; --warn: #9a6700;
+  --accent-muted: #3f6ea3; --accent-muted-bg: #d6e4f4; --on-accent-muted: #1d3f66;
+    --me: #ddf4ff; --pick: #eaf3ff; --ok: #3f6ea3; --bad: #bc4c00; --warn: #9a6700;
     --add-bg: rgba(84, 174, 255, .2); --del-bg: rgba(255, 158, 74, .2); --add-fg: #0550ae; --del-fg: #953800;
     --bad-bg: rgba(255, 158, 74, .12); --backdrop: rgba(31, 35, 40, .3); --shadow: 0 12px 40px rgba(31, 35, 40, .18);
     --hl-k: #b35900; --hl-s: #0a3069; --hl-n: #0550ae; --hl-f: #8250df; --hl-t: #953800; --hl-p: #0550ae; --hl-c: #6e7781; --hl-h: #0550ae;
@@ -56,12 +60,12 @@ body { margin: 0; font: var(--t-body)/1.5 var(--sans); font-kerning: normal; tex
 button { font: inherit; font-size: var(--t-ui); padding: 4px 12px; border-radius: var(--radius); border: 1px solid var(--line);
   background: var(--bg-subtle); color: inherit; cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--dim); }
-button[type=submit] { background: var(--accent-bg); border-color: var(--accent-bg); color: var(--on-accent); font-weight: 600; }
+button[type=submit] { background: var(--accent-muted-bg); border-color: var(--accent-muted-bg); color: var(--on-accent-muted); font-weight: 600; }
 button:disabled { opacity: .5; cursor: default; }
-button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 1px; }
 kbd { font: var(--t-small) var(--mono); color: var(--dim); }
 [hidden] { display: none !important; }
-::selection { background: var(--accent-bg); color: var(--on-accent); }
+::selection { background: var(--accent-muted-bg); color: var(--on-accent-muted); }
 
 /* header: one quiet line of mono facts; what does not fit is cut */
 header#top { padding: 0 16px; height: 40px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line-muted);
@@ -70,7 +74,7 @@ header#top strong { font-weight: 600; }
 header#top > span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 header#top #meta { flex: 0 1 auto; }
 #status.busy::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px;
-  background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+  background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 #link { margin-left: auto; width: 6px; height: 6px; background: var(--line); flex: none; }
 #link.up { background: var(--ok); }
 #link.down { background: var(--bad); animation: pulse 1s ease-in-out infinite; }
@@ -115,7 +119,7 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 /* messages: the person's words sit on the composer's ground, so they read as what was typed there */
 .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user, .msg.sending { margin-top: 12px; padding: 10px 14px; background: var(--bg-subtle); border-radius: var(--radius); }
-.msg.user.steer { border-left: 3px solid var(--accent); }
+.msg.user.steer { border-left: 3px solid var(--accent-muted); }
 #log > .msg.user:first-child, #past > .msg.user:first-of-type { margin-top: 0; }
 .msg.bad { color: var(--bad); }
 .note { color: var(--dim); font: var(--t-small)/1.4 var(--sans); }
@@ -124,7 +128,7 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 #live:empty { display: none; }
 .msg.live .typing { display: none; }
 /* The caret takes no room: its height is taken back by a negative margin. */
-.msg.live:not(:empty)::after { content: ""; display: block; width: 7px; height: 15px; margin: 4px 0 -19px; background: var(--accent); animation: pulse 1s steps(1) infinite; }
+.msg.live:not(:empty)::after { content: ""; display: block; width: 7px; height: 15px; margin: 4px 0 -19px; background: var(--accent-muted); animation: pulse 1s steps(1) infinite; }
 /* A block of the live answer fades in and rises a little; it is added once and never rebuilt, so this plays once. */
 .msg.live > :not(.typing) { animation: reveal .24s ease-out backwards; }
 @keyframes reveal { from { opacity: 0; transform: translateY(6px); } }
@@ -152,7 +156,7 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 .msg.md hr { border: 0; border-top: 1px solid var(--line-muted); }
 .msg.md a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
 /* a message from another session of the tree (Host.session_send): not the person's, so not styled as theirs */
-.msg.peer { white-space: normal; margin-top: 10px; padding: 4px 0 4px 12px; border-left: 2px solid var(--accent); }
+.msg.peer { white-space: normal; margin-top: 10px; padding: 4px 0 4px 12px; border-left: 2px solid var(--accent-muted); }
 .msg.peer > .from { color: var(--dim); font: var(--t-small)/1.5 var(--sans); }
 .msg.peer > .md > :first-child { margin-top: 0; }
 .msg.peer > .md > :last-child { margin-bottom: 0; }
@@ -176,16 +180,16 @@ details.msg.report[open] { color: var(--fg); }
 details.msg.report > .md { margin-top: 8px; }
 /* a reference to a session (#123), which the server links: a chip that opens its page */
 a.sref, .msg.md a.sref { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px;
-  color: var(--accent); background: var(--pick); font: 600 .875em var(--sans); font-variant-numeric: tabular-nums; text-decoration: none;
+  color: var(--accent-muted); background: var(--pick); font: 600 .875em var(--sans); font-variant-numeric: tabular-nums; text-decoration: none;
   line-height: 1.5; vertical-align: baseline; }
-a.sref:hover { border-color: var(--accent); }
+a.sref:hover { border-color: var(--accent-muted); }
 .msg.user a.sref { background: transparent; }
 
 /* consecutive run calls: one shut row ("Ran 3 snippets"), its boxes inside when opened */
 .runs { width: 100%; border-radius: var(--radius); overflow: clip; }
 .runs > summary { cursor: pointer; list-style: none; padding: 3px 12px; font: var(--t-ui)/1.4 var(--sans); }
 .runs > summary::-webkit-details-marker { display: none; }
-.runs > summary:hover .name { color: var(--accent); }
+.runs > summary:hover .name { color: var(--accent-muted); }
 .runs .gs { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .runs .gs .st { flex: none; width: 1em; text-align: center; font-weight: 600; line-height: 1; }
 .runs .gs.ok .st { color: var(--ok); }
@@ -197,7 +201,7 @@ a.sref:hover { border-color: var(--accent); }
 .runs[open] > summary { box-shadow: 0 1px 0 var(--line-muted); }
 .runs .gs.running .st { color: transparent; }
 .runs:has(.gs.running) > summary::before { content: ""; position: absolute; left: 17px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px;
-  border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+  border-radius: 50%; background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 .runs .gs .name { font-weight: 600; flex: none; }
 .runs .gs .hint { min-height: 1.4em; color: var(--dim); font: .875em var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .runs .gs .meta { color: var(--dim); flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
@@ -210,14 +214,14 @@ a.sref:hover { border-color: var(--accent); }
 
 /* a tool call: a mono head line, then its parts on an inset ground behind one status rule */
 .tool { width: 100%; border-left: 2px solid var(--line); padding-left: 0; }
-.tool.running { border-left-color: var(--accent); }
+.tool.running { border-left-color: var(--accent-muted); }
 .tool.ok { border-left-color: var(--ok); }
 .tool.bad { border-left-color: var(--bad); }
 .tool .head { display: flex; align-items: baseline; gap: 8px; padding: 3px 12px; font: var(--t-ui)/1.4 var(--sans); min-width: 0; }
 .tool .st { flex: none; width: 1em; text-align: center; font-weight: 600; }
 .tool.ok .st { color: var(--ok); }
 .tool.bad .st { color: var(--bad); }
-.tool.running .st { color: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.tool.running .st { color: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 .tool .name { font: 600 .875em var(--mono); flex: none; }
 .tool .hint { font: .875em var(--mono); }
 .tool .meta { font-size: var(--t-small); font-variant-numeric: tabular-nums; }
@@ -264,7 +268,7 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
    the picture button and the model on the left, Stop and Send on the right. */
 #form { padding: 10px max(16px, calc((100% - var(--col)) / 2)) calc(12px + env(safe-area-inset-bottom)); }
 .field { position: relative; background: var(--bg-subtle); border-top: 1px solid var(--line-muted); display: flex; flex-direction: column; min-width: 0; }
-#form #text { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none !important; caret-color: var(--accent);
+#form #text { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none !important; caret-color: var(--accent-muted);
   padding: 12px 14px 4px; resize: none; display: block; min-height: 40px; overscroll-behavior: contain; }
 .bar { display: flex; align-items: center; gap: 4px; padding: 0 6px 6px; min-width: 0; }
 .bar button { background: none; border: 0; color: var(--dim); font: var(--t-ui) var(--sans); padding: 4px 8px; min-width: 0; }
@@ -304,7 +308,7 @@ table.usage td:last-child { color: var(--dim); }
 .chip.busy { opacity: .5; border: 1px dashed var(--line); }
 .unpic { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; line-height: 20px; font-size: 12px;
   color: var(--fg); background: var(--bg); border: 1px solid var(--line); min-width: 0; min-height: 0; }
-#form.drop .field { outline: 1px dashed var(--accent); outline-offset: -3px; }
+#form.drop .field { outline: 1px dashed var(--accent-muted); outline-offset: -3px; }
 .pics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .pic { display: block; line-height: 0; }
 .pic img { max-width: min(100%, 360px); max-height: 240px; object-fit: contain; border: 1px solid var(--line); }
@@ -312,7 +316,7 @@ table.usage td:last-child { color: var(--dim); }
 /* Send, Steer and Stop: one height and padding; Send and Steer are the same key (its word changes, its width does not) */
 #actions button { height: 30px; min-width: 64px; padding: 0 12px; font: 600 var(--t-ui) var(--sans); border: 0; border-radius: 8px; background: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 #send { color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
-.field.typed #send, .field:has(.chip) #send { color: var(--on-accent); background: var(--accent-bg); }
+.field.typed #send, .field:has(.chip) #send { color: var(--on-accent-muted); background: var(--accent-muted-bg); }
 #send:disabled { opacity: .5; }
 /* Stop is an icon alone, as tall as Send; Stop and Steer (Send while a turn runs) are muted: grey on the inset ground, red only under the pointer */
 #actions #stop { min-width: 0; width: 30px; padding: 0; color: var(--dim); background: none; box-shadow: inset 0 0 0 1px var(--line); display: inline-flex; align-items: center; justify-content: center; }
@@ -381,11 +385,11 @@ dialog::backdrop { background: var(--backdrop); }
 /* Detail columns of a picker row (model price, context ...). */
 
 /* the session list and a session's detail: whole titles, a line of facts, flat rows */
-.flat { background: none; border: 0; color: var(--accent); padding: 0 8px; min-height: 0; min-width: 0; text-decoration: none; font: inherit; cursor: pointer; }
+.flat { background: none; border: 0; color: var(--accent-muted); padding: 0 8px; min-height: 0; min-width: 0; text-decoration: none; font: inherit; cursor: pointer; }
 .slist { display: flex; flex-direction: column; }
 .srow { display: block; padding: 10px 0; border-bottom: 1px solid var(--line-muted); color: inherit; text-decoration: none; min-height: 44px; }
 .srow .stitle { display: block; overflow-wrap: anywhere; }
-.srow .stitle b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent); }
+.srow .stitle b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--accent-muted); }
 .srow .smeta { display: block; font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; color: var(--dim); margin-top: 2px; overflow-wrap: anywhere; }
 .srow.live .stitle b { color: var(--ok); }
 .srow.archived { opacity: .6; }
@@ -428,7 +432,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 
 /* A turn that did not end well: what happened, and the button that goes on. */
 #resume.again { display: flex; align-items: center; gap: 8px; }
-#resume.again button { margin-left: 0; background: none; color: var(--accent); border-color: var(--line); }
+#resume.again button { margin-left: 0; background: none; color: var(--accent-muted); border-color: var(--line); }
 
 /* The session list: groups, a dot for a live session, and a bar of flat buttons over it. */
 .sgroup { font: var(--t-small) var(--sans); color: var(--dim); padding: 14px 0 2px; }
@@ -437,16 +441,16 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 .srow.live.working .stitle::before { animation: pulse 1s ease-in-out infinite; }
 .srow.live.ended .stitle::before { background: var(--line); }
 #pastbar .where { color: var(--fg); font: var(--t-ui) var(--sans); }
-#pastbar .flat { color: var(--accent); }
+#pastbar .flat { color: var(--accent-muted); }
 
 /* Settings: what a key is for, whether it is set, and its variable as a caption. */
 .settings-box label { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .settings-box .tag { font: var(--t-small) var(--sans); color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-weight: 400; }
 .settings-box .tag.set { color: var(--ok); border-color: var(--ok); }
 .settings-box .env { font: var(--t-small) var(--mono); color: var(--dim); font-weight: 400; margin-left: auto; }
-.settings-box button[type=submit]:not([name]) { background: none; color: var(--accent); border-color: var(--line); }
+.settings-box button[type=submit]:not([name]) { background: none; color: var(--accent-muted); border-color: var(--line); }
 .settings-box form:has(input[type=password]:not(:placeholder-shown)) button[type=submit]:not([name]) {
-  background: var(--accent-bg); border-color: var(--accent-bg); color: var(--on-accent); }
+  background: var(--accent-muted-bg); border-color: var(--accent-muted-bg); color: var(--on-accent-muted); }
 
 @media (pointer: coarse), (hover: none), (max-width: 600px) {
   header#top #meta, header#top > strong { display: none; }
@@ -479,17 +483,17 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 /* The line grows up into its rows: they are the top of the composer's own box, not a box over it. */
 #slash { max-height: min(18rem, 45dvh); overflow-y: auto; border-bottom: 1px solid var(--line-muted); padding: 4px 0;
   border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-#form.picking .field { border-color: var(--accent); }
+#form.picking .field { border-color: var(--accent-muted); }
 #slash .item.fn .label { font: var(--t-ui) var(--mono); }
 #slash .group { font: var(--t-small) var(--sans); color: var(--dim); padding: 8px 14px 2px; }
 #slash .item { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; border-radius: 0;
   border-left: 2px solid transparent; background: none; font-size: 14px; padding: 6px 12px; white-space: nowrap; overflow: hidden; }
 #slash .item .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#slash .item b { font-weight: 600; color: var(--accent); }
+#slash .item b { font-weight: 600; color: var(--accent-muted); }
 #slash .item small, #slash .item .cols { color: var(--dim); margin-left: auto; padding-left: 12px; flex: none; font: var(--t-small) var(--sans); }
 #slash .item .cols { display: flex; gap: 12px; }
-#slash .item[aria-selected=true] { background: var(--pick); border-left-color: var(--accent); }
-#slash .scope { margin: 4px 14px 2px; font: 600 var(--t-small) var(--sans); color: var(--accent); }
+#slash .item[aria-selected=true] { background: var(--pick); border-left-color: var(--accent-muted); }
+#slash .scope { margin: 4px 14px 2px; font: 600 var(--t-small) var(--sans); color: var(--accent-muted); }
 #slash .scope small { color: var(--dim); font-weight: 400; }
 #slash .scope + .group { display: none; }
 #slash .empty { color: var(--dim); padding: 8px 14px; font: var(--t-small) var(--sans); }
@@ -510,7 +514,7 @@ details.msg.report[open] > summary .gist { display: none; }
 .evstats h3 { font-size: var(--t-small); font-weight: 600; margin: 14px 0 4px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
 
 /* the setting a picker row named (/ui/settings?at=) */
-.settings-box .at { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: var(--radius); }
+.settings-box .at { outline: 2px solid var(--accent-muted); outline-offset: 6px; border-radius: var(--radius); }
 
 /* A row that opened a request shows it at once. */
 .msg.sending { opacity: .7; }
