@@ -832,9 +832,11 @@ function View.render(state: View.State, line: string): {View.Out}
     local cut = settled_length(state.live)
     if cut > state.settled then
       -- A block has ended: the page's #live is the whole blocks so far, rendered.
+      -- The page appends it: only the blocks that ended since the last one are sent.
+      local from = state.settled
       state.settled = cut
-      local html = Highlight.markdown(Html.raw(Markdown.html(state.live:sub(1, cut))))
-      return { { event = "delta", data = html .. '<span class="typing"></span>', keep = false } }
+      local html = Highlight.markdown(Html.raw(Markdown.html(state.live:sub(from + 1, cut))))
+      return { { event = "delta", data = (if first then '<span class="typing"></span>' else "" end) .. html, keep = false } }
     end
     if first then
       return { { event = "delta", data = '<span class="typing"></span>', keep = false } }

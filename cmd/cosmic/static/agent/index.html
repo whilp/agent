@@ -30,7 +30,7 @@
 <section id="past" hx-history-elt><!--past--></section>
 <main id="scroller" hx-ext="sse" sse-connect="/ui/events">
 <div id="log" sse-swap="log" hx-swap="beforeend"></div>
-<div id="live" class="msg assistant md live" sse-swap="delta" hx-swap="innerHTML"></div>
+<div id="live" class="msg assistant md live" sse-swap="delta" hx-swap="beforeend"></div>
 <div id="resume"></div>
 </main>
 <button id="jump" type="button" hidden>↓ Latest</button>

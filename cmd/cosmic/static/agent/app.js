@@ -55,11 +55,14 @@ new MutationObserver(() => {
   else jump.hidden = false;
 }).observe(scroller, { childList: true, subtree: true, characterData: true });
 
-// The live answer. The server sends every whole block so far each time one ends; the page keeps the
-// blocks it already shows and adds only the new ones, which fade in one after another. Blocks that
-// were not rebuilt do not flash, keep a selection, and do not move.
-const live = $("live"), parse = new DOMParser();
+// The live answer. The server sends only the blocks that just ended and htmx appends them, so the blocks
+// already shown are never rebuilt (no flash, a selection stays, nothing moves). They fade in one after another.
+const live = $("live");
 let shown = 0;
+document.body.addEventListener("htmx:sseBeforeMessage", (ev) => {
+  const e = ev.detail;
+  if (ev.target === live && e && e.type === "log") shown = [...live.children].filter((n) => !n.classList.contains("typing")).length;
+});
 // When the message replaces the live box, the blocks the reader saw stay as they were; the ones that had not
 // settled (the last, which has no blank line after it) fade in, as the live ones did.
 document.body.addEventListener("htmx:sseMessage", (ev) => {
@@ -68,28 +71,6 @@ document.body.addEventListener("htmx:sseMessage", (ev) => {
   const last = document.querySelector("#log > .msg.assistant.md:last-child");
   if (last) [...last.children].slice(shown).forEach((n) => n.classList.add("late"));
   shown = 0;
-});
-document.body.addEventListener("htmx:sseBeforeMessage", (ev) => {
-  const e = ev.detail;
-  if (ev.target === live && e && e.type === "log") shown = [...live.children].filter((n) => !n.classList.contains("typing")).length;
-  if (ev.target !== live || !e || e.type !== "delta" || typeof e.data !== "string") return;
-  ev.preventDefault();
-  const next = [...parse.parseFromString("<body>" + e.data + "</body>", "text/html").body.children];
-  const caret = next.find((n) => n.classList.contains("typing")) || null;
-  const blocks = next.filter((n) => n !== caret);
-  const have = [...live.children].filter((n) => !n.classList.contains("typing"));
-  let at = 0;
-  while (at < have.length && at < blocks.length && have[at]._src === blocks[at].outerHTML) at++;
-  for (const n of have.slice(at)) n.remove();
-  let tail = live.querySelector(":scope > .typing");
-  if (caret && !tail) tail = live.appendChild(document.importNode(caret, true));
-  if (!caret && tail) { tail.remove(); tail = null; }
-  blocks.slice(at).forEach((b, i) => {
-    const el = document.importNode(b, true);
-    el._src = b.outerHTML;
-    el.style.animationDelay = Math.min(i, 5) * 80 + "ms";
-    live.insertBefore(el, tail);
-  });
 });
 jump.addEventListener("click", () => { scroller.scrollTop = scroller.scrollHeight; stuck = true; jump.hidden = true; });
 
