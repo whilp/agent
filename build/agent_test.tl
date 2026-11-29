@@ -514,6 +514,33 @@ local function test_rpc_children_start_and_tell_child_sessions()
   assert(agent_fixture.said_whole(plain, 1):find("root of a tree of sessions", 1, true) == nil)
 end
 
+--- The root asks the person to change a child's config or to start one with a config: each is kept as a proposal and
+--- announced by a `propose` event that says what it changes. A child of the tree, and a config that is not well
+--- formed, are refused.
+local function test_rpc_children_propose_configs_and_only_the_root_asks()
+  home = scratch()
+  local code = 'local id = Host.session_start("count the files")\n' ..
+    'local change = Host.session_configure(id, { network = true, effort = "high" }, "it must fetch")\n' ..
+    'local new = Host.session_propose("fix the lexer", { sandbox = "read" }, "")\n' ..
+    'local bad, bad_why = pcall(Host.session_configure, id, { effort = "loud" }, "x")\n' ..
+    'local far, far_why = pcall(Host.session_configure, 99, { network = true }, "x")\n' ..
+    'print(id, change, new, bad, bad_why, far, far_why)'
+  local r, a = cli({ "rpc", "--children" }, KEYED, { { content = { run_call("t1", code) }, stop_reason = "tool_use" },
+    text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(r.code == 0, r.out .. r.err)
+  assert(r.out:find('"id":1,"kind":"change"', 1, true) ~= nil or r.out:find('"kind":"change"', 1, true) ~= nil, r.out)
+  assert(r.out:find('"lines":["effort: default → high","network: off → on"]', 1, true) ~= nil, r.out)
+  assert(r.out:find('"wider":["network: off → on"]', 1, true) ~= nil, r.out)
+  assert(r.out:find('"kind":"new"', 1, true) ~= nil and r.out:find('"task":"fix the lexer"', 1, true) ~= nil, r.out)
+  assert(said(a, 2):find("effort is low", 1, true) ~= nil, said(a, 2))
+  assert(said(a, 2):find("is not a child of this session", 1, true) ~= nil, said(a, 2))
+  -- A child of the tree does not ask.
+  local child = cli({ "rpc", "--new", "--parent", "1", "--root", "1" }, KEYED, { { content = { run_call("t1",
+    'local ok, why = pcall(Host.session_configure, 1, { network = true }, "x")\nprint(ok, why)') }, stop_reason = "tool_use" },
+    text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(child.out:find('"type":"propose"', 1, true) == nil, child.out)
+end
+
 --- rpc --root: a session of a tree names itself, starts a session as a child of the root, and tells the root and
 --- that child something; its prompt names the root.
 local function test_rpc_root_names_itself_and_tells_the_tree()

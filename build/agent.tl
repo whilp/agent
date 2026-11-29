@@ -1146,6 +1146,58 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       emit(r, { type = "name", id = own, name = (given:gsub("%s+", " "):match("^%s*(.-)%s*$") or "") })
       return true
     end
+    if name == "session.configure" or name == "session.propose" then
+      -- Only the root asks: a child tells the root what it needs, and the root asks the person.
+      if root ~= nil then
+        return nil, Failure.new(name .. ": only the root session of the tree asks for a config")
+      end
+      local reason = args["reason"]
+      local asked = if reason is string then reason else "" end
+      local object = Json.object_of(args["config"])
+      local encoded, encode_why = Json.encode(object or {})
+      if encoded == nil then return nil, Failure.new(name .. ": " .. tostring(encode_why)) end
+      local diff, diff_why = Config.decode(encoded)
+      if diff == nil then return nil, Failure.new(name .. ": " .. diff_why) end
+      local text, text_why = Config.encode(diff)
+      if text == nil then return nil, Failure.new(name .. ": " .. text_why) end
+      local now = Clock.now_ns() // Clock.seconds(1)
+      local target: integer? = nil
+      local task = ""
+      local was: Config.Settings = {}
+      if name == "session.configure" then
+        local given = args["id"]
+        target = if given is number then math.tointeger(given) else nil end
+        if target == nil then
+          return nil, Failure.new("session.configure: the call names no session's id")
+        end
+        local rows, why = db:rows("SELECT parent FROM sessions WHERE id = ?1", { { integer = target } })
+        if rows == nil then return nil, Failure.new("session.configure: " .. tostring(why)) end
+        local row = rows[1]
+        if row == nil or row:is_null(1) or row:integer(1) ~= own then
+          return nil, Failure.new("session.configure: session " .. tostring(target) .. " is not a child of this session")
+        end
+        local kept, kept_why = Sessions.config(db, target)
+        if kept == nil then return nil, Failure.new("session.configure: " .. kept_why) end
+        was = kept
+      else
+        local given = args["task"]
+        if not (given is string) or given:match("^%s*$") ~= nil then
+          return nil, Failure.new("session.propose: the call has no task")
+        end
+        task = given
+      end
+      local made, made_why = Sessions.propose(db, own, if target ~= nil then "change" else "new" end, target, task, text, asked, now)
+      if made == nil then return nil, Failure.new(name .. ": " .. made_why) end
+      local lines: mut {Json.Value} = {}
+      for _, line in ipairs(Config.describe(was, diff)) do lines[#lines + 1] = line end
+      local wider: mut {Json.Value} = {}
+      for _, line in ipairs(Config.widens(was, Config.merge(was, diff))) do
+        wider[#wider + 1] = line
+      end
+      emit(r, { type = "propose", id = made, kind = if target ~= nil then "change" else "new" end, target = target or 0, task = task,
+        reason = asked, lines = Json.array(lines), wider = Json.array(wider) })
+      return { id = made, status = "pending" }
+    end
     if name == "session.start" then
       local task = args["task"]
       if not (task is string) or task:match("^%s*$") ~= nil then
@@ -1837,6 +1889,22 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       local _, _ = db:close()
       if kept == nil then return nil, kept_why end
       return kept, ""
+    end,
+    proposal = function(id: integer): Sessions.Proposal?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local one, one_why = Sessions.proposal(db, id)
+      local _, _ = db:close()
+      if one == nil then return nil, one_why end
+      return one, ""
+    end,
+    resolve = function(id: integer, status: string, note: string): boolean, string
+      local db, why = store(r)
+      if db == nil then return false, why end
+      local ok, resolve_why = Sessions.resolve(db, id, status, note)
+      local _, _ = db:close()
+      if not ok then return false, resolve_why end
+      return true, ""
     end,
     set_config = function(id: integer, config: Config.Settings): boolean, string
       local db, why = store(r)

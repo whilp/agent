@@ -106,6 +106,10 @@ local record Serve
     --- change to what holds its tools ([`Config.restarts`]) ends its process and starts it again, so the session must
     --- be idle. Nil where the page changes none.
     reconfigure?: function(id: integer, diff: Config.Settings): {string}?, string
+    --- Answers proposal `id` (what the root asked of the person, [`Sessions.propose`]): approved, it is done (a
+    --- child's config changed, or a child started); denied, it is not. True, or false and why not (it is not pending,
+    --- or the session it changes is working). Nil where the page answers none.
+    decide?: function(id: integer, approve: boolean): boolean, string
     --- Where the page's events and the server's own are kept ([`build.agent_events`]); nil for none.
     events?: Events.Store
   end
@@ -132,6 +136,10 @@ local record Serve
     config?: function(id: integer): Config.Settings?, string
     --- Keeps session `id`'s config ([`Sessions.set_config`]): true, or false and why.
     set_config?: function(id: integer, config: Config.Settings): boolean, string
+    --- Proposal `id` ([`Sessions.proposal`]). Nil where none are kept.
+    proposal?: function(id: integer): Sessions.Proposal?, string
+    --- Ends a pending proposal ([`Sessions.resolve`]): true, or false and why.
+    resolve?: function(id: integer, status: string, note: string): boolean, string
   end
 
   --- What [`Serve.main`] takes.
@@ -186,6 +194,8 @@ local record Serve
     lane: function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
     --- Whether a turn is on in any live session.
     busy: function(): boolean
+    --- Whether a turn is on in live session `id`.
+    busy_of: function(id: integer): boolean
     --- The root session's id, 0 until its child names it.
     root: function(): integer
   end
@@ -1282,6 +1292,15 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.empty(204)
       end
       if cmd == "fork" then return fork_from(req, given) end
+      if cmd == "approve" or cmd == "deny" then
+        local decide = options.decide
+        if decide == nil then return ui_fail("this page answers no proposal") end
+        local n = id_of(given)
+        if n == nil then return ui_fail("name a proposal") end
+        local ok, why = decide(n, cmd == "approve")
+        if not ok then return ui_fail(why) end
+        return Web.empty(204)
+      end
       local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
       if cmd == "stop" then return ui_send(lane, "abort") end
@@ -1582,6 +1601,10 @@ function Serve.build(options: Serve.Options): Serve.Built
       }
     end,
     root = function(): integer return root.view.session end,
+    busy_of = function(id: integer): boolean
+      local lane = live(id)
+      return lane ~= nil and lane.view.busy and not lane.ended
+    end,
     busy = function(): boolean
       for _, lane in ipairs(lanes) do
         if lane.view.busy and not lane.ended then return true end
@@ -1836,6 +1859,10 @@ function Serve.main(setup: Serve.Setup): integer
     return lines, ""
   end
 
+  local decide: function(id: integer, approve: boolean): boolean, string = function(_id: integer, _approve: boolean): boolean, string
+    return false, "this server keeps no proposal"
+  end
+
   --- Passes one line to the root's child.
   local function send_root(line: string): boolean, string
     local running = child
@@ -1887,6 +1914,57 @@ function Serve.main(setup: Serve.Setup): integer
 
   on_asked = asked
 
+  --- Answers proposal `id`: see [`Serve.Options`] `decide`. The root is told, and the card in its log answers.
+  decide = function(id: integer, approve: boolean): boolean, string
+    local get, resolve = setup.library.proposal, setup.library.resolve
+    local owner = made
+    if get == nil or resolve == nil or owner == nil then
+      return false, "this server keeps no proposal"
+    end
+    local one, one_why = get(id)
+    if one == nil then return false, one_why end
+    if one.status ~= "pending" then
+      return false, "proposal " .. tostring(id) .. " is " .. one.status
+    end
+    local diff, diff_why = Config.decode(one.config)
+    if diff == nil then return false, diff_why end
+    local status, note = "denied", ""
+    if approve then
+      status = "approved"
+      local target = one.target
+      if one.kind == "change" and target ~= nil then
+        local lookup = setup.library.config
+        local was: Config.Settings = {}
+        if lookup ~= nil then
+          local kept, _ = lookup(target)
+          if kept ~= nil then was = kept end
+        end
+        if Config.restarts(was, diff) and owner.busy_of(target) then
+          return false, "session #" .. tostring(target) .. " is working: approve once its turn ends"
+        end
+        local lines, why = reconfigure(target, diff)
+        if lines == nil then
+          status, note = "failed", why
+        else
+          note = table.concat(lines, "; ")
+        end
+      else
+        local started, why = start_child(one.task, owner.root(), nil, diff)
+        if started == nil then
+          status, note = "failed", why
+        else
+          note = "started #" .. tostring(started)
+        end
+      end
+    end
+    local done, done_why = resolve(id, status, note)
+    if not done then return false, done_why end
+    local line = Json.encode({ type = "proposal", id = id, status = status, note = note })
+    if line ~= nil then owner.feed(line) end
+    report("[proposal #" .. tostring(id) .. "] " .. status .. (if note ~= "" then ": " .. note else "" end))
+    return true, ""
+  end
+
   local built = Serve.build{
     spawn = if setup.child ~= nil then spawn else nil end,
     wake = if setup.child ~= nil then function(id: integer, parent: integer): boolean, string
@@ -1895,6 +1973,7 @@ function Serve.main(setup: Serve.Setup): integer
       return true, ""
     end else nil end,
     reconfigure = if setup.child ~= nil then reconfigure else nil end,
+    decide = if setup.child ~= nil then function(id: integer, approve: boolean): boolean, string return decide(id, approve) end else nil end,
     token = token,
     port = port,
     library = setup.library,

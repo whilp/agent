@@ -73,6 +73,7 @@
 --- Outside a worker no agent replies, and each call raises so.
 
 local Check = require("cosmic.check")
+local Config = require("cosmic.agent.config")
 local Edit = require("cosmic.edit")
 local History = require("cosmic.agent.history")
 local type Sessions = require("cosmic.agent.sessions")
@@ -794,6 +795,43 @@ function Host.session_start(task: string): integer
     error("host: session_start: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
   end
   return id
+end
+
+--- The call's `config` field: `config` as a JSON object, or raises where it is not well formed.
+local function config_args(config: Config.Settings, what: string): {string: Json.Value}
+  local text, bad = Config.encode(config)
+  if text == nil then error("host: " .. what .. ": " .. bad, 3) end
+  local object, _ = Json.decode_object(text)
+  return object or {}
+end
+
+--- Asks the person to change child session `id`'s config by `config` (the fields to change: model, effort, sandbox,
+--- network, connect, grants, commands, modules, budget, mcp), saying why: the proposal's id. Nothing changes until
+--- the person approves; their answer comes as a prompt that begins "[proposal #n]". Only the root asks; it raises
+--- elsewhere, and where the config is not well formed or `id` is not a child of this session.
+function Host.session_configure(id: integer, config: Config.Settings, reason: string): integer
+  local got, why = Host.call("session.configure", { id = id, config = config_args(config, "session_configure"), reason = reason })
+  local fields, _ = Json.to_object(got)
+  local given = if fields ~= nil then fields["id"] else nil end
+  local made = if given is number then math.tointeger(given) else nil end
+  if made == nil then
+    error("host: session_configure: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
+  end
+  return made
+end
+
+--- Asks the person to start a child session with `task` as its first prompt and `config` (as [`Host.session_configure`]
+--- takes it), saying why: the proposal's id. The session starts when the person approves, and its id comes as a
+--- prompt that begins "[proposal #n]". Only the root asks.
+function Host.session_propose(task: string, config: Config.Settings, reason: string): integer
+  local got, why = Host.call("session.propose", { task = task, config = config_args(config, "session_propose"), reason = reason })
+  local fields, _ = Json.to_object(got)
+  local given = if fields ~= nil then fields["id"] else nil end
+  local made = if given is number then math.tointeger(given) else nil end
+  if made == nil then
+    error("host: session_propose: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
+  end
+  return made
 end
 
 --- Names this session `name` (at most 120 bytes; blank lets its name go), as the person sees it in the page and its

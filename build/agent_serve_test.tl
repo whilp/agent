@@ -1321,3 +1321,40 @@ local function test_a_server_with_no_events_kept_takes_a_batch_and_shows_none()
     assert(get(client, "/events/view").status == 404)
   end)
 end
+
+--- Approve and deny answer a proposal through the server's `decide`; a refusal shows as a notice, and a page that
+--- answers none says so.
+local function test_approve_and_deny_answer_a_proposal()
+  local decided: mut {string} = {}
+  local fx = Serve.build{
+    token = TOKEN,
+    port = 8765,
+    library = LIBRARY,
+    send = function(_line: string): boolean, string return true, "" end,
+    decide = function(id: integer, approve: boolean): boolean, string
+      local entry = tostring(id) .. (if approve then "+" else "-" end)
+      decided[#decided + 1] = entry
+      if id == 9 then return false, "session #3 is working: approve once its turn ends" end
+      return true, ""
+    end,
+  }
+  fx.feed('{"type":"session","id":7,"model":"m"}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(ui_post(client, "/ui/do", { cmd = "approve", arg = "4" }).status == 204)
+    assert(ui_post(client, "/ui/do", { cmd = "deny", arg = "5" }).status == 204)
+    assert(table.concat(decided, ",") == "4+,5-", table.concat(decided, ","))
+    local refused = ui_post(client, "/ui/do", { cmd = "approve", arg = "9" })
+    assert(refused.body:find("approve once its turn ends", 1, true) ~= nil, refused.body)
+    local none = ui_post(client, "/ui/do", { cmd = "approve", arg = "x" })
+    assert(none.body:find("name a proposal", 1, true) ~= nil, none.body)
+  end)
+  local plain = Serve.build{ token = TOKEN, port = 8765, library = LIBRARY,
+    send = function(_line: string): boolean, string return true, "" end }
+  plain.feed('{"type":"session","id":7,"model":"m"}')
+  Web.with_client(plain.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = ui_post(client, "/ui/do", { cmd = "approve", arg = "4" })
+    assert(res.body:find("answers no proposal", 1, true) ~= nil, res.body)
+  end)
+end

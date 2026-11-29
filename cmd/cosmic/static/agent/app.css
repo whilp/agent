@@ -138,6 +138,15 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 .msg.peer > .md > :first-child { margin-top: 0; }
 .msg.peer > .md > :last-child { margin-bottom: 0; }
 /* a child session's report to the root: one line that folds open to the child's last words */
+.msg.proposal { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
+.msg.proposal .head { margin-bottom: 4px; }
+.msg.proposal .who { font-weight: 600; }
+.msg.proposal ul { margin: 4px 0; padding-left: 18px; }
+.msg.proposal .wider { color: var(--warn); }
+.msg.proposal .reason, .msg.proposal .task { color: var(--dim); margin: 4px 0; }
+.msg.proposal .row { display: flex; gap: 8px; margin-top: 8px; }
+.msg.proposal.done { color: var(--dim); border-style: dashed; }
+.msg.proposal.done.bad { border-color: var(--bad); }
 details.msg.report { border-left: 2px solid var(--ok); padding: 4px 0 4px 12px; color: var(--dim); }
 details.msg.report.bad { border-left-color: var(--bad); }
 details.msg.report > summary { cursor: pointer; list-style: none; }

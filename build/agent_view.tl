@@ -165,6 +165,8 @@ local record View
   user: function(text: string, pictures?: string): string
   --- A child session's report as one line ("#9 count · done" and the gist of its words) that folds open to them.
   report: function(head: string, rest: string): string
+  proposal: function(object: {string: Json.Value}): string
+  proposal_done: function(object: {string: Json.Value}): string
   --- A person's prompt as `user` draws it, with `attrs` on its box; a peer's message or a report is left as it is.
   turn: function(html: string, attrs: string): string
   --- `text` escaped for HTML, as markup that may be joined to the page's.
@@ -664,6 +666,50 @@ local function aborted(error_text: string): boolean
   return lower:find("abort", 1, true) ~= nil or lower:find("interrupt", 1, true) ~= nil or lower:find("cancel", 1, true) ~= nil
 end
 
+--- The words of a list of strings in `object[name]`, each in an `<li>`.
+local function list_items(object: {string: Json.Value}, name: string): string
+  local out: mut {string} = {}
+  for _, one in ipairs(Json.array_of(object[name]) or {}) do
+    local text = Json.string_of(one)
+    if text ~= nil then out[#out + 1] = "<li>" .. esc(text) .. "</li>" end
+  end
+  return table.concat(out)
+end
+
+--- The card of a proposal (a `propose` event: the root asks to change a child's config, or to start a child with
+--- one): what it would change, why it asks, and the buttons that approve or deny it. It is `#proposal-<id>`, which
+--- [`View.proposal_done`] swaps for the answer.
+function View.proposal(object: {string: Json.Value}): string
+  local id = Json.integer_of(object["id"]) or 0
+  local target = Json.integer_of(object["target"]) or 0
+  local task = Json.string_of(object["task"]) or ""
+  local reason = Json.string_of(object["reason"]) or ""
+  local what = if Json.string_of(object["kind"]) == "change" then "change the config of #" .. tostring(target)
+    else "start a session" end
+  local wider = list_items(object, "wider")
+  local function button(cmd: string, label: string, class: string): string
+    return '<button type="button"' .. class .. ' hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"' .. cmd ..
+      '","arg":"' .. tostring(id) .. '"}\'>' .. label .. "</button>"
+  end
+  return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal"><div class="head"><span class="who">proposal #' ..
+    tostring(id) .. '</span> <span class="what">' .. esc(what) .. "</span></div>" ..
+    (if task ~= "" then '<div class="task">' .. esc(task) .. "</div>" else "" end) ..
+    '<ul class="lines">' .. list_items(object, "lines") .. "</ul>" ..
+    (if wider ~= "" then '<div class="wider">wider than now:<ul>' .. wider .. "</ul></div>" else "" end) ..
+    (if reason ~= "" then '<div class="reason">' .. esc(reason) .. "</div>" else "" end) ..
+    '<div class="row">' .. button("approve", "Approve", "") .. button("deny", "Deny", ' class="quiet"') .. "</div></div>"
+end
+
+--- What replaces a proposal's card once the person answers it (a `proposal` event: its id, status and note).
+function View.proposal_done(object: {string: Json.Value}): string
+  local id = Json.integer_of(object["id"]) or 0
+  local status = Json.string_of(object["status"]) or ""
+  local answer = Json.string_of(object["note"]) or ""
+  return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal done' .. (if status == "approved" then "" else " bad" end) ..
+    '" hx-swap-oob="true"><span class="who">proposal #' .. tostring(id) .. '</span> <span class="state">' .. esc(status) ..
+    "</span>" .. (if answer ~= "" then ' <span class="gist">' .. esc(answer) .. "</span>" else "" end) .. "</div>"
+end
+
 function View.render(state: View.State, line: string): {View.Out}
   local object, _ = Json.decode_object(line)
   if object == nil then return {} end
@@ -794,6 +840,10 @@ function View.render(state: View.State, line: string): {View.Out}
     return log(bad(Json.string_of(object["error"]) or "error"))
   elseif kind == "large" then
     return log(note("(an event of " .. plural.count(Json.integer_of(object["bytes"]) or 0, "byte") .. " was not sent)"))
+  elseif kind == "propose" then
+    return log(View.proposal(object))
+  elseif kind == "proposal" then
+    return log(View.proposal_done(object))
   elseif kind == "exit" then
     state.busy = false
     return log(bad("the session ended: " .. (Json.string_of(object["why"]) or "")) .. clear_live() .. View.actions(state, false))

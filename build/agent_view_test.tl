@@ -329,3 +329,21 @@ local function test_a_prompt_names_its_turn_for_a_fork()
     { role = "user", content = "c" } }, {})
   assert(past:find('<div class="msg user" data-session="4" data-seq="3">c</div>', 1, true) ~= nil, past)
 end
+
+--- A proposal's card names what it changes and why, and offers Approve and Deny; the answer replaces it in place.
+local function test_a_proposal_shows_a_card_and_its_answer_replaces_it()
+  local state = View.new()
+  local out = View.render(state, '{"type":"propose","id":4,"kind":"change","target":7,"task":"","reason":"it <must> fetch",' ..
+      '"lines":["network: off → on"],"wider":["network: off → on"]}')
+  local html = out[1]!.data
+  assert(html:find('id="proposal-4"', 1, true) ~= nil and html:find("change the config of #7", 1, true) ~= nil, html)
+  assert(html:find("network: off → on", 1, true) ~= nil and html:find("wider than now", 1, true) ~= nil, html)
+  assert(html:find("it &lt;must&gt; fetch", 1, true) ~= nil, html)
+  assert(html:find('"cmd":"approve","arg":"4"', 1, true) ~= nil and html:find('"cmd":"deny","arg":"4"', 1, true) ~= nil, html)
+  assert(out[1]!.keep)
+  local done = View.render(state, '{"type":"proposal","id":4,"status":"approved","note":"network: off → on"}')[1]!.data
+  assert(done:find('id="proposal-4"', 1, true) ~= nil and done:find('hx-swap-oob="true"', 1, true) ~= nil, done)
+  assert(done:find("approved", 1, true) ~= nil and done:find("<button", 1, true) == nil, done)
+  local new = View.render(state, '{"type":"propose","id":5,"kind":"new","target":0,"task":"fix it","reason":"","lines":[],"wider":[]}')[1]!.data
+  assert(new:find("start a session", 1, true) ~= nil and new:find("fix it", 1, true) ~= nil and new:find("wider than", 1, true) == nil, new)
+end
