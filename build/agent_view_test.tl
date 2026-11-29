@@ -125,6 +125,8 @@ local function test_a_model_is_named_as_people_say_it()
   assert(View.model_name("claude-sonnet-4-5") == "Sonnet 4.5" and View.model_name("claude-opus-4-5-20251101") == "Opus 4.5")
   assert(View.model_name("claude-sonnet-4[1m]") == "Sonnet 4 1M" and View.model_name("haiku") == "Haiku")
   assert(View.model_name("openai/gpt-5") == "gpt-5" and View.model_name("m") == "m")
+  assert(View.model_name("openai/gpt-6-luna") == "Luna" and View.model_name("openai/gpt-6-sol") == "Sol")
+  assert(View.model_name("google/gemini-4-neon") == "Neon")
 end
 
 local function test_a_time_is_said_as_how_long_ago()

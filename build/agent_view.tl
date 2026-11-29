@@ -13,6 +13,7 @@
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
+local Models = require("build.agent_models")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
 local Highlight = require("build.agent_highlight")
@@ -321,6 +322,8 @@ function View.model_name(id: string): string
     name = family:sub(1, 1):upper() .. family:sub(2) .. " " .. major .. (if minor ~= nil then "." .. minor else "" end)
   elseif base == "haiku" or base == "sonnet" or base == "opus" then
     name = base:sub(1, 1):upper() .. base:sub(2)
+  elseif Models.name_of(base) ~= nil then
+    name = Models.name_of(base) or base
   elseif base:find("/", 1, true) ~= nil then
     name = base:match("/(.*)$") or base
   end

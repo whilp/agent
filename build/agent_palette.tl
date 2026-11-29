@@ -144,7 +144,7 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
   end
   if locked > 0 then
     add({ group = "Model", label = plural.count(locked, "more model"), hint = "add an OpenRouter key",
-      words = "openrouter key deepseek gemini glm unlock", method = "get", url = "/ui/settings", target = "#settings-body" })
+      words = "openrouter key luna sol neon unlock", method = "get", url = "/ui/settings", target = "#settings-body" })
   end
   if picking and searching then
     local ids: mut {string} = {}

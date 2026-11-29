@@ -12,6 +12,8 @@ local record Models
     vendor: string
     --- "small", "mid" or "large".
     tier: string
+    --- The name people use: the picker, the header and the composer say "Luna", not "gpt-6-luna".
+    name: string
     --- What the `model` command takes.
     id: string
     --- True where OpenRouter routes it, so that it needs OPENROUTER_API_KEY.
@@ -19,24 +21,27 @@ local record Models
   end
 
   ROWS: {Models.Row}
+  --- The friendly name of a curated OpenRouter id ("openai/gpt-6-luna" is "Luna"); nil for any other id.
+  name_of: function(id: string): string?
   --- The label of a row: "Vendor tier".
   label: function(row: Models.Row): string
 end
 
 Models.ROWS = {
-  { vendor = "Anthropic", tier = "small", id = "haiku", routed = false },
-  { vendor = "Anthropic", tier = "mid", id = "sonnet", routed = false },
-  { vendor = "Anthropic", tier = "large", id = "opus", routed = false },
-  { vendor = "DeepSeek", tier = "small", id = "deepseek/deepseek-chat-v3.1", routed = true },
-  { vendor = "DeepSeek", tier = "mid", id = "deepseek/deepseek-v3.2", routed = true },
-  { vendor = "DeepSeek", tier = "large", id = "deepseek/deepseek-r1-0528", routed = true },
-  { vendor = "Google", tier = "small", id = "google/gemini-2.5-flash-lite", routed = true },
-  { vendor = "Google", tier = "mid", id = "google/gemini-3-flash-preview", routed = true },
-  { vendor = "Google", tier = "large", id = "google/gemini-3-pro-preview", routed = true },
-  { vendor = "Z.ai", tier = "small", id = "z-ai/glm-4.5-air", routed = true },
-  { vendor = "Z.ai", tier = "mid", id = "z-ai/glm-4.6", routed = true },
-  { vendor = "Z.ai", tier = "large", id = "z-ai/glm-4.7", routed = true },
+  { vendor = "Anthropic", tier = "small", name = "Haiku", id = "haiku", routed = false },
+  { vendor = "Anthropic", tier = "mid", name = "Sonnet", id = "sonnet", routed = false },
+  { vendor = "Anthropic", tier = "large", name = "Opus", id = "opus", routed = false },
+  { vendor = "OpenAI", tier = "small", name = "Luna", id = "openai/gpt-6-luna", routed = true },
+  { vendor = "OpenAI", tier = "large", name = "Sol", id = "openai/gpt-6-sol", routed = true },
+  { vendor = "Google", tier = "mid", name = "Neon", id = "google/gemini-4-neon", routed = true },
 }
+
+function Models.name_of(id: string): string?
+  for _, row in ipairs(Models.ROWS) do
+    if row.routed and row.id == id then return row.name end
+  end
+  return nil
+end
 
 function Models.label(row: Models.Row): string
   return row.vendor .. " " .. row.tier

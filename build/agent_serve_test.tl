@@ -760,7 +760,7 @@ local function test_the_palette_searches_on_the_server()
     -- "model " is the model picker: the short list, with a row for a key it lacks marked; a word
     -- searches OpenRouter's whole list.
     local picker = get(client, "/ui/palette", { query = { q = "model " } }).body
-    assert(picker:find(">Opus<", 1, true) ~= nil and picker:find("deepseek/deepseek-v3.2", 1, true) == nil, picker)
+    assert(picker:find(">Opus<", 1, true) ~= nil and picker:find("openai/gpt-6-sol", 1, true) == nil, picker)
     assert(picker:find("add an OpenRouter key", 1, true) ~= nil and picker:find("openai/gpt-5", 1, true) == nil, picker)
     assert(picker:find('class="col"', 1, true) ~= nil and picker:find("Settings", 1, true) == nil, picker)
     local some = get(client, "/ui/palette", { query = { q = "model gpt" } }).body
