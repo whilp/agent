@@ -546,12 +546,17 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #find input { flex: 1; min-width: 0; border: 0; background: none; color: var(--fg); font: var(--t-ui) var(--mono); padding: 0; }
 #find input:focus-visible { outline: none; }
 #find .count { color: var(--dim); font-size: var(--t-small); flex: none; }
-/* Copy bars: over the hovered (or current) cell, over a code block in an answer. */
+/* Copy bars: in the hovered (or current) cell, in the gap above its top right; over a code block's top right.
+   They are parts of what they copy, so they scroll with it. */
+:where(.barhost, .codehost) { position: relative; }
 #cellbar[hidden], #codebar[hidden] { display: none; }
-#cellbar, #codebar { position: fixed; z-index: 6; display: flex; gap: 2px; padding: 2px; background: var(--bg-subtle);
-  border: 1px solid var(--line); border-radius: var(--radius); }
-#cellbar button, #codebar button { border: 0; background: none; padding: 1px 7px; font: var(--t-small) var(--sans); color: var(--dim); }
-#cellbar button:hover, #codebar button:hover { background: var(--pick); color: var(--fg); }
+#cellbar { position: absolute; bottom: 100%; right: 0; z-index: 3; display: flex; align-items: center; gap: 2px; height: 14px;
+  white-space: nowrap; user-select: none; -webkit-user-select: none; font-weight: 400; }
+#codebar { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; padding: 1px; background: var(--bg-subtle);
+  border: 1px solid var(--line); border-radius: var(--radius); user-select: none; -webkit-user-select: none; white-space: nowrap; }
+#cellbar button, #codebar button { border: 0; background: none; padding: 0 6px; font: var(--t-small)/14px var(--sans); color: var(--dim); }
+#codebar button { line-height: 18px; }
+#cellbar button:hover, #codebar button:hover { color: var(--fg); background: none; text-decoration: underline; }
 #cellbar button.done, #codebar button.done { color: var(--accent-muted); }
 /* The line grows up into its rows: they are the top of the composer's own box, not a box over it. */
 #slash { max-height: min(18rem, 45dvh); overflow-y: auto; border-bottom: 1px solid var(--line-muted); padding: 4px 0;

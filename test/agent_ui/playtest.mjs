@@ -938,6 +938,16 @@ if (process.env.SERVE_MATCH) {
   await md.scrollIntoViewIfNeeded();
   await md.locator("p").first().hover();
   check(await p.isVisible("#cellbar") && await p.locator("#cellbar button").count() === 2, "a hovered cell shows md and html");
+  {
+    // The bar is part of the cell, in the gap above it: it scrolls with the cell, so it cannot lag.
+    const at = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); const b = bar.getBoundingClientRect(), c = cell.getBoundingClientRect(); return { inCell: !!cell, above: b.bottom <= c.top + 1, right: Math.abs(b.right - c.right) < 2 }; });
+    check(at.inCell && at.above && at.right, "the cell's bar sits in the gap above its top right " + JSON.stringify(at));
+    const before = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return bar.getBoundingClientRect().top - cell.getBoundingClientRect().top; });
+    await p.evaluate(() => { document.getElementById("scroller").scrollTop -= 120; });
+    const after = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return bar.getBoundingClientRect().top - cell.getBoundingClientRect().top; });
+    check(before === after, "the bar moves with its cell as the log scrolls");
+    await md.locator("p").first().hover();
+  }
   await shot(p, "cellbar");
   await p.evaluate(() => navigator.clipboard.writeText(""));
   const bar = await p.locator("#cellbar").boundingBox();
@@ -952,7 +962,9 @@ if (process.env.SERVE_MATCH) {
   await p.mouse.move(cbox.x + 4, cbox.y + cbox.height / 2, { steps: 2 });
   await p.click("#codebar button");
   const code = await p.evaluate(() => navigator.clipboard.readText());
-  check(code.length > 0 && code === (await pre.textContent()).replace(/\n$/, ""), "copy over a code block copies its code alone");
+  const preText = await pre.evaluate((el) => { const c = el.cloneNode(true); for (const b of c.querySelectorAll("#codebar")) b.remove(); return c.textContent; });
+  check(code.length > 0 && code === preText.replace(/\n$/, ""), "copy over a code block copies its code alone");
+  check(await p.evaluate(() => { const bar = document.getElementById("codebar"), pre = bar.closest("pre"); return !!pre && getComputedStyle(bar).position === "absolute"; }), "the code bar is part of its code block, so it scrolls with it");
   await p.focus("#text");
 
   // The prompt menu: a right click on a prompt offers copy, edit and resend, and fork.

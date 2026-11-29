@@ -611,9 +611,9 @@ let menuFor = null;
 const promptOf = (el) => el instanceof Element ? el.closest("#log .msg.user, #past .msg.user") : null;
 function promptText(el) {
   const said = el.querySelector(".said");
-  // Its words only: not its time stamp (times.js).
+  // Its words only: not its time stamp (times.js), not its copy bar.
   const copy = (said || el).cloneNode(true);
-  for (const t of copy.querySelectorAll("time.ts")) t.remove();
+  for (const t of copy.querySelectorAll("time.ts, #cellbar, #codebar")) t.remove();
   return copy.textContent.trim();
 }
 function menuItem(label, run) {
@@ -959,7 +959,7 @@ function pattern(q) {
   try { return new RegExp(q, flags); } catch (err) { return new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags); }
 }
 // An open group's words are its row's: its snippets are cells of their own.
-function cellText(el) { return el.matches("details.runs[open]") ? el.querySelector(":scope > summary").textContent : el.textContent; }
+function cellText(el) { return textOf(el.matches("details.runs[open]") ? el.querySelector(":scope > summary") : el); }
 function findShow() {
   for (const el of document.querySelectorAll(".hit")) el.classList.remove("hit");
   if (!findRe) { findCount.textContent = ""; return; }
@@ -1121,7 +1121,7 @@ function mdOf(node) {
   const inline = (n) => [...n.childNodes].map(mdInline).join("");
   function mdInline(n) {
     if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, " ");
-    if (n.nodeType !== 1 || SKIP.test(n.tagName)) return "";
+    if (n.nodeType !== 1 || SKIP.test(n.tagName) || n.id === "cellbar" || n.id === "codebar") return "";
     const tag = n.tagName.toLowerCase(), inner = () => inline(n);
     if (tag === "br") return "  \n";
     if (tag === "strong" || tag === "b") return "**" + inner().trim() + "**";
@@ -1135,7 +1135,7 @@ function mdOf(node) {
   }
   function fence(pre) {
     const code = pre.querySelector("code"), m = /language-([\w+-]+)/.exec(code ? code.className : "");
-    const text = pre.textContent.replace(/\n$/, "");
+    const text = textOf(pre).replace(/\n$/, "");
     const ticks = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((x) => x[0].length + 1)));
     return ticks + (m ? m[1] : "") + "\n" + text + "\n" + ticks;
   }
@@ -1172,7 +1172,7 @@ function mdOf(node) {
     let run = "";
     const flush = () => { if (run.trim()) out.push(run.trim()); run = ""; };
     for (const c of n.childNodes) {
-      if (c.nodeType === 1 && SKIP.test(c.tagName)) continue;
+      if (c.nodeType === 1 && (SKIP.test(c.tagName) || c.id === "cellbar" || c.id === "codebar")) continue;
       if (c.nodeType === 1 && (BLOCK.test(c.tagName) || c.tagName === "DIV" || c.tagName === "DETAILS")) { flush(); const b = block(c, depth); if (b.trim()) out.push(b.replace(/\s+$/, "")); }
       else run += mdInline(c);
     }
@@ -1187,7 +1187,7 @@ const SKIP = /^(BUTTON|INPUT|TEMPLATE|SCRIPT|STYLE|SVG|svg|TIME)$/;
 function htmlOf(el) {
   const c = el.cloneNode(true);
   for (const d of [c, ...c.querySelectorAll("details")]) if (d.tagName === "DETAILS") d.setAttribute("open", "");
-  for (const one of c.querySelectorAll("button, input, template, script, time.ts")) one.remove();
+  for (const one of c.querySelectorAll("button, input, template, script, time.ts, #cellbar, #codebar")) one.remove();
   for (const one of [c, ...c.querySelectorAll("[id], [tabindex], [hx-swap-oob]")]) { one.removeAttribute("id"); one.removeAttribute("tabindex"); one.removeAttribute("hx-swap-oob"); }
   c.classList.remove("cur", "hit");
   // Read out, never written in: XMLSerializer gives the markup (the page itself takes markup from the server only).
@@ -1234,20 +1234,32 @@ codebar.hidden = true;
 codebar.append(barButton("code", "copy", "Copy the code"));
 document.body.append(cellbar, codebar);
 let barCell = null, barPre = null;
+// A bar goes in its cell (a shut group's in its row), at the top right, in the gap above the cell: it scrolls
+// with the cell, as the cell's own part, and nothing moves it.
 function place(bar, el) {
-  const r = el.getBoundingClientRect(), view = scrolls().getBoundingClientRect();
-  if (r.bottom < view.top + 8 || r.top > view.bottom - 8) { bar.hidden = true; return; }
+  // The live answer is redrawn as it streams: it has no bar.
+  if (el.id === "live") { bar.hidden = true; return; }
+  const cls = bar === cellbar ? "barhost" : "codehost";
+  const host = el.matches("details") ? el.querySelector(":scope > summary") || el : el;
+  for (const one of document.querySelectorAll("." + cls)) if (one !== host) one.classList.remove(cls);
+  host.classList.add(cls);
+  if (bar.parentElement !== host) host.append(bar);
   bar.hidden = false;
-  bar.style.top = Math.max(r.top, view.top) + 4 + "px";
-  bar.style.right = Math.max(4, innerWidth - r.right) + 4 + "px";
+}
+// A cell's words, not its bars'.
+function textOf(el) {
+  if (!el.querySelector("#cellbar, #codebar")) return el.textContent;
+  const c = el.cloneNode(true);
+  for (const one of c.querySelectorAll("#cellbar, #codebar")) one.remove();
+  return c.textContent;
 }
 function cellBar(el) {
   barCell = el;
-  if (el) place(cellbar, el); else cellbar.hidden = true;
+  if (el) place(cellbar, el); else { cellbar.hidden = true; for (const one of document.querySelectorAll(".barhost")) one.classList.remove("barhost"); }
   // times.js puts the cell's time on the bar.
   document.dispatchEvent(new CustomEvent("cellbar", { detail: { bar: cellbar, cell: el } }));
 }
-function codeBar(pre) { barPre = pre; if (pre) place(codebar, pre); else codebar.hidden = true; }
+function codeBar(pre) { barPre = pre; if (pre) place(codebar, pre); else { codebar.hidden = true; for (const one of document.querySelectorAll(".codehost")) one.classList.remove("codehost"); } }
 const fine = matchMedia("(hover: hover) and (pointer: fine)");
 function cellUnder(t) {
   if (!(t instanceof Element) || t.closest("#cellbar, #codebar")) return undefined;
@@ -1263,13 +1275,14 @@ document.addEventListener("pointerover", (ev) => {
   const pre = ev.target.closest(".md pre");
   if (pre !== barPre) codeBar(pre);
 });
-for (const t of [scroller, $("past")]) t.addEventListener("scroll", () => { if (barCell) place(cellbar, barCell); if (barPre) place(codebar, barPre); }, { passive: true });
 cellbar.addEventListener("click", (ev) => {
   const b = ev.target instanceof Element ? ev.target.closest("button") : null;
+  ev.preventDefault(); // in a group's row, a click would open or shut the group
   if (b && barCell) copyCell(barCell, b.classList.contains("html"), b);
 });
-codebar.addEventListener("click", async () => {
-  if (barPre && await clip(barPre.textContent.replace(/\n$/, ""), null)) flash(codebar.firstElementChild, "copied");
+codebar.addEventListener("click", async (ev) => {
+  ev.preventDefault();
+  if (barPre && await clip(textOf(barPre).replace(/\n$/, ""), null)) flash(codebar.firstElementChild, "copied");
 });
 for (const b of [cellbar, codebar]) b.addEventListener("pointerdown", (ev) => ev.preventDefault());
 // The current cell shows its bar too, so the keys' copy has a place to say "copied".
