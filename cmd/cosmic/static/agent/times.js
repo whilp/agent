@@ -172,9 +172,15 @@
     barCell = cell;
     fill();
   });
-  // T, while browsing the log (a cell is current), shows or hides them all for this page.
+  // T (the key table's "times", build/agent_keys.tl, which /keys changes), while browsing the log (a cell is
+  // current), shows or hides them all for this page.
+  let keys = window.agentKeys || {};
+  document.body.addEventListener("keys", (ev) => { if (ev.detail && typeof ev.detail === "object") keys = ev.detail; });
+  const keyOf = (ev) => { const k = ev.key === " " ? "Space" : ev.key;
+    return (ev.ctrlKey ? "C-" : "") + (ev.metaKey ? "M-" : "") + (ev.altKey ? "A-" : "") + (ev.shiftKey && k.length > 1 ? "S-" : "") + k; };
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "t" || ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
+    const list = Array.isArray(keys.times) ? keys.times : ["t"];
+    if (ev.repeat || !list.includes(keyOf(ev))) return;
     const at = ev.target;
     if (at instanceof Element && at.closest("input, textarea, select, [contenteditable], dialog")) return;
     if (!document.querySelector("#log .cur, #past .cur")) return;

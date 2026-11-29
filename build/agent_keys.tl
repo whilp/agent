@@ -52,6 +52,7 @@ Keys.ACTIONS = {
   { name = "copy", where = "log", about = "copy the cell as Markdown", keys = { "c" } },
   { name = "copy-rich", where = "log", about = "copy the cell as rich text", keys = { "C" } },
   { name = "line", where = "log", about = "back to the line", keys = { "Escape", "e" } },
+  { name = "times", where = "log", about = "show or hide every message's time, for this page (times.js)", keys = { "t" } },
 }
 
 function Keys.find(name: string): Keys.Action?
