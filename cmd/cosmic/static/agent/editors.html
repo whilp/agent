@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>editors</title>
+<style>
+body { margin: 0; padding: 16px; background: #0d1117; color: #e6edf3; font: 16px/1.5 system-ui, sans-serif; }
+h2 { font: 700 13px ui-monospace, monospace; color: #8d96a0; margin: 18px 0 6px; }
+.box { display: block; width: 100%; min-height: 48px; padding: 12px; background: #161b22; color: inherit; border: 0; outline: none; font: inherit; border-top: 1px solid #21262d; }
+.box:empty::before { content: attr(data-ph); color: #8d96a0; }
+p { color: #8d96a0; font-size: 13px; }
+</style>
+</head>
+<body>
+<p>Tap each and see whether the bar with the up and down arrows and the check shows over the keyboard.</p>
+<h2>1 textarea (what the page uses now)</h2>
+<textarea class="box" rows="1" placeholder="textarea"></textarea>
+<h2>2 textarea outside a form, readonly until tapped</h2>
+<textarea class="box" rows="1" placeholder="textarea (autocomplete off)" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<h2>3 contenteditable plaintext-only</h2>
+<div class="box" contenteditable="plaintext-only" role="textbox" data-ph="contenteditable plaintext-only"></div>
+<h2>4 contenteditable true</h2>
+<div class="box" contenteditable="true" role="textbox" data-ph="contenteditable true"></div>
+<h2>5 input type=search</h2>
+<input class="box" type="search" placeholder="input search" enterkeyhint="send">
+<h2>6 input type=text, inputmode=text</h2>
+<input class="box" type="text" inputmode="text" placeholder="input text">
+</body>
+</html>
