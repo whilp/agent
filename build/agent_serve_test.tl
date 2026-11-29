@@ -1568,13 +1568,12 @@ local function test_the_line_completes_connect_and_never_shows_a_token()
   end)
 end
 
---- A page that loads afresh is given the session's saved messages, then only this turn's events: kept events alone,
+--- A page that loads afresh is given the session's saved messages, then only the events after them: kept events alone,
 --- past their limits, lost the history and the tool boxes that later events update, and the page showed an empty log.
-local function test_a_fresh_page_gets_the_saved_messages_then_this_turns_events()
-  local messages: {Json.Value} = {
+local function test_a_fresh_page_gets_the_saved_messages_then_the_events_after()
+  local messages: mut {Json.Value} = {
     { role = "user", content = "hi" },
     { role = "assistant", content = { { type = "text", text = "**earlier**" } } },
-    { role = "user", content = "go" },
   }
   local library: Serve.Library = {
     list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set, models = LIBRARY.models,
@@ -1583,6 +1582,12 @@ local function test_a_fresh_page_gets_the_saved_messages_then_this_turns_events(
       return { model = "m", restarts = 0, ended = false, messages = messages }, ""
     end,
   }
+  local fx = fixture(library)
+  -- As the agent does: a message is saved, then told.
+  local function said(message: Json.Value)
+    messages[#messages + 1] = message
+    fx.built.feed(assert(Json.encode({ type = "message", message = message })))
+  end
   local function read_until(body: Stream.Reader, mark: string): string
     local text = ""
     while text:find(mark, 1, true) == nil do
@@ -1592,26 +1597,37 @@ local function test_a_fresh_page_gets_the_saved_messages_then_this_turns_events(
     end
     return text
   end
-  local fx = fixture(library)
+  local function count(text: string, part: string): integer
+    local _, n = text:gsub(part:gsub("%p", "%%%0"), "")
+    return n
+  end
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     -- The session starts again: its history, then more kept events than the limit holds.
     fx.built.feed('{"type":"session","id":4,"model":"m"}')
     for _ = 1, Serve.KEPT + 5 do fx.built.feed('{"type":"request","request":{"input_tokens":10,"output_tokens":1}}') end
-    local res = get(client, "/ui/events", { stream = true })
-    local body = assert(res.stream)
-    local before = read_until(body, 'id="meta"')
-    assert(before:find("<strong>earlier</strong>", 1, true) ~= nil and before:find(">hi<", 1, true) ~= nil, before)
-    assert(body:close())
+    local first = assert(get(client, "/ui/events", { stream = true }).stream)
+    local before = read_until(first, 'id="meta"')
+    assert(count(before, "<strong>earlier</strong>") == 1 and before:find(">hi<", 1, true) ~= nil, before)
+    assert(first:close())
     -- A prompt: the history up to it comes from the saved messages, once, and the turn from its events.
-    fx.built.feed('{"type":"message","message":{"role":"user","content":"go"}}')
-    fx.built.feed('{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"**now**"}]}}')
-    local again = assert(get(client, "/ui/events", { stream = true }).stream)
-    local after = read_until(again, "<strong>now</strong>")
-    local _, his = after:gsub("<strong>earlier</strong>", "")
-    local _, gos = after:gsub(">go<", "")
-    assert(his == 1 and gos == 1 and after:find('<span class="sid">4</span>', 1, true) ~= nil, after)
+    said({ role = "user", content = "go" })
+    said({ role = "assistant", content = { { type = "text", text = "**now**" } } })
+    local second = assert(get(client, "/ui/events", { stream = true }).stream)
+    local after = read_until(second, "<strong>now</strong>")
+    assert(count(after, "<strong>earlier</strong>") == 1 and count(after, ">go<") == 1, after)
+    assert(after:find('<span class="sid">4</span>', 1, true) ~= nil, after)
     assert(after:find("<strong>earlier</strong>", 1, true)! < after:find(">go<", 1, true)!, after)
-    assert(again:close())
+    assert(second:close())
+    -- A turn whose events go past the limits: they start over, the saved messages give the rest, and its open group
+    -- of runs has its live id, so its result (after) finds it.
+    said({ role = "assistant", content = { { type = "tool_use", id = "t9", name = "run", input = { code = "1" } } } })
+    for _ = 1, Serve.KEPT + 5 do fx.built.feed('{"type":"request","request":{"input_tokens":10,"output_tokens":1}}') end
+    said({ role = "user", content = { { type = "tool_result", tool_use_id = "t9", content = "done" } } })
+    local third = assert(get(client, "/ui/events", { stream = true }).stream)
+    local turn = read_until(third, 'id="g-1-sum" hx-swap-oob')
+    assert(count(turn, ">go<") == 1 and count(turn, "<strong>now</strong>") == 1, turn)
+    assert(turn:find('id="g-1-body"', 1, true)! < turn:find('id="t-t9" hx-swap-oob', 1, true)!, turn)
+    assert(third:close())
   end)
 end

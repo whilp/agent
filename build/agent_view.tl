@@ -166,7 +166,7 @@ local record View
   --- A kept session's messages as the live log draws them, with no bar.
   history: function(id: integer, messages: {Json.Value}, html: {Json.Value}): string
   --- The same, its top-level parts one by one.
-  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}): {string}
+  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer): {string}
   --- The session list.
   sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer): string
   --- One session's detail view, with what may be done with it.
@@ -1345,8 +1345,10 @@ function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}): 
   return table.concat(View.history_parts(id, messages, html))
 end
 
---- As [`View.history`], its top-level parts one by one, so a long session can be sent in pieces.
-function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}): {string}
+--- As [`View.history`], its top-level parts one by one, so a long session can be sent in pieces. Where `open` is
+--- given, a group of runs at the very end is drawn with that id, as the live log's open group, so the events that
+--- come after (more runs, their results) find it.
+function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer): {string}
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
     local message = Json.object_of(one)
@@ -1366,12 +1368,12 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
   local group: View.Group = { n = 0, done = 0, bad = 0, hint = "", boxes = {} }
   -- The ids stay apart from a live log's groups (and another session's), which are swapped by id.
   local seq = 1000000 + id * 10000
-  local function flush()
+  local function flush(open_id?: integer)
     if #boxes == 0 then return end
     seq = seq + 1
     group.n = #boxes
-    group.done = #boxes
-    local row = group_html(seq, group, table.concat(boxes))
+    if open_id == nil then group.done = #boxes end
+    local row = group_html(open_id or seq, group, table.concat(boxes))
     parts[#parts + 1] = row
     boxes = {}
     group = { n = 0, done = 0, bad = 0, hint = "", boxes = {} }
@@ -1385,6 +1387,8 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
           if item.run then
             boxes[#boxes + 1] = item.html
             group.bad = group.bad + (if item.failed then 1 else 0 end)
+            group.done = group.done + (if item.done then 1 else 0 end)
+            if not item.done then group.hint = item.hint end
           else
             flush()
             parts[#parts + 1] = item.html
@@ -1401,7 +1405,7 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
       end
     end
   end
-  flush()
+  flush(open)
   return parts
 end
 
@@ -1439,7 +1443,9 @@ function View.github(st: View.GithubState, said?: string): string
   out[#out + 1] = "<label>GitHub</label>"
   -- Signed out, `why` is why the last sign-in ended.
   local shown_note = if said ~= nil and said ~= "" then said elseif st.state == "out" then st.why else nil end
-  if shown_note ~= nil and shown_note ~= "" then out[#out + 1] = '<p class="note">' .. esc(shown_note) .. "</p>" end
+  if shown_note ~= nil and shown_note ~= "" then
+    out[#out + 1] = '<p class="note">' .. esc(shown_note) .. "</p>"
+  end
   local function link(url: string, text: string): string
     return '<a href="' .. Html.raw_attr(Html.escape_attr(url)) .. '" target="_blank" rel="noopener">' .. esc(text) .. "</a>"
   end
