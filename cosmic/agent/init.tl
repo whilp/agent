@@ -137,6 +137,19 @@ local record Agent
     seconds?: number
   end
 
+  --- What names a session: a cheap model of a provider, chosen apart from the session's own, so a session of
+  --- any provider is named, and never by its own, dearer model.
+  record Namer
+    --- Where the request goes, as the session's `provider` ([`cosmic.agent.provider`]).
+    provider: Provider
+    --- The model, as the provider names it.
+    model: string
+    --- What signs the request.
+    sign: Auth.Sign
+    --- The API's root; the provider's where nil.
+    base_url?: string
+  end
+
   --- What [`Agent.new`] makes an agent with. Each field but `sign` and
   --- `cwd` has a default, and each is a field of the agent after.
   record Options
@@ -153,6 +166,8 @@ local record Agent
     --- Where the conversation goes ([`cosmic.agent.provider`]): the Messages API ([`cosmic.agent.anthropic`])
     --- by default. `model` is named as the provider names it, and `sign` signs for it.
     provider?: Provider
+    --- What names the session ([`Agent.Session.title`]); nil for none, so the session stays unnamed.
+    namer?: Namer
     --- The tools the model is offered (cosmic.agent.tools); [`Tools.all`]'s, run alone, by default.
     tools?: {Tools.Tool}
     --- The system prompt; [`Prompt.build`]'s for `cwd` and `tools` by default.
@@ -387,6 +402,8 @@ local record Agent
     mut base_url?: string
     --- Where the conversation goes ([`cosmic.agent.provider`]).
     mut provider: Provider
+    --- What names the session ([`Agent.Session.title`]); nil for none.
+    mut namer?: Agent.Namer
     --- The tools the model is offered, read at each request: a call to
     --- one not here gets a result of not found. The system prompt is not
     --- built again when they change: set `system` to
@@ -492,9 +509,9 @@ local record Agent
     --- `sent_ns`: true, or false and why. Nothing is sent, and true
     --- comes back, where `sent_ns` is nil.
     warm: function(Session): boolean, string
-    --- A name for the conversation in a few words, as a namer on Haiku (the session's own model on OpenRouter)
-    --- reads its words: the name, or nil and why. The request is no part of the conversation: unstreamed, with
-    --- no tools, and not kept.
+    --- A name for the conversation in a few words, as the namer ([`Agent.Namer`]) reads its words: the name,
+    --- or nil and why (also where the session has no namer). The request is no part of the conversation: with
+    --- no tools, a small reply, and not kept.
     title: function(Session): string?, string
     --- Ends the worker and the MCP servers. The database is the caller's to
     --- close. Safe to call more than once; the agent is not to be
@@ -1029,6 +1046,11 @@ local TITLE_SYSTEM <const> = "You name coding sessions. Read the conversation an
   "lower case, no quotes, no final period."
 --- The most bytes of a conversation's words the namer reads.
 local TITLE_READS <const> = 6000
+--- The most tokens a name may take.
+local TITLE_TOKENS <const> = 60
+--- The fields of a request body that a name leaves out.
+local TITLE_DROPS <const>: {string: boolean} = { tools = true, thinking = true, fallbacks = true, diagnostics = true,
+  cache_control = true, context_management = true }
 
 local function title(s: Agent.Session): string?, string
   local parts: mut {string} = {}
@@ -1059,35 +1081,50 @@ local function title(s: Agent.Session): string?, string
     end
   end
   if #parts == 0 then return nil, "the conversation has no words yet" end
-  -- The namer asks the Messages API; another provider names its sessions by the first words alone.
-  if s.provider.name ~= "anthropic" then return nil, "the namer needs the Messages API" end
-  local model = Agent.MODELS.haiku
-  local text, bad = Json.encode({ model = model, max_tokens = 40, system = TITLE_SYSTEM, stream = false,
-    messages = Json.array({ { role = "user", content = table.concat(parts, "\n\n") } }) })
+  local namer = s.namer
+  if namer == nil then return nil, "the session has no namer" end
+  local provider = namer.provider
+  local body = provider.body({ model = namer.model, effort = Agent.effort(namer.model), system = TITLE_SYSTEM,
+    where = "", tools = Json.array({}), messages = { { role = "user", content = table.concat(parts, "\n\n") } },
+    max_tokens = TITLE_TOKENS, stream = true })
+  -- What a turn asks for and a name does not: tools, thinking, a fallback to another model, a cache to
+  -- diagnose or mark, and the server's compaction.
+  local sent: mut {string: Json.Value} = {}
+  for k, v in pairs(body) do
+    if TITLE_DROPS[k] ~= true then sent[k] = v end
+  end
+  local text, bad = Json.encode(sent)
   if text == nil then return nil, tostring(bad) end
-  local signed, sign_why = headers(s)
+  local signed, sign_why = namer.sign()
   if signed == nil then return nil, sign_why end
   local send: Agent.Send = s.send or open
-  local got, why = send((s.base_url or "https://api.anthropic.com") .. "/v1/messages", { method = "POST",
-    headers = signed, body = text, timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(30) })
+  local got, why = send((namer.base_url or provider.base_url) .. provider.path, { method = "POST",
+    headers = provider.headers(signed), body = text, timeout_ns = Clock.seconds(60),
+    connect_timeout_ns = Clock.seconds(30) })
   if got == nil then return nil, why end
-  local pieces: mut {string} = {}
-  while true do
-    local chunk, _ = got.read()
-    if chunk == nil then break end
-    pieces[#pieces + 1] = chunk
-  end
-  got.close()
-  local said = table.concat(pieces)
   if got.status ~= 200 then
-    return nil, "HTTP " .. tostring(got.status) .. ": " .. said:sub(1, 200)
+    local pieces: mut {string} = {}
+    while true do
+      local chunk, _ = got.read()
+      if chunk == nil then break end
+      pieces[#pieces + 1] = chunk
+    end
+    got.close()
+    return nil, provider.explain(got.status, table.concat(pieces))
   end
-  local reply, decode_why = Json.decode_object(said)
-  if reply == nil then return nil, "the reply is not a JSON object: " .. tostring(decode_why) end
+  local reply, stream_why = provider.message(function(): string?, string
+    return got.read()
+  end)
+  got.close()
+  if reply == nil then return nil, stream_why end
   local blocks, _ = Json.to_array(reply["content"])
-  local first, _ = Json.to_object((blocks or {})[1])
-  local name = if first ~= nil then first["text"] else nil end
-  if not (name is string) then return nil, "the reply has no text" end
+  local name: string? = nil
+  for _, b in ipairs(blocks or {}) do
+    local block, _ = Json.to_object(b)
+    local said = if block ~= nil and block["type"] == "text" then block["text"] else nil end
+    if said is string and name == nil then name = said end
+  end
+  if name == nil then return nil, "the reply has no text" end
   local line = name:match("^[^\n]*") or ""
   line = line:gsub("^[%s\"'`]+", ""):gsub("[%s\"'`%.]+$", "")
   if line == "" then return nil, "the reply is blank" end
@@ -1451,6 +1488,7 @@ local class AgentSession is Agent.Session
   mut sign: Auth.Sign
   mut base_url?: string
   mut provider: Provider
+  mut namer?: Agent.Namer
   mut tools: {Tools.Tool}
   mut system: string
   mut where: string
@@ -1532,7 +1570,7 @@ function Agent.new(options: Agent.Options): Agent.Session
   local model = options.model or Agent.MODELS.sonnet
   local agent: AgentSession = {
     model = model, effort = options.effort or Agent.effort(model), sign = options.sign, base_url = options.base_url,
-    provider = options.provider or Anthropic.provider,
+    provider = options.provider or Anthropic.provider, namer = options.namer,
     tools = tools,
     system = options.system or Prompt.build(options.cwd, Prompt.contexts(options.cwd),
       { tools = tools, commands = options.commands == true, loads = options.modules }),

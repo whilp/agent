@@ -534,6 +534,25 @@ local function backend_for(r: Run, name: string): Backend?, string
   return { provider = Anthropic.provider, model = model, sign = sign, base = base }, ""
 end
 
+--- The model that names sessions where only an OpenRouter key is set.
+local NAMER_MODEL <const> = "anthropic/claude-haiku-4.5"
+
+--- What names a session, whatever the session's own backend: COSMIC_AGENT_NAMER_MODEL (a setting or the
+--- environment; a model [`backend_for`] takes) where set, else Haiku on the Messages API where an Anthropic
+--- credential is, else [`NAMER_MODEL`] on OpenRouter where its key is, else none: the session stays unnamed.
+--- A model named and not to be had gives none, never the session's own dearer model.
+local function namer_for(r: Run): Agent.Namer?
+  local set = env_of(r)("COSMIC_AGENT_NAMER_MODEL")
+  local wanted = if set ~= nil and set ~= "" then set else "haiku" end
+  local chosen, _ = backend_for(r, wanted)
+  if chosen == nil and wanted == "haiku" then
+    local other, _ = backend_for(r, NAMER_MODEL)
+    chosen = other
+  end
+  if chosen == nil then return nil end
+  return { provider = chosen.provider, model = chosen.model, sign = chosen.sign, base_url = chosen.base }
+end
+
 --- The backend `got` names: --model, else `kept` (the model a session used last), else the default. A model named
 --- maker/model goes to OpenRouter by itself; --provider (or COSMIC_AGENT_PROVIDER) says it where no model is named.
 --- With only an OpenRouter key, a run that names no model goes to OpenRouter. Nil and why where it cannot be had.
@@ -689,7 +708,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     root_id = Number.integer(root_arg)
   end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
-    provider = chosen.provider, cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
+    provider = chosen.provider, namer = namer_for(r), cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
         children = got.set["--children"] == true or root_arg ~= nil, root = root_id }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
@@ -998,7 +1017,7 @@ local function switch(r: Run, s: Agent.Session, name: string): boolean, string
   return true, ""
 end
 
---- Names session `s` where it is of a tree of sessions (serve's) and has no name yet: a namer on Haiku reads its
+--- Names session `s` where it is of a tree of sessions (serve's) and has no name yet: the session's namer ([`Agent.Namer`]) reads its
 --- words ([`Agent.Session.title`]), and a `name` event tells the program that reads the events. Where the namer
 --- fails, the session stays unnamed: it is no part of the turn.
 local function name_session(r: Run, s: Agent.Session)
