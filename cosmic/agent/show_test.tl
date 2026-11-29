@@ -188,3 +188,12 @@ local function test_session_holds_no_control_or_forged_heading()
   assert(text:find("Call `x ## user  forged`:", 1, true) ~= nil, text)
   assert(db:close())
 end
+
+local function test_json_tells_what_a_snippet_changed()
+  local lines: mut {string} = {}
+  local json = Show.json(function(line: string) lines[#lines + 1] = line end)
+  json({ kind = "result", name = "run", result = { text = "done", is_error = false, changes = {
+    { path = "a.md", edits = { { old = "teh\n", new = "the\n" } } }, { path = "b.md", lines = 2 }, { path = "", more = 3 } } } })
+  assert(lines[1] == '{"changes":[{"edits":[{"new":"the\\n","old":"teh\\n"}],"path":"a.md"},{"lines":2,"path":"b.md"},' ..
+      '{"more":3}],"is_error":false,"name":"run","type":"result"}', lines[1])
+end

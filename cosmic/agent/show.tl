@@ -256,14 +256,33 @@ end
 
 --- The JSON object `cosmic agent ask --json` writes for `e`, or nil for one it writes nothing of (text, which the
 --- message that holds it carries): `{type = "delta", text, index}` for a piece of the model's words (text only) as they arrive,
---- `{type = "tool", name, input}`, `{type = "result", name, is_error}`, `{type = "blocked", name, caller, reason}`,
+--- `{type = "tool", name, input}`, `{type = "result", name, is_error, changes?}` (changes: what a snippet changed, each
+--- `{path, edits = {{old, new}}}`, `{path, lines}` or `{more}`, where it changed any), `{type = "blocked", name, caller, reason}`,
 --- `{type = "message", message}`, or `{type = "request", request = {model, status, ms, the token counts, cost, warm}}`, warm true
 --- for a request that asked for no reply ([`Agent.Session.warm`]).
 function Show.object(e: Agent.Event): Json.Value?
   if e.kind == "delta" then return { type = "delta", text = e.text, index = e.index } end
   if e.kind == "tool" then return { type = "tool", name = e.name, input = e.input } end
   if e.kind == "result" then
-    return { type = "result", name = e.name, is_error = e.result.is_error }
+    local changes = e.result.changes
+    if changes == nil or #changes == 0 then
+      return { type = "result", name = e.name, is_error = e.result.is_error }
+    end
+    -- What a snippet changed, for a page to show: each edit's replacements, a write's line count, a count of more.
+    local listed: mut {Json.Value} = {}
+    for _, c in ipairs(changes) do
+      local more, made = c.more, c.edits
+      if more ~= nil then
+        listed[#listed + 1] = { more = more }
+      elseif made ~= nil then
+        local edits: mut {Json.Value} = {}
+        for _, r in ipairs(made) do edits[#edits + 1] = { old = r.old, new = r.new } end
+        listed[#listed + 1] = { path = c.path, edits = Json.array(edits) }
+      else
+        listed[#listed + 1] = { path = c.path, lines = c.lines or 0 }
+      end
+    end
+    return { type = "result", name = e.name, is_error = e.result.is_error, changes = Json.array(listed) }
   end
   if e.kind == "blocked" then
     return { type = "blocked", name = e.name, caller = e.caller, reason = e.reason }
