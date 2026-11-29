@@ -432,8 +432,8 @@ function View.actions(state: View.State, live: boolean): string
   local label = if state.busy then "Steer" else "Send" end
   local shown = label
   local disabled = if live then "" else " disabled" end
-  local stop = if state.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none"><i aria-hidden="true"></i>Stop</button>' else "" end
-  local status = if state.busy then "working…" else "" end
+  local stop = if state.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none" aria-label="Stop" title="Stop the turn"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="3.5" y="3.5" width="9" height="9" rx="1.6"/></svg></button>' else "" end
+  local status = if state.busy then "working" else "" end
   return '<div id="actions" class="row" hx-swap-oob="true">' .. stop ..
     '<button id="send" type="submit" aria-label="' .. label .. '" title="' .. label .. ' (Enter)"' .. disabled .. ">" ..
     shown .. "</button></div>" ..

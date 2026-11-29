@@ -312,9 +312,11 @@ table.usage td:last-child { color: var(--dim); }
 #send { color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
 .field.typed #send, .field:has(.chip) #send { color: var(--on-accent); background: var(--accent-bg); }
 #send:disabled { opacity: .5; }
-#stop { color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
-#stop i { display: block; width: 8px; height: 8px; background: currentColor; }
-#stop:hover:not(:disabled) { background: var(--bg-inset); }
+/* Stop is an icon alone: a red square, as tall as Send; Steer (Send while a turn runs) keeps its word, outlined in the accent */
+#actions #stop { min-width: 0; width: 30px; padding: 0; color: var(--bad); background: none; box-shadow: inset 0 0 0 1px var(--bad); display: inline-flex; align-items: center; justify-content: center; }
+#stop .ico { width: 14px; height: 14px; }
+#actions #stop:hover:not(:disabled) { background: var(--bg-inset); }
+#actions:has(#stop) #send { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: none; }
 
 /* dialogs: the settings */
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); color: inherit; padding: 0;
@@ -355,6 +357,10 @@ dialog::backdrop { background: var(--backdrop); }
   .bar button { height: 52px; min-width: 44px; padding: 0 8px; }
   #attach { font-size: 26px; min-width: 44px; padding: 0 10px; }
   #fn { font-size: 20px; min-width: 44px; padding: 0 8px; }
+  #actions #stop { width: 44px; }
+  /* while a turn runs the bar has Stop and Steer, so the indicators wait: nothing overlaps */
+  .bar:has(#stop) #stats { display: none; }
+  #stats { overflow: hidden; }
   #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 16px; }
   #actions { gap: 6px; padding-right: 6px; }
   .unpic { width: 26px; height: 26px; }
@@ -443,7 +449,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   #form { background: var(--bg); border-top: 0; padding: 4px 8px calc(6px + env(safe-area-inset-bottom)); }
   html.kb #form { padding-bottom: 6px; }
   .field { background: var(--bg-subtle); border: 1px solid var(--line-muted); border-radius: 18px; }
-  #send { border-radius: 999px; }
+  #send, #stop { border-radius: 999px; }
   .tool pre.diff { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
   #pastbar button.flat { min-width: var(--tap); min-height: var(--tap); }
