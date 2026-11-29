@@ -1923,7 +1923,10 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   end
   local function github_state(): Serve.GithubState
     local who = kept_login()
-    if who ~= nil then return { state = "in", login = who } end
+    if who ~= nil then
+      local own = (env_of(r)("GITHUB_CLIENT_ID") or "") == ""
+      return { state = "in", login = who, install = if own then AgentGithub.INSTALL else nil end }
+    end
     local code = gh_pending
     if code ~= nil and Clock.monotonic_ns() < pending_until then
       return { state = "waiting", code = code.user_code, uri = code.verification_uri, interval = code.interval }

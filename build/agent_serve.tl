@@ -127,6 +127,8 @@ local record Serve
     code?: string
     uri?: string
     interval?: integer
+    --- Where to install the App on repositories.
+    install?: string
   end
 
   --- The GitHub sign-in by the device flow ([`cosmic.github_device`]): the token is kept in settings.db and never
@@ -1069,7 +1071,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local github: string? = nil
     if sign_in ~= nil then
       local st = sign_in.state()
-      github = View.github(st.state, st.login, st.code, st.uri, st.interval)
+      github = View.github(st.state, st.login, st.code, st.uri, st.interval, nil, st.install)
     end
     return View.settings(items, note, at, github), ""
   end
@@ -1078,7 +1080,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
     local shown = st or sign_in.state()
     return ui_html(View.github(shown.state, shown.login, shown.code, shown.uri, shown.interval,
-      if st == nil then why else nil end))
+      if st == nil then why else nil end, shown.install))
   end
   local function ui_settings(text: string, at?: string): Web.Response
     local html, why = settings_html(text, at)

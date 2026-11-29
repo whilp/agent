@@ -179,7 +179,7 @@ local record View
   --- The settings dialog's forms, with `note` over them. The one named `at` (a key's name) is marked for the page
   --- to scroll to.
   settings: function(items: {View.Setting}, note: string, at?: string, github?: string): string
-  github: function(state: string, login?: string, code?: string, uri?: string, interval?: integer, said?: string): string
+  github: function(state: string, login?: string, code?: string, uri?: string, interval?: integer, said?: string, install?: string): string
   --- An error for the page's #notice.
   notice: function(text: string): string
   --- What a page that connects afresh is sent first: an empty log and status.
@@ -1431,12 +1431,15 @@ end
 
 --- The GitHub sign-in at the top of the settings: who is signed in, the code to enter while a sign-in waits, or a
 --- button to start one. `state` is "none" (no App to sign in with), "out", "waiting" or "in".
-function View.github(state: string, login?: string, code?: string, uri?: string, interval?: integer, said?: string): string
+function View.github(state: string, login?: string, code?: string, uri?: string, interval?: integer, said?: string,
+                     install?: string): string
   local out: mut {string} = { '<div class="github" id="github">' }
   out[#out + 1] = "<label>GitHub</label>"
   if said ~= nil and said ~= "" then out[#out + 1] = '<p class="note">' .. esc(said) .. "</p>" end
   if state == "in" then
     out[#out + 1] = "<p>Signed in as <code>" .. esc(login or "?") .. "</code>. The agent pushes and opens pull requests as you.</p>" ..
+      (if install ~= nil then '<small>It reaches only the repositories you <a href="' .. Html.raw_attr(Html.escape_attr(install)) ..
+        '" target="_blank" rel="noopener">install the App on</a>.</small>' else "" end) ..
       '<button type="button" hx-post="/ui/github/logout" hx-target="#github" hx-swap="outerHTML">Sign out</button>'
   elseif state == "waiting" then
     local link = uri or "https://github.com/login/device"

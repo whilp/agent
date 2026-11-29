@@ -72,9 +72,11 @@ local record AgentGithub
     write: function(text?: string): boolean, string
   end
 
-  --- The client ID of the public GitHub App that `cosmic agent` signs in with: "" until one is registered. The
+  --- The client ID of the public GitHub App that `cosmic agent` signs in with (a-cosmic-agent, of cosmic-lua). The
   --- setting GITHUB_CLIENT_ID takes its place.
   CLIENT_ID: string
+  --- Where a person installs that App on their repositories: a user token reaches only those.
+  INSTALL: string
 
   --- A branch [`AgentGithub.push`] pushed.
   record Pushed
@@ -109,7 +111,8 @@ local record AgentGithub
   end
 end
 
-AgentGithub.CLIENT_ID = ""
+AgentGithub.CLIENT_ID = "Iv23lipuPNH5Qp4zdPhJ"
+AgentGithub.INSTALL = "https://github.com/apps/a-cosmic-agent/installations/new"
 
 --- How long a request to GitHub may take.
 local TIMEOUT_NS <const> = Clock.seconds(30)
