@@ -1185,3 +1185,18 @@ local function test_the_theme_command_sets_a_cookie_that_paints_the_next_page()
     assert(ui_post(client, "/ui/do", { cmd = "theme", arg = "neon" }).headers["hx-retarget"] == "#notice")
   end)
 end
+
+local function test_a_child_page_from_an_index_that_lost_its_marks_is_an_error(tmp: string)
+  assert(Fs.write(tmp .. "/index.html", "<body><main></main></body>"))
+  local fx = fixture(nil, nil, nil, nil, nil, Assets.directory(tmp))
+  fx.built.feed('{"type":"session","id":7}')
+  local lane = fx.built.lane(function(_line: string): boolean, string return true, "" end, 7, "")
+  lane.feed('{"type":"session","id":8}')
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    -- The root's page needs neither; a child's page would steer the root without them.
+    assert(get(client, "/").status == 200)
+    local res = get(client, "/s/8")
+    assert(res.status == 500 and res.body:find("sse-connect", 1, true) ~= nil, tostring(res.status))
+  end)
+end

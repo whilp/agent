@@ -352,19 +352,27 @@ local function page(source: Assets.Source, name: string, content_type: string, p
   end
   local data = file.data
   if name == "index.html" then
-    local function put(mark: string, with: string)
+    local function put(mark: string, with: string): boolean
       local at, stop = data:find(mark, 1, true)
-      if at ~= nil and stop ~= nil then data = data:sub(1, at - 1) .. with .. data:sub(stop + 1) end
+      if at == nil or stop == nil then return false end
+      data = data:sub(1, at - 1) .. with .. data:sub(stop + 1)
+      return true
     end
-    put("<!--htmx-->", Html.raw(Htmx.head{ sse = true }))
-    put("<!--past-->", past or "")
+    local _ = put("<!--htmx-->", Html.raw(Htmx.head{ sse = true }))
+    local _ = put("<!--past-->", past or "")
     -- The theme from the page's cookie, so the first paint has its colors (View.theme names only known ones).
-    put('data-theme="github-dark-colorblind"', 'data-theme="' .. View.theme(theme) .. '"')
+    local _ = put('data-theme="github-dark-colorblind"', 'data-theme="' .. View.theme(theme) .. '"')
     if live ~= nil then
       -- A child session's own page: its events and its commands name it, so they reach its child.
       local n = tostring(live)
-      put([[hx-headers='{"x-agent-ui": "1"}']], [[hx-headers='{"x-agent-ui": "1", "x-agent-session": "]] .. n .. [["}' data-session="]] .. n .. '"')
-      put('sse-connect="/ui/events"', 'sse-connect="/ui/events?s=' .. n .. '"')
+      -- Without both, the child's page would show and steer the root: an edit of index.html that drops either
+      -- text is an error here, not a page that quietly talks to the wrong session.
+      local headed = put([[hx-headers='{"x-agent-ui": "1"}']], [[hx-headers='{"x-agent-ui": "1", "x-agent-session": "]] .. n .. [["}' data-session="]] .. n .. '"')
+      local connected = put('sse-connect="/ui/events"', 'sse-connect="/ui/events?s=' .. n .. '"')
+      if not headed or not connected then
+        return Web.text("index.html has lost hx-headers='{\"x-agent-ui\": \"1\"}' or sse-connect=\"/ui/events\", " ..
+            "which a child session's page needs\n", { status = 500 })
+      end
     end
   end
   return Web.text(data, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
