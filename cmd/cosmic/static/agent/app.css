@@ -90,8 +90,14 @@ header#top > span:empty:not(#link) { display: none; }
   background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 /* The connection, first: a dot, and a word only while it is not up ("offline"). Then the short facts, and
    the session's name last, where it is cut. */
-#link { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--bad); font: var(--t-small) var(--sans); }
-#link::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--line); flex: none; }
+/* The dot sits on the letters' middle (half the x-height above the baseline), not on the box's middle: Plex's
+   box has more room above the letters than below, so a box-centered dot looks raised next to "cosmic". So #link
+   is a line box (vertical-align: middle), not a flex box, in the header's own size: then its box and baseline
+   are the same as "cosmic"'s. */
+#link { display: inline-block; flex: none; color: var(--bad); }
+#link::before { content: ""; display: inline-block; vertical-align: middle; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--line); }
+#link:not(:empty)::before { margin-right: 6px; }
 #link.up::before { background: var(--ok); }
 #link.down::before { background: var(--bad); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
@@ -469,6 +475,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 @media (pointer: coarse), (hover: none), (max-width: 600px) {
   header#top #meta, header#top > strong { display: none; }
   header#top #session { display: inline; font-size: var(--t-body); }
+  #link { font-size: var(--t-body); } /* the session's size, so the dot sits on its letters */
   /* the composer: a rounded field on the page's ground, the home indicator's inset under it */
   #form { background: var(--bg); border-top: 0; padding: 4px 8px calc(6px + env(safe-area-inset-bottom)); }
   html.kb #form { padding-bottom: 6px; }
