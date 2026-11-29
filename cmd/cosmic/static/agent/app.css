@@ -218,7 +218,9 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 #model-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
 #model-chip:empty { display: none; }
 #effort-chip { flex: none; }
-#effort-chip.unset { opacity: .55; }
+#effort-chip > span { color: var(--dim); }
+#effort-chip { color: var(--fg); }
+#ctx.show::after { content: attr(data-pct); margin-left: 6px; font: var(--t-small) var(--sans); color: var(--dim); font-variant-numeric: tabular-nums; }
 /* the context meter: a donut filled clockwise as far as the context is used; orange from 80% */
 #ctx { flex: none; display: inline-flex; align-items: center; padding: 4px 6px; }
 #ctx > span { display: block; width: 16px; height: 16px; border-radius: 50%;
@@ -420,6 +422,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   .tool pre.diff { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
   #pastbar button.flat { min-width: var(--tap); min-height: var(--tap); }
+  #model-chip { min-width: var(--tap); }
 }
 /* A phone on its side with the keyboard up has no height to spare for the header. */
 @media (orientation: landscape) and (max-height: 500px) {

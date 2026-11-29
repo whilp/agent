@@ -113,7 +113,7 @@ await p.waitForFunction(() => { const all = document.querySelectorAll("#results 
 check(true, "the search narrows the rows on the server");
 if (process.env.DEBUG) console.log(await p.locator("#results").innerHTML(), await p.textContent("#send"));
 await p.keyboard.press("Enter");
-await p.waitForSelector("#log .note >> text=the next turn uses haiku");
+await p.waitForFunction(() => /haiku/i.test(document.getElementById("model-chip").textContent));
 check(!(await p.locator("#palette").evaluate((d) => d.open)), "running a row closes the palette");
 await p.keyboard.press("Control+k");
 await p.keyboard.type("model openai/gpt-5");
@@ -312,7 +312,7 @@ if (process.env.SERVE_MATCH) {
     await p.waitForFunction((r) => document.querySelector("#results .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(async () => console.log("DBG", query, p.url(), await p.locator("#results").innerHTML()));
     await p.keyboard.press("Enter");
   };
-  const note = (text) => p.waitForSelector(`#log .note >> text=${text}`, { timeout: 8000 }).then(() => true, () => false);
+  const note = (text) => p.waitForFunction((t) => new RegExp(t, "i").test(document.getElementById("model-chip").textContent), text, { timeout: 8000 }).then(() => true, () => false);
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
   await run("fix the bug", "New child");
@@ -320,9 +320,9 @@ if (process.env.SERVE_MATCH) {
   await p.waitForSelector("#link.up");
   const childUrl = p.url();
   await run("model haiku", "Use model haiku");
-  const first = await note("the next turn uses haiku");
+  const first = await note("haiku");
   await run("model sonnet", "Use model sonnet");
-  check(first && await note("the next turn uses sonnet"), "a child's page switches the model twice");
+  check(first && await note("sonnet"), "a child's page switches the model twice");
   const quiet = errors.length;
   try { execSync(`pkill -f "${process.env.SERVE_MATCH}"`); } catch (err) { /* already gone */ }
   for (let i = 0; i < 240; i++) {
@@ -334,7 +334,7 @@ if (process.env.SERVE_MATCH) {
   check(p.url() === childUrl, "the child's page stays open across the restart");
   errors.length = quiet; // the page saw the server go: those errors are the restart's
   await run("model opus", "Use model opus");
-  const switched = await note("the next turn uses opus");
+  const switched = await note("opus");
   const notice = (await p.textContent("#notice")) || "";
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
 }
@@ -466,7 +466,7 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.type("/model haiku");
   await p.waitForFunction(() => { const s = document.getElementById("slash"); return !s.hidden && /haiku/i.test(s.textContent); }, null, { timeout: 3000 });
   await p.keyboard.press("Enter");
-  await p.waitForFunction(() => [...document.querySelectorAll("#log .note")].some((n) => /next turn uses .*haiku/i.test(n.textContent)), null, { timeout: 4000 }).then(() => true, () => false)
+  await p.waitForFunction(() => /haiku/i.test(document.getElementById("model-chip").textContent), null, { timeout: 4000 }).then(() => true, () => false)
     .then((ok) => check(ok, "Enter on \"/model haiku\" switches the model"));
   check(await p.inputValue("#text") === "" && await p.isHidden("#slash"), "and the composer is empty after it");
   const before = await users();

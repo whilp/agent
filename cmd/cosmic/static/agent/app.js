@@ -35,6 +35,7 @@ jump.addEventListener("click", () => { scroller.scrollTop = scroller.scrollHeigh
 // page is pinned back to the top, so the header stays and the composer sits right above the keys.
 // The composer's height is a variable too, for what floats over the log.
 const vv = window.visualViewport;
+let tallest = 0;
 function fit() {
   if (vv) {
     const root = document.documentElement.style;
@@ -43,8 +44,11 @@ function fit() {
   }
   if (scrollY) scrollTo(0, 0);
   document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
-  // With the keyboard up there is no home indicator under the composer.
-  document.documentElement.classList.toggle("kb", !!vv && innerHeight - vv.height > 120);
+  // With the keyboard up there is no home indicator under the composer, so no inset under it. iOS may shrink
+  // innerHeight with the keyboard too, so the test is against the tallest the viewport has been.
+  const typing = document.activeElement && document.activeElement.matches("textarea, input");
+  if (vv) tallest = typing ? Math.max(tallest, Math.round(vv.height)) : Math.round(vv.height);
+  document.documentElement.classList.toggle("kb", !!vv && Math.max(tallest, innerHeight) - vv.height > 120);
   if (stuck) scroller.scrollTop = scroller.scrollHeight;
 }
 // Only a resize (the keyboard) refits; iOS's own panning while a swipe settles must not be fought,
@@ -94,13 +98,21 @@ function showModel() {
   if (modelChip.textContent !== name) modelChip.textContent = name;
   modelChip.title = id ? id + " (change the model)" : "Change the model";
   const effort = meta.dataset.effort || "";
-  effortChip.textContent = effort || "effort";
+  // "effort high", or "effort auto" while the model picks its own.
+  const level = effort || "auto";
+  if (effortChip.dataset.level !== level) {
+    const tag = document.createElement("span");
+    tag.textContent = "effort ";
+    effortChip.replaceChildren(tag, level);
+    effortChip.dataset.level = level;
+  }
   effortChip.classList.toggle("unset", !effort);
   const used = Number(meta.dataset.context || 0), all = Number(meta.dataset.window || 200000);
   const share = all > 0 ? Math.min(1, used / all) : 0;
   meter.hidden = used <= 0;
   meter.style.setProperty("--used", Math.round(share * 100) + "%");
   meter.classList.toggle("full", share >= 0.8);
+  meter.dataset.pct = Math.round(share * 100) + "%";
   meter.title = Math.round(share * 100) + "% of the context (" + used.toLocaleString() + " of " + all.toLocaleString() + " tokens)";
   meter.setAttribute("aria-label", meter.title);
 }
@@ -332,7 +344,8 @@ function openPalette(start = "") {
 $("open-palette").addEventListener("click", () => openPalette());
 modelChip.addEventListener("click", () => openPalette("model "));
 effortChip.addEventListener("click", () => openPalette("effort "));
-meter.addEventListener("click", () => say(meter.title));
+// A tap on the meter shows its share in place, and another hides it: no toast.
+meter.addEventListener("click", () => meter.classList.toggle("show"));
 // The session picker: the palette's "session " scope (its rows carry model, size, cost and day; the
 // "All sessions" row there opens the full list page).
 function openSessions() { if (palette.open) palette.close(); openPalette("session "); }

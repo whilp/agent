@@ -741,11 +741,11 @@ function View.render(state: View.State, line: string): {View.Out}
     local model = Json.string_of(object["model"]) or ""
     state.model = model
     state.effort = ""
-    return log(note("the next turn uses " .. model_name(model)) .. View.meta(state))
+    return log(View.meta(state))
   elseif kind == "effort" then
     local effort = Json.string_of(object["effort"]) or ""
     state.effort = effort
-    return log(note("the next turn thinks at " .. effort .. " effort") .. View.meta(state))
+    return log(View.meta(state))
   elseif kind == "request" then
     local request = Json.object_of(object["request"]) or {}
     state.cost = state.cost + (Json.number_of(request["cost"]) or 0)

@@ -176,7 +176,7 @@ async function portrait(name) {
   await p.keyboard.type("haiku");
   await p.waitForFunction(() => /haiku/i.test(document.querySelector("#results .item")?.textContent || ""));
   await p.locator("#results .item").first().tap();
-  await p.waitForSelector("#log .note >> text=/uses .*haiku/i");
+  await p.waitForFunction(() => /haiku/i.test(document.getElementById("model-chip").textContent));
   await p.waitForFunction(() => !document.getElementById("palette").open, null, { timeout: 2000 }).catch(() => {});
   check(!(await p.evaluate(() => document.getElementById("palette").open)), "a tap on a row runs it and closes the palette");
   check(await p.evaluate(() => document.activeElement !== document.getElementById("text")), "after a palette row runs, the keyboard stays down");
@@ -201,8 +201,7 @@ async function portrait(name) {
   await p.tap("#effort-chip");
   await p.waitForSelector('#palette[open] #results .scope[data-scope="Effort"]');
   await p.locator("#results .item", { hasText: "Effort: high" }).tap();
-  await p.waitForSelector("#log .note >> text=thinks at high effort");
-  await p.waitForFunction(() => document.getElementById("effort-chip").textContent === "high");
+  await p.waitForFunction(() => document.getElementById("effort-chip").textContent.trim() === "effort high");
   check(true, "the effort chip picks the effort, and shows it");
   await p.waitForFunction(() => !document.getElementById("palette").open).catch(() => {});
 
@@ -330,6 +329,8 @@ async function portrait(name) {
     const v = window.visualViewport;
     return { formBottom: f.bottom, vh: v.height, headTop: h.top, scrollY: scrollY, area: document.getElementById("scroller").clientHeight };
   });
+  const gap = await p.evaluate(() => window.visualViewport.height - document.querySelector("#form .field").getBoundingClientRect().bottom);
+  check(gap <= 8, `with the keyboard up the composer sits right on it (${Math.round(gap)} px between)`);
   check(vis.formBottom <= vis.vh + 1, `with the keyboard up the composer is above it (${Math.round(vis.formBottom)} ≤ ${Math.round(vis.vh)})`);
   check(vis.headTop >= 0 && vis.scrollY === 0, "and the header stays in view");
   check(vis.area >= 60, `and the log keeps room (${Math.round(vis.area)} px)`);
