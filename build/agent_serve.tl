@@ -138,6 +138,9 @@ local record Serve
     set_config?: function(id: integer, config: Config.Settings): boolean, string
     --- Proposal `id` ([`Sessions.proposal`]). Nil where none are kept.
     proposal?: function(id: integer): Sessions.Proposal?, string
+    --- The proposals that are `status` ("pending", "approved", "denied", "failed"; any where nil), oldest first
+    --- ([`Sessions.proposals`]). Nil where none are kept.
+    proposals?: function(status?: string): {Sessions.Proposal}?, string
     --- Ends a pending proposal ([`Sessions.resolve`]): true, or false and why.
     resolve?: function(id: integer, status: string, note: string): boolean, string
   end

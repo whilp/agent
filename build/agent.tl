@@ -1910,6 +1910,14 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       if one == nil then return nil, one_why end
       return one, ""
     end,
+    proposals = function(status?: string): {Sessions.Proposal}?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local list, list_why = Sessions.proposals(db, status)
+      local _, _ = db:close()
+      if list == nil then return nil, list_why end
+      return list, ""
+    end,
     resolve = function(id: integer, status: string, note: string): boolean, string
       local db, why = store(r)
       if db == nil then return false, why end
