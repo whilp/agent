@@ -297,7 +297,7 @@ end
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
-local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer): Web.Response
+local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, theme?: string): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -310,6 +310,8 @@ local function page(source: Assets.Source, name: string, content_type: string, p
     end
     put("<!--htmx-->", Html.raw(Htmx.head{ sse = true }))
     put("<!--past-->", past or "")
+    -- The theme from the page's cookie, so the first paint has its colors (View.theme names only known ones).
+    put('data-theme="github-dark-colorblind"', 'data-theme="' .. View.theme(theme) .. '"')
     if live ~= nil then
       -- A child session's own page: its events and its commands name it, so they reach its child.
       local n = tostring(live)
@@ -663,6 +665,11 @@ function Serve.build(options: Serve.Options): Serve.Built
     return from ~= nil and (from == origin or from == origin_name or from == public)
   end
 
+  --- The page's theme, from its cookie (the browser's choice, not the server's).
+  local function theme_of(req: Web.Request): string
+    return View.theme(Cookies.parse(req:header("cookie"))["agent_theme"])
+  end
+
   local function ui_html(body: string): Web.Response
     return Web.html(Html.trust(body), { headers = { ["cache-control"] = "no-store" } })
   end
@@ -718,7 +725,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What the palette offers now, in the order it shows it; the search is View.palette's.
-  local function palette_items(q: string, lane: Lane): {View.Item}
+  local function palette_items(q: string, lane: Lane, theme: string): {View.Item}
     local view = lane.view
     local items: mut {View.Item} = {}
     if view.busy then
@@ -789,6 +796,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
     end
     items[#items + 1] = { group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get", url = "/ui/settings", target = "#settings-body" }
+    for _, t in ipairs(View.theme_items(theme)) do items[#items + 1] = t end
     -- Last, so that Enter on a search that names something else does that: a child with the search as its task.
     local task = q:match("^%s*(.-)%s*$") or ""
     if options.spawn ~= nil and #task >= 3 and root.view.session > 0 then
@@ -985,6 +993,16 @@ function Serve.build(options: Serve.Options): Serve.Built
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
+      if cmd == "theme" then
+        if View.theme(given) ~= given then return ui_fail("not a theme: " .. given) end
+        local res = ui_html("")
+        local ok, trouble = Cookies.set(res, "agent_theme", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400 })
+        if not ok then return ui_fail(tostring(trouble)) end
+        -- The page sets <html data-theme> on this event; the next load has it from the cookie.
+        local applied, bad = Htmx.apply(res, { trigger = { { name = "theme", detail = { name = given } } } })
+        if applied == nil then return ui_fail(tostring(bad)) end
+        return applied
+      end
       local lane = lane_of(req)
       if lane == nil then return ui_fail("that session is not live") end
       if cmd == "stop" then return ui_send(lane, "abort") end
@@ -1026,7 +1044,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/palette", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
-      return ui_html(View.palette(palette_items(q, lane_of(req) or root), q))
+      return ui_html(View.palette(palette_items(q, lane_of(req) or root, theme_of(req)), q))
     end),
     Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
@@ -1063,12 +1081,12 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
       end
       if n ~= nil and live(n) ~= nil and not Htmx.partial(req) then
-        return page(files, "index.html", "text/html; charset=utf-8", nil, n)
+        return page(files, "index.html", "text/html; charset=utf-8", nil, n, theme_of(req))
       end
       local html, why = past_view(given)
       if html == nil then return Web.text(why .. "\n", { status = 404 }) end
       if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html)
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
     end),
     Web.get("/ui/settings", function(_req: Web.Request): Web.Response
       return ui_settings("")
@@ -1095,8 +1113,8 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   for _, one in ipairs(FILES) do
     local path, name, kind = one[1] or "", one[2] or "", one[3] or ""
-    routes[#routes + 1] = Web.get(path, function(_req: Web.Request): Web.Response
-      return page(files, name, kind)
+    routes[#routes + 1] = Web.get(path, function(req: Web.Request): Web.Response
+      return page(files, name, kind, nil, nil, theme_of(req))
     end)
   end
 

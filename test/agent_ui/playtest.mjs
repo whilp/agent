@@ -208,8 +208,9 @@ const bg = () => p.evaluate(() => getComputedStyle(document.body).backgroundColo
 check(await bg() === "rgb(13, 17, 23)", "the main theme is GitHub Dark Colorblind");
 await p.keyboard.press("Control+k");
 await p.keyboard.type("theme light");
-await p.waitForFunction(() => { const all = document.querySelectorAll("#results [data-pick-theme]"); return all.length === 1 && all[0].textContent.includes("Light"); });
-await p.click("#results [data-pick-theme]");
+await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.includes("Light Colorblind"));
+await p.keyboard.press("Enter");
+await p.waitForFunction(() => document.documentElement.dataset.theme === "github-light-colorblind");
 await p.waitForFunction(() => !document.getElementById("palette").open);
 check(await bg() === "rgb(255, 255, 255)", "a Theme row sets the theme");
 check(await p.getAttribute('meta[name="theme-color"]', "content") === "#ffffff", "the bar's color follows the theme");
@@ -217,9 +218,12 @@ await p.reload();
 await p.waitForSelector("#link.up");
 check(await bg() === "rgb(255, 255, 255)", "the theme stays across a reload");
 await shot(p, "7-desktop-light");
-await p.evaluate(() => { localStorage.removeItem("theme"); });
-await p.reload();
-await p.waitForSelector("#link.up");
+check(await p.evaluate(() => document.documentElement.dataset.theme) === "github-light-colorblind", "the server paints the chosen theme from the first byte");
+await p.keyboard.press("Control+k");
+await p.keyboard.type("theme dark");
+await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.includes("Dark Colorblind"));
+await p.keyboard.press("Enter");
+await p.waitForFunction(() => document.documentElement.dataset.theme === "github-dark-colorblind");
 
 // Losing the connection shows, and coming back replays nothing twice.
 await ctx.setOffline(true);

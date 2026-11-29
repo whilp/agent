@@ -51,6 +51,12 @@ local record View
     words: string
   end
 
+  --- A theme of the page: the name `<html data-theme>` takes, and what the palette calls it.
+  record Theme
+    name: string
+    label: string
+  end
+
   record Item
     group: string
     label: string
@@ -78,6 +84,9 @@ local record View
   new: function(): View.State
   palette: function(items: {View.Item}, query: string): string
   scope: function(items: {View.Item}, query: string): View.Scope
+  THEMES: {View.Theme}
+  theme: function(given?: string): string
+  theme_items: function(current: string): {View.Item}
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
   settings: function(items: {View.Setting}, note: string): string
   notice: function(text: string): string
@@ -562,14 +571,16 @@ local function spot(hay: string, word: string): Spot
   return best
 end
 
---- How well `query` fits `text`: the sum of its words' fits, 0 where any word does not fit, 1 for no words.
-local function score(text: string, query: string): number
-  local hay = text:lower()
+--- How well `query` fits a row: the sum of its words' fits, 0 where any word does not fit, 1 for no words.
+--- A word found in the label counts in full; one found only in the group or the row's other words, half.
+local function score(label: string, other: string, query: string): number
+  local shown, rest = label:lower(), other:lower()
   local total = 0.0
   local any = false
   for word in query:lower():gmatch("%S+") do
     any = true
-    local f = spot(hay, word).fit
+    local f = spot(shown, word).fit
+    if f == 0 then f = spot(rest, word).fit / 2 end
     if f == 0 then return 0 end
     total = total + f
   end
@@ -598,8 +609,30 @@ end
 
 local PALETTE_MAX <const> = 40
 
---- Groups whose rows the page adds itself (the theme is the browser's choice), so a scope may name them.
-local PAGE_GROUPS <const>: {string} = { "Theme" }
+--- The page's themes (app.css has a block of colors for each); the first is the main one.
+View.THEMES = {
+  { name = "github-dark-colorblind", label = "GitHub Dark Colorblind" },
+  { name = "github-light-colorblind", label = "GitHub Light Colorblind" },
+  { name = "system", label = "Same as the system" },
+}
+
+--- `given` where it names a theme, else the main theme's name: safe in an attribute either way.
+function View.theme(given?: string): string
+  for _, t in ipairs(View.THEMES) do
+    if t.name == given then return t.name end
+  end
+  return View.THEMES[1]!.name
+end
+
+--- The palette's Theme rows, the current one marked.
+function View.theme_items(current: string): {View.Item}
+  local items: mut {View.Item} = {}
+  for _, t in ipairs(View.THEMES) do
+    items[#items + 1] = { group = "Theme", label = "Theme: " .. t.label, hint = if t.name == current then "current" else nil end,
+      words = "color colour dark light appearance", method = "post", cmd = "theme", arg = t.name }
+  end
+  return items
+end
 
 --- The group a query's first word names, and the rest of the query: "session flaky" or "ses: flaky"
 --- searches only sessions; no scope is "". The word is a group's name, its plural, or the start of one name only
@@ -614,12 +647,6 @@ function View.scope(items: {View.Item}, query: string): View.Scope
     if seen[item.group] == nil then
       seen[item.group] = true
       names[#names + 1] = item.group
-    end
-  end
-  for _, g in ipairs(PAGE_GROUPS) do
-    if seen[g] == nil then
-      seen[g] = true
-      names[#names + 1] = g
     end
   end
   local found = ""
@@ -658,7 +685,7 @@ function View.palette(items: {View.Item}, query: string): string
   local first: mut {string: integer} = {}
   for i, item in ipairs(items) do
     if scope == "" or item.group == scope then
-      local sc = score(item.group .. " " .. item.label .. " " .. (item.words or ""), wanted)
+      local sc = score(item.label, item.group .. " " .. (item.words or ""), wanted)
       if sc > 0 then
         hits[#hits + 1] = { item = item, score = sc, index = i }
         if (best[item.group] or 0) < sc then best[item.group] = sc end
