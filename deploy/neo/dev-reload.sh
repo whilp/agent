@@ -35,7 +35,7 @@ if [ "$full" != "--full" ]; then
     [ "${FORCE:-}" = 1 ] || { echo "dev-reload: fix the errors above (or FORCE=1)" >&2; exit 4; }
   fi
   if [ "$status" -ne 0 ]; then
-    printf '%s\n' "$said" | grep -q "cannot be loaded over\|build the tool instead" || exit "$status"
+    printf '%s\n' "$said" | grep -q -e "cannot be loaded over" -e "build the tool instead" || exit "$status"
     echo "dev-reload: the overlay cannot carry this change; rebuilding the tool" >&2
     full=--full
   fi
