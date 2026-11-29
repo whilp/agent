@@ -220,6 +220,16 @@ end
 local esc = View.escape
 
 function View.user(text: string, pictures?: string): string
+  -- The calls the page ran before this prompt ("[you ran /model haiku]" lines, from serve): each a quiet line above it.
+  local calls: mut {string} = {}
+  local left = text
+  while true do
+    local call, after = left:match("^%[you ran ([^\n]-)%]\n(.*)$")
+    if call == nil or after == nil then break end
+    calls[#calls + 1] = '<p class="call ran"><span class="who">you</span> ran ' .. esc(call) .. "</p>"
+    left = after
+  end
+  if #calls > 0 then return table.concat(calls) .. View.user(left, pictures) end
   if pictures ~= nil and pictures ~= "" then
     return '<div class="msg user">' .. pictures .. (if text ~= "" then '<div class="said">' .. esc(text) .. "</div>" else "" end) .. "</div>"
   end
@@ -274,8 +284,13 @@ function View.report(head: string, rest: string): string
 end
 
 function View.turn(html: string, attrs: string): string
-  if html:sub(1, 21) ~= '<div class="msg user"' then return html end
-  return '<div class="msg user" ' .. attrs .. html:sub(22)
+  -- The calls ran before a prompt come first ([`View.user`]): the prompt's own div takes the attributes.
+  local at = 1
+  if html:sub(1, 19) == '<p class="call ran"' then
+    at = html:find('<div class="msg user"', 1, true) or 1
+  end
+  if html:sub(at, at + 20) ~= '<div class="msg user"' then return html end
+  return html:sub(1, at - 1) .. '<div class="msg user" ' .. attrs .. html:sub(at + 21)
 end
 
 --- `text` cut to at most `limit` bytes, at a character's edge.

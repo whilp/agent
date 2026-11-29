@@ -787,6 +787,11 @@ local function test_the_line_lists_functions_then_their_values()
     assert(listed:find("you</span> ran", 1, true) ~= nil and listed:find('href="/s/4"', 1, true) ~= nil, listed)
     local set = get(client, "/ui/fn/settings").body
     assert(set:find('class="settings-box"', 1, true) ~= nil and set:find('hx-target="closest .settings-box"', 1, true) ~= nil, set)
+    -- The calls ran since the last prompt open the next one.
+    assert(ui_post(client, "/ui/do", { cmd = "effort", arg = "high" }).status == 204)
+    assert(ui_post(client, "/ui/send", { text = "hi" }).status == 204)
+    local said = fx.sent[#fx.sent]!
+    assert(said:find("[you ran /sessions]\\n[you ran /settings]\\n[you ran /effort high]\\nhi", 1, true) ~= nil, said)
     -- A line that names no function has no rows: the page sends it as a prompt.
     assert(get(client, "/ui/line", { query = { text = "etc/hosts is gone" } }).body == "")
   end)
