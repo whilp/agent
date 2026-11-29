@@ -134,13 +134,16 @@ local record Tools
     --- `before`, as a call by code): nil lets it run, a string is why
     --- not, raised in the snippet; a raise blocks it too. `name` is the
     --- call's: history, store.get, store.put, git.add, git.commit, git.branch,
-    --- git.push, github.pr, mcp.servers, mcp.tools or mcp.call, or the name of a tool code may call ([`Tools.for_code`])
+    --- git.push, github.pr, git.fetch, git.pull, github.comment, github.comments, github.pr_state, mcp.servers,
+    --- mcp.tools or mcp.call, or the name of a tool code may call ([`Tools.for_code`])
     --- that the snippet called by [`Host.use`], a name the snippet chose
     --- only among those. `input` is
     --- the arguments it sent, `{}` where they are no object, unchecked:
     --- history's `{query}`, store's `{key, value?}` (put with no value or
     --- null lets the key go), git.add's `{paths}`, git.commit's
     --- `{message}`, git.branch's `{name}`, git.push's `{branch}`, github.pr's `{branch, title, body?, base?, draft?}`,
+    --- git.fetch's and git.pull's `{branch?}`, github.comment's `{number, body}`, github.comments' and
+    --- github.pr_state's `{number}`,
     --- mcp's `{server?, tool?, arguments?}`.
     --- Calls may come at once, from a snippet's tasks, and while its
     --- time runs.
@@ -504,8 +507,10 @@ local function served_git(context: Tools.Context, name: string, given: {string: 
   return oid
 end
 
---- What `git.push` or `github.pr` did, for a snippet of `context`, in the agent's own process, which alone holds the
---- GitHub credential: the branch pushed and its commit, or the pull request's number and page. Refused where no
+--- What `git.push`, `github.pr`, `git.fetch`, `git.pull`, `github.comment`, `github.comments` or `github.pr_state`
+--- did, for a snippet of `context`, in the agent's own process, which alone holds the GitHub credential: the branch
+--- pushed and its commit, the pull request's number and page, the branch fetched (and HEAD moved to it), a comment
+--- made, the comments, or how a pull request stands. Refused where no
 --- credential is set, or where the policy does not let the snippet write the working directory (--sandbox read).
 local function served_github(context: Tools.Context, name: string, given: {string: Json.Value}):
     (Json.Value) | (nil, Failure)
@@ -514,10 +519,63 @@ local function served_github(context: Tools.Context, name: string, given: {strin
     return nil, Failure.new(name .. ": no GitHub credential is set: the agent's user sets GITHUB_TOKEN, or " ..
         "GITHUB_APP_CLIENT_ID and GITHUB_APP_KEY_FILE")
   end
-  local read_only = read_alone(context, name)
-  if read_only ~= nil then return nil, read_only end
+  -- Reading how a pull request stands writes nothing; the rest write the repository or GitHub.
+  if name ~= "github.comments" and name ~= "github.pr_state" then
+    local read_only = read_alone(context, name)
+    if read_only ~= nil then return nil, read_only end
+  end
   local repo, open_why = Git.open(context.cwd)
   if repo == nil then return nil, open_why end
+  if name == "git.fetch" or name == "git.pull" then
+    local wanted = given["branch"]
+    if wanted ~= nil and not (wanted is string) then
+      return nil, Failure.new(name .. ": the branch is no string")
+    end
+    local named: string? = if wanted is string then wanted else nil end
+    local fetch = if name == "git.fetch" then AgentGithub.fetch else AgentGithub.fast_forward end
+    local got, why = fetch(forge, repo, named)
+    if got == nil then return nil, why end
+    return { branch = got.branch, oid = got.oid, objects = got.objects }
+  end
+  if name == "github.comment" or name == "github.comments" or name == "github.pr_state" then
+    local given_number = given["number"]
+    local number = if given_number is number then math.tointeger(given_number) else nil end
+    if number == nil or number < 1 then
+      return nil, Failure.new(name .. ": the call names no number")
+    end
+    if name == "github.pr_state" then
+      local state, why = AgentGithub.pull_state(forge, repo, number)
+      if state == nil then return nil, why end
+      local checks: mut {Json.Value} = {}
+      for _, c in ipairs(state.checks or {}) do
+        local check: mut {string: Json.Value} = { name = c.name, status = c.status }
+        if c.conclusion ~= nil then check["conclusion"] = c.conclusion end
+        checks[#checks + 1] = check
+      end
+      local out: mut {string: Json.Value} = { number = state.number, title = state.title, state = state.state,
+        draft = state.draft, merged = state.merged, head = state.head, head_sha = state.head_sha, base = state.base,
+        url = state.url, checks = Json.array(checks) }
+      if state.mergeable ~= nil then out["mergeable"] = state.mergeable end
+      if state.checks_why ~= nil then out["checks_why"] = state.checks_why end
+      return out
+    end
+    if name == "github.comments" then
+      local listed, why = AgentGithub.comments(forge, repo, number)
+      if listed == nil then return nil, why end
+      local out: mut {Json.Value} = {}
+      for _, c in ipairs(listed) do
+        out[#out + 1] = { id = c.id, author = c.author, body = c.body, created_at = c.created_at, url = c.url }
+      end
+      return Json.array(out)
+    end
+    local text = given["body"]
+    if not (text is string) or text:match("^%s*$") ~= nil then
+      return nil, Failure.new("github.comment: the call has no body")
+    end
+    local made, why = AgentGithub.comment(forge, repo, number, text)
+    if made == nil then return nil, why end
+    return { id = made.id, url = made.url }
+  end
   local branch = given["branch"]
   if not (branch is string) then return nil, Failure.new(name .. ": the call names no branch") end
   if name == "git.push" then
@@ -564,7 +622,10 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
     if name == "git.add" or name == "git.commit" or name == "git.branch" then
       return served_git(context, name, given)
     end
-    if name == "git.push" or name == "github.pr" then return served_github(context, name, given) end
+    if name == "git.push" or name == "github.pr" or name == "git.fetch" or name == "git.pull" or
+        name == "github.comment" or name == "github.comments" or name == "github.pr_state" then
+      return served_github(context, name, given)
+    end
     if name == "session.start" or name == "session.send" or name == "session.rename" or name == "session.configure" or
         name == "session.propose" then
       local sessions = context.sessions
@@ -576,6 +637,7 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
     if name ~= "mcp.servers" and name ~= "mcp.tools" and name ~= "mcp.call" then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
           ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.push, github.pr, " ..
+          "git.fetch, git.pull, github.comment, github.comments, github.pr_state, " ..
           "session.start, session.send, session.rename, session.configure, session.propose, " ..
           "mcp.servers, mcp.tools, mcp.call and use")
     end
@@ -621,6 +683,8 @@ end
 local SERVED <const>: {string: boolean} = {
   ["history"] = true, ["store.get"] = true, ["store.put"] = true, ["cosmic"] = true,
   ["git.add"] = true, ["git.commit"] = true, ["git.branch"] = true, ["git.push"] = true, ["github.pr"] = true,
+  ["git.fetch"] = true, ["git.pull"] = true, ["github.comment"] = true, ["github.comments"] = true,
+  ["github.pr_state"] = true,
   ["session.start"] = true, ["session.send"] = true, ["session.rename"] = true, ["session.configure"] = true,
   ["session.propose"] = true,
   ["mcp.servers"] = true, ["mcp.tools"] = true, ["mcp.call"] = true,
@@ -734,6 +798,7 @@ local function served(context: Tools.Context): Worker.Serve
     if SERVED[name] ~= true then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
           ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.push, github.pr, " ..
+          "git.fetch, git.pull, github.comment, github.comments, github.pr_state, " ..
           "session.start, session.send, session.rename, session.configure, session.propose, " ..
           "mcp.servers, mcp.tools, mcp.call, use " ..
           "and answer")

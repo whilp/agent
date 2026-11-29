@@ -32,6 +32,7 @@ Tools a snippet of run calls with Host.use(name, input), which answers the tool'
 {{- end}}
 {{- with .github}}
 - To share committed work, Host.git_push("{{.}}name") pushes HEAD to a new branch of the origin, and Host.github_pr({branch = "{{.}}name", title = "...", body = "..."}) -> {number, url} opens a draft pull request of it; a branch starts with {{.}}
+- Host.git_pull() fetches HEAD's branch from the origin and fast-forwards to it (Host.git_fetch("main") only fetches, to refs/remotes/origin/main); Host.github_pr_state(n) -> {state, merged, mergeable, checks = {{"{{"}}name, status, conclusion}}} reads a pull request, Host.github_comments(n) its conversation, and Host.github_comment(n, "text") adds to it
 {{- end}}
 {{- if .children}}
 {{- with .root}}

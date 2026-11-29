@@ -25,6 +25,11 @@
 ---       local pushed = assert(AgentGithub.push(forge, repo, "agent/trim"))
 ---       print(assert(AgentGithub.pull(forge, repo, { branch = pushed.branch, title = "Trim lines" })).url)
 ---     end
+---
+--- [`AgentGithub.fetch`] brings a branch of the origin to `refs/remotes/origin/<branch>`, and
+--- [`AgentGithub.fast_forward`] moves HEAD's branch forward to it, both by [`cosmic.git`] with no git program;
+--- [`AgentGithub.comment`], [`AgentGithub.comments`] and [`AgentGithub.pull_state`] talk on a pull request and
+--- read how it stands.
 
 local Clock = require("cosmic.clock")
 local GithubDevice = require("cosmic.github_device")
@@ -91,6 +96,16 @@ local record AgentGithub
     base?: string
     --- Whether it opens as a draft: true where nil.
     draft?: boolean
+  end
+
+  --- A branch [`AgentGithub.fetch`] fetched, or [`AgentGithub.fast_forward`] moved HEAD to.
+  record Fetched
+    --- The branch on the origin: `main`.
+    branch: string
+    --- The commit it is at there, and `refs/remotes/origin/<branch>` now.
+    oid: string
+    --- How many objects came: 0 when the store held them all.
+    objects: integer
   end
 end
 
@@ -313,6 +328,75 @@ function AgentGithub.pull(forge: AgentGithub.Forge, repo: Git.Repo, pull: AgentG
   if token == nil then return nil, token_why end
   return Github.create_pull(token, remote, { title = pull.title, head = pull.branch, base = base, body = pull.body,
     draft = pull.draft ~= false }, forge.github)
+end
+
+--- Fetches the branch `branch` of the origin of `repo` (the origin's default where nil, else what its HEAD names) to
+--- `refs/remotes/origin/<branch>`.
+function AgentGithub.fetch(forge: AgentGithub.Forge, repo: Git.Repo, branch?: string): (AgentGithub.Fetched) | (nil, Failure)
+  if branch ~= nil then
+    local bad = bad_branch(branch)
+    if bad ~= nil then return refuse("the branch " .. branch .. " " .. bad) end
+  else
+    local default, _ = default_branch(repo)
+    branch = default
+  end
+  local remote, remote_why = origin(repo)
+  if remote == nil then return nil, remote_why end
+  local token, token_why = forge.token(remote)
+  if token == nil then return nil, token_why end
+  local ref = if branch ~= nil then "refs/heads/" .. branch else "HEAD" end
+  local got, why = repo:fetch(forge.url or remote.url, { ref }, { headers = Github.push_headers(token),
+    timeout_ns = forge.timeout_ns, remote = "origin", script = forge.script, sent = forge.sent })
+  if got == nil then return nil, why end
+  local name = branch or (got.head or ""):match("^refs/heads/(.+)$")
+  if name == nil then return refuse("the origin's HEAD names no branch: name one") end
+  return { branch = name, oid = got.refs[ref]!, objects = got.objects }
+end
+
+--- Fetches the branch `branch` of the origin (HEAD's branch's name where nil) and moves HEAD's branch forward to
+--- it, as `git pull --ff-only` does: refused where HEAD is not behind it, or where the worktree has changes.
+function AgentGithub.fast_forward(forge: AgentGithub.Forge, repo: Git.Repo, branch?: string):
+    (AgentGithub.Fetched) | (nil, Failure)
+  if branch == nil then
+    local head_ref, why = repo:head_ref()
+    if head_ref == nil then return nil, why end
+    if head_ref == false then return refuse("HEAD is detached: name the branch to pull") end
+    branch = head_ref:gsub("^refs/heads/", "")
+  end
+  local got, why = AgentGithub.fetch(forge, repo, branch)
+  if got == nil then return nil, why end
+  local moved, mwhy = repo:fast_forward("refs/remotes/origin/" .. got.branch)
+  if moved == nil then return nil, mwhy end
+  return got
+end
+
+--- Adds `body` to the conversation of pull request (or issue) `number` on the origin of `repo`.
+function AgentGithub.comment(forge: AgentGithub.Forge, repo: Git.Repo, number: integer, body: string):
+    (Github.Comment) | (nil, Failure)
+  local remote, remote_why = origin(repo)
+  if remote == nil then return nil, remote_why end
+  local token, token_why = forge.token(remote)
+  if token == nil then return nil, token_why end
+  return Github.comment(token, remote, number, body, forge.github)
+end
+
+--- The conversation of pull request (or issue) `number` on the origin of `repo`, oldest first.
+function AgentGithub.comments(forge: AgentGithub.Forge, repo: Git.Repo, number: integer): ({Github.Comment}) | (nil, Failure)
+  local remote, remote_why = origin(repo)
+  if remote == nil then return nil, remote_why end
+  local token, token_why = forge.token(remote)
+  if token == nil then return nil, token_why end
+  return Github.comments(token, remote, number, forge.github)
+end
+
+--- How pull request `number` on the origin of `repo` stands, with its checks.
+function AgentGithub.pull_state(forge: AgentGithub.Forge, repo: Git.Repo, number: integer):
+    (Github.PullState) | (nil, Failure)
+  local remote, remote_why = origin(repo)
+  if remote == nil then return nil, remote_why end
+  local token, token_why = forge.token(remote)
+  if token == nil then return nil, token_why end
+  return Github.pull_state(token, remote, number, forge.github)
 end
 
 return AgentGithub

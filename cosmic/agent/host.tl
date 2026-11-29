@@ -65,6 +65,15 @@
 ---     Host.git_push("agent/trim")
 ---     print(Host.github_pr({ branch = "agent/trim", title = "Trim lines" }).url)
 ---
+--- [`Host.git_fetch`] and [`Host.git_pull`] bring the origin's work in, the same way, with no git program, and
+--- [`Host.github_comment`], [`Host.github_comments`] and [`Host.github_pr_state`] talk on a pull request and read how
+--- it stands (its checks too):
+---
+---     Host.git_pull()
+---     local pr = Host.github_pr_state(7)
+---     for _, c in ipairs(pr.checks) do print(c.name, c.conclusion) end
+---     Host.github_comment(7, "Fixed the failing test.")
+---
 --- [`Host.find`], [`Host.grep`] and [`Host.lines`] are [`cosmic.shell`]'s calls, run in the snippet's own process,
 --- raising where they fail. For the rest of what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), a snippet
 --- requires the module of the same work: [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is read with
@@ -192,6 +201,68 @@ local record Host
     number: integer
     --- Its page.
     url: string
+  end
+
+  --- A branch of the origin [`Host.git_fetch`] fetched, or [`Host.git_pull`] moved HEAD to.
+  record Fetched
+    --- The branch on the origin: `main`.
+    branch: string
+    --- The commit it is at, and `refs/remotes/origin/<branch>` now.
+    oid: string
+    --- How many objects came: 0 when the repository held them all.
+    objects: integer
+  end
+
+  --- A comment on a pull request's conversation, as [`Host.github_comments`] reads it.
+  record Comment
+    --- GitHub's id of it.
+    id: integer
+    --- Who wrote it: a login.
+    author: string
+    --- Its text, in Markdown.
+    body: string
+    --- When: `2026-11-28T20:00:00Z`.
+    created_at: string
+    --- Its place on the page.
+    url: string
+  end
+
+  --- One check run on a pull request's head commit.
+  record Check
+    --- Its name: `test`.
+    name: string
+    --- `queued`, `in_progress` or `completed`.
+    status: string
+    --- Once completed: `success`, `failure` and the rest GitHub names.
+    conclusion?: string
+  end
+
+  --- How a pull request stands, as [`Host.github_pr_state`] reads it.
+  record PullState
+    --- Its number.
+    number: integer
+    --- Its title.
+    title: string
+    --- `open` or `closed`.
+    state: string
+    --- Whether it is a draft.
+    draft: boolean
+    --- Whether it was merged.
+    merged: boolean
+    --- Whether it merges without a conflict; nil while GitHub works it out.
+    mergeable?: boolean
+    --- The branch with the changes.
+    head: string
+    --- The commit that branch is at.
+    head_sha: string
+    --- The branch it merges into.
+    base: string
+    --- Its page.
+    url: string
+    --- The check runs on `head_sha`: none where GitHub would not list them (then `checks_why` says why).
+    checks: {Check}
+    --- Why there are no checks, where GitHub refused to list them.
+    checks_why?: string
   end
 
   --- A line [`Host.grep`] found ([`Shell.Hit`]).
@@ -869,6 +940,96 @@ function Host.github_pr(pull: Host.NewPull): Host.Pull
     error("host: github_pr: " .. (if why ~= nil then tostring(why) else "the agent answered no pull request" end), 2)
   end
   return { number = number, url = url }
+end
+
+--- The fields of `got`, a call's answer, or raises naming `what` and `why`.
+local function answered(got: Json.Value?, why: Failure?, what: string): {string: Json.Value}
+  local fields, _ = Json.to_object(got)
+  if fields == nil then
+    error("host: " .. what .. ": " .. (if why ~= nil then tostring(why) else "the agent answered nothing" end), 3)
+  end
+  return fields
+end
+
+local function fetched(got: Json.Value?, why: Failure?, what: string): Host.Fetched
+  local fields = answered(got, why, what)
+  local branch, oid, count = fields["branch"], fields["oid"], fields["objects"]
+  if not (branch is string) or not (oid is string) or not (count is integer) then
+    error("host: " .. what .. ": the agent answered no branch", 3)
+  end
+  return { branch = branch, oid = oid, objects = count }
+end
+
+--- Fetches the branch `branch` of the origin on GitHub (the origin's default where nil) to
+--- `refs/remotes/origin/<branch>`, by the agent's own process, with no git program. Raises where it refuses, or
+--- where no GitHub credential is set.
+function Host.git_fetch(branch?: string): Host.Fetched
+  local args: {string: Json.Value} = if branch ~= nil then { branch = branch } else {} end
+  local got, why = Host.call("git.fetch", args)
+  return fetched(got, why, "git_fetch")
+end
+
+--- Fetches the branch `branch` of the origin (HEAD's branch's name where nil) and moves HEAD's branch, the index
+--- and the files forward to it, as `git pull --ff-only` does. Raises where HEAD is not behind it, where a tracked
+--- file has changes or an untracked one is in the way, or where no GitHub credential is set.
+function Host.git_pull(branch?: string): Host.Fetched
+  local args: {string: Json.Value} = if branch ~= nil then { branch = branch } else {} end
+  local got, why = Host.call("git.pull", args)
+  return fetched(got, why, "git_pull")
+end
+
+--- Adds `body` (Markdown) to the conversation of pull request `number` on the origin: the comment's page.
+function Host.github_comment(number: integer, body: string): string
+  local got, why = Host.call("github.comment", { number = number, body = body })
+  local fields = answered(got, why, "github_comment")
+  local url = fields["url"]
+  if not (url is string) then error("host: github_comment: the agent answered no comment", 2) end
+  return url
+end
+
+--- The conversation of pull request `number` on the origin, oldest first: the first 100 comments.
+function Host.github_comments(number: integer): {Host.Comment}
+  local got, why = Host.call("github.comments", { number = number })
+  local listed, _ = Json.to_array(got)
+  if listed == nil then
+    error("host: github_comments: " .. (if why ~= nil then tostring(why) else "the agent answered no list" end), 2)
+  end
+  local out: mut {Host.Comment} = {}
+  for _, value in ipairs(listed) do
+    local c, _ = Json.to_object(value)
+    local id, author, body, at, url = c and c["id"], c and c["author"], c and c["body"], c and c["created_at"],
+      c and c["url"]
+    if id is integer and author is string and body is string and at is string and url is string then
+      out[#out + 1] = { id = id, author = author, body = body, created_at = at, url = url }
+    end
+  end
+  return out
+end
+
+--- How pull request `number` on the origin stands: open or closed, merged, mergeable, and the checks on its head.
+function Host.github_pr_state(number: integer): Host.PullState
+  local got, why = Host.call("github.pr_state", { number = number })
+  local f = answered(got, why, "github_pr_state")
+  local n, title, state, head, sha, base, url = f["number"], f["title"], f["state"], f["head"], f["head_sha"],
+    f["base"], f["url"]
+  if not (n is integer) or not (title is string) or not (state is string) or not (head is string) or
+      not (sha is string) or not (base is string) or not (url is string) then
+    error("host: github_pr_state: the agent answered no pull request", 2)
+  end
+  local runs: mut {Host.Check} = {}
+  local listed, _ = Json.to_array(f["checks"])
+  for _, value in ipairs(listed or {}) do
+    local c, _ = Json.to_object(value)
+    local name, status, conclusion = c and c["name"], c and c["status"], c and c["conclusion"]
+    if name is string and status is string then
+      runs[#runs + 1] = { name = name, status = status,
+        conclusion = if conclusion is string then conclusion else nil end }
+    end
+  end
+  local mergeable, checks_why = f["mergeable"], f["checks_why"]
+  return { number = n, title = title, state = state, draft = f["draft"] == true, merged = f["merged"] == true,
+    mergeable = if mergeable is boolean then mergeable else nil end, head = head, head_sha = sha, base = base,
+    url = url, checks = runs, checks_why = if checks_why is string then checks_why else nil end }
 end
 
 --- Makes the branch `name` at HEAD's commit and moves HEAD to it, as `git switch -c name` does: the files and what is

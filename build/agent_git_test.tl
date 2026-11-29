@@ -168,3 +168,65 @@ local function test_a_snippet_pushes_and_opens_a_pull_request()
   assert(unwritten.is_error and unwritten.text:find("read the working directory alone", 1, true) ~= nil,
     unwritten.text)
 end
+
+local PULL <const> = [[
+local Host = require("cosmic.agent.host")
+local pulled = Host.git_pull()
+local state = Host.github_pr_state(7)
+local said = Host.github_comments(7)
+local url = Host.github_comment(7, "Done.")
+return { oid = pulled.oid, objects = pulled.objects, text = Host.read("c.txt"), state = state.state,
+  check = state.checks[1].conclusion, said = said[1].body, url = url }
+]]
+
+--- A snippet pulls the origin's work onto HEAD's branch, by the agent's own process, and reads and adds to a pull
+--- request's conversation.
+local function test_a_snippet_pulls_and_talks_on_a_pull_request()
+  local dir = assert(Fs.mkdtemp("agent-git-"))
+  repository(dir)
+  local config = assert(Fs.read(dir .. "/.git/config"))
+  assert(Fs.write(dir .. "/.git/config", config .. "[remote \"origin\"]\n\turl = https://github.com/o/r\n"))
+  -- The origin is one commit ahead: c.txt added.
+  local up = dir .. "-up"
+  assert(Fs.copy_tree(dir, up))
+  assert(Fs.write(up .. "/c.txt", "three\n"))
+  local upstream = assert(Git.open(up))
+  assert(upstream:add({ "c.txt" }))
+  local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225960, tz = "+0000" }
+  local ahead = assert(upstream:commit({ message = "c", author = who, committer = who }))
+  local pack = (assert(upstream:pack({ ahead }, { assert(upstream:rev("main~1")) })))
+  local advertised = pkt("# service=git-upload-pack\n") .. "0000" ..
+    pkt(ahead .. " HEAD\0ofs-delta symref=HEAD:refs/heads/main\n") .. pkt(ahead .. " refs/heads/main\n") .. "0000"
+  local asked: mut {string} = {}
+  local replies <const>: {string} = {
+    '{"number": 7, "title": "T", "state": "open", "draft": false, "merged": false, "html_url": "https://github.com/o/r/pull/7", ' ..
+      '"head": {"ref": "agent/x", "sha": "abc"}, "base": {"ref": "main"}}',
+    '{"check_runs": [{"name": "test", "status": "completed", "conclusion": "success"}]}',
+    '[{"id": 1, "user": {"login": "will"}, "body": "Please fix.", "created_at": "2026-11-29T20:00:00Z", ' ..
+      '"html_url": "https://github.com/o/r/pull/7#issuecomment-1"}]',
+    '{"id": 2, "user": {"login": "bot"}, "body": "Done.", "created_at": "2026-11-29T20:01:00Z", ' ..
+      '"html_url": "https://github.com/o/r/pull/7#issuecomment-2"}',
+  }
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+    local line = method .. " " .. url .. " " .. tostring((how.headers or {})["Authorization"])
+    asked[#asked + 1] = line
+    return { status = if method == "POST" then 201 else 200 end, body = replies[#asked] or "{}", headers = {} }
+  end
+  local forge: AgentGithub.Forge = { prefix = "agent/", timeout_ns = Clock.seconds(30), pushed = {},
+    url = "http://github.test/o/r.git", github = { timeout_ns = Clock.seconds(30), request = request },
+    token = function(_: Github.Repository): (string) | (nil, Failure) return "t" end,
+    script = { reply("application/x-git-upload-pack-advertisement", advertised),
+      reply("application/x-git-upload-pack-result", pkt("NAK\n") .. pack) } }
+  local w = Worker.new()
+  local policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+  local r = Tools.run("run", { code = PULL }, { cwd = dir, worker = w, policy = policy, github = forge })
+  Worker.close(w)
+  assert(not r.is_error, r.text)
+  assert(r.text:find('"oid":"' .. ahead .. '"', 1, true) ~= nil and r.text:find('"text":"three\\n"', 1, true) ~= nil,
+    r.text)
+  assert(r.text:find('"state":"open"', 1, true) ~= nil and r.text:find('"check":"success"', 1, true) ~= nil, r.text)
+  assert(r.text:find('"said":"Please fix."', 1, true) ~= nil and r.text:find("issuecomment-2", 1, true) ~= nil, r.text)
+  local repo = assert(Git.open(dir))
+  assert(repo:head() == ahead and repo:rev("refs/remotes/origin/main") == ahead)
+  assert(asked[4] == "POST https://api.github.com/repos/o/r/issues/7/comments Bearer t", tostring(asked[4]))
+end
