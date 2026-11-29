@@ -64,6 +64,13 @@ local function test_the_model_rows_say_which_is_current_and_what_needs_a_key()
   local gpt = found["Model: openai/gpt-5"]
   assert(asked == 1 and gpt ~= nil and gpt.disabled == false, tostring(asked))
   assert(gpt.cols ~= nil and gpt.cols[1] == "$1.00/$10.00 per M" and gpt.cols[2] == "400k ctx")
+  local sol = labels(Palette.items(input({ q = "model sol", keyed = true, models = function(): {Json.Value}?, string
+    return { { id = "openai/gpt-6-sol", context = 1050000 } }, ""
+  end })))
+  assert(sol["Use model sol"] == nil and sol["Sol"] ~= nil and sol["Sol"]!.arg == "openai/gpt-6-sol")
+  assert((sol["Sol"]!.cols or {})[2] == "1m ctx")
+  local custom = labels(Palette.items(input({ q = "model vendor/custom" })))
+  assert(custom["Use model vendor/custom"] ~= nil and custom["Use model vendor/custom"]!.arg == "vendor/custom")
 end
 
 local function test_a_kept_session_shown_offers_continue_archive_and_rename()

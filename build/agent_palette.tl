@@ -96,7 +96,7 @@ local function detail(m?: {string: Json.Value}): {string}
   end
   local context = Json.number_of(m["context"])
   if context ~= nil then
-    out[#out + 1] = string.format("%dk ctx", math.floor(context / 1000))
+    out[#out + 1] = human.number(math.floor(context)):lower() .. " ctx"
   end
   return out
 end
@@ -108,7 +108,13 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
   local q, view = input.q, input.view
   local wait = if view.busy then "after the turn ends" else "" end
   local free = q:match("^%s*model%s+(%S+)%s*$")
+  local named = false
   if free ~= nil then
+    for _, row in ipairs(Models.ROWS) do
+      if row.name:lower() == free:lower() then named = true end
+    end
+  end
+  if free ~= nil and not named then
     add({ group = "Model", label = "Use model " .. free, hint = wait, words = "model", method = "post",
       cmd = "model", arg = free, disabled = view.busy })
   end

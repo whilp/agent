@@ -6,9 +6,11 @@ local plural = require("build.plural")
 local record human
 end
 
---- One decimal under 10 of a unit (1.2k), whole units above (17k); a trailing .0 is dropped.
+--- One decimal under 10 of a unit (1.2k), whole units above (17k); halfway ties round to even.
 local function scaled(n: integer, unit: integer, suffix: string): string
-  local tenths = (n * 10 + unit // 2) // unit
+  local quotient = (n * 10) // unit
+  local remainder = (n * 10) % unit
+  local tenths = quotient + (if remainder > unit // 2 or (remainder == unit // 2 and quotient % 2 == 1) then 1 else 0 end)
   if tenths < 100 then
     local whole = tostring(tenths // 10)
     return (if tenths % 10 == 0 then whole else whole .. "." .. tostring(tenths % 10) end) .. suffix
