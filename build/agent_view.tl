@@ -1379,6 +1379,7 @@ end
 --- What a setting is called on the page: "ANTHROPIC_API_KEY" is "Anthropic API key".
 local VENDORS <const>: {string: string} = { ANTHROPIC = "Anthropic", OPENROUTER = "OpenRouter", OPENAI = "OpenAI" }
 local function setting_label(name: string): string
+  if name == "CONTEXT_TARGET" then return "Context target" end
   local vendor = name:match("^(%u+)_API_KEY$")
   if vendor == nil then return name end
   return (VENDORS[vendor] or (vendor:sub(1, 1) .. vendor:sub(2):lower())) .. " API key"

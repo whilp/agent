@@ -142,15 +142,16 @@ function showModel() {
   // The server names the model as people say it ("Sonnet 4.5"); the id is in the title.
   const id = meta.dataset.model || "";
   const name = meta.dataset.name || id;
-  // The model's name after a ◆; the effort is one bar, taller as it thinks harder (○ while the model picks).
-  const label = name ? "◆ " + name : "";
-  if (modelChip.textContent !== label) modelChip.textContent = label;
+  // The model's name beside its icon; the effort is four bars, as many filled as the level (outlined for auto).
+  const label = name || "";
+  modelChip.hidden = label === "";
+  if (modelChip.lastElementChild.textContent !== label) modelChip.lastElementChild.textContent = label;
   modelChip.title = id ? id + " (change the model)" : "Change the model";
   const effort = meta.dataset.effort || "";
   const level = effort || "auto";
-  const bars = { auto: "○", low: "▁", medium: "▃", high: "▅", xhigh: "▇", max: "█" };
+  const filled = { low: 1, medium: 2, high: 3, xhigh: 4, max: 4 }[level] || 0;
   effortChip.dataset.level = level;
-  effortChip.textContent = bars[level] || "▃";
+  effortChip.querySelectorAll("rect").forEach((bar, i) => bar.classList.toggle("on", i < filled));
   effortChip.title = "effort " + level + " (change how hard the next turn thinks)";
   effortChip.setAttribute("aria-label", effortChip.title);
   effortChip.classList.toggle("unset", !effort);
@@ -173,15 +174,16 @@ function showStats() {
   const put = (id, text, title, warn) => {
     const el = $(id);
     el.hidden = text === "";
-    if (el.textContent !== text) el.textContent = text;
+    if (el.lastElementChild.textContent !== text) el.lastElementChild.textContent = text;
     el.title = title;
     el.classList.toggle("warn", !!warn);
   };
   const pct = used > 0 ? Math.round(100 * used / target) : null;
-  put("st-ctx", pct === null ? "" : "◔" + pct + "%",
-    "◔ context: " + used.toLocaleString() + " tokens; the target is " + target.toLocaleString() + " (setting CONTEXT_TARGET)", pct !== null && pct >= 100);
-  put("st-cache", hit === null ? "" : "↻" + hit + "%", "↻ cache: share of input tokens read from the cache", false);
-  put("st-budget", budget === null ? "" : "$" + budget + "%", "$ budget: " + (bal ? bal.dataset.left || "" : ""), budget !== null && budget >= 80);
+  $("ring").style.strokeDasharray = Math.min(100, pct || 0) + " 100";
+  put("st-ctx", pct === null ? "" : pct + "%",
+    "context: " + used.toLocaleString() + " tokens; the target is " + target.toLocaleString() + " (setting CONTEXT_TARGET)", pct !== null && pct >= 100);
+  put("st-cache", hit === null ? "" : hit + "%", "cache: share of input tokens read from the cache", false);
+  put("st-budget", budget === null ? "" : budget + "%", "budget: " + (bal ? bal.dataset.left || "" : ""), budget !== null && budget >= 80);
   stats.hidden = $("st-ctx").hidden && $("st-cache").hidden && $("st-budget").hidden;
 }
 document.body.addEventListener("htmx:afterSwap", (ev) => { if (ev.target && ev.target.id === "st-load") showStats(); });
