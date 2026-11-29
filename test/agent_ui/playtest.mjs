@@ -884,6 +884,35 @@ if (process.env.SERVE_MATCH) {
   check(/third question/.test((await curOf()).text), "find takes a pattern");
   await p.keyboard.press("Escape");
   check(await curOf() === null && await p.evaluate(() => document.activeElement.id === "text"), "Esc in the log goes back to the line");
+  // /keys: the reader's own keys, kept in a cookie and served in /keys.js; /keys reset gives back the defaults.
+  const runLine = async (query, row) => {
+    await p.fill("#text", "");
+    await p.focus("#text");
+    await p.keyboard.type(query);
+    await p.waitForFunction((r) => document.querySelector("#slash .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(() => {});
+    await p.keyboard.press("Enter");
+  };
+  await runLine("/keys down C-j ArrowDown", "/keys down C-j ArrowDown");
+  await p.waitForFunction(() => document.cookie.includes("agent_keys=down:C-j"), null, { timeout: 5000 }).catch(() => {});
+  const ctrlJ = async () => {
+    await p.fill("#text", "");
+    await p.focus("#text");
+    await p.keyboard.press("ArrowUp");
+    await p.keyboard.press("ArrowUp");
+    const before = (await curOf()).i;
+    await p.keyboard.press("Control+j");
+    const after = (await curOf())?.i;
+    await p.keyboard.press("Escape");
+    return after === before + 1;
+  };
+  check(await ctrlJ(), "/keys down C-j ArrowDown: Ctrl+J goes down a cell");
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  check(await ctrlJ(), "the reader's keys stay after a reload");
+  await runLine("/keys reset", "/keys reset");
+  await p.waitForFunction(() => !document.cookie.includes("agent_keys="), null, { timeout: 5000 }).catch(() => {});
+  check(!(await ctrlJ()), "/keys reset gives back the defaults");
+  await p.fill("#text", "");
 
   // Copy: c a cell as Markdown, C as rich text; the bar over a hovered cell; "copy" over a code block.
   await p.fill("#text", "show me markdown");

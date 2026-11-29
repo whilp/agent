@@ -512,7 +512,7 @@ $("fn").addEventListener("click", () => line("/"));
 modelChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/model "));
 effortChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/effort "));
 document.addEventListener("keydown", (ev) => {
-  if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); line("/go "); }
+  if (bound(ev, "go")) { ev.preventDefault(); line("/go "); }
   // Ctrl+1 is the meta session, Ctrl+2..Ctrl+9 the other sessions, lowest number first. ⌘digit stays the browser's
   // (its tabs). A slot with no session, or the one shown, answers 204: the page stays.
   const slot = /^Digit([1-9])$/.exec(ev.code || "");
@@ -995,12 +995,11 @@ findBox.addEventListener("input", () => {
 });
 findBox.addEventListener("keydown", (ev) => {
   if (ev.isComposing) return;
-  const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
   let used = true;
   if (ev.key === "Enter") { findClose(); const el = cur(); if (el) mark(el); else toLine(); }
   else if (ev.key === "Escape") { findClose(); findRe = null; findShow(); if (findFrom) mark(findFrom); else toLine(); }
-  else if (ev.key === "ArrowUp" || (ctrl && ev.key === "p")) findGo(-1, curIndex(cells()) - 1, true);
-  else if (ev.key === "ArrowDown" || (ctrl && ev.key === "n")) findGo(1, curIndex(cells()) + 1, true);
+  else if (bound(ev, "up")) findGo(-1, curIndex(cells()) - 1, true);
+  else if (bound(ev, "down")) findGo(1, curIndex(cells()) + 1, true);
   else used = false;
   if (used) { ev.preventDefault(); ev.stopPropagation(); }
 });
@@ -1026,45 +1025,59 @@ document.addEventListener("keydown", (ev) => {
   sel.addRange(range);
 });
 // Keys off the line: in the log when a cell is current (above), else any printable key types in the line.
-const MOVES = ["ArrowUp", "ArrowDown", "j", "k", "n", "N"];
+// Which key does what is the table /keys.js sets (build/agent_keys.tl), with the reader's own keys from /keys.
+let KEYS = window.agentKeys || {};
+document.body.addEventListener("keys", (ev) => { if (ev.detail && typeof ev.detail === "object") KEYS = ev.detail; });
+// A key as the table writes it: modifiers, then the key's name ("C-p", "S-Space", "G", "/").
+function keyOf(ev) {
+  const k = ev.key === " " ? "Space" : ev.key;
+  return (ev.ctrlKey ? "C-" : "") + (ev.metaKey ? "M-" : "") + (ev.altKey ? "A-" : "") + (ev.shiftKey && k.length > 1 ? "S-" : "") + k;
+}
+function bound(ev, action) { const list = KEYS[action]; return Array.isArray(list) && list.includes(keyOf(ev)); }
+const LOG_ACTIONS = ["up", "down", "first", "last", "next-prompt", "last-prompt", "level", "toggle", "log-level", "log-level-back",
+  "turn-boxes", "find", "find-up", "find-down", "copy", "copy-rich", "line"];
+const MOVES = ["up", "down", "next-prompt", "last-prompt", "find-up", "find-down"];
+function act(name, el) {
+  if (name === "up") step(-1);
+  else if (name === "down") step(1);
+  else if (name === "first") mark(cells()[0]);
+  else if (name === "last") { const all = cells(); mark(all[all.length - 1]); }
+  else if (name === "level") cycleCell(el);
+  else if (name === "toggle") toggle(el);
+  else if (name === "log-level" || name === "log-level-back") cycleLog(name === "log-level" ? 1 : -1);
+  else if (name === "line") toLine();
+  else if (name === "find") findOpen();
+  else if (name === "find-up" || name === "find-down") {
+    if (!findRe) return false;
+    const d = name === "find-up" ? -1 : 1;
+    findGo(d, curIndex(cells()) + d);
+  } else if (name === "copy" || name === "copy-rich") copyCell(el, name === "copy-rich");
+  else if (name === "next-prompt" || name === "last-prompt") {
+    const all = turns(), at = turnOf(el), here = el === all[at];
+    if (name === "last-prompt") mark(all[Math.max(0, here ? at - 1 : at)]);
+    else if (at + 1 < all.length) mark(all[at + 1]);
+    else { const every = cells(); mark(every[every.length - 1]); }
+  } else if (name === "turn-boxes") {
+    const boxes = turnParts(Math.max(0, turnOf(el))).flatMap((one) => [...(one.matches("details") ? [one] : []), ...one.querySelectorAll("details")])
+      .filter((d) => d.closest(".tool, .runs, .msg.report"));
+    const open = boxes.some((d) => !d.open);
+    for (const d of boxes) d.open = open;
+  } else return false;
+  return true;
+}
 document.addEventListener("keydown", (ev) => {
-  if (ev.metaKey || ev.altKey) return;
   const t = ev.target;
   if (t instanceof Element && t.closest("input, textarea, select, [contenteditable], dialog")) return;
   if (!menu.hidden) return;
   const key = ev.key, el = cur();
-  if (ev.ctrlKey) {
-    if (el && !ev.shiftKey && (key === "p" || key === "n")) { ev.preventDefault(); step(key === "n" ? 1 : -1); }
-    return;
-  }
-  if (ev.repeat && !(el && MOVES.includes(key))) return;
-  if (key === " " && !el && t instanceof Element && t.closest("button, a, summary")) return; // Space presses what has the focus
   if (el) {
-    let used = true;
-    if (key === "ArrowUp") step(-1);
-    else if (key === "ArrowDown") step(1);
-    else if (key === "g" || key === "Home") mark(cells()[0]);
-    else if (key === "G" || key === "End") { const all = cells(); mark(all[all.length - 1]); }
-    else if (key === " " && ev.shiftKey) cycleCell(el);
-    else if (key === " " || key === "Enter") toggle(el);
-    else if (key === "z" || key === "Z") cycleLog(key === "z" ? 1 : -1);
-    else if (key === "Escape" || key === "e") toLine();
-    else if (key === "/") findOpen();
-    else if ((key === "n" || key === "N") && findRe) findGo(key === "n" ? -1 : 1, curIndex(cells()) + (key === "n" ? -1 : 1));
-    else if (key === "c" || key === "C") copyCell(el, key === "C");
-    else if (key === "j" || key === "k") {
-      const all = turns(), at = turnOf(el), here = el === all[at];
-      if (key === "k") mark(all[Math.max(0, here ? at - 1 : at)]);
-      else if (at + 1 < all.length) mark(all[at + 1]);
-      else { const every = cells(); mark(every[every.length - 1]); }
-    } else if (key === "o") {
-      const boxes = turnParts(Math.max(0, turnOf(el))).flatMap((one) => [...(one.matches("details") ? [one] : []), ...one.querySelectorAll("details")])
-        .filter((d) => d.closest(".tool, .runs, .msg.report"));
-      const open = boxes.some((d) => !d.open);
-      for (const d of boxes) d.open = open;
-    } else used = false;
-    if (used) { ev.preventDefault(); return; }
+    for (const name of LOG_ACTIONS.filter((n) => bound(ev, n))) {
+      if (ev.repeat && !MOVES.includes(name)) { ev.preventDefault(); return; }
+      if (act(name, el)) { ev.preventDefault(); return; }
+    }
   }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
+  if (key === " " && !el && t instanceof Element && t.closest("button, a, summary")) return; // Space presses what has the focus
   if (key.length === 1) {
     ev.preventDefault();
     unmark();
@@ -1075,21 +1088,21 @@ document.addEventListener("keydown", (ev) => {
     box.dispatchEvent(new Event("input", { bubbles: true }));
   }
 });
-// From the line into the log: ArrowUp (or Ctrl+P) with the caret at the start (so a long line still moves
-// its caret up) goes to the last cell; Esc on an empty line (no rows, no OK?) to the prompt at the top.
+// From the line into the log: the "log" keys with the caret at the start (so a long line still moves its caret
+// up) go to the last cell; the "browse" keys on an empty line (no rows, no OK?) to the prompt at the top.
 box.addEventListener("keydown", (ev) => {
-  if (ev.defaultPrevented || ev.isComposing || !slash.hidden || ev.metaKey || ev.altKey || ev.shiftKey) return;
-  const up = (ev.key === "ArrowUp" && !ev.ctrlKey) || (ev.ctrlKey && ev.key === "p");
-  if (!up || box.selectionStart !== 0 || box.selectionEnd !== 0) return;
+  if (ev.defaultPrevented || ev.isComposing || !slash.hidden || !bound(ev, "log")) return;
+  if (box.selectionStart !== 0 || box.selectionEnd !== 0) return;
   const all = cells();
   if (!all.length) return;
   ev.preventDefault();
   mark(all[all.length - 1]);
 });
 box.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Escape" || ev.defaultPrevented || val() !== "" || !slash.hidden || asking) return;
+  if (!bound(ev, "browse") || ev.defaultPrevented || val() !== "" || !slash.hidden || asking) return;
   const all = turns();
   if (!all.length) return;
+  ev.preventDefault();
   const at = turnAt();
   mark(all[at < 0 ? all.length - 1 : at]);
 });

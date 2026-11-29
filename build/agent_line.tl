@@ -5,6 +5,7 @@
 ---
 --- [`Line.items`] is pure: the rows for a line, and the words to search them with.
 
+local Keys = require("build.agent_keys")
 local Palette = require("build.agent_palette")
 local type View = require("build.agent_view")
 
@@ -46,7 +47,7 @@ end
 --- The palette rows of `input` (searched as `q`) for which `keep` is true.
 local function rows_of(input: Palette.Input, q: string, keep: function(item: View.Item): boolean): {View.Item}
   local copy: Palette.Input = {
-    q = q, theme = input.theme, reveal = input.reveal, times = input.times, view = input.view, can_sleep = input.can_sleep, live = input.live,
+    q = q, theme = input.theme, reveal = input.reveal, times = input.times, keys = input.keys, view = input.view, can_sleep = input.can_sleep, live = input.live,
     working = input.working, asleep = input.asleep, sessions = input.sessions, shown = input.shown, root = input.root,
     models = input.models, keyed = input.keyed, can_wake = input.can_wake, can_archive = input.can_archive,
     can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events, usage = input.usage,
@@ -101,6 +102,7 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   add("theme", "name · the page's colors", false, true)
   add("reveal", "on | off · show a reply word by word", false, true)
   add("times", "on | off · show every message's time, not only on hover", false, true)
+  add("keys", "action keys · change a key binding (or reset)", false, true)
   if input.can_spawn and input.root > 0 then
     add("tutorial", "learn this page, one step at a time", true, false)
   end
@@ -240,6 +242,43 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
     if service == "" then
       table.insert(out, 1, { group = "Functions", fn = true, label = "/connect", hint = "what is connected", words = "connect",
         method = "post", cmd = "connect", arg = "" })
+    end
+    return { items = out, query = "" }
+  elseif n == "keys" then
+    -- "/keys": each action and its keys; "/keys up C-k ArrowUp" binds those; "/keys up" with nothing after it,
+    -- or "/keys reset up", gives back the defaults; "/keys reset" all of them.
+    local kname, krest = words:match("^%s*(%S*)%s*(.-)%s*$")
+    local aname, args = kname or "", krest or ""
+    local merged = Keys.merged(input.keys)
+    local out: mut {View.Item} = {}
+    local action = Keys.find(aname)
+    if aname == "reset" then
+      local one = Keys.find(args)
+      out[1] = { group = "Functions", fn = true, label = "/keys reset" .. (if one ~= nil then " " .. one.name else "" end),
+        hint = if one ~= nil then "give " .. one.name .. " back " .. table.concat(one.keys, ", ") else "every key back to its default" end,
+        words = "keys reset", method = "post", cmd = "keys", arg = "reset" .. (if one ~= nil then " " .. one.name else "" end) }
+    elseif action ~= nil and words:match("^%s*%S+%s") ~= nil then
+      local bad: mut {string} = {}
+      for spec in args:gmatch("%S+") do
+        if not Keys.valid(spec) then bad[#bad + 1] = spec end
+      end
+      out[1] = { group = "Functions", fn = true, label = "/keys " .. action.name .. (if args ~= "" then " " .. args else "" end),
+        hint = if #bad > 0 then "not a key: " .. table.concat(bad, " ") .. " (C-, M-, A-, S- then a key)"
+          elseif args == "" then "give back " .. table.concat(action.keys, ", ") else action.about end,
+        disabled = #bad > 0, words = "keys " .. action.name, method = "post", cmd = "keys", arg = action.name .. " " .. args }
+    else
+      for _, a in ipairs(Keys.ACTIONS) do
+        if a.name:sub(1, #aname) == aname then
+          local keys = merged[a.name] or {}
+          out[#out + 1] = { group = "Functions", fn = true, label = "/keys " .. a.name,
+            hint = (if #keys > 0 then table.concat(keys, ", ") else "no key" end) .. " · " .. a.about,
+            words = "keys " .. a.name, method = "get", fill = "/keys " .. a.name .. " " }
+        end
+      end
+      if aname == "" or ("reset"):sub(1, #aname) == aname then
+        out[#out + 1] = { group = "Functions", fn = true, label = "/keys reset", hint = "every key back to its default",
+          words = "keys reset", method = "post", cmd = "keys", arg = "reset" }
+      end
     end
     return { items = out, query = "" }
   elseif n == "context" then

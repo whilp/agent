@@ -34,6 +34,8 @@ local record Palette
     --- Whether every message shows its time ("on") or only on hover and on the marked prompt ("off", the default),
     --- from the page's cookie.
     times?: string
+    --- The page's agent_keys cookie: the reader's own keys ([`build.agent_keys`]).
+    keys?: string
     --- The page's live session.
     view: View.State
     --- Whether the page's live session may be put to sleep (any but the meta session).

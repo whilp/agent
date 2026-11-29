@@ -133,3 +133,12 @@ local function test_the_empty_line_offers_the_tutorial()
   local by = labels(Line.items(input(), ""))
   assert(by["/tutorial"]!.cmd == "tutorial" and by["/tutorial"]!.fill == nil)
 end
+
+local function test_keys_lists_the_actions_and_binds_one()
+  local by = labels(Line.items(input(), "keys "))
+  assert(by["/keys up"]!.fill == "/keys up " and by["/keys reset"]!.cmd == "keys")
+  local bind = Line.items(input(), "keys up C-k ArrowUp").items
+  assert(#bind == 1 and bind[1]!.cmd == "keys" and bind[1]!.arg == "up C-k ArrowUp" and bind[1]!.disabled ~= true)
+  local bad = Line.items(input(), "keys up x-y").items
+  assert(bad[1]!.disabled == true)
+end

@@ -37,6 +37,7 @@ local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
+local Keys = require("build.agent_keys")
 local Line = require("build.agent_line")
 local Palette = require("build.agent_palette")
 local Tutorial = require("build.agent_tutorial")
@@ -1441,7 +1442,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local settings = settings_set()
     return {
       q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
-      times = Cookies.parse(req:header("cookie"))["agent_times"], view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
+      times = Cookies.parse(req:header("cookie"))["agent_times"], keys = Cookies.parse(req:header("cookie"))["agent_keys"], view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
       live = live_rows, working = working, asleep = asleep(), sessions = sessions, shown = viewing(req, lane),
       root = root.view.session, models = options.library.models,
       keyed = settings["OPENROUTER_API_KEY"] == true,
@@ -1641,6 +1642,40 @@ function Serve.build(options: Serve.Options): Serve.Built
         local ok, trouble = Cookies.set(res, "agent_times", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = false })
         if not ok then return ui_fail(tostring(trouble)) end
         local applied, bad = Htmx.apply(res, { trigger = { { name = "times", detail = { on = given == "on" } } } })
+        if applied == nil then return ui_fail(tostring(bad)) end
+        return applied
+      end
+      if cmd == "keys" then
+        -- "/keys up C-k ArrowUp" binds an action's keys ("/keys up" alone gives back its defaults), "/keys reset [up]"
+        -- gives back one or all. The reader's keys are the page's agent_keys cookie; the page gets the new table now.
+        local over: mut {string: {string}} = {}
+        for k, list in pairs(Keys.parse(Cookies.parse(req:header("cookie"))["agent_keys"])) do over[k] = list end
+        local name, found_rest = given:match("^(%S+)%s*(.-)%s*$")
+        local rest = found_rest or ""
+        if name == "reset" then
+          if rest == "" then over = {} elseif Keys.find(rest) ~= nil then over[rest] = nil else return ui_fail("no action " .. rest) end
+        elseif name ~= nil and Keys.find(name) ~= nil then
+          local keys: mut {string} = {}
+          for spec in rest:gmatch("%S+") do
+            if not Keys.valid(spec) then return ui_fail("not a key: " .. spec) end
+            keys[#keys + 1] = spec
+          end
+          if #keys == 0 then over[name] = nil else over[name] = keys end
+        else
+          return ui_fail("no action " .. tostring(name))
+        end
+        local value = Keys.format(over)
+        local res = ui_html("")
+        local ok, trouble = Cookies.set(res, "agent_keys", value, { secure = secure, same_site = "Strict", path = "/", max_age = (if value == "" then 0 else 400 * 86400 end), http_only = false })
+        if not ok then return ui_fail(tostring(trouble)) end
+        local merged = Keys.merged(value)
+        local detail: mut {string: Json.Value} = {}
+        for k, list in pairs(merged) do
+          local l: mut {Json.Value} = {}
+          for i, s in ipairs(list) do l[i] = s end
+          detail[k] = l
+        end
+        local applied, bad = Htmx.apply(res, { trigger = { { name = "keys", detail = detail } } })
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end
@@ -2023,6 +2058,11 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
   }
 
+  -- The key table, with the reader's keys from the agent_keys cookie, as a script app.js finds already run.
+  routes[#routes + 1] = Web.get("/keys.js", function(req: Web.Request): Web.Response
+    return Web.text(Keys.script(Cookies.parse(req:header("cookie"))["agent_keys"]),
+      { headers = { ["content-type"] = "text/javascript; charset=utf-8", ["cache-control"] = "no-store" } })
+  end)
   for _, one in ipairs(FILES) do
     local path, name, kind = one[1] or "", one[2] or "", one[3] or ""
     routes[#routes + 1] = Web.get(path, function(req: Web.Request): Web.Response
