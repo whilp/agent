@@ -79,9 +79,12 @@ header#top #meta { flex: 0 1 auto; }
 /* Installed desktop app with window-controls-overlay on: the header is the title bar. It sits in the
    strip Chrome leaves free (env titlebar-area-*), drags the window, and keeps its buttons clickable. */
 @media (display-mode: window-controls-overlay) {
-  header#top { height: env(titlebar-area-height, 40px); box-sizing: border-box; app-region: drag; -webkit-app-region: drag;
-    padding-left: max(16px, env(titlebar-area-x, 0px));
-    padding-right: max(16px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); user-select: none; }
+  header#top { height: env(titlebar-area-height, 40px); box-sizing: border-box; align-items: center; border-bottom: 0;
+    app-region: drag; -webkit-app-region: drag; user-select: none; gap: 12px;
+    padding-left: calc(env(titlebar-area-x, 0px) + 12px);
+    padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 16px); }
+  header#top > * { line-height: 1; }
+  header#top #link { margin-right: 4px; }
   header#top button, header#top a { app-region: no-drag; -webkit-app-region: no-drag; }
 }
 
