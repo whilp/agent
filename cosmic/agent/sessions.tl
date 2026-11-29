@@ -313,6 +313,9 @@ local record Sessions
 
   --- The most bytes of a session's name ([`Sessions.rename`]).
   MAX_NAME: integer
+
+  --- The role of a directory's meta session ([`Sessions.meta`]): the one `serve` shows first, which manages the others.
+  META: string
 end
 
 --- What version 2 adds to version 1: the values a snippet keeps ([`Sessions.keep`]).
@@ -716,6 +719,44 @@ function Sessions.archive(db: Sqlite.Handle, id: integer, on: boolean): boolean,
   return true, ""
 end
 
+--- The meta session of `cwd` ([`Sessions.META`]): the newest one not archived whose config's role is "meta", or nil
+--- where it has none (why is "" then).
+function Sessions.meta(db: Sqlite.Handle, cwd: string): integer?, string
+  local rows, why = db:rows([[SELECT id FROM sessions WHERE cwd = ?1 AND archived = 0 AND json_valid(config)
+    AND config ->> '$.role' = ?2 ORDER BY id DESC LIMIT 1]], { { text = cwd }, { text = Sessions.META } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then return nil, "" end
+  return row:integer(1), ""
+end
+
+--- Empties session `id`'s context: its messages, the tools' outputs and the requests that made them, and the files
+--- its runs changed go to a new session, archived, named "cleared from #<id>", begun at `seconds`; `id` keeps its
+--- number, its name, its config and the values its snippets kept, and goes on with no message. The new session's id,
+--- or nil and why. All or none, in one transaction.
+function Sessions.clear(db: Sqlite.Handle, id: integer, seconds: integer): integer?, string
+  local made: integer? = nil
+  local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
+    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended, archived, name)
+      SELECT cwd, ?2, model, 1, 1, ?3 FROM sessions WHERE id = ?1]],
+      { { integer = id }, { integer = seconds }, { text = "cleared from #" .. tostring(id) } })
+    if not ok then return nil, why end
+    if db:changes() == 0 then
+      return nil, Failure.new("no session " .. tostring(id) .. " to clear")
+    end
+    local into = db:last_insert_rowid()
+    made = into
+    local both: {Sqlite.Value} = { { integer = id }, { integer = into } }
+    for _, t in ipairs({ "messages", "messages_fts", "outputs", "requests", "changes" }) do
+      local moved, move_why = db:run("UPDATE " .. t .. " SET session = ?2 WHERE session = ?1", both)
+      if not moved then return nil, move_why end
+    end
+    return db:run("UPDATE sessions SET restarts = 0, ended = 1 WHERE id = ?1", { { integer = id } })
+  end)
+  if not transacted then return nil, tostring(transact_why) end
+  return made, ""
+end
+
 --- Session `id`'s config ([`cosmic.agent.config`]): empty where none is kept, or nil and why (no such session, or a
 --- config that is not well formed).
 function Sessions.config(db: Sqlite.Handle, id: integer): Config.Settings?, string
@@ -806,6 +847,7 @@ end
 
 --- The most bytes of a session's name.
 Sessions.MAX_NAME = 120
+Sessions.META = "meta"
 
 --- Names session `id` `name`, trimmed, or lets its name go where it is nil or blank: true, or false and why.
 function Sessions.rename(db: Sqlite.Handle, id: integer, name?: string): boolean, string
