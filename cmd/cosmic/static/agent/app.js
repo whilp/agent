@@ -5,7 +5,7 @@
 // when the page's files change.
 const $ = (id) => document.getElementById(id);
 const scroller = $("scroller"), box = $("text"), form = $("form");
-const settings = $("settings"), jump = $("jump"), notice = $("notice");
+const jump = $("jump"), notice = $("notice");
 // The composer's text; .typed on its box lights Send.
 const val = () => box.value;
 function typed() { box.closest(".field").classList.toggle("typed", val().trim() !== ""); }
@@ -66,7 +66,7 @@ new ResizeObserver(fit).observe(form);
 // A swipe on what does not scroll (the header, the composer's bar, a short composer) must not drag
 // the whole page: iOS would rubber-band it, and the page would bob while the viewport settles.
 // Only the log, lists, code and a composer with more text than shows may take a swipe.
-const SCROLLS = "#scroller, #past, #slash, #chips, #settings-body, pre, .returned, .msg.md table";
+const SCROLLS = "#scroller, #past, #slash, #chips, pre, .returned, .msg.md table";
 // A scroller at its end must not take a swipe further either: iOS would bounce it, and the bounce
 // pulls the visual viewport (and the composer) along. So a swipe past an end is stopped, and on the
 // log, a swipe down with the keyboard up puts the keyboard away, as in Messages.
@@ -94,7 +94,7 @@ form.addEventListener("pointerdown", (ev) => {
 
 // The model, beside the picture button: what the header says, and a tap opens the model picker.
 // (The server swaps #meta whole, so watch the header and read it afresh.)
-const modelChip = $("model-chip"), effortChip = $("effort-chip"), meter = $("ctx");
+const modelChip = $("model-chip"), effortChip = $("effort-chip"), stats = $("stats");
 function showModel() {
   const meta = $("meta");
   if (!meta) return;
@@ -113,15 +113,32 @@ function showModel() {
     effortChip.dataset.level = level;
   }
   effortChip.classList.toggle("unset", !effort);
-  const used = Number(meta.dataset.context || 0), all = Number(meta.dataset.window || 200000);
-  const share = all > 0 ? Math.min(1, used / all) : 0;
-  meter.hidden = used <= 0;
-  meter.style.setProperty("--used", Math.round(share * 100) + "%");
-  meter.classList.toggle("full", share >= 0.8);
-  meter.dataset.pct = Math.round(share * 100) + "%";
-  meter.title = Math.round(share * 100) + "% of the context (" + used.toLocaleString() + " of " + all.toLocaleString() + " tokens)";
-  meter.setAttribute("aria-label", meter.title);
+  showStats();
 }
+// The footer's indicators, in whole percent: the context against the session's target length (a setting), the
+// share of input read from the cache, and the budget spent. The meta has the first two; the balance fragment
+// (#bal, in the hidden #st-load) has the target and the budget. A tap shows the budget's details.
+function showStats() {
+  const meta = $("meta"), bal = $("bal");
+  const used = Number(meta && meta.dataset.context || 0);
+  const target = Number(bal && bal.dataset.target || 250000);
+  const hit = meta && meta.dataset.cache !== undefined && meta.dataset.cache !== "" ? Number(meta.dataset.cache) : null;
+  const budget = bal && bal.dataset.budget !== undefined && bal.dataset.budget !== "" ? Number(bal.dataset.budget) : null;
+  const put = (id, text, title, warn) => {
+    const el = $(id);
+    el.hidden = text === "";
+    if (el.textContent !== text) el.textContent = text;
+    el.title = title;
+    el.classList.toggle("warn", !!warn);
+  };
+  const pct = used > 0 ? Math.round(100 * used / target) : null;
+  put("st-ctx", pct === null ? "" : "ctx " + pct + "%",
+    used.toLocaleString() + " tokens of context; the target is " + target.toLocaleString() + " (setting CONTEXT_TARGET)", pct !== null && pct >= 100);
+  put("st-cache", hit === null ? "" : "cache " + hit + "%", "share of input tokens read from the cache", false);
+  put("st-budget", budget === null ? "" : "budget " + budget + "%", bal ? bal.dataset.left || "" : "", budget !== null && budget >= 80);
+  stats.hidden = $("st-ctx").hidden && $("st-cache").hidden && $("st-budget").hidden;
+}
+document.body.addEventListener("htmx:afterSwap", (ev) => { if (ev.target && ev.target.id === "st-load") showStats(); });
 new MutationObserver(showModel).observe($("top"), { childList: true, subtree: true, characterData: true, attributes: true });
 showModel();
 
@@ -305,15 +322,15 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
   try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
   stuck = true;
 });
-// The server's message is in the log after the pending one: the pending one goes (in the same paint).
-document.body.addEventListener("htmx:afterSwap", (ev) => {
-  if (!ev.detail || ev.detail.target !== log) return;
+// The server's message is in the log after the pending one: the pending one goes. (Watched in the DOM: the SSE
+// extension swaps without an afterSwap event on the log.)
+new MutationObserver(() => {
   for (const p of log.querySelectorAll(".msg.sending")) {
     let n = p.nextElementSibling;
     while (n && !n.matches(".msg.user")) n = n.nextElementSibling;
     if (n) p.remove();
   }
-});
+}).observe(log, { childList: true });
 form.addEventListener("htmx:afterRequest", (ev) => {
   if (ev.target !== form) return;
   if (!ev.detail.successful) {
@@ -355,27 +372,14 @@ notice.addEventListener("click", dismiss);
 $("fn").addEventListener("click", () => line("/"));
 modelChip.addEventListener("click", () => line("/model "));
 effortChip.addEventListener("click", () => line("/effort "));
-// A tap on the meter shows its share in place, and another hides it: no toast.
-meter.addEventListener("click", () => meter.classList.toggle("show"));
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); line("/go "); }
 });
-settings.addEventListener("close", () => { if (!coarse) box.focus(); });
-settings.addEventListener("click", (ev) => { if (ev.target === settings) settings.close(); });
-// Settings open once their form is in.
+// A function's result goes at the end of the log ("you ran /sessions"): the log follows it there.
 document.body.addEventListener("htmx:afterSwap", (ev) => {
   const t = ev.detail && ev.detail.target;
   if (!t) return;
-  if (t.id === "settings-body" && !settings.open) { settings.showModal(); slashClose(); }
-  if (t.id === "settings-body") {
-    // A picker row names one setting (?at=): show it, and put the cursor in its field.
-    const at = t.querySelector(".at");
-    if (at) {
-      at.scrollIntoView({ block: "center" });
-      const f = at.querySelector("input:not([type=hidden]), button");
-      if (f && !coarse) f.focus();
-    }
-  }
+  if (t.id === "log" && ev.detail.elt && ev.detail.elt.closest && ev.detail.elt.closest("#slash")) { stuck = true; scroller.scrollTop = scroller.scrollHeight; }
   if (t.id === "past") { $("past").scrollTop = 0; stuck = true; scroller.scrollTop = scroller.scrollHeight; }
 });
 
@@ -656,7 +660,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
   const t = ev.target;
   if (t instanceof Element && t.closest("input, textarea, select, [contenteditable], dialog")) return;
-  if (settings.open || !menu.hidden) return;
+  if (!menu.hidden) return;
   const key = ev.key;
   if (key === "j" || key === "k") {
     ev.preventDefault();

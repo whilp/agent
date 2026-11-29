@@ -169,8 +169,16 @@ local function test_the_totals_add_up()
   local state = View.new()
   View.render(state, '{"type":"request","request":{"model":"m","input_tokens":10,"output_tokens":5,"cost":0.5}}')
   local second = View.render(state, '{"type":"request","request":{"input_tokens":1,"output_tokens":0,"cost":0.25}}')
-  assert(second[1]!.data == '<span id="meta" hx-swap-oob="true" data-context="1" data-window="200000" data-effort="" data-model="m" ' ..
+  assert(second[1]!.data == '<span id="meta" hx-swap-oob="true" data-context="1" data-window="200000" data-cache="0" data-effort="" data-model="m" ' ..
       'data-name="m">16 tokens · $0.7500</span>', second[1]!.data)
+end
+
+local function test_the_cache_hit_rate_is_the_share_of_input_read_from_the_cache()
+  local state = View.new()
+  assert(View.render(state, '{"type":"request","request":{"model":"m","input_tokens":100,"output_tokens":5}}')[1]!.data:find('data-cache="0"', 1, true) ~= nil)
+  local second = View.render(state, '{"type":"request","request":{"input_tokens":10,"cache_read":290,"output_tokens":5}}')
+  assert(second[1]!.data:find('data-cache="74"', 1, true) ~= nil, second[1]!.data)
+  assert(View.meta(View.new()):find('data-cache=""', 1, true) ~= nil)
 end
 
 local function test_a_model_is_named_as_people_say_it()

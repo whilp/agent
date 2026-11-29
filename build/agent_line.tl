@@ -102,13 +102,13 @@ local function fn_row(input: Palette.Input, fn: Line.Fn): View.Item
   end
   local name = fn.name
   if name == "sessions" then
-    return { group = "Functions", fn = true, label = "/sessions", hint = fn.about, words = name, method = "get", url = "/ui/sessions", target = "#past", push = "/list" }
+    return { group = "Functions", fn = true, label = "/sessions", hint = fn.about, words = name, method = "get", url = "/ui/fn/sessions", target = "#log", swap = "beforeend" }
   elseif name == "settings" then
-    return { group = "Functions", fn = true, label = "/settings", hint = fn.about, words = name, method = "get", url = "/ui/settings", target = "#settings-body" }
+    return { group = "Functions", fn = true, label = "/settings", hint = fn.about, words = name, method = "get", url = "/ui/fn/settings", target = "#log", swap = "beforeend" }
   elseif name == "usage" then
-    return { group = "Functions", fn = true, label = "/usage", hint = fn.about, words = name, method = "get", url = "/ui/usage", target = "#settings-body" }
+    return { group = "Functions", fn = true, label = "/usage", hint = fn.about, words = name, method = "get", url = "/ui/fn/usage", target = "#log", swap = "beforeend" }
   elseif name == "events" then
-    return { group = "Functions", fn = true, label = "/events", hint = fn.about, words = name, method = "get", url = "/events/view", target = "#past", push = "/events/view" }
+    return { group = "Functions", fn = true, label = "/events", hint = fn.about, words = name, method = "get", url = "/ui/fn/events", target = "#log", swap = "beforeend" }
   elseif name == "continue" or name == "archive" then
     -- The palette knows whether this session is archived: its row says which way the archive goes.
     local found = rows_of(input, "archived", cmd_is(name, "unarchive"))

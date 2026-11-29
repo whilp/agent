@@ -23,7 +23,7 @@ end
 local function test_the_empty_line_lists_the_common_functions_and_each_fills_or_runs()
   local by = labels(Line.items(input(), ""))
   assert(by["/go"]!.fill == "/go " and by["/model"]!.fill == "/model " and by["/new"]!.fill == "/new ")
-  assert(by["/sessions"]!.url == "/ui/sessions" and by["/sessions"]!.fill == nil)
+  assert(by["/sessions"]!.url == "/ui/fn/sessions" and by["/sessions"]!.swap == "beforeend" and by["/sessions"]!.fill == nil)
   assert(by["/stop"] == nil and by["/theme"] == nil, "a rare function waits for its name")
   assert(labels(Line.items(input(true), ""))["/stop"]!.cmd == "stop", "a turn on offers /stop, which runs")
 end

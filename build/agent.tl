@@ -1964,6 +1964,9 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       models_kept, models_at = list, Clock.now_ns()
       return list, ""
     end,
+    value = function(name: string): string?
+      return env_of(r)(name)
+    end,
     usage = function(): Usage.Info?, string
       -- The numbers change as turns run, but the page asks often: one answer is kept for a minute.
       if usage_kept ~= nil and Clock.now_ns() - usage_at < Clock.minutes(1) then return usage_kept, "" end

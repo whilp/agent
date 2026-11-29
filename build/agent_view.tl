@@ -28,6 +28,9 @@ local record View
     mut tokens: integer
     --- The input tokens of the last request (cache reads and writes too): how full the context is.
     mut context: integer
+    --- The input tokens of every request so far: those read from the cache, and all (read, written and new).
+    mut cached: integer
+    mut inputs: integer
     --- The effort the next turn thinks at, once one is chosen here ("" for the model's own).
     mut effort: string
     mut busy: boolean
@@ -111,6 +114,8 @@ local record View
     fill?: string
     --- A function's own row in the line (drawn in mono), not one of its values.
     fn?: boolean
+    --- How a "get" swaps its answer into `target` (htmx's hx-swap), "innerHTML" when not given.
+    swap?: string
   end
 
   --- One session in the session list or its detail view.
@@ -149,6 +154,9 @@ local record View
   cols: function(cols?: {string}): string
   --- The palette's rows that fit `query`, best first, under their groups' titles (at most 40).
   palette: function(items: {View.Item}, query: string): string
+  --- A function's result as the log shows it ([`View.fn`]), and `/sessions`'s list.
+  fn: function(name: string, body: string): string
+  fn_sessions: function(rows: {View.Row}, now?: integer): string
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
   --- The page's themes; the first is the main one.
@@ -205,7 +213,7 @@ end
 View.LIMIT = 8000
 
 function View.new(): View.State
-  return { model = "", cost = 0, tokens = 0, context = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
+  return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
     changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {} }
 end
 
@@ -388,8 +396,9 @@ function View.meta(state: View.State): string
     parts[#parts + 1] = string.format("$%.4f", state.cost)
   end
   -- The composer's model chip reads these: the context used against the model's window, and the effort.
+  local hit = if state.inputs > 0 then tostring(math.floor(state.cached * 100 / state.inputs + 0.5)) else "" end
   local window = if state.model:find("[1m]", 1, true) ~= nil then 1000000 else 200000 end
-  return '<span id="meta" hx-swap-oob="true" data-context="' .. tostring(state.context) .. '" data-window="' .. tostring(window) ..
+  return '<span id="meta" hx-swap-oob="true" data-context="' .. tostring(state.context) .. '" data-window="' .. tostring(window) .. '" data-cache="' .. hit ..
     '" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) ..
     '" data-model="' .. Html.raw_attr(Html.escape_attr(state.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.model))) .. '">' .. esc(table.concat(parts, " · ")) .. "</span>"
 end
@@ -905,6 +914,8 @@ function View.render(state: View.State, line: string): {View.Out}
     local used = (Json.integer_of(request["input_tokens"]) or 0) + (Json.integer_of(request["cache_read"]) or 0) +
       (Json.integer_of(request["cache_write_5m"]) or 0) + (Json.integer_of(request["cache_write_1h"]) or 0)
     if used > 0 then state.context = used end
+    state.cached = state.cached + (Json.integer_of(request["cache_read"]) or 0)
+    state.inputs = state.inputs + used
     local model = Json.string_of(request["model"])
     if model ~= nil then state.model = model end
     return log(View.meta(state))
@@ -1149,7 +1160,7 @@ function View.palette(items: {View.Item}, query: string): string
         attrs[#attrs + 1] = 'data-fill="' .. Html.raw_attr(Html.escape_attr(item.fill)) .. '"'
       elseif item.method == "get" then
         attrs[#attrs + 1] = 'hx-get="' .. Html.raw_attr(Html.escape_attr(item.url or "")) .. '" hx-target="' ..
-          Html.raw_attr(Html.escape_attr(item.target or "")) .. '" hx-swap="innerHTML"'
+          Html.raw_attr(Html.escape_attr(item.target or "")) .. '" hx-swap="' .. Html.raw_attr(Html.escape_attr(item.swap or "innerHTML")) .. '"'
         if item.push ~= nil then
           attrs[#attrs + 1] = 'hx-push-url="' .. Html.raw_attr(Html.escape_attr(item.push)) .. '"'
         end
@@ -1350,18 +1361,40 @@ function View.settings(items: {View.Setting}, text: string, at?: string): string
   local function anchor(name: string): string
     return ' id="set-' .. Html.raw_attr(Html.escape_attr(name)) .. '"' .. (if name == at then ' class="at"' else "" end)
   end
-  out[#out + 1] = '<p class="note">' .. esc(if text ~= "" then text else "A new value is used by the next session." end) .. "</p>"
+  out[#out + 1] = '<div class="settings-box"><p class="note">' .. esc(if text ~= "" then text else "A new value is used by the next session." end) .. "</p>"
   for _, one in ipairs(items) do
-    table.insert(out, "<form" .. anchor(one.name) .. ' hx-post="/ui/settings" hx-target="#settings-body" hx-swap="innerHTML"><label>' ..
+    table.insert(out, "<form" .. anchor(one.name) .. ' hx-post="/ui/settings" hx-target="closest .settings-box" hx-swap="outerHTML"><label>' ..
         esc(setting_label(one.name)) ..
         ' <span class="tag' .. (if one.set then " set" else "" end) .. '">' .. (if one.set then "set" else "not set" end) .. "</span>" ..
         '<code class="env">' .. esc(one.name) .. "</code></label><small>" .. esc(one.about) .. "</small>" ..
         '<input type="hidden" name="name" value="' .. Html.raw_attr(Html.escape_attr(one.name)) .. '">' ..
-        '<input type="password" name="value" autocomplete="off" placeholder="paste a key">' ..
+        (if one.name:find("_KEY$") ~= nil then '<input type="password" name="value" autocomplete="off" placeholder="paste a key">'
+          else '<input type="text" name="value" autocomplete="off" inputmode="numeric" placeholder="a number">' end) ..
         '<button type="submit">Save</button>' ..
         (if one.set then '<button type="submit" name="forget" value="1" formnovalidate>Forget</button>' else "" end) ..
         "</form>")
   end
+  out[#out + 1] = "</div>"
+  return table.concat(out)
+end
+
+--- A function's result as the log shows it: "you ran /name", then what it gave.
+function View.fn(name: string, body: string): string
+  return '<div class="msg fn"><p class="call"><span class="who">you</span> ran <span class="fname">/' .. esc(name) ..
+    '</span></p><div class="fnbody">' .. body .. "</div></div>"
+end
+
+--- The sessions as `/sessions` prints them into the log: one line each, the live first, a link to its page.
+function View.fn_sessions(rows: {View.Row}, now?: integer): string
+  local at = now or 0
+  local out: mut {string} = { '<div class="flist">' }
+  for _, r in ipairs(rows) do
+    local url = if r.kind == "live" and r.parent == nil then "/" else "/s/" .. tostring(r.id) end
+    table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '"><span class="sid">' .. tostring(r.id) .. '</span><span class="ft">' ..
+        esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at)) .. "</span></a>")
+  end
+  if #rows == 0 then table.insert(out, '<span class="dim">no sessions yet</span>') end
+  table.insert(out, "</div>")
   return table.concat(out)
 end
 

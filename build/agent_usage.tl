@@ -43,6 +43,12 @@ local record Usage
   read: function(get: function(path: string): string?, string): Usage.Info?, string
   --- The short form: "$4.20 left", "$12.30 spent", "" where nothing is known.
   short: function(info: Usage.Info): string
+  --- The session length to aim for, from the CONTEXT_TARGET setting `text` ("250000", "250k", "1m"): the default
+  --- 250000 where it is unset or not a positive number.
+  target: function(text?: string): integer
+  --- How much of the budget is spent, in whole percent: the key's spend of its limit where it has one, else the
+  --- account's credits used. Nil where neither is known.
+  percent: function(info: Usage.Info): integer?
   --- The page's panel, as markup.
   html: function(info: Usage.Info): string
 end
@@ -127,6 +133,21 @@ function Usage.short(info: Usage.Info): string
   if balance ~= nil then return money(balance) .. " left" end
   if spent ~= nil then return money(spent) .. " spent" end
   return ""
+end
+
+function Usage.target(text?: string): integer
+  local digits, unit = (text or ""):lower():match("^%s*([%d%.]+)%s*([km]?)%s*$")
+  local n = if digits ~= nil then tonumber(digits) else nil
+  if n == nil or n <= 0 then return 250000 end
+  local scale = if unit == "k" then 1000 elseif unit == "m" then 1000000 else 1 end
+  return math.floor(n * scale)
+end
+
+function Usage.percent(info: Usage.Info): integer?
+  local spent, limit, used, credits = info.spent, info.limit, info.used, info.credits
+  if spent ~= nil and limit ~= nil and limit > 0 then return math.floor(spent * 100 / limit + 0.5) end
+  if used ~= nil and credits ~= nil and credits > 0 then return math.floor(used * 100 / credits + 0.5) end
+  return nil
 end
 
 function Usage.html(info: Usage.Info): string

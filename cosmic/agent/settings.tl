@@ -32,6 +32,7 @@ end
 Settings.NAMES = {
   ANTHROPIC_API_KEY = "the Anthropic API key the agent signs its requests with",
   OPENROUTER_API_KEY = "the OpenRouter API key, for the models OpenRouter names (openai/gpt-5, say)",
+  CONTEXT_TARGET = "the session length to aim for, in tokens (250000 where unset): the page shows the context as a share of it",
 }
 Settings.MAX_VALUE = 4096
 

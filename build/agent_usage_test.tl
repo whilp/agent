@@ -66,3 +66,16 @@ local function test_html_escapes_and_lists_the_sums()
   assert(html:find("<b>k", 1, true) == nil and html:find("&lt;b&gt;k", 1, true) ~= nil, html)
   assert(html:find("Key spent", 1, true) ~= nil and html:find("$1.00", 1, true) ~= nil, html)
 end
+
+local function test_target_reads_tokens_with_a_unit_and_defaults_to_250k()
+  assert(Usage.target(nil) == 250000 and Usage.target("") == 250000 and Usage.target("x") == 250000)
+  assert(Usage.target("0") == 250000 and Usage.target("-5") == 250000)
+  assert(Usage.target("300000") == 300000 and Usage.target(" 128k ") == 128000 and Usage.target("1.5M") == 1500000)
+end
+
+local function test_percent_is_the_keys_limit_else_the_accounts_credits()
+  assert(Usage.percent(assert(Usage.parse(KEY, CREDITS))) == 25)
+  local open = '{"data":{"label":"k","usage":3,"limit":null}}'
+  assert(Usage.percent(assert(Usage.parse(open, CREDITS))) == 25)
+  assert(Usage.percent(assert(Usage.parse(open))) == nil)
+end

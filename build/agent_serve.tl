@@ -131,6 +131,8 @@ local record Serve
     --- What OpenRouter says of the key's budget and the account's credits ([`build.agent_usage`]), or nil and why;
     --- the library keeps an answer for a short while. Nil where the page shows none.
     usage?: function(): Usage.Info?, string
+    --- The setting `name` ([`cosmic.agent.settings`]), or the environment's: nil where neither is set.
+    value?: function(name: string): string?
     --- Archives session `id`, or unarchives it where `on` is false: true, or false and why. Nil where none may be.
     archive?: function(id: integer, on: boolean): boolean, string
     --- Names session `id` `name` ("" lets its name go): true, or false and why. Nil where none may be.
@@ -1011,9 +1013,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     return Web.empty(204)
   end
 
-  local function ui_settings(text: string, at?: string): Web.Response
+  local function settings_html(text: string, at?: string): string?, string
     local set, why = options.library.settings()
-    if set == nil then return ui_fail("the settings: " .. why) end
+    if set == nil then return nil, "the settings: " .. why end
     local names: mut {string} = {}
     for name in pairs(Settings.NAMES) do names[#names + 1] = name end
     table.sort(names)
@@ -1025,7 +1027,12 @@ function Serve.build(options: Serve.Options): Serve.Built
     if note == "" and options.started ~= nil and not options.started() then
       note = "The session starts once the API key is set."
     end
-    return ui_html(View.settings(items, note, at))
+    return View.settings(items, note, at), ""
+  end
+  local function ui_settings(text: string, at?: string): Web.Response
+    local html, why = settings_html(text, at)
+    if html == nil then return ui_fail(why) end
+    return ui_html(html)
   end
 
   --- A kept session as the page shows it, read only, by its id as the URL gives it.
@@ -1387,6 +1394,27 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       return ui_fail("not a command: " .. cmd)
     end),
+    -- A function's result, for the page to add to its log: `/sessions`, `/settings`, `/events`.
+    Web.get("/ui/fn/:name", function(req: Web.Request): Web.Response
+      local name = req.params["name"] or ""
+      if name == "sessions" then
+        return ui_html(View.fn(name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000)))
+      elseif name == "settings" then
+        local html, why = settings_html("")
+        if html == nil then return ui_fail(why) end
+        return ui_html(View.fn(name, html))
+      elseif name == "usage" then
+        local read = options.library.usage
+        if read == nil then return ui_fail("this page shows no usage") end
+        local info, why = read()
+        if info == nil then return ui_fail("usage: " .. why) end
+        return ui_html(View.fn(name, Usage.html(info)))
+      elseif name == "events" then
+        if store == nil then return ui_fail("this server keeps no events") end
+        return ui_html(View.fn(name, Events.html(Events.summary(store))))
+      end
+      return ui_fail("not a function: /" .. name)
+    end),
     -- The line's rows ([`build.agent_line`]): `text` is what follows the composer's "/".
     Web.get("/ui/line", function(req: Web.Request): Web.Response
       local query, _ = req:query()
@@ -1510,18 +1538,17 @@ function Serve.build(options: Serve.Options): Serve.Built
       local query, _ = req:query()
       return ui_settings("", if query ~= nil then Url.query_first(query, "at") else nil end)
     end),
-    Web.get("/ui/usage", function(_req: Web.Request): Web.Response
-      local read = options.library.usage
-      if read == nil then return ui_fail("this page shows no usage") end
-      local info, why = read()
-      if info == nil then return ui_fail("usage: " .. why) end
-      return ui_html(Usage.html(info))
-    end),
     Web.get("/ui/balance", function(_req: Web.Request): Web.Response
       -- The composer bar's short form: empty where it is not known (no key, no network), so the bar shows nothing.
       local read = options.library.usage
       local info = if read ~= nil then read() else nil
-      return ui_html(if info ~= nil then View.escape(Usage.short(info)) else "" end)
+      local value = options.library.value
+      local target = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil)
+      local budget = if info ~= nil then Usage.percent(info) else nil
+      local left = if info ~= nil then Usage.short(info) else ""
+      -- Nothing but data: the page's script writes the indicators from it and from the header's meta.
+      return ui_html('<i id="bal" data-target="' .. tostring(target) .. '" data-budget="' .. (if budget ~= nil then tostring(budget) else "" end) ..
+        '" data-left="' .. View.escape(left) .. '"></i>')
     end),
     Web.post("/ui/settings", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a setting") end

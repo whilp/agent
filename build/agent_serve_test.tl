@@ -6,6 +6,7 @@ local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Serve = require("build.agent_serve")
+local Usage = require("build.agent_usage")
 local Events = require("build.agent_events")
 local type Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
@@ -782,6 +783,11 @@ local function test_the_line_lists_functions_then_their_values()
     assert(go:find('hx-push-url="/s/4"', 1, true) ~= nil and go:find("Effort", 1, true) == nil, go)
     local model = get(client, "/ui/line", { query = { text = "model " } }).body
     assert(model:find(">Opus<", 1, true) ~= nil and model:find("Settings", 1, true) == nil, model)
+    -- /sessions and /settings print into the log: "you ran", then their rows.
+    local listed = get(client, "/ui/fn/sessions").body
+    assert(listed:find("you</span> ran", 1, true) ~= nil and listed:find('href="/s/4"', 1, true) ~= nil, listed)
+    local set = get(client, "/ui/fn/settings").body
+    assert(set:find('class="settings-box"', 1, true) ~= nil and set:find('hx-target="closest .settings-box"', 1, true) ~= nil, set)
     -- A line that names no function has no rows: the page sends it as a prompt.
     assert(get(client, "/ui/line", { query = { text = "etc/hosts is gone" } }).body == "")
   end)
@@ -1367,5 +1373,32 @@ local function test_approve_and_deny_answer_a_proposal()
     signed_in(client)
     local res = ui_post(client, "/ui/do", { cmd = "approve", arg = "4" })
     assert(res.body:find("answers no proposal", 1, true) ~= nil, res.body)
+  end)
+end
+
+local function test_usage_shows_in_the_log_and_the_balance_is_data_for_the_footer()
+  local library: Serve.Library = {
+    list = LIBRARY.list, load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+    value = function(name: string): string? return if name == "CONTEXT_TARGET" then "100k" else nil end,
+    usage = function(): Usage.Info?, string
+      return Usage.parse('{"data":{"label":"k","usage":10,"limit":40,"limit_remaining":30}}', '{"data":{"total_credits":50,"total_usage":5}}')
+    end,
+  }
+  local fx = fixture(library)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local shown = get(client, "/ui/fn/usage").body
+    assert(shown:find("you</span> ran", 1, true) ~= nil and shown:find("Account balance", 1, true) ~= nil and shown:find("$45.00", 1, true) ~= nil, shown)
+    local bal = get(client, "/ui/balance").body
+    assert(bal:find('data-target="100000"', 1, true) ~= nil and bal:find('data-budget="25"', 1, true) ~= nil
+      and bal:find('data-left="$30.00 left"', 1, true) ~= nil, bal)
+    assert(get(client, "/ui/line").body:find("/usage", 1, true) ~= nil)
+  end)
+  local plain = fixture()
+  Web.with_client(plain.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local bal = get(client, "/ui/balance").body
+    assert(bal:find('data-target="250000"', 1, true) ~= nil and bal:find('data-budget=""', 1, true) ~= nil, bal)
+    assert(get(client, "/ui/fn/usage").headers["hx-retarget"] == "#notice")
   end)
 end
