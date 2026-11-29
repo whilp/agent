@@ -1018,7 +1018,6 @@ function Serve.build(options: Serve.Options): Serve.Built
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
-<<<<<<< Updated upstream
       if cmd == "theme" then
         if View.theme(given) ~= given then return ui_fail("not a theme: " .. given) end
         local res = ui_html("")
@@ -1029,10 +1028,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end
-      local lane = lane_of(req)
-=======
       local lane = lane_for(req)
->>>>>>> Stashed changes
       if lane == nil then return ui_fail("that session is not live") end
       if cmd == "stop" then return ui_send(lane, "abort") end
       if cmd == "resume" then return ui_send(lane, "resume") end
