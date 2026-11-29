@@ -97,6 +97,7 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   add("sessions", "list every session", true, false)
   add("connect", "service [token] · GitHub, OpenRouter, Anthropic", true, true)
   add("context", "tokens · the session length to aim for", false, true)
+  add("branch-prefix", "prefix/ · branches the agent pushes", false, true)
   if input.usage == true then add("usage", "OpenRouter budget and credits", false, false) end
   add("theme", "name · the page's colors", false, true)
   add("reveal", "on | off · show a reply word by word", false, true)
@@ -242,6 +243,12 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
         method = "post", cmd = "connect", arg = "" })
     end
     return { items = out, query = "" }
+  elseif n == "branch-prefix" then
+    local prefix = words:match("^%s*(.-)%s*$") or ""
+    return { items = { { group = "Functions", fn = true, label = "/branch-prefix" ..
+        (if prefix ~= "" then " " .. prefix else "" end),
+      hint = if prefix == "" then "show the branch prefix" else "push branches under " .. prefix end,
+      words = "branch-prefix", method = "post", cmd = "branch-prefix", arg = prefix } }, query = "" }
   elseif n == "context" then
     local tokens = words:match("^%s*(.-)%s*$") or ""
     return { items = { { group = "Functions", fn = true, label = "/context" .. (if tokens ~= "" then " " .. tokens else "" end),

@@ -919,6 +919,10 @@ local function test_connect_saves_a_key_and_tells_no_one_it()
     local target = ui_post(client, "/ui/do", { cmd = "context", arg = "300,000" })
     assert(target.body:find("now 300000 tokens", 1, true) ~= nil and store["CONTEXT_TARGET"] == "300000", target.body)
     assert(ui_post(client, "/ui/do", { cmd = "context", arg = "lots" }).headers["hx-retarget"] == "#notice")
+    local prefix = ui_post(client, "/ui/do", { cmd = "branch-prefix", arg = "cosmic-agent/" })
+    assert(prefix.body:find("cosmic-agent/", 1, true) ~= nil and
+        store["COSMIC_AGENT_BRANCH_PREFIX"] == "cosmic-agent/", prefix.body)
+    assert(ui_post(client, "/ui/do", { cmd = "branch-prefix", arg = "agent//" }).headers["hx-retarget"] == "#notice")
   end)
 end
 

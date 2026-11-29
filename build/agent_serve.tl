@@ -1276,6 +1276,29 @@ function Serve.build(options: Serve.Options): Serve.Built
     return to_log(req, "connect " .. service, html)
   end
 
+  --- /branch-prefix [prefix]: the allowed namespace for branches this agent pushes.
+  local function branch_prefix(req: Web.Request, given: string): Web.Response
+    local value = options.library.value
+    if given == "" then
+      ran(req, "/branch-prefix")
+      local prefix = if value ~= nil then value("COSMIC_AGENT_BRANCH_PREFIX") else nil end
+      return to_log(req, "branch-prefix", "<p>Branches the agent pushes start with " ..
+          View.cmd(prefix or "agent/") .. ". /branch-prefix &lt;prefix/&gt; sets it.</p>")
+    end
+    local prefix = given:match("^%s*(.-)%s*$") or ""
+    if prefix:sub(-1) ~= "/" or prefix:find("^[%w._/-]+$") == nil or prefix:find("..", 1, true) ~= nil or
+        prefix:find("//", 1, true) ~= nil or prefix:find("^[-/.]") ~= nil or prefix:find("/[.]") ~= nil then
+      return ui_fail("/branch-prefix takes a branch prefix ending with /, for example /branch-prefix cosmic-agent/")
+    end
+    ran(req, "/branch-prefix " .. prefix)
+    local ok, why = options.library.set("COSMIC_AGENT_BRANCH_PREFIX", prefix)
+    if not ok then return ui_fail(why) end
+    local changed = options.changed
+    if changed ~= nil then changed() end
+    return to_log(req, "branch-prefix", "<p>Branches the agent pushes now start with " .. View.cmd(prefix) ..
+        ". New sessions use it; restart existing sessions to pick it up.</p>")
+  end
+
   --- /context [tokens]: the session length to aim for, shown or set.
   local function context_target(req: Web.Request, given: string): Web.Response
     local value = options.library.value
@@ -1747,6 +1770,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if cmd == "connect" then return connect(req, given) end
       if cmd == "context" then return context_target(req, given) end
+      if cmd == "branch-prefix" then return branch_prefix(req, given) end
       if cmd == "child" then
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no session") end

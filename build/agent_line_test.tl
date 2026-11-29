@@ -25,6 +25,7 @@ local function test_the_empty_line_lists_the_common_functions_and_each_fills_or_
   assert(by["/go"]!.fill == "/go " and by["/model"]!.fill == "/model " and by["/new"]!.fill == "/new ")
   assert(by["/sessions"]!.url == "/ui/fn/sessions" and by["/sessions"]!.swap == "beforeend" and by["/sessions"]!.fill == nil)
   assert(by["/stop"] == nil and by["/theme"] == nil, "a rare function waits for its name")
+  assert(labels(Line.items(input(), "branch-prefix cosmic-agent/"))["/branch-prefix cosmic-agent/"]!.cmd == "branch-prefix")
   assert(labels(Line.items(input(true), ""))["/stop"]!.cmd == "stop", "a turn on offers /stop, which runs")
 end
 

@@ -45,6 +45,16 @@ local function test_a_setting_stands_in_for_an_unset_variable(tmp: string)
   assert(set("ANTHROPIC_API_KEY") == "from-env", "the environment wins")
 end
 
+local function test_a_saved_branch_prefix_stands_in_for_the_environment(tmp: string)
+  local path = tmp .. "/settings.db"
+  local env = Settings.env(path, function(_name: string): string? return nil end)
+  assert(env("COSMIC_AGENT_BRANCH_PREFIX") == nil)
+  local db = assert(Settings.open(path))
+  assert(Settings.set(db, "COSMIC_AGENT_BRANCH_PREFIX", "cosmic-agent/"))
+  assert(db:close())
+  assert(env("COSMIC_AGENT_BRANCH_PREFIX") == "cosmic-agent/")
+end
+
 local function test_a_secret_is_made_once_and_kept_across_opens(tmp: string)
   local path = tmp .. "/settings.db"
   local n = 0
