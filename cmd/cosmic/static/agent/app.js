@@ -814,3 +814,23 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
   if (ev.target !== form || !asking || !slash.hidden) return;
   if (val().trim() === "") { ev.preventDefault(); answer(true); } else answer(false);
 });
+// Hide the mouse pointer while typing and after 3 s without movement. Fine pointers only.
+(() => {
+  if (!matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+  const body = document.body;
+  let timer = 0, lx = -1, ly = -1;
+  const hide = () => { clearTimeout(timer); body.classList.add("nocursor"); };
+  const idle = () => { clearTimeout(timer); timer = setTimeout(hide, 3000); };
+  addEventListener("mousemove", (ev) => {
+    if (ev.screenX === lx && ev.screenY === ly) return;
+    lx = ev.screenX; ly = ev.screenY;
+    body.classList.remove("nocursor");
+    idle();
+  }, true);
+  addEventListener("mousedown", () => { body.classList.remove("nocursor"); idle(); }, true);
+  addEventListener("keydown", (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey || ["Shift", "Control", "Alt", "Meta"].includes(ev.key)) return;
+    hide();
+  }, true);
+  idle();
+})();

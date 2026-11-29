@@ -547,6 +547,23 @@ if (process.env.SERVE_MATCH) {
   await p.goto(origin + "/");
 }
 
+// The pointer hides while typing and when idle, and comes back on movement.
+{
+  const hidden = () => p.evaluate(() => document.body.classList.contains("nocursor"));
+  await p.mouse.move(200, 200); await p.mouse.move(210, 205);
+  check(!(await hidden()), "the pointer shows after the mouse moves");
+  await p.keyboard.press("Shift");
+  check(!(await hidden()), "a modifier key alone keeps the pointer");
+  await p.keyboard.press("x");
+  check(await hidden(), "typing hides the pointer");
+  await p.fill("#text", "");
+  await p.mouse.move(260, 240);
+  check(!(await hidden()), "moving the mouse shows the pointer");
+  await p.waitForTimeout(3300);
+  check(await hidden(), "the pointer hides after 3 s idle");
+  check(await p.evaluate(() => getComputedStyle(document.querySelector("button")).cursor) === "none", "hidden means cursor none, even on buttons");
+}
+
 check(errors.length === 0, "no script errors" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

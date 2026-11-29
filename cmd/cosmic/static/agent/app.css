@@ -513,3 +513,5 @@ details.msg.report[open] > summary .gist { display: none; }
 #ask button.run { margin-left: auto; color: var(--warn); }
 #form.ask .field { border-color: var(--warn); }
 @media (pointer: coarse), (hover: none) { #ask button { min-height: var(--tap); padding: 0 10px; } #ask { align-items: center; padding-top: 4px; } }
+/* Mouse pointer hides while typing and after a few idle seconds (app.js sets the class). */
+body.nocursor, body.nocursor * { cursor: none !important; }
