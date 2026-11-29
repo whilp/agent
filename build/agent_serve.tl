@@ -606,6 +606,31 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
   local root = new_lane(options.send, 0, "")
 
+  -- The kept sessions as the palette lists them. The page asks for its pickers ahead (four requests at once, after each
+  -- close), and each used to read the store twice; so one read serves the requests of a moment. A command that changes
+  -- the sessions ([`forget_list`]) drops it.
+  local listed_rows: {Sessions.Summary} = {}
+  local listed_at = -1
+  local function listed(): {Sessions.Summary}
+    local now = Clock.monotonic_ns()
+    if listed_at < 0 or now - listed_at > 1500 * 1000 * 1000 then
+      local list, _ = options.library.list()
+      listed_rows, listed_at = list or {}, now
+    end
+    return listed_rows
+  end
+  local keyed_set: {string: boolean} = {}
+  local keyed_at = -1
+  local function settings_set(): {string: boolean}
+    local now = Clock.monotonic_ns()
+    if keyed_at < 0 or now - keyed_at > 1500 * 1000 * 1000 then
+      local set, _ = options.library.settings()
+      keyed_set, keyed_at = set or {}, now
+    end
+    return keyed_set
+  end
+  local function forget_list() listed_at, keyed_at = -1, -1 end
+
   -- The ids of the sessions a page may link to: the live ones and the kept ones of this directory, read again at
   -- most once a second.
   local known_ids: {integer: boolean} = {}
@@ -759,8 +784,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local out: mut {Sessions.Summary} = {}
     local id = root.view.session
     if id == 0 then return out end
-    local list, _ = options.library.list()
-    for _, one in ipairs(list or {}) do
+    for _, one in ipairs(listed()) do
       if one.parent == id and live(one.id) == nil and one.archived ~= true then
         out[#out + 1] = one
       end
@@ -1050,13 +1074,13 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if i > 1 and one.view.busy and not one.ended then working = working + 1 end
     end
-    local sessions, _ = options.library.list()
-    local settings, _ = options.library.settings()
+    local sessions = listed()
+    local settings = settings_set()
     return Palette.items{
       q = q, theme = theme, input = input_of(req), view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
-      live = live_rows, working = working, asleep = asleep(), sessions = sessions or {}, shown = viewing(req, lane),
+      live = live_rows, working = working, asleep = asleep(), sessions = sessions, shown = viewing(req, lane),
       root = root.view.session, models = options.library.models,
-      keyed = settings ~= nil and settings["OPENROUTER_API_KEY"] == true,
+      keyed = settings["OPENROUTER_API_KEY"] == true,
       can_wake = options.wake ~= nil, can_archive = options.library.archive ~= nil,
       can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil,
     }
@@ -1210,6 +1234,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if not from_page(req) then return not_from_page("a command") end
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      forget_list()
       local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
       if cmd == "theme" then
         if View.theme(given) ~= given then return ui_fail("not a theme: " .. given) end
@@ -1434,6 +1459,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.post("/ui/settings", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a setting") end
+      forget_list()
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local name = Url.query_first(form, "name") or ""

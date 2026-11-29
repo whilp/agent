@@ -104,7 +104,7 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 
 /* messages: the person's words sit on the composer's ground, so they read as what was typed there */
 .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.user { margin-top: 12px; padding: 10px 14px; background: var(--bg-subtle); border-radius: var(--radius); }
+.msg.user, .msg.sending { margin-top: 12px; padding: 10px 14px; background: var(--bg-subtle); border-radius: var(--radius); }
 #log > .msg.user:first-child, #past > .msg.user:first-of-type { margin-top: 0; }
 .msg.bad { color: var(--bad); }
 .note { color: var(--dim); font: var(--t-small)/1.4 var(--sans); }
@@ -474,3 +474,7 @@ input#text::-webkit-search-cancel-button { display: none; }
 #settings-body .pick { background: none; color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); font: var(--t-ui) var(--sans); padding: 6px 10px; min-height: 36px; }
 #settings-body .pick.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 #settings-body .at { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: var(--radius); }
+
+/* A row that opened a request shows it at once. */
+#results .item.htmx-request { opacity: .6; }
+.msg.sending { opacity: .7; }

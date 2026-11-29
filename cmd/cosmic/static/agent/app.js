@@ -333,11 +333,48 @@ form.addEventListener("htmx:confirm", (ev) => {
   ev.preventDefault();
   say("A picture is still being added.");
 });
-form.addEventListener("htmx:afterRequest", (ev) => {
-  if (ev.target !== form || !ev.detail.successful) return;
+// A send shows at once: the text leaves the composer and sits in the log as a pending message, without
+// waiting for the server's answer (a round trip, a long one on a phone's network). The server's own
+// copy of the message replaces it; a send that fails puts the text back.
+let sent = null;
+const log = $("log");
+function dropPending() { for (const p of log.querySelectorAll(".msg.sending")) p.remove(); }
+form.addEventListener("htmx:beforeRequest", (ev) => {
+  if (ev.target !== form || ev.defaultPrevented) return;
+  const text = val();
+  if (/^\s*\/(sessions|list)\s*$/i.test(text)) return; // the page's own command, below
+  sent = text;
+  if (text.trim() !== "") {
+    const one = document.createElement("div");
+    one.className = "msg sending";
+    const said = document.createElement("div");
+    said.className = "said";
+    said.textContent = text.trim();
+    one.append(said);
+    log.append(one);
+    setTimeout(() => one.remove(), 20000);
+  }
   setVal("");
   grow();
   try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
+  stuck = true;
+});
+// The server's message is in the log after the pending one: the pending one goes (in the same paint).
+document.body.addEventListener("htmx:afterSwap", (ev) => {
+  if (!ev.detail || ev.detail.target !== log) return;
+  for (const p of log.querySelectorAll(".msg.sending")) {
+    let n = p.nextElementSibling;
+    while (n && !n.matches(".msg.user")) n = n.nextElementSibling;
+    if (n) p.remove();
+  }
+});
+form.addEventListener("htmx:afterRequest", (ev) => {
+  if (ev.target !== form) return;
+  if (!ev.detail.successful) {
+    dropPending();
+    if (sent && val() === "") { setVal(sent); grow(); try { localStorage.setItem(DRAFT, val()); } catch (err) { /* no storage */ } }
+    return;
+  }
   chips.replaceChildren();
   notice.replaceChildren();
   stuck = true;
@@ -507,6 +544,12 @@ results.addEventListener("pointermove", (ev) => {
 // A row runs a request: the palette closes once its answer is in, so nothing flashes between the
 // palette and what replaces it (the settings dialog opens first, then the palette goes).
 results.addEventListener("htmx:afterRequest", () => { palette.close(); });
+// A row that only does something (a model, a stop, a resume: it swaps nothing in) closes the palette as it is tapped,
+// not a round trip later. A row that opens a page or settings waits for it, and shows that it is working.
+results.addEventListener("htmx:beforeRequest", (ev) => {
+  const row = ev.detail && ev.detail.elt;
+  if (row && row.matches && row.matches(".item[hx-post]")) palette.close();
+});
 palette.addEventListener("close", () => { if (!settings.open && !coarse) box.focus(); });
 for (const d of [palette, settings]) {
   d.addEventListener("click", (ev) => { if (ev.target === d) d.close(); });
