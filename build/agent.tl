@@ -639,6 +639,15 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, stri
   return backend_for(r, name)
 end
 
+--- A run call's code as `cosmic fix` lays out a Teal file; nil where the formatter refuses it. The session lays out
+--- each snippet with it before keeping, showing and running it ([`Agent.Options`] `layout`). The fix module is
+--- required at the first call, so a turn with no run call never loads it.
+local function laid_out(code: string): string?
+  local laid = require("build.fix").format_text(code, "run.tl").text
+  if laid == nil then return nil end
+  return (laid:gsub("\n+$", ""))
+end
+
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
 --- unless --new, and a fresh one starts where there is none, or another run holds it.
@@ -803,7 +812,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
         children = got.set["--children"] == true or root_arg ~= nil, root = root_id }) .. role_brief,
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
-    worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
+    worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end, layout = laid_out,
     mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
@@ -958,14 +967,6 @@ local function resuming(s: Agent.Session): boolean, string
   return s:resume()
 end
 
---- A run call's code as `cosmic fix` lays out a Teal file, for showing; nil where the formatter refuses it. The fix
---- module is required at the first call, so a turn with no run call never loads it.
-local function laid_out(code: string): string?
-  local laid = require("build.fix").format_text(code, "run.tl").text
-  if laid == nil then return nil end
-  return (laid:gsub("\n+$", ""))
-end
-
 local function prompting(text: string, images?: {Image.Picture}, audio?: {Audio.Clip}): Go
   return function(s: Agent.Session): boolean, string
     return s:prompt(text, images, audio)
@@ -1085,7 +1086,7 @@ local function ask(r: Run, got: Flags.Parsed): integer
     return bare.refused
   end
   local json = got.set["--json"] == true
-  local events = if json then Show.json(r.io.out) else Show.text(r.io.out, r.io.err, laid_out) end
+  local events = if json then Show.json(r.io.out) else Show.text(r.io.out, r.io.err) end
   return with_session(r, "ask", got, function(s: Agent.Session): integer
     if json then emit(r, { type = "session", id = s.id or 0 }) end
     -- Before the unfinished turn: that one is a paid request the audio's refusal should not follow.
@@ -1127,7 +1128,7 @@ local function chat(r: Run, got: Flags.Parsed): integer
     r.complain("chat: " .. keep_why)
     return bare.refused
   end
-  local events = Show.text(r.io.out, r.io.err, laid_out)
+  local events = Show.text(r.io.out, r.io.err)
   return with_session(r, "chat", got, function(s: Agent.Session): integer
     local later: mut {string} = {}
     local steers: mut {string} = {}
@@ -1172,7 +1173,7 @@ local function resume(r: Run, got: Flags.Parsed): integer
       r.complain("resume: session " .. tostring(s.id) .. " has no unfinished turn")
       return bare.ok
     end
-    local ok, trouble = turn(r, s, Show.text(r.io.out, r.io.err, laid_out), resuming)
+    local ok, trouble = turn(r, s, Show.text(r.io.out, r.io.err), resuming)
     if not ok then
       r.complain("resume: " .. trouble)
       return bare.failed

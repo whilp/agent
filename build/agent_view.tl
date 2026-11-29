@@ -16,7 +16,6 @@ local Html = require("cosmic.html")
 local Models = require("build.agent_models")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
-local Fix = require("build.fix")
 local Highlight = require("build.agent_highlight")
 local Show = require("cosmic.agent.show")
 local Time = require("cosmic.time")
@@ -172,7 +171,6 @@ local record View
 
   --- A state for a live session that has shown nothing yet.
   new: function(): View.State
-  snippet: function(code: string): string
   --- A palette row's detail columns, as small spans that line up from row to row.
   cols: function(cols?: {string}): string
   --- The palette's rows that fit `query`, best first, under their groups' titles (at most 40).
@@ -717,16 +715,6 @@ local function run_output(text: string, failed: boolean): string, string
   return table.concat(notes) .. table.concat(parts), meta
 end
 
---- A run snippet as the log shows it: where it joins statements with `;`, laid out by `cosmic fix`'s formatter, which
---- deletes each `;` and starts the statement after it on a line of its own (strings and comments keep theirs); any
---- other snippet, or one the formatter refuses, as the model wrote it, so line numbers in its errors still match.
-function View.snippet(code: string): string
-  if code:find(";", 1, true) == nil then return code end
-  local laid = Fix.format_text(code, "run.tl").text
-  if laid == nil then return code end
-  return (laid:gsub("\n$", ""))
-end
-
 --- A tool call's box, by the tool: run's code (Teal, highlighted, folded), bash's command, an edit's diff;
 --- under it, where the result is known, what it printed, returned and changed. `oob` swaps it in for the
 --- box drawn while it ran.
@@ -742,7 +730,6 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
   local command = if input ~= nil then Json.string_of(input["command"]) else nil end
   local path = if input ~= nil then Json.string_of(input["path"]) else nil end
   if code ~= nil then
-    code = View.snippet(code)
     hint = first_line(code)
     local shown, more = cut_note(code, View.LIMIT)
     local n = count_lines(code)
