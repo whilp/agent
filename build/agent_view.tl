@@ -50,6 +50,23 @@ local record View
     --- How many messages from the person (or another session) this run has shown: a prompt's
     --- data-turn, which a fork counts back from (Serve's "fork" command).
     mut prompts: integer
+    --- Consecutive run calls are one group row in the log: the id of the one now open (0 for none, which a
+    --- message, a prompt or another tool closes), the last id used, each group's counts, and a call's group.
+    mut open: integer
+    mut seq: integer
+    groups: mut {integer: View.Group}
+    owner: mut {string: integer}
+    slot: mut {string: integer}
+  end
+
+  --- A group of run calls (snippets): how many, how many have answered, how many failed, the newest one's first line.
+  record Group
+    mut n: integer
+    mut done: integer
+    mut bad: integer
+    mut hint: string
+    --- The boxes drawn, newest last, so the group can be drawn whole again when its second joins.
+    boxes: mut {string}
   end
 
   --- One SSE event for the page.
@@ -185,7 +202,7 @@ View.LIMIT = 8000
 
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, context = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
-    changes = {}, live = "", settled = 0, prompts = 0 }
+    changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {} }
 end
 
 function View.escape(text: string): string
@@ -627,14 +644,50 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
     body .. out .. changes_html(changes) .. "</div>"
 end
 
---- The assistant's message: its words as markdown, then a box for each tool call.
-local function assistant(object: {string: Json.Value}, message: {string: Json.Value}, results?: {string: {string: Json.Value}},
-                         state?: View.State): string
-  local parts: mut {string} = {}
+--- One part of an assistant message: its words or a tool box (`run` is a run call's box, `failed` and
+--- `done` what its result says, `hint` its first line of code).
+local record Item
+  html: string
+  run: boolean
+  id: string
+  failed: boolean
+  done: boolean
+  hint: string
+end
+
+--- A group's summary line: "Running 3 snippets" until every one has answered, then "Ran 3 snippets".
+--- It is the span `g-N-sum`, swapped in place as results come, so the group's open or shut state stays.
+local function group_head(id: integer, g: View.Group, oob?: boolean): string
+  local live = g.done < g.n
+  local state = if live then "running" elseif g.bad > 0 then "bad" else "ok" end
+  local status = if live then "…" elseif g.bad > 0 then "✗" else "✓" end
+  local meta = plural.count(g.n, "snippet")
+  local bits: mut {string} = {}
+  if g.bad > 0 then bits[#bits + 1] = tostring(g.bad) .. " failed" end
+  if live and g.done > 0 then bits[#bits + 1] = tostring(g.done) .. " done" end
+  return '<span class="gs ' .. state .. '" id="g-' .. tostring(id) .. '-sum"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. '><span class="st">' .. status .. '</span>' ..
+    '<span class="name">' .. (if live then "Running " else "Ran " end) .. esc(meta) .. "</span>" ..
+    (if live and g.hint ~= "" then '<code class="hint">' .. esc(g.hint) .. "</code>" else '<span class="hint"></span>' end) ..
+    (if #bits > 0 then '<span class="meta">' .. esc(table.concat(bits, " · ")) .. "</span>" else "" end) .. "</span>"
+end
+
+--- A closed group row around its boxes.
+local function group_html(id: integer, g: View.Group, boxes: string, oob?: boolean): string
+  -- A lone snippet shows its box, open, with no row: the row is for several.
+  return '<details class="runs' .. (if g.n == 1 then " solo" else "" end) .. '" id="g-' .. tostring(id) .. '"' .. (if g.n == 1 then " open" else "" end) ..
+    (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. '><summary>' .. group_head(id, g) .. '</summary><div class="runbody" id="g-' ..
+    tostring(id) .. '-body">' .. boxes .. "</div></details>"
+end
+
+--- The assistant's message as parts: its words as markdown, then a box for each tool call.
+local function assistant_items(object: {string: Json.Value}, message: {string: Json.Value}, results?: {string: {string: Json.Value}},
+                               state?: View.State): {Item}
+  local parts: mut {Item} = {}
   local text = words(message["content"])
   if text ~= "" then
     local html = Json.string_of(object["html"])
-    parts[#parts + 1] = '<div class="msg assistant md">' .. Highlight.markdown(html or Html.raw(Markdown.html(text))) .. "</div>"
+    parts[#parts + 1] = { html = '<div class="msg assistant md">' .. Highlight.markdown(html or Html.raw(Markdown.html(text))) .. "</div>",
+      run = false, id = "", failed = false, done = false, hint = "" }
   end
   local blocks = Json.array_of(message["content"])
   if blocks ~= nil then
@@ -642,7 +695,12 @@ local function assistant(object: {string: Json.Value}, message: {string: Json.Va
       local block = Json.object_of(one)
       if block ~= nil and block["type"] == "tool_use" then
         local id = Json.string_of(block["id"]) or ""
-        parts[#parts + 1] = tool_box(block, if results ~= nil then results[id] else nil end)
+        local result = if results ~= nil then results[id] else nil end
+        local input = Json.object_of(block["input"])
+        local code = if input ~= nil then Json.string_of(input["code"]) else nil end
+        local is_run = block["name"] == "run" and code ~= nil
+        parts[#parts + 1] = { html = tool_box(block, result), run = is_run, id = id, failed = result ~= nil and result["is_error"] == true,
+          done = result ~= nil, hint = if is_run and code ~= nil then first_line(code) else "" end }
         if state ~= nil then
           state.tools[id] = block
           state.pending[#state.pending + 1] = id
@@ -650,8 +708,42 @@ local function assistant(object: {string: Json.Value}, message: {string: Json.Va
       end
     end
   end
-  if results == nil then parts[#parts + 1] = clear_live() end
-  return table.concat(parts)
+  return parts
+end
+
+--- A live assistant message: a run call joins the group open, or opens one; anything else closes it.
+local function assistant(object: {string: Json.Value}, message: {string: Json.Value}, state: View.State): string
+  local out: mut {string} = {}
+  for _, item in ipairs(assistant_items(object, message, nil, state)) do
+    if not item.run then
+      state.open = 0
+      out[#out + 1] = item.html
+    elseif state.open == 0 then
+      state.seq = state.seq + 1
+      state.open = state.seq
+      local g: View.Group = { n = 1, done = 0, bad = 0, hint = item.hint, boxes = { item.html } }
+      state.groups[state.open] = g
+      state.owner[item.id] = state.open
+      state.slot[item.id] = 1
+      out[#out + 1] = group_html(state.open, g, item.html)
+    else
+      local id = state.open
+      local g = state.groups[id]!
+      g.n = g.n + 1
+      g.hint = item.hint
+      state.owner[item.id] = id
+      g.boxes[#g.boxes + 1] = item.html
+      state.slot[item.id] = #g.boxes
+      if g.n == 2 then
+        -- The second joins: the group is drawn again as a shut row over both.
+        out[#out + 1] = group_html(id, g, table.concat(g.boxes), true)
+      else
+        out[#out + 1] = '<div hx-swap-oob="beforeend:#g-' .. tostring(id) .. '-body">' .. item.html .. "</div>" .. group_head(id, g, true)
+      end
+    end
+  end
+  out[#out + 1] = clear_live()
+  return table.concat(out)
 end
 
 local function aborted(error_text: string): boolean
@@ -750,7 +842,7 @@ function View.render(state: View.State, line: string): {View.Out}
     local role = Json.string_of(message["role"])
     if role == "assistant" then
       state.replied = true
-      return log(assistant(object, message, nil, state))
+      return log(assistant(object, message, state))
     end
     local blocks = Json.array_of(message["content"])
     local results: mut {string} = {}
@@ -762,6 +854,19 @@ function View.render(state: View.State, line: string): {View.Out}
           local call = state.tools[id]
           if call ~= nil then
             results[#results + 1] = tool_box(call, block, state.changes[id], true)
+            local gid = state.owner[id]
+            local g = if gid ~= nil then state.groups[gid] else nil end
+            if gid ~= nil and g ~= nil then
+              g.done = g.done + 1
+              if block["is_error"] == true then g.bad = g.bad + 1 end
+              results[#results + 1] = group_head(gid, g, true)
+              local at = state.slot[id] or 1
+              local fresh = tool_box(call, block, state.changes[id])
+              table.remove(g.boxes, at)
+              table.insert(g.boxes, at, fresh)
+              state.owner[id] = nil
+              state.slot[id] = nil
+            end
           end
           state.tools[id] = nil
           state.changes[id] = nil
@@ -778,6 +883,7 @@ function View.render(state: View.State, line: string): {View.Out}
       return log(table.concat(results))
     end
     state.busy = true
+    state.open = 0
     state.replied = false
     state.unfinished = false
     state.prompts = state.prompts + 1
@@ -810,8 +916,10 @@ function View.render(state: View.State, line: string): {View.Out}
     if id ~= nil and changes ~= nil then state.changes[id] = changes end
     return {}
   elseif kind == "blocked" then
+    state.open = 0
     return log(note("blocked: " .. (Json.string_of(object["name"]) or "") .. ": " .. (Json.string_of(object["reason"]) or "")))
   elseif kind == "end" then
+    state.open = 0
     state.busy = false
     state.unfinished = false
     local html = clear_live() .. View.actions(state, true)
@@ -830,14 +938,17 @@ function View.render(state: View.State, line: string): {View.Out}
     state.replied = false
     return log(html)
   elseif kind == "error" then
+    state.open = 0
     return log(bad(Json.string_of(object["error"]) or "error"))
   elseif kind == "large" then
     return log(note("(an event of " .. plural.count(Json.integer_of(object["bytes"]) or 0, "byte") .. " was not sent)"))
   elseif kind == "propose" then
+    state.open = 0
     return log(View.proposal(object))
   elseif kind == "proposal" then
     return log(View.proposal_done(object))
   elseif kind == "exit" then
+    state.open = 0
     state.busy = false
     return log(bad("the session ended: " .. (Json.string_of(object["why"]) or "")) .. clear_live() .. View.actions(state, false))
   end
@@ -1158,21 +1269,47 @@ function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}): 
     end
   end
   local parts: mut {string} = {}
+  -- Consecutive run calls are one group row, drawn when something else comes (or at the end).
+  local boxes: mut {string} = {}
+  local group: View.Group = { n = 0, done = 0, bad = 0, hint = "", boxes = {} }
+  -- The ids stay apart from a live log's groups (and another session's), which are swapped by id.
+  local seq = 1000000 + id * 10000
+  local function flush()
+    if #boxes == 0 then return end
+    seq = seq + 1
+    group.n = #boxes
+    group.done = #boxes
+    local row = group_html(seq, group, table.concat(boxes))
+    parts[#parts + 1] = row
+    boxes = {}
+    group = { n = 0, done = 0, bad = 0, hint = "", boxes = {} }
+  end
   for i, one in ipairs(messages) do
     local message = Json.object_of(one)
     if message ~= nil then
       local role = Json.string_of(message["role"])
       if role == "assistant" then
-        parts[#parts + 1] = assistant({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results)
+        for _, item in ipairs(assistant_items({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results)) do
+          if item.run then
+            boxes[#boxes + 1] = item.html
+            group.bad = group.bad + (if item.failed then 1 else 0 end)
+          else
+            flush()
+            parts[#parts + 1] = item.html
+          end
+        end
       else
         local text = words(message["content"])
         local pics = pictures_of(message["content"], id)
         if text ~= "" or pics ~= "" then
-          parts[#parts + 1] = View.turn(View.user(text, pics), 'data-session="' .. tostring(id) .. '" data-seq="' .. tostring(i) .. '"')
+          flush()
+          local turn = View.turn(View.user(text, pics), 'data-session="' .. tostring(id) .. '" data-seq="' .. tostring(i) .. '"')
+          parts[#parts + 1] = turn
         end
       end
     end
   end
+  flush()
   return table.concat(parts)
 end
 

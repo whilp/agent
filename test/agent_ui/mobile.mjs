@@ -108,8 +108,18 @@ async function portrait(name) {
   check(await p.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1), "the page itself does not scroll (the log does)");
   await shot("log");
 
+  // A group row of snippets: its head is a tall tap target, and a tap opens it.
+  const row = p.locator("#log details.runs:not(.solo) > summary").first();
+  if (await row.count()) {
+    await row.scrollIntoViewIfNeeded();
+    check((await row.boundingBox()).height >= 44, "a group row is at least 44 px tall");
+    await row.tap();
+    check(await row.evaluate((s) => s.parentElement.open), "a tap on a group row shows its snippets");
+    await shot("run-group-open");
+  }
+
   // Tool boxes: a tap on a fold opens it, and its target is tall enough.
-  const fold = p.locator(".tool details > summary").first();
+  const fold = p.locator(".tool details > summary:visible").first();
   if (await fold.count()) {
     await fold.scrollIntoViewIfNeeded();
     const h = (await fold.boundingBox()).height;

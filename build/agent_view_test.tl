@@ -1,5 +1,6 @@
 --- The HTML of the page of `cosmic agent serve` ([`build.agent_view`]).
 
+local Json = require("cosmic.json")
 local View = require("build.agent_view")
 
 local function test_text_is_escaped_and_cut_at_a_characters_edge()
@@ -100,6 +101,57 @@ local function test_a_refused_or_failed_run_says_so()
   local failed = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result",' ..
       '"tool_use_id":"r1","is_error":true,"content":"half\\nError: run.tl:3: boom"}]}}')[1]!.data
   assert(failed:find('<pre class="out">half</pre>', 1, true) ~= nil and failed:find('<pre class="err">run.tl:3: boom</pre>', 1, true) ~= nil, failed)
+end
+
+local function run_call(id: string, code: string): string
+  return '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"' .. id ..
+    '","name":"run","input":{"code":"' .. code .. '"}}]}}'
+end
+
+local function run_result(id: string, failed: boolean): string
+  return '{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"' .. id ..
+    '","is_error":' .. tostring(failed) .. ',"content":[{"type":"text","text":"ok"}]}]}}'
+end
+
+--- Consecutive run calls are one group row: "Running 2 snippets" while live, "Ran 2 snippets" once all answered.
+local function test_consecutive_runs_are_one_group_live()
+  local state = View.new()
+  local first = View.render(state, run_call("a", "return 1"))[1]!.data
+  assert(first:find('<details class="runs solo" id="g-1" open>', 1, true) ~= nil and first:find("Running 1 snippet", 1, true) ~= nil, first)
+  assert(first:find('<div class="tool running" id="t-a">', 1, true) ~= nil, first)
+  local second = View.render(state, run_call("b", "return 2"))[1]!.data
+  -- The second joins the first's group, drawn again as a shut row over both boxes.
+  assert(second:find('<details class="runs" id="g-1" hx-swap-oob="outerHTML">', 1, true) ~= nil and second:find('id="t-a"', 1, true) ~= nil and second:find('id="t-b"', 1, true) ~= nil, second)
+  assert(second:find("Running 2 snippets", 1, true) ~= nil and second:find('<code class="hint">return 2</code>', 1, true) ~= nil, second)
+  -- A third is appended to the body, the summary swapped.
+  local third = View.render(state, run_call("t", "return 9"))[1]!.data
+  assert(third:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and third:find("Running 3 snippets", 1, true) ~= nil, third)
+  local _ = View.render(state, run_result("t", false))
+  local one = View.render(state, run_result("a", false))[1]!.data
+  assert(one:find("Running 3 snippets", 1, true) ~= nil and one:find("2 done", 1, true) ~= nil, one)
+  local two = View.render(state, run_result("b", true))[1]!.data
+  assert(two:find("Ran 3 snippets", 1, true) ~= nil and two:find("1 failed", 1, true) ~= nil and two:find('class="gs bad"', 1, true) ~= nil, two)
+  assert(two:find('<div class="tool bad" id="t-b" hx-swap-oob="outerHTML">', 1, true) ~= nil, two)
+  -- Words end the group: the next run opens another.
+  View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"hm"}]}}')
+  local later = View.render(state, run_call("c", "return 3"))[1]!.data
+  assert(later:find('<details class="runs solo" id="g-2" open>', 1, true) ~= nil, later)
+end
+
+--- A kept session shows the same groups; another tool or a prompt between runs splits them.
+local function test_consecutive_runs_are_one_group_in_a_kept_session()
+  local function call(id: string, name: string): Json.Value
+    return { role = "assistant", content = { { type = "tool_use", id = id, name = name, input = { code = "return 1", command = "ls" } } } }
+  end
+  local function answer(id: string): Json.Value
+    return { role = "user", content = { { type = "tool_result", tool_use_id = id, content = "x", is_error = false } } }
+  end
+  local html = View.past(1, "m", { { role = "user", content = "go" }, call("a", "run"), answer("a"), call("b", "run"), answer("b"),
+    call("c", "bash"), answer("c"), call("d", "run"), answer("d") }, {})
+  assert(html:find("Ran 2 snippets", 1, true) ~= nil and html:find("Ran 1 snippet", 1, true) ~= nil, html)
+  local _, groups = html:gsub('<details class="runs', "")
+  assert(groups == 2 and html:find('<details class="runs solo"', 1, true) ~= nil, html)
+  assert(html:find("Running", 1, true) == nil, html)
 end
 
 local function test_a_kept_sessions_edit_tool_is_a_diff()

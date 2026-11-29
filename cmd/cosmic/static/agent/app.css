@@ -171,6 +171,28 @@ a.sref, .msg.md a.sref { display: inline-block; padding: 0 6px; border: 1px soli
 a.sref:hover { border-color: var(--accent); }
 .msg.user a.sref { background: transparent; }
 
+/* consecutive run calls: one shut row ("Ran 3 snippets"), its boxes inside when opened */
+.runs { width: 100%; border-radius: var(--radius); overflow: hidden; }
+.runs > summary { cursor: pointer; list-style: none; padding: 3px 12px; font: var(--t-ui)/1.4 var(--sans); }
+.runs > summary::-webkit-details-marker { display: none; }
+.runs > summary:hover .name { color: var(--accent); }
+.runs .gs { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.runs .gs .st { flex: none; width: 1em; text-align: center; font-weight: 600; }
+.runs .gs.ok .st { color: var(--ok); }
+.runs .gs.bad .st { color: var(--bad); }
+.runs .gs.running .st { color: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.runs .gs .name { font-weight: 600; flex: none; }
+.runs .gs .hint { color: var(--dim); font: .875em var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.runs .gs .meta { color: var(--dim); flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
+.runs:not([open]) > summary::after { content: "▸"; color: var(--dim); margin-left: 8px; }
+.runs[open] > summary::after { content: "▾"; color: var(--dim); margin-left: 8px; }
+.runs > summary { display: flex; align-items: baseline; }
+.runs > summary .gs { flex: 1; }
+.runs.solo > summary { display: none; }
+.runs.solo .runbody { padding: 0; }
+.runs .runbody { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 4px 12px; }
+@media (max-width: 700px) { .runs > summary { min-height: var(--tap); align-items: center; } }
+
 /* a tool call: a mono head line, then its parts on an inset ground behind one status rule */
 .tool { width: 100%; border-left: 2px solid var(--line); padding-left: 0; }
 .tool.running { border-left-color: var(--accent); }

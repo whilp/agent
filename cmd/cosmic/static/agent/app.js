@@ -789,7 +789,7 @@ document.addEventListener("keydown", (ev) => {
   } else if (key === "o") {
     ev.preventDefault();
     const boxes = turnParts(Math.max(0, turnAt())).flatMap((el) => [...(el.matches("details") ? [el] : []), ...el.querySelectorAll("details")])
-      .filter((d) => d.closest(".tool, .msg.report"));
+      .filter((d) => d.closest(".tool, .runs, .msg.report"));
     const open = boxes.some((d) => !d.open);
     for (const d of boxes) d.open = open;
   } else if (key === "e") {
