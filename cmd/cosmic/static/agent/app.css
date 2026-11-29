@@ -266,6 +266,14 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
   background: conic-gradient(var(--dim) var(--used, 0%), var(--line) 0);
   -webkit-mask: radial-gradient(circle, transparent 4.5px, #000 5px); mask: radial-gradient(circle, transparent 4.5px, #000 5px); }
 #ctx.full > span { background: conic-gradient(var(--bad) var(--used, 0%), var(--line) 0); }
+/* the OpenRouter balance: small and dim after the meter; nothing where the server does not know it */
+#balance { flex: none; padding: 4px 6px; color: var(--dim); font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#balance:has(> span:empty) { display: none; }
+table.usage { border-collapse: collapse; width: 100%; }
+table.usage th { text-align: left; font-weight: 600; padding: 4px 10px 4px 0; white-space: nowrap; }
+table.usage td { padding: 4px 10px 4px 0; font-variant-numeric: tabular-nums; }
+table.usage td:last-child { color: var(--dim); }
+@media (max-width: 380px) { #balance { display: none; } }
 /* Pictures: the composer's chips, one row of same-size thumbnails that scrolls sideways, so adding one never moves the text. */
 #chips { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; }
 #chips:not(:empty) { padding: 10px 14px 0; }

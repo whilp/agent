@@ -55,6 +55,8 @@ local record Palette
     can_spawn: boolean
     --- Whether the server keeps events ([`build.agent_events`]): the Events row shows them.
     events?: boolean
+    --- Whether the server can read OpenRouter's usage ([`build.agent_usage`]): the Usage function is offered.
+    usage?: boolean
   end
 
   items: function(input: Palette.Input): {View.Item}

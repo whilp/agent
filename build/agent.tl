@@ -129,6 +129,7 @@ local Sessions = require("cosmic.agent.sessions")
 local type Serve = require("build.agent_serve")
 local Events = require("build.agent_events")
 local Settings = require("cosmic.agent.settings")
+local Usage = require("build.agent_usage")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
@@ -1853,6 +1854,8 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   local Page = require("build.agent_serve")
   local models_kept: {Json.Value}? = nil
   local models_at = 0
+  local usage_kept: Usage.Info? = nil
+  local usage_at = 0
   local library: Serve.Library = {
     list = function(): {Sessions.Summary}?, string
       local db, why = store(r)
@@ -1960,6 +1963,25 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       if list == nil then return nil, "OpenRouter: " .. bad end
       models_kept, models_at = list, Clock.now_ns()
       return list, ""
+    end,
+    usage = function(): Usage.Info?, string
+      -- The numbers change as turns run, but the page asks often: one answer is kept for a minute.
+      if usage_kept ~= nil and Clock.now_ns() - usage_at < Clock.minutes(1) then return usage_kept, "" end
+      local env = env_of(r)
+      local key = env("OPENROUTER_API_KEY")
+      if key == nil or key == "" then return nil, "no OpenRouter key: set OPENROUTER_API_KEY in /settings" end
+      local root = OpenRouter.base_url(env)
+      local info, why = Usage.read(function(path: string): string?, string
+        local reply, bad = Http.request("GET", root .. path,
+          { timeout_ns = Clock.seconds(15), headers = { authorization = "Bearer " .. key } })
+        if reply == nil then return nil, tostring(bad) end
+        -- A refusal still carries OpenRouter's own words (an error object): the parser reads them.
+        if reply.status ~= 200 and #reply.body == 0 then return nil, "HTTP " .. tostring(reply.status) end
+        return reply.body, ""
+      end)
+      if info == nil then return nil, why end
+      usage_kept, usage_at = info, Clock.now_ns()
+      return info, ""
     end,
     set = function(name: string, value?: string): boolean, string
       local path, why = settings_path(r)

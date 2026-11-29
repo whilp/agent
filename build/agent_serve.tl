@@ -39,6 +39,7 @@ local Htmx = require("cosmic.web.htmx")
 local Line = require("build.agent_line")
 local Palette = require("build.agent_palette")
 local Tutorial = require("build.agent_tutorial")
+local Usage = require("build.agent_usage")
 local Events = require("build.agent_events")
 local View = require("build.agent_view")
 local Json = require("cosmic.json")
@@ -127,6 +128,9 @@ local record Serve
     set: function(name: string, value?: string): boolean, string
     --- The OpenRouter models a session may use, as [`Serve.models`] gives them; nil where none are offered.
     models?: function(): {Json.Value}?, string
+    --- What OpenRouter says of the key's budget and the account's credits ([`build.agent_usage`]), or nil and why;
+    --- the library keeps an answer for a short while. Nil where the page shows none.
+    usage?: function(): Usage.Info?, string
     --- Archives session `id`, or unarchives it where `on` is false: true, or false and why. Nil where none may be.
     archive?: function(id: integer, on: boolean): boolean, string
     --- Names session `id` `name` ("" lets its name go): true, or false and why. Nil where none may be.
@@ -1102,7 +1106,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       root = root.view.session, models = options.library.models,
       keyed = settings["OPENROUTER_API_KEY"] == true,
       can_wake = options.wake ~= nil, can_archive = options.library.archive ~= nil,
-      can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil,
+      can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil, usage = options.library.usage ~= nil,
     }
   end
   local function palette_items(req: Web.Request, q: string, lane: Lane, theme: string): {View.Item}
@@ -1505,6 +1509,19 @@ function Serve.build(options: Serve.Options): Serve.Built
       -- ?at=NAME marks one setting for the page to scroll to: the palette's row for it.
       local query, _ = req:query()
       return ui_settings("", if query ~= nil then Url.query_first(query, "at") else nil end)
+    end),
+    Web.get("/ui/usage", function(_req: Web.Request): Web.Response
+      local read = options.library.usage
+      if read == nil then return ui_fail("this page shows no usage") end
+      local info, why = read()
+      if info == nil then return ui_fail("usage: " .. why) end
+      return ui_html(Usage.html(info))
+    end),
+    Web.get("/ui/balance", function(_req: Web.Request): Web.Response
+      -- The composer bar's short form: empty where it is not known (no key, no network), so the bar shows nothing.
+      local read = options.library.usage
+      local info = if read ~= nil then read() else nil
+      return ui_html(if info ~= nil then View.escape(Usage.short(info)) else "" end)
     end),
     Web.post("/ui/settings", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a setting") end

@@ -37,7 +37,7 @@ local function rows_of(input: Palette.Input, q: string, keep: function(item: Vie
     q = q, theme = input.theme, view = input.view, can_sleep = input.can_sleep, live = input.live,
     working = input.working, asleep = input.asleep, sessions = input.sessions, shown = input.shown, root = input.root,
     models = input.models, keyed = input.keyed, can_wake = input.can_wake, can_archive = input.can_archive,
-    can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events,
+    can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events, usage = input.usage,
   }
   local out: mut {View.Item} = {}
   for _, item in ipairs(Palette.items(copy)) do
@@ -75,6 +75,7 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   end
   add("sessions", "list every session", true, false)
   add("settings", "keys and other settings", true, false)
+  if input.usage == true then add("usage", "OpenRouter budget and credits", false, false) end
   add("theme", "name · the page's colors", false, true)
   if input.can_spawn and input.root > 0 then
     add("tutorial", "learn this page, one step at a time", true, false)
@@ -104,6 +105,8 @@ local function fn_row(input: Palette.Input, fn: Line.Fn): View.Item
     return { group = "Functions", fn = true, label = "/sessions", hint = fn.about, words = name, method = "get", url = "/ui/sessions", target = "#past", push = "/list" }
   elseif name == "settings" then
     return { group = "Functions", fn = true, label = "/settings", hint = fn.about, words = name, method = "get", url = "/ui/settings", target = "#settings-body" }
+  elseif name == "usage" then
+    return { group = "Functions", fn = true, label = "/usage", hint = fn.about, words = name, method = "get", url = "/ui/usage", target = "#settings-body" }
   elseif name == "events" then
     return { group = "Functions", fn = true, label = "/events", hint = fn.about, words = name, method = "get", url = "/events/view", target = "#past", push = "/events/view" }
   elseif name == "continue" or name == "archive" then
