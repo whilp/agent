@@ -2262,6 +2262,25 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       usage_kept, usage_at = info, Clock.now_ns()
       return info, ""
     end,
+    held = function(name: string): string?
+      local path, _ = settings_path(r)
+      if path == nil or Fs.status(path) == nil then return nil end
+      local db, _ = Settings.open(path)
+      if db == nil then return nil end
+      local text, _ = Settings.kept(db, name)
+      local _, _ = db:close()
+      return text
+    end,
+    hold = function(name: string, value?: string): boolean, string
+      local path, why = settings_path(r)
+      if path == nil then return false, why end
+      local db, open_why = Settings.open(path)
+      if db == nil then return false, open_why end
+      local ok, keep_why = Settings.keep(db, name, value)
+      local _, _ = db:close()
+      if not ok then return false, keep_why end
+      return true, ""
+    end,
     set = function(name: string, value?: string): boolean, string
       local path, why = settings_path(r)
       if path == nil then return false, why end

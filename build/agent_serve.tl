@@ -147,6 +147,11 @@ local record Serve
     set: function(name: string, value?: string): boolean, string
     --- The GitHub sign-in; nil where the page offers none.
     github?: Serve.GithubSignIn
+    --- The secret `name` the server keeps for itself (in settings.db, never listed or shown): nil where none.
+    --- Nil where the server keeps such secrets in memory only.
+    held?: function(name: string): string?
+    --- Keeps the secret `name` as `value`, or lets it go where nil: true, or false and why.
+    hold?: function(name: string, value?: string): boolean, string
     --- The OpenRouter models a session may use, as [`Serve.models`] gives them; nil where none are offered.
     models?: function(): {Json.Value}?, string
     --- What OpenRouter says of the key's budget and the account's credits ([`build.agent_usage`]), or nil and why;
@@ -627,9 +632,24 @@ function Serve.build(options: Serve.Options): Serve.Built
     hosts[#hosts + 1] = parts.host
     secure = parts.scheme == "https"
   end
-  -- An OpenRouter sign-in that waits for the browser to come back: its PKCE verifier, never sent to the page.
-  local openrouter_verifier: string? = nil
-  local openrouter_until = 0
+  -- An OpenRouter sign-in that waits for the browser to come back: its PKCE verifier and when it ends (wall clock),
+  -- never sent to the page. The library keeps it where it can, so a restart before the callback loses nothing.
+  local openrouter_waits: string? = nil
+  local OPENROUTER_HELD <const> = "openrouter-verifier"
+  local function openrouter_hold(value?: string): boolean, string
+    local hold = options.library.hold
+    if hold ~= nil then
+      openrouter_waits = nil
+      return hold(OPENROUTER_HELD, value)
+    end
+    openrouter_waits = value
+    return true, ""
+  end
+  local function openrouter_held(): string?
+    local held = options.library.held
+    if held ~= nil then return held(OPENROUTER_HELD) end
+    return openrouter_waits
+  end
   -- The JSON page's events (cosmic's /events), kept for a page that loads late.
   local kept = new_kept()
   local seq = 0
@@ -1828,17 +1848,23 @@ function Serve.build(options: Serve.Options): Serve.Built
       if verifier == nil then
         return Web.text("OpenRouter: " .. tostring(why) .. "\n", { status = 500 })
       end
-      openrouter_verifier, openrouter_until = verifier, Clock.monotonic_ns() + Clock.minutes(10)
+      local text, ebad = Json.encode({ verifier = verifier, ["until"] = Clock.now_ns() // Clock.seconds(1) + 600 })
+      if text == nil then return Web.text("OpenRouter: " .. tostring(ebad) .. "\n", { status = 500 }) end
+      local ok, hold_why = openrouter_hold(text)
+      if not ok then return Web.text("OpenRouter: the sign-in is not kept: " .. hold_why .. "\n", { status = 500 }) end
       return Web.redirect(OpenrouterAuth.url((public or origin_name) .. "/openrouter/callback", verifier), { status = 302 })
     end),
     Web.get("/openrouter/callback", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local code = if query ~= nil then Url.query_first(query, "code") else nil end
-      local verifier = openrouter_verifier
-      openrouter_verifier = nil
+      local waits = openrouter_held()
+      local _, _ = openrouter_hold(nil)
+      local object = if waits ~= nil then Json.decode_object(waits) else nil end
+      local verifier = if object ~= nil then Json.string_of(object["verifier"]) else nil end
+      local ends = if object ~= nil then Json.integer_of(object["until"]) else nil end
       -- A code this server did not ask for (or one that came late) is not traded: the verifier is what proves it.
-      if verifier == nil or Clock.monotonic_ns() > openrouter_until then
-        return Web.text("no OpenRouter sign-in waits here: start one again from /settings\n", { status = 400 })
+      if verifier == nil or ends == nil or Clock.now_ns() // Clock.seconds(1) > ends then
+        return Web.text("no OpenRouter sign-in waits here: start one again with /connect openrouter\n", { status = 400 })
       end
       if code == nil or code == "" then
         return Web.text("OpenRouter sent no code\n", { status = 400 })

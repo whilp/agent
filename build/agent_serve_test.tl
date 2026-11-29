@@ -1527,6 +1527,31 @@ local function test_openrouter_callback_takes_no_code_it_did_not_ask_for()
   end)
 end
 
+local function test_an_openrouter_sign_in_outlasts_a_restart()
+  -- The verifier is held by the library (settings.db), so a server built afresh takes the callback.
+  local store: mut {string: string} = {}
+  local held: mut {string: string} = {}
+  local base = keeping(store)
+  local library: Serve.Library = { list = base.list, load = base.load, settings = base.settings, set = base.set,
+    held = function(name: string): string? return held[name] end,
+    hold = function(name: string, value?: string): boolean, string if value == nil then held[name] = nil else held[name] = value end; return true, "" end }
+  Web.with_client(fixture(library).built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(get(client, "/ui/openrouter/start").status == 302)
+  end)
+  local text = assert(held["openrouter-verifier"])
+  assert(text:find('"verifier"', 1, true) ~= nil and text:find('"until"', 1, true) ~= nil, text)
+  Web.with_client(fixture(library).built.app, function(client: Web.TestClient)
+    signed_in(client)
+    -- No network here: the exchange fails, but it is tried, so the verifier was found; it is let go either way.
+    local back = get(client, "/openrouter/callback")
+    assert(back.status == 400 and back.body:find("sent no code", 1, true) ~= nil, back.body)
+    assert(held["openrouter-verifier"] == nil)
+    local again = get(client, "/openrouter/callback?code=c")
+    assert(again.status == 400 and again.body:find("no OpenRouter sign-in waits", 1, true) ~= nil, again.body)
+  end)
+end
+
 local function test_the_line_completes_connect_and_never_shows_a_token()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
