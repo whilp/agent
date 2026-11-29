@@ -474,3 +474,20 @@ local function test_rpc_root_names_itself_and_tells_the_tree()
   local listed = cli({ "sessions" }, KEYED, {})
   assert(listed.out:find("counting files", 1, true) ~= nil, listed.out)
 end
+
+--- A session of a tree with no name is named after its first turn that ends well, by a request to Haiku that is
+--- no part of its conversation; a session with a name, or of no tree, is not.
+local function test_rpc_names_a_tree_session_after_its_first_turn()
+  home = scratch()
+  local r, a = cli({ "rpc", "--children" }, KEYED, { text_reply("done"), text_reply("\"Count the files.\"\nmore") },
+    { '{"type":"prompt","text":"count the files"}', '{"type":"prompt","text":"again"}' })
+  assert(r.code == 0, r.out .. r.err)
+  assert(r.out:find('{"id":1,"name":"Count the files","type":"name"}', 1, true) ~= nil, r.out)
+  assert(sent(a, 2)["model"] == "claude-haiku-5-5" and sent(a, 2)["tools"] == nil, r.out)
+  local _, count = r.out:gsub('"type":"name"', "")
+  assert(count == 1, r.out)
+  local listed = cli({ "sessions" }, KEYED, {})
+  assert(listed.out:find("[Count the files]", 1, true) ~= nil, listed.out)
+  local plain = cli({ "rpc" }, KEYED, { text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(plain.out:find('"type":"name"', 1, true) == nil, plain.out)
+end

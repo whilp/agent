@@ -58,6 +58,7 @@ const SCRIPTS = {
   async "rename as"(text) {
     const name = text.replace(/^.*rename as\s*/is, "").trim();
     keep({ id: sessionId, name });
+    named = true;
     emit({ type: "name", id: sessionId, name });
     say(`I am called **${name}** now.`);
   },
@@ -116,10 +117,17 @@ async function run(text) {
   if (turn !== mine) return;
   emit(mine.aborted ? { type: "end", ok: false, error: "aborted" } : { type: "end", ok: true });
   turn = null;
+  // As the real rpc's namer on Haiku does: a session with no name is named after its first turn that ends well.
+  if (!mine.aborted && !named) {
+    named = true;
+    const name = text.replace(/^\[[^\]]*\]\s*/, "").split(/\s+/).slice(0, 4).join(" ").toLowerCase();
+    if (name) { keep({ id: sessionId, name }); emit({ type: "name", id: sessionId, name }); }
+  }
   const next = waiting.shift();
   if (next !== undefined) { emit({ type: "message", message: { role: "user", content: next } }); run(next); }
 }
 const waiting = [];
+let named = false;
 
 // A child session (serve's --new --parent <id>, or --session <id>) names an id of its own.
 const argAfter = (name) => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };

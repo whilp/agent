@@ -947,6 +947,22 @@ local function switch(r: Run, s: Agent.Session, name: string): boolean, string
   return true, ""
 end
 
+--- Names session `s` where it is of a tree of sessions (serve's) and has no name yet: a namer on Haiku reads its
+--- words ([`Agent.Session.title`]), and a `name` event tells the program that reads the events. Where the namer
+--- fails, the session stays unnamed: it is no part of the turn.
+local function name_session(r: Run, s: Agent.Session)
+  local db, id = s.db, s.id
+  if db == nil or id == nil or s.sessions == nil then return end
+  local rows, _ = db:rows("SELECT name FROM sessions WHERE id = ?1", { { integer = id } })
+  if rows == nil then return end
+  local row = rows[1]
+  if row == nil or not row:is_null(1) then return end
+  local name, _ = s:title()
+  if name == nil then return end
+  local ok, _ = Sessions.rename(db, id, name)
+  if ok then emit(r, { type = "name", id = id, name = name }) end
+end
+
 --- What serves session `s`'s session.start, session.send and session.rename under `rpc --children` (the root of a
 --- tree of sessions: `root` nil) or `rpc --root <id>` (a session of the tree whose root is `root`). A session it
 --- starts is made here, in sessions.db, as a child of the root, and the program that reads the events (serve) runs
@@ -1052,6 +1068,8 @@ local function rpc(r: Run, got: Flags.Parsed): integer
       s.sessions = children(r, s)
     end
     emit(r, { type = "session", id = s.id or 0, unfinished = s:unfinished(), model = s.model })
+    -- A session of a tree is named once, after the first turn of this run that ends well, where it has no name.
+    local named = false
     while true do
       local c = table.remove(queue, 1)
       if c == nil then
@@ -1083,6 +1101,10 @@ local function rpc(r: Run, got: Flags.Parsed): integer
           stopping = false
           local ok, trouble = turn(r, s, events, go, poll, steers)
           emit_end(r, ok, trouble)
+          if ok and not named then
+            named = true
+            name_session(r, s)
+          end
           -- A steer that came too late for the turn is the next prompt.
           for i, t in ipairs(steers) do
             table.insert(queue, i, { type = "prompt", text = t })

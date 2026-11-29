@@ -485,6 +485,10 @@ local record Agent
     --- `sent_ns`: true, or false and why. Nothing is sent, and true
     --- comes back, where `sent_ns` is nil.
     warm: function(Session): boolean, string
+    --- A name for the conversation in a few words, as a namer on Haiku (the session's own model on OpenRouter)
+    --- reads its words: the name, or nil and why. The request is no part of the conversation: unstreamed, with
+    --- no tools, and not kept.
+    title: function(Session): string?, string
     --- Ends the worker and the MCP servers. The database is the caller's to
     --- close. Safe to call more than once; the agent is not to be
     --- prompted after.
@@ -1050,6 +1054,74 @@ local function warm(s: Agent.Session): boolean, string
   return true, ""
 end
 
+local TITLE_SYSTEM <const> = "You name coding sessions. Read the conversation and answer with its name alone: " ..
+  "2 to 5 plain words that say what the work is (\"fix the flaky retry test\", \"htmx session palette\"), " ..
+  "lower case, no quotes, no final period."
+--- The most bytes of a conversation's words the namer reads.
+local TITLE_READS <const> = 6000
+
+local function title(s: Agent.Session): string?, string
+  local parts: mut {string} = {}
+  local size = 0
+  for _, m in ipairs(s.messages) do
+    local message, _ = Json.to_object(m)
+    if message ~= nil and size < TITLE_READS then
+      local role, content = message["role"], message["content"]
+      local words: mut {string} = {}
+      if content is string then
+        words[1] = content
+      else
+        local blocks, _ = Json.to_array(content)
+        for _, b in ipairs(blocks or {}) do
+          local block, _ = Json.to_object(b)
+          local text = if block ~= nil then block["text"] else nil end
+          if block ~= nil and block["type"] == "text" and text is string then
+            words[#words + 1] = text
+          end
+        end
+      end
+      local said = table.concat(words, "\n")
+      if said ~= "" and (role == "user" or role == "assistant") then
+        local line = tostring(role) .. ": " .. said:sub(1, TITLE_READS - size)
+        parts[#parts + 1] = line
+        size = size + #line
+      end
+    end
+  end
+  if #parts == 0 then return nil, "the conversation has no words yet" end
+  local model = if routed(s) then s.model else Agent.MODELS.haiku end
+  local text, bad = Json.encode({ model = model, max_tokens = 40, system = TITLE_SYSTEM, stream = false,
+    messages = Json.array({ { role = "user", content = table.concat(parts, "\n\n") } }) })
+  if text == nil then return nil, tostring(bad) end
+  local signed, sign_why = headers(s)
+  if signed == nil then return nil, sign_why end
+  local send: Agent.Send = s.send or open
+  local got, why = send((s.base_url or "https://api.anthropic.com") .. "/v1/messages", { method = "POST",
+    headers = signed, body = text, timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(30) })
+  if got == nil then return nil, why end
+  local pieces: mut {string} = {}
+  while true do
+    local chunk, _ = got.read()
+    if chunk == nil then break end
+    pieces[#pieces + 1] = chunk
+  end
+  got.close()
+  local said = table.concat(pieces)
+  if got.status ~= 200 then
+    return nil, "HTTP " .. tostring(got.status) .. ": " .. said:sub(1, 200)
+  end
+  local reply, decode_why = Json.decode_object(said)
+  if reply == nil then return nil, "the reply is not a JSON object: " .. tostring(decode_why) end
+  local blocks, _ = Json.to_array(reply["content"])
+  local first, _ = Json.to_object((blocks or {})[1])
+  local name = if first ~= nil then first["text"] else nil end
+  if not (name is string) then return nil, "the reply has no text" end
+  local line = name:match("^[^\n]*") or ""
+  line = line:gsub("^[%s\"'`]+", ""):gsub("[%s\"'`%.]+$", "")
+  if line == "" then return nil, "the reply is blank" end
+  return line:sub(1, 60), ""
+end
+
 --- Whether the user stopped the turn, by `s.stopping`.
 local function stopped(s: Agent.Session): boolean
   local asked = s.stopping
@@ -1454,6 +1526,10 @@ local class AgentSession is Agent.Session
 
   function warm(self): boolean, string
     return warm(self)
+  end
+
+  function title(self): string?, string
+    return title(self)
   end
 
   function close(self)
