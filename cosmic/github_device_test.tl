@@ -1,0 +1,98 @@
+--- cosmic.github_device against a fake transport that answers as GitHub does. No network.
+
+local GithubDevice = require("cosmic.github_device")
+local GithubFixture = require("build.github_fixture")
+
+local type Sent = GithubFixture.Sent
+
+--- Options whose requests are answered by `replies`, in order, and recorded in `sent`.
+local function fake(replies: {GithubFixture.Reply}, sent: mut {Sent}): GithubDevice.Options
+  local f = GithubFixture.fake(replies, sent)
+  return { timeout_ns = f.timeout_ns, request = f.request }
+end
+
+local CLIENT <const> = "Iv23liExample"
+
+local function test_start_gives_the_codes()
+  local sent: mut {Sent} = {}
+  local opts = fake({ { status = 200, body = '{"device_code":"dc1","user_code":"WDJB-MJHT",' ..
+    '"verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}' } }, sent)
+  local code = assert(GithubDevice.start(CLIENT, opts))
+  assert(code.device_code == "dc1" and code.user_code == "WDJB-MJHT" and code.interval == 5 and code.expires_in == 900)
+  assert(sent[1]!.method == "POST" and sent[1]!.url == "https://github.com/login/device/code", sent[1]!.url)
+  assert(sent[1]!.body["client_id"] == CLIENT)
+  assert(sent[1]!.headers["Accept"] == "application/json")
+end
+
+local function test_poll_waits_slows_and_gets_a_token()
+  local sent: mut {Sent} = {}
+  local opts = fake({
+    { status = 200, body = '{"error":"authorization_pending"}' },
+    { status = 200, body = '{"error":"slow_down","interval":10}' },
+    { status = 200, body = '{"access_token":"ghu_abc","expires_in":28800,"refresh_token":"ghr_def",' ..
+      '"refresh_token_expires_in":15897600,"token_type":"bearer","scope":""}' },
+  }, sent)
+  local first = assert(GithubDevice.poll(CLIENT, "dc1", opts, 1000))
+  assert(first.token == nil and first.interval == nil)
+  local second = assert(GithubDevice.poll(CLIENT, "dc1", opts, 1000))
+  assert(second.token == nil and second.interval == 10)
+  local third = assert(GithubDevice.poll(CLIENT, "dc1", opts, 1000))
+  local token = assert(third.token)
+  assert(token.token == "ghu_abc" and token.refresh == "ghr_def")
+  assert(token.expires_at == 1000 + 28800 and token.refresh_expires_at == 1000 + 15897600)
+  assert(sent[3]!.url == "https://github.com/login/oauth/access_token")
+  assert(sent[3]!.body["grant_type"] == "urn:ietf:params:oauth:grant-type:device_code" and sent[3]!.body["device_code"] == "dc1")
+  assert(sent[3]!.body["client_secret"] == nil)
+end
+
+local function test_poll_refuses_an_expired_or_denied_code()
+  local sent: mut {Sent} = {}
+  local opts = fake({ { status = 200, body = '{"error":"expired_token"}' }, { status = 200, body = '{"error":"access_denied"}' } }, sent)
+  local got, why = GithubDevice.poll(CLIENT, "dc1", opts)
+  assert(got == nil and tostring(why):find("expired", 1, true) ~= nil, tostring(why))
+  local got2, why2 = GithubDevice.poll(CLIENT, "dc1", opts)
+  assert(got2 == nil and tostring(why2):find("cancelled", 1, true) ~= nil, tostring(why2))
+end
+
+local function test_refresh_takes_no_secret_and_names_no_token()
+  local sent: mut {Sent} = {}
+  local opts = fake({
+    { status = 200, body = '{"access_token":"ghu_new","expires_in":28800,"refresh_token":"ghr_new","refresh_token_expires_in":15897600}' },
+    { status = 200, body = '{"error":"bad_refresh_token","error_description":"ghr_old is bad"}' },
+  }, sent)
+  local token = assert(GithubDevice.refresh(CLIENT, "ghr_old", opts, 50))
+  assert(token.token == "ghu_new" and token.refresh == "ghr_new" and token.expires_at == 50 + 28800)
+  assert(sent[1]!.body["grant_type"] == "refresh_token" and sent[1]!.body["refresh_token"] == "ghr_old")
+  assert(sent[1]!.body["client_secret"] == nil)
+  local got, why = GithubDevice.refresh(CLIENT, "ghr_old", opts)
+  assert(got == nil and tostring(why):find("bad_refresh_token", 1, true) ~= nil, tostring(why))
+  assert(tostring(why):find("ghr_old", 1, true) == nil, tostring(why))
+end
+
+local function test_a_token_that_never_expires_is_never_stale()
+  local sent: mut {Sent} = {}
+  local opts = fake({ { status = 200, body = '{"access_token":"ghu_forever","token_type":"bearer","scope":""}' } }, sent)
+  local got = assert(GithubDevice.poll(CLIENT, "dc1", opts, 10))
+  local token = assert(got.token)
+  assert(token.expires_at == nil and token.refresh == nil)
+  assert(not GithubDevice.stale(token, 1000000000))
+  assert(GithubDevice.stale({ token = "t", expires_at = 1000 }, 800, 300))
+  assert(not GithubDevice.stale({ token = "t", expires_at = 1000 }, 600, 300))
+end
+
+local function test_encode_and_decode_round_trip()
+  local token: GithubDevice.Token = { token = "ghu_a", refresh = "ghr_b", expires_at = 5, refresh_expires_at = 9 }
+  local back = assert(GithubDevice.decode(GithubDevice.encode(token)))
+  assert(back.token == "ghu_a" and back.refresh == "ghr_b" and back.expires_at == 5 and back.refresh_expires_at == 9)
+  assert(GithubDevice.decode("not json") == nil and GithubDevice.decode('{"token":""}') == nil)
+end
+
+local function test_login_names_the_user()
+  local sent: mut {Sent} = {}
+  local opts = fake({ { status = 200, body = '{"login":"whilp","id":189851}' }, { status = 401, body = '{"message":"Bad credentials"}' } }, sent)
+  assert(assert(GithubDevice.login("ghu_abc", opts)) == "whilp")
+  assert(sent[1]!.url == "https://api.github.com/user" and sent[1]!.headers["Authorization"] == "Bearer ghu_abc")
+  local got, why = GithubDevice.login("ghu_abc", opts)
+  assert(got == nil and tostring(why):find("401", 1, true) ~= nil and tostring(why):find("ghu_abc", 1, true) == nil)
+end
+
