@@ -160,7 +160,7 @@ await p.waitForFunction(() => document.querySelector("#slash .item")?.textConten
 await p.keyboard.press("Enter");
 await p.waitForSelector("#pastbar");
 check(new URL(p.url()).pathname === "/s/6", "opening a session pushes its URL");
-check(!(await p.isVisible("#form")), "a kept session is read only");
+check(await p.isVisible("#form") && /continue #6/.test(await p.getAttribute("#text", "placeholder")), "a kept session's page has the line, and words continue it");
 check(await p.locator("#past .tool.ok pre.out").count() === 1, "a kept session's tool shows its result");
 await shot(p, "3-desktop-session");
 await p.goBack();
@@ -171,10 +171,15 @@ await p.waitForSelector("#pastbar .sid >> text=5");
 check(true, "a session's URL loads it directly");
 check(!(await p.locator("#pastbar button", { hasText: "live session" }).count()), "a session's page has no back-to-live button");
 const earlier = await p.locator("#past .msg").count();
-await p.click("#pastbar button:has-text('Continue')");
-await p.waitForSelector("#form", { state: "visible" });
-check(new URL(p.url()).pathname === "/s/5", "its Continue button opens it live");
+check(!(await p.locator("#pastbar button:has-text('Continue')").count()), "a kept session's page has no Continue button");
+await p.click("#text");
+await p.keyboard.type("/continue");
+await p.waitForSelector("#slash .item.fn >> text=/continue");
+await p.keyboard.press("Enter");
+await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 10000 });
+check(new URL(p.url()).pathname === "/s/5", "/continue in the line opens it live");
 await p.waitForSelector("#link.up", { timeout: 10000 });
+await p.waitForFunction((n) => document.querySelectorAll("#log .msg").length >= n, earlier, { timeout: 5000 }).catch(() => {});
 check(await p.locator("#log .msg").count() >= earlier && earlier > 0, "a continued session shows its earlier messages");
 await p.goto(origin + "/");
 const missing = await p.request.get(origin + "/s/99");
@@ -291,19 +296,21 @@ for (const icon of manifest.icons) {
 }
 check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"), "a 512 PNG icon is in the manifest");
 
-// A kept session continues: its page offers Continue, and then takes a prompt.
+// A kept session continues: words in its line continue it, keep the draft, and then go as a prompt.
 {
   await p.goto(origin + "/s/6");
   await p.waitForSelector("#pastbar");
-  const offered = await p.locator("#pastbar button:has-text('Continue')").count() > 0;
+  const offered = await p.locator("#pastbar[data-kept]").count() > 0;
   check(offered, "a kept session's page offers to continue it");
   if (offered) {
-    await p.click("#pastbar button:has-text('Continue')");
-    const live = await p.waitForSelector("#form", { state: "visible", timeout: 10000 }).then(() => true, () => false);
-    check(live, "continuing a kept session makes its page live");
+    await p.fill("#text", "carry on please");
+    await p.keyboard.press("Enter");
+    const live = await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 10000 }).then(() => true, () => false);
+    check(live, "words on a kept session's page make it live");
     if (live) {
       await p.waitForSelector("#link.up", { timeout: 10000 }).catch(() => {});
-      await p.fill("#text", "carry on please");
+      check(await p.inputValue("#text") === "carry on please", "the words stay in the line once it is live");
+      await shot(p, "9-desktop-continued-draft");
       await p.keyboard.press("Enter");
       const replied = await p.waitForSelector("#log .msg.assistant", { timeout: 10000 }).then(() => true, () => false);
       check(replied, "a continued session answers a prompt");

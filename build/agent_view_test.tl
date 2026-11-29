@@ -384,6 +384,9 @@ local function test_a_prompt_names_its_turn_for_a_fork()
   local past = View.past(4, "m", { { role = "user", content = "a" }, { role = "assistant", content = "b" },
     { role = "user", content = "c" } }, {})
   assert(past:find('<div class="msg user" data-session="4" data-seq="3">c</div>', 1, true) ~= nil, past)
+  assert(past:find("data-kept", 1, true) == nil and past:find(">Continue<", 1, true) == nil, past)
+  local kept = View.past(4, "m", {}, {}, true)
+  assert(kept:find('id="pastbar" data-kept="4"', 1, true) ~= nil and kept:find(">Continue<", 1, true) == nil, kept)
 end
 
 --- A proposal's card names what it changes and why, and tells the page's line what to ask; the answer replaces it in place.

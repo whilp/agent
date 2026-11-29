@@ -359,6 +359,14 @@ form.addEventListener("htmx:confirm", (ev) => {
 let sent = null;
 const log = $("log");
 function dropPending() { for (const p of log.querySelectorAll(".msg.sending")) p.remove(); }
+// A kept session's page has the line too. Words sent there keep the draft and run /continue: the session goes
+// live, its page opens with the draft still in the line, and Enter sends it.
+function keptId() { const bar = document.querySelector("#past #pastbar[data-kept]"); return bar ? bar.dataset.kept : null; }
+form.addEventListener("htmx:beforeRequest", (ev) => {
+  if (ev.target !== form || !keptId() || !slash.hidden || val().trim().startsWith("/")) return;
+  ev.preventDefault();
+  if (val().trim() !== "") command("continue", keptId());
+});
 form.addEventListener("htmx:beforeRequest", (ev) => {
   if (ev.target !== form || ev.defaultPrevented) return;
   const text = val();
@@ -764,6 +772,14 @@ document.addEventListener("drop", (ev) => {
 // line. Enter on an empty line (or Run) approves it, Esc (or No) denies it, and words sent deny it and go to the
 // session as a message, so it hears why. The card's answer swaps it out of pending, and the line is itself again.
 const ask = $("ask"), PLAIN = box.placeholder;
+// The placeholder says where words go: to the session, or on a kept page, to /continue first.
+function placeholder() {
+  if (asking) return;
+  const id = keptId();
+  box.placeholder = id ? "Words here continue #" + id + " · / for functions" : PLAIN;
+}
+new MutationObserver(placeholder).observe($("past"), { childList: true });
+
 let asking = null;
 function pendingProposal() {
   const all = $("log").querySelectorAll(".msg.proposal[data-proposal]:not(.done)");
@@ -777,7 +793,7 @@ function askShow() {
   asking = id;
   form.classList.toggle("ask", !!id);
   ask.hidden = !id;
-  if (!id) { ask.replaceChildren(); box.placeholder = PLAIN; return; }
+  if (!id) { ask.replaceChildren(); placeholder(); return; }
   const run = askPart("button", "run", "Run"), no = askPart("button", "no", "No");
   run.type = no.type = "button";
   run.addEventListener("click", () => answer(true));
@@ -788,6 +804,7 @@ function askShow() {
 function answer(yes) { if (asking) command(yes ? "approve" : "deny", asking); }
 new MutationObserver(askShow).observe($("log"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 askShow();
+placeholder();
 box.addEventListener("keydown", (ev) => {
   if (!asking || !slash.hidden || ev.isComposing) return;
   if (ev.key === "Enter" && !ev.shiftKey && val().trim() === "") { ev.preventDefault(); ev.stopImmediatePropagation(); answer(true); }

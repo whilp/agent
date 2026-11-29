@@ -86,7 +86,12 @@ function Line.fns(input: Palette.Input): {Line.Fn}
     add("rename", "name · rename this session", false, true)
   end
   if input.shown ~= input.root and input.shown > 0 then
-    if input.can_wake then add("continue", "make this session live again", false, false) end
+    -- A kept session's page: /continue is the way to talk to it, so it is common there.
+    local is_live = false
+    for _, one in ipairs(input.live) do
+      if one.id == input.shown then is_live = true end
+    end
+    if input.can_wake then add("continue", "make this session live again", not is_live, false) end
     if input.can_archive then
       add("archive", "hide this session from search (or bring it back)", false, false)
     end

@@ -5,12 +5,12 @@ local type Palette = require("build.agent_palette")
 local View = require("build.agent_view")
 local type Sessions = require("cosmic.agent.sessions")
 
-local function input(busy?: boolean, sessions?: {Sessions.Summary}): Palette.Input
+local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer): Palette.Input
   local view = View.new()
   view.session, view.model, view.busy = 7, "claude-sonnet-5-5", busy == true
   return { q = "", theme = "system", view = view, can_sleep = false,
     live = { { id = 7, name = "", task = "", state = "idle" }, { id = 8, name = "lint", task = "lint", state = "working" } },
-    working = 1, asleep = {}, sessions = sessions or {}, shown = 7, root = 7, keyed = false,
+    working = 1, asleep = {}, sessions = sessions or {}, shown = shown or 7, root = 7, keyed = false,
     can_wake = true, can_archive = true, can_rename = true, can_spawn = true }
 end
 
@@ -26,6 +26,13 @@ local function test_the_empty_line_lists_the_common_functions_and_each_fills_or_
   assert(by["/sessions"]!.url == "/ui/fn/sessions" and by["/sessions"]!.swap == "beforeend" and by["/sessions"]!.fill == nil)
   assert(by["/stop"] == nil and by["/theme"] == nil, "a rare function waits for its name")
   assert(labels(Line.items(input(true), ""))["/stop"]!.cmd == "stop", "a turn on offers /stop, which runs")
+end
+
+--- A kept session's page talks through /continue, so it is common there; a live child's page keeps it rare.
+local function test_continue_is_common_on_a_kept_sessions_page()
+  local by = labels(Line.items(input(false, nil, 3), ""))
+  assert(by["/continue"] ~= nil and by["/continue"]!.cmd == "continue" and by["/continue"]!.arg == "3")
+  assert(labels(Line.items(input(false, nil, 8), ""))["/continue"] == nil, "a live child has no /continue in the empty line")
 end
 
 local function test_a_typed_name_finds_the_rare_functions_too()

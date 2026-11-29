@@ -1341,12 +1341,12 @@ end
 --- A kept session, read only: its bar, then its messages.
 function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean): string
   -- One bar of flat buttons: what this is, then what can be done from here.
-  local bar = '<div class="note" id="pastbar"><span class="where">Read only · <span class="sid">' .. tostring(id) .. "</span>" ..
+  -- One bar: what this is, then Info. The line under it talks to this session: /continue makes it live.
+  local kept = if can_continue == true then ' data-kept="' .. tostring(id) .. '"' else "" end
+  local bar = '<div class="note" id="pastbar"' .. kept .. '><span class="where">Read only · <span class="sid">' .. tostring(id) .. "</span>" ..
     (if model ~= "" then " · " .. esc(model_name(model)) else "" end) .. "</span>" ..
     ' <button type="button" class="flat" hx-get="/ui/info/' .. tostring(id) ..
-    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button>' ..
-    (if can_continue == true then ' <button type="button" class="flat" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"continue","arg":"' ..
-        tostring(id) .. '"}\'>Continue</button>' else "" end) .. "</div>"
+    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button></div>'
   return bar .. View.history(id, messages, html)
 end
 
