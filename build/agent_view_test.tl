@@ -458,3 +458,11 @@ local function test_github_says_whether_the_app_reaches_the_repository()
   local unknown = View.github({ state = "in", login = "w", repo = "whilp/agent", reach = "unknown", why = "status 401" })
   assert(unknown:find("status 401", 1, true) ~= nil, unknown)
 end
+
+local function test_github_signed_out_says_why_the_last_sign_in_ended()
+  local out = View.github({ state = "out", why = "the code expired: run /connect github again" })
+  assert(out:find("the code expired", 1, true) ~= nil and out:find("/ui/github/start", 1, true) ~= nil, out)
+  -- Signed in, `why` is the repository check's, shown there and not as a note.
+  local signed = View.github({ state = "in", login = "w", why = "x" })
+  assert(signed:find('class="note"', 1, true) == nil, signed)
+end

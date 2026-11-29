@@ -2030,7 +2030,56 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end
     return { state = st.state, login = st.login, install = st.install, repo = repo_name, reach = reach, fix = fix, why = why_not }
   end
+  -- Why the last sign-in ended without a token, shown until the next one starts.
+  local gh_failed = ""
+  -- Asks GitHub once whether the waiting sign-in's code was entered (no more often than it allows), and keeps the
+  -- token where it was. It runs from the page's poll and from any look at the state (/connect), so a sign-in
+  -- finishes even where the page lost its poll (a reload, an emptied log). False and why where it ended.
+  local function poll_once(): boolean, string
+    local code = gh_pending
+    local client = AgentGithub.client_id(env_of(r))
+    if code == nil or client == nil then return true, "" end
+    local now = Clock.monotonic_ns()
+    if now >= pending_until then
+      gh_pending, gh_failed = nil, "the code expired: run /connect github again"
+      return false, gh_failed
+    end
+    -- The page asks every `interval` seconds; a second page open at once must not make GitHub slow us down.
+    if now - polled_at < Clock.seconds(code.interval) then return true, "" end
+    polled_at = now
+    local polled, why = GithubDevice.poll(client, code.device_code, device_opts)
+    if polled == nil then
+      gh_pending, gh_failed = nil, tostring(why)
+      return false, gh_failed
+    end
+    if polled.interval ~= nil then code.interval = polled.interval end
+    local token = polled.token
+    if token == nil then return true, "" end
+    gh_pending = nil
+    -- The token is kept first: a failed look-up of who it is must not lose it.
+    local path, path_why = settings_path(r)
+    if path == nil then
+      gh_failed = path_why
+      return false, path_why
+    end
+    local db, open_why = Settings.open(path)
+    if db == nil then
+      gh_failed = open_why
+      return false, open_why
+    end
+    local kept, put_why = Settings.keep(db, SIGNED_IN_TOKEN, GithubDevice.encode(token))
+    local who, _ = GithubDevice.login(token.token, device_opts)
+    if kept then kept, put_why = Settings.keep(db, SIGNED_IN_LOGIN, who or "?") end
+    local _, _ = db:close()
+    if not kept then
+      gh_failed = "the GitHub token is not kept: " .. put_why
+      return false, gh_failed
+    end
+    gh_failed = ""
+    return true, ""
+  end
   local function github_state(fresh?: boolean): Serve.GithubState
+    if gh_pending ~= nil then local _, _ = poll_once() end
     local who = kept_login()
     if who ~= nil then
       local own = (env_of(r)("GITHUB_CLIENT_ID") or "") == ""
@@ -2045,7 +2094,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end
     gh_pending = nil
     if AgentGithub.client_id(env_of(r)) == nil then return { state = "none" } end
-    return { state = "out" }
+    return { state = "out", why = if gh_failed ~= "" then gh_failed else nil end }
   end
   local github: Serve.GithubSignIn = {
     state = github_state,
@@ -2054,40 +2103,12 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       if client == nil then return nil, "no GitHub App to sign in with: set GITHUB_CLIENT_ID" end
       local code, why = GithubDevice.start(client, device_opts)
       if code == nil then return nil, tostring(why) end
-      gh_pending, pending_until, polled_at = code, Clock.monotonic_ns() + Clock.seconds(code.expires_in), 0
+      gh_pending, pending_until, polled_at, gh_failed = code, Clock.monotonic_ns() + Clock.seconds(code.expires_in), 0, ""
       return github_state(), ""
     end,
     poll = function(): Serve.GithubState?, string
-      local code = gh_pending
-      local client = AgentGithub.client_id(env_of(r))
-      if code == nil or client == nil then return github_state(), "" end
-      local now = Clock.monotonic_ns()
-      if now >= pending_until then
-        gh_pending = nil
-        return nil, "the code expired: sign in again"
-      end
-      -- The page asks every `interval` seconds; a second page open at once must not make GitHub slow us down.
-      if now - polled_at < Clock.seconds(code.interval) then return github_state(), "" end
-      polled_at = now
-      local polled, why = GithubDevice.poll(client, code.device_code, device_opts)
-      if polled == nil then
-        gh_pending = nil
-        return nil, tostring(why)
-      end
-      if polled.interval ~= nil then code.interval = polled.interval end
-      local token = polled.token
-      if token == nil then return github_state(), "" end
-      gh_pending = nil
-      local who, who_why = GithubDevice.login(token.token, device_opts)
-      if who == nil then return nil, tostring(who_why) end
-      local path, path_why = settings_path(r)
-      if path == nil then return nil, path_why end
-      local db, open_why = Settings.open(path)
-      if db == nil then return nil, open_why end
-      local ok, put_why = Settings.keep(db, SIGNED_IN_TOKEN, GithubDevice.encode(token))
-      if ok then ok, put_why = Settings.keep(db, SIGNED_IN_LOGIN, who) end
-      local _, _ = db:close()
-      if not ok then return nil, put_why end
+      local ok, why = poll_once()
+      if not ok then return nil, why end
       return github_state(true), ""
     end,
     logout = function(): boolean, string

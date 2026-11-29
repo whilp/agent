@@ -1430,7 +1430,9 @@ end
 function View.github(st: View.GithubState, said?: string): string
   local out: mut {string} = { '<div class="github">' }
   out[#out + 1] = "<label>GitHub</label>"
-  if said ~= nil and said ~= "" then out[#out + 1] = '<p class="note">' .. esc(said) .. "</p>" end
+  -- Signed out, `why` is why the last sign-in ended.
+  local shown_note = if said ~= nil and said ~= "" then said elseif st.state == "out" then st.why else nil end
+  if shown_note ~= nil and shown_note ~= "" then out[#out + 1] = '<p class="note">' .. esc(shown_note) .. "</p>" end
   local function link(url: string, text: string): string
     return '<a href="' .. Html.raw_attr(Html.escape_attr(url)) .. '" target="_blank" rel="noopener">' .. esc(text) .. "</a>"
   end
