@@ -99,11 +99,12 @@ local record Serve
     assets?: Assets.Source
     --- As in [`Web.TailnetOptions`]: a test's stand-in for the daemon.
     whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
-    --- Starts a child session of session `parent` and gives it `task` as its first prompt ("" for none), with
-    --- `with` (a role, say) added to its config: its session's id, or nil and why. Nil where the page may start none.
+    --- Starts a session, a sibling of the meta session (`parent` is not used: sessions are no one's children), and
+    --- gives it `task` as its first prompt ("" for none), with `with` (a role, say) added to its config: its session's
+    --- id, or nil and why. Nil where the page may start none.
     spawn?: function(task: string, parent: integer, with?: Config.Settings): integer?, string
-    --- Starts child session `id` again, one that is not live (a server that started again ends its children):
-    --- true, or false and why. Nil where the page starts none.
+    --- Starts session `id` again, one that is not live (a server that started again leaves its sessions asleep);
+    --- `parent` is not used: true, or false and why. Nil where the page starts none.
     wake?: function(id: integer, parent: integer): boolean, string
     --- Changes the config of child session `id` by `diff` ([`Config.merge`]): the lines it changes
     --- ([`Config.describe`]) and why not. It is kept; a model or effort change goes to the session at once, and a
@@ -157,7 +158,7 @@ local record Serve
     archive?: function(id: integer, on: boolean): boolean, string
     --- Names session `id` `name` ("" lets its name go): true, or false and why. Nil where none may be.
     rename?: function(id: integer, name: string): boolean, string
-    --- A new session, a child of `parent`, that holds the first `keep` messages of session `id` and goes on with
+    --- A new session (a child of `parent` where it is not 0), that holds the first `keep` messages of session `id` and goes on with
     --- `model` ([`Sessions.fork`]): its id, or nil and why. Nil where none may be made.
     fork?: function(id: integer, keep: integer, model: string, parent: integer): integer?, string
     --- Session `id`'s config ([`Sessions.config`]): empty where none is kept. Nil where none is kept at all.
@@ -177,7 +178,7 @@ local record Serve
   record Setup
     --- `cosmic agent rpc ...`, run as the child that holds the session.
     command: {string}
-    --- `cosmic agent rpc ... --new`, run for each child session the page starts, with `--parent <id>` after it.
+    --- `cosmic agent rpc ... --new`, run for each session but the meta session, with `--root <meta id>` after it.
     --- Nil where the page starts none.
     child?: {string}
     port: integer
@@ -220,8 +221,8 @@ local record Serve
     kept: function(): integer
     --- How many pages are reading the events now, of any live session.
     watchers: function(): integer
-    --- Adds a live child session, whose commands go to `send`: what takes its lines. `parent` is the session that
-    --- started it and `task` what it was asked first; `close` ends its process, which puts it to sleep.
+    --- Adds a live session but the meta session, whose commands go to `send`: what takes its lines. `parent` is not
+    --- used, `task` is what it was asked first; `close` ends its process, which puts it to sleep.
     lane: function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
     --- Whether a turn is on in any live session.
     busy: function(): boolean
@@ -267,11 +268,9 @@ local record Serve
   build: function(options: Serve.Options): Serve.Built
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
   words: function(content?: Json.Value): string
-  --- What the root is told when a turn of child session `id` ends: a prompt that names the child and its task,
-  --- says how the turn ended, and holds the child's last words (cut to [`Serve.REPORT`] bytes).
-  report: function(id: integer, task: string, ok: boolean, trouble: string, words: string): string
-  --- The most bytes of a child's last words a report holds.
-  REPORT: integer
+  --- The sessions ⌘2 to ⌘9 go to, in order: the ids of `rows` but the meta session's and the archived ones,
+  --- lowest first.
+  slots: function(meta: integer, rows: {View.Row}): {integer}
   --- `html` with each `#123` of its text that `known` takes as a session made a link to that session's page (the
   --- root's is `/`, which `root` names): `<a class="sref" href="/s/123">#123</a>`. Text in a tag, an entity, a
   --- word (`a#1`), code, pre or a link is left as it is.
@@ -525,8 +524,6 @@ function Serve.models(body: string): {Json.Value}?, string
   return Json.array(out), ""
 end
 
-Serve.REPORT = 8000
-
 --- The elements whose text is never linked: code, a link already, and what is not text.
 local UNLINKED <const>: {string: boolean} = { code = true, pre = true, a = true, textarea = true, script = true,
   style = true, kbd = true }
@@ -567,18 +564,17 @@ function Serve.link_sessions(html: string, known: function(id: integer): boolean
   return table.concat(out)
 end
 
-function Serve.report(id: integer, task: string, ok: boolean, trouble: string, words: string): string
-  local name = task:gsub("%s+", " ")
-  if #name > 80 then name = View.cut(name, 77) .. "..." end
-  local head = "[child #" .. tostring(id) .. (if name ~= "" then " · " .. name else "" end) .. "] "
-  local why = if trouble ~= "" then trouble else "it failed" end
-  local how = if ok then "finished its turn." else "ended its turn early: " .. why .. "." end
-  if words == "" then return head .. how .. " It said nothing." end
-  local said = words
-  if #said > Serve.REPORT then
-    said = View.cut(said, Serve.REPORT) .. "\n\n(cut; Host.history reads the rest)"
+function Serve.slots(meta: integer, rows: {View.Row}): {integer}
+  local seen: mut {integer: boolean} = {}
+  local out: mut {integer} = {}
+  for _, r in ipairs(rows) do
+    if r.id ~= meta and r.kind ~= "archived" and seen[r.id] == nil then
+      seen[r.id] = true
+      out[#out + 1] = r.id
+    end
   end
-  return head .. how .. " Its last words:\n\n" .. said
+  table.sort(out)
+  return out
 end
 
 Serve.words = View.words
@@ -630,9 +626,9 @@ function Serve.build(options: Serve.Options): Serve.Built
   -- The page's own events: HTML fragments (build.agent_view) of the same lines, kept the same way, one lane a
   -- live session. The first lane is the root session, which the command line started; each other is a child.
   local record Lane
-    view: View.State
+    mut view: View.State
     --- Its events, kept for a page that loads late.
-    kept: Kept
+    mut kept: Kept
     mut seq: integer
     topic: string
     send: function(line: string): boolean, string
@@ -720,14 +716,13 @@ function Serve.build(options: Serve.Options): Serve.Built
     hub:publish(lane.topic, ev)
   end
 
-  --- Shows a lane's header: its session, its name, and its parent where it has one.
+  --- Shows a lane's header: its session and its name.
   local function header(lane: Lane)
     local id = lane.view.session
     if id <= 0 then return end
     -- The header names the session; the model, size and cost are the composer's and the meter's.
     -- The id's "#" is the stylesheet's, so it is not linked to the page it is on.
     local text = if lane.name ~= "" then " " .. View.escape(lane.name) else "" end
-    if lane.parent ~= 0 then text = text .. " under #" .. tostring(lane.parent) end
     ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true"><span class="sid">' ..
         tostring(id) .. "</span>" .. text .. "</span>" })
   end
@@ -772,12 +767,25 @@ function Serve.build(options: Serve.Options): Serve.Built
     local was_busy = lane.view.busy
     for _, out in ipairs(View.render(lane.view, line)) do ui_publish(lane, out) end
     turn_times(lane, was_busy, line)
-    if line:find('"session"', 1, true) == nil and line:find('"name"', 1, true) == nil then
+    if line:find('"session"', 1, true) == nil and line:find('"name"', 1, true) == nil and
+        line:find('"cleared"', 1, true) == nil then
       return
     end
     local object, _ = Json.decode_object(line)
     local kind = if object ~= nil then object["type"] else nil end
-    if object ~= nil and kind == "name" then
+    if object ~= nil and kind == "cleared" then
+      -- The context is empty again: the log starts over, on every page that shows it, and a page that loads late
+      -- is given only what came after.
+      local was = lane.view
+      local fresh = View.new()
+      fresh.session, fresh.model, fresh.effort = was.session, was.model, was.effort
+      lane.view, lane.kept, lane.ran = fresh, new_kept(), {}
+      local into = object["into"]
+      local where = if into is number then " Its earlier messages are in #" .. tostring(math.tointeger(into)) .. "." else "" end
+      ui_publish(lane, { event = "log", keep = true, data = '<div id="log" hx-swap-oob="innerHTML"><div class="note">' ..
+          "Context cleared." .. where .. "</div></div>" })
+      if lane.name ~= "" then header(lane) end
+    elseif object ~= nil and kind == "name" then
       local given = object["name"]
       lane.name = if given is string then given else "" end
       header(lane)
@@ -792,7 +800,7 @@ function Serve.build(options: Serve.Options): Serve.Built
           if one.id == lane.view.session and one.name ~= nil then lane.name = assert(one.name) end
         end
       end
-      if lane.name ~= "" or lane.parent ~= 0 then header(lane) end
+      if lane.name ~= "" then header(lane) end
     end
   end
 
@@ -844,21 +852,22 @@ function Serve.build(options: Serve.Options): Serve.Built
     return "idle"
   end
 
-  --- The root's children that are kept but not live, newest first, by id, with their first prompt.
+  --- The sessions that are kept, not archived and not live, newest first, by id, with their first prompt: siblings of
+  --- the meta session (the root lane), each of which wakes as its page opens.
   local function asleep(): {Sessions.Summary}
     local out: mut {Sessions.Summary} = {}
     local id = root.view.session
     if id == 0 then return out end
     for _, one in ipairs(listed()) do
-      if one.parent == id and live(one.id) == nil and one.archived ~= true then
+      if one.id ~= id and live(one.id) == nil and one.archived ~= true then
         out[#out + 1] = one
       end
     end
     return out
   end
 
-  --- As [`lane_of`], but a child of the root that is asleep (a server that started again under an open page) is
-  --- started again first, so its open page goes on.
+  --- As [`lane_of`], but a session that is asleep (a server that started again under an open page) is started again
+  --- first, so its open page goes on.
   local function lane_for(req: Web.Request): Lane?
     local lane = lane_of(req)
     if lane ~= nil then return lane end
@@ -866,7 +875,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if wake == nil then return nil end
     local n = id_of(named_session(req))
     if n == nil then return nil end
-    -- A server that just started knows its root's children once the root names its session: a page that comes
+    -- A server that just started knows its sessions once the meta session names itself: a page that comes
     -- back at once (its events, after a restart) waits for that, as a 404 would end its event stream for good.
     local waited = 0
     while root.view.session == 0 and not root.ended and waited < Serve.START_NS do
@@ -943,13 +952,13 @@ function Serve.build(options: Serve.Options): Serve.Built
     return res
   end
 
-  --- A fork from a prompt: a new child of the root that holds what came before the prompt, opened live. `given`
+  --- A fork from a prompt: a new session that holds what came before the prompt, opened live. `given`
   --- names the prompt: "turn <n>", the nth message from the person this run of the request's live session
   --- showed (View's data-turn), or "<session> seq <n>", the nth message of a kept session (data-seq).
   local function fork_from(req: Web.Request, given: string): Web.Response
     local fork, wake = options.library.fork, options.wake
     if fork == nil or wake == nil then return ui_fail("this page forks no session") end
-    if root.view.session == 0 then return ui_fail("the root session has not started") end
+    if root.view.session == 0 then return ui_fail("the meta session has not started") end
     local session, seq_text = given:match("^(%d+) seq (%d+)$")
     local turn = given:match("^turn (%d+)$")
     local lane = lane_of(req) or root
@@ -975,12 +984,11 @@ function Serve.build(options: Serve.Options): Serve.Built
     if at == nil or at < 1 or at > #loaded.messages then
       return ui_fail("that prompt is not in session #" .. tostring(id))
     end
-    local made, fork_why = fork(id, at - 1, if lane.view.session == id and lane.view.model ~= "" then lane.view.model else loaded.model end,
-      root.view.session)
+    local made, fork_why = fork(id, at - 1, if lane.view.session == id and lane.view.model ~= "" then lane.view.model else loaded.model end, 0)
     if made == nil then return ui_fail("the fork: " .. fork_why) end
     local rename = options.library.rename
     if rename ~= nil then local _, _ = rename(made, "fork of #" .. tostring(id)) end
-    local ok, wake_why = wake(made, root.view.session)
+    local ok, wake_why = wake(made, 0)
     if not ok then
       return ui_fail("session #" .. tostring(made) .. " did not start: " .. wake_why)
     end
@@ -1217,7 +1225,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return View.history(id, loaded.messages, html)
   end
 
-  --- Every session as the list and detail views show it: the live tree, the root's sleeping children, then the kept ones.
+  --- Every session as the list and detail views show it: the live ones, then the asleep ones, then the archived ones.
   local function session_rows(archived_too: boolean, here: integer): {View.Row}
     local out: mut {View.Row} = {}
     local list, _ = options.library.list()
@@ -1238,7 +1246,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
     for _, one in ipairs(list or {}) do
       if seen[one.id] == nil and (archived_too or one.archived ~= true) then
-        local kind = if one.archived == true then "archived" elseif one.parent ~= nil and one.parent == root.view.session then "asleep" else "" end
+        local kind = if one.archived == true then "archived" elseif one.id ~= root.view.session then "asleep" else "" end
         out[#out + 1] = { id = one.id, title = called(one.name, one.first), kind = kind, state = "", started = one.started, model = one.model,
           messages = one.messages, cost = one.cost, context = one.context, first = one.first, parent = one.parent,
           can_continue = options.wake ~= nil, can_archive = can_archive, here = false }
@@ -1475,6 +1483,11 @@ function Serve.build(options: Serve.Options): Serve.Built
       local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
       if cmd == "stop" then return ui_send(lane, "abort") end
+      if cmd == "clear" then
+        if lane.view.busy then return ui_fail("wait for the turn to end to clear the context") end
+        if lane.view.session == 0 then return ui_fail("the session has not started") end
+        return ui_send(lane, "clear")
+      end
       if cmd == "resume" then return ui_send(lane, "resume") end
       if cmd == "model" then
         if given:match("^%s*$") then return ui_fail("name a model") end
@@ -1490,7 +1503,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if cmd == "continue" or cmd == "archive" or cmd == "unarchive" then
         local n = id_of(given)
         if n == nil or n == root.view.session then
-          return ui_fail("name a session other than the root")
+          return ui_fail("the meta session is always live: name another session")
         end
         local found: Sessions.Summary? = nil
         local list, _ = options.library.list()
@@ -1508,10 +1521,10 @@ function Serve.build(options: Serve.Options): Serve.Built
             local close = assert(open.close)
             close()
           end
-          -- The page goes to the root, which an archived session's page is no longer worth showing over.
+          -- The page goes to the meta session, which an archived session's page is no longer worth showing over.
           return go_to(req, if cmd == "archive" then "/" else "/s/" .. given end)
         end
-        -- Continue: an archived session comes back, and its child starts, as a child of its parent where it has one.
+        -- Continue: an archived session comes back, and its process starts.
         if found.archived == true and archive ~= nil then local _, _ = archive(n, false) end
         local wake = options.wake
         if wake == nil then return ui_fail("this page continues no session") end
@@ -1531,7 +1544,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if cmd == "sleep" then
         local close = lane.close
-        if lane == root or close == nil then return ui_fail("only a child session sleeps") end
+        if lane == root or close == nil then return ui_fail("the meta session never sleeps") end
         if lane.view.busy then return ui_fail("stop its turn first") end
         close()
         return go_to(req, "/")
@@ -1539,8 +1552,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       if cmd == "tutorial" then
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no session") end
-        if root.view.session == 0 then return ui_fail("the root session has not started") end
-        local id, why = spawn(Tutorial.BEGIN, root.view.session, { role = Tutorial.NAME })
+        if root.view.session == 0 then return ui_fail("the meta session has not started") end
+        local id, why = spawn(Tutorial.BEGIN, 0, { role = Tutorial.NAME })
         if id == nil then return ui_fail("the tutorial: " .. why) end
         local rename = options.library.rename
         if rename ~= nil then
@@ -1557,11 +1570,11 @@ function Serve.build(options: Serve.Options): Serve.Built
       if cmd == "context" then return context_target(req, given) end
       if cmd == "child" then
         local spawn = options.spawn
-        if spawn == nil then return ui_fail("this page starts no child session") end
-        if root.view.session == 0 then return ui_fail("the root session has not started") end
+        if spawn == nil then return ui_fail("this page starts no session") end
+        if root.view.session == 0 then return ui_fail("the meta session has not started") end
         local task = given:match("^%s*(.-)%s*$") or ""
-        local id, why = spawn(task, root.view.session)
-        if id == nil then return ui_fail("the child session: " .. why) end
+        local id, why = spawn(task, 0)
+        if id == nil then return ui_fail("the new session: " .. why) end
         ran(req, "/new " .. task .. " (started #" .. tostring(id) .. ")")
         return go_to(req, "/s/" .. tostring(id))
       end
@@ -1639,6 +1652,20 @@ function Serve.build(options: Serve.Options): Serve.Built
       return ui_html(html)
     end),
     -- To a live session's own page, as a whole page: its events are another stream.
+    -- ⌘1 to ⌘9 on the page: slot 1 is the meta session, and slot n the (n-1)th lowest-numbered of the other sessions
+    -- not archived. A slot with no session is a 204, so the page stays where it is.
+    Web.get("/slot/:n", function(req: Web.Request): Web.Response
+      local n = id_of(req.params["n"])
+      if n == nil or n < 1 then return Web.empty(204) end
+      local meta = root.view.session
+      if n == 1 then return Web.redirect("/") end
+      local ids: mut {integer} = {}
+      for _, id in ipairs(Serve.slots(meta, session_rows(false, meta))) do ids[#ids + 1] = id end
+      local id = ids[n - 1]
+      if id == nil then return Web.empty(204) end
+      ran(req, "/go " .. tostring(id))
+      return Web.redirect("/s/" .. tostring(id))
+    end),
     Web.get("/ui/go/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
       local target = if given == tostring(root.view.session) then "/" else "/s/" .. given end
@@ -1653,7 +1680,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local n = id_of(given)
       local wake = options.wake
       if n ~= nil and wake ~= nil and live(n) == nil and not Htmx.partial(req) then
-        -- An asleep child of the root starts again as its page opens.
+        -- An asleep session starts again as its page opens.
         for _, one in ipairs(asleep()) do
           if one.id == n then
             local ok, why = wake(n, root.view.session)
@@ -1983,43 +2010,20 @@ function Serve.main(setup: Serve.Setup): integer
   -- Set once the root's send is made, below: where a child's report goes.
   local report: function(text: string) = function(_text: string) end
 
-  --- The pump of a child session's lines to its lane, until it ends; the server stays. Each of its turns that
-  --- ends is told to the root, with the child's last words.
-  local function child_pump(running: Child.Handle, lane: Serve.Feed, task: string, parent: integer)
-    local last = ""
+  --- The pump of a session's lines to its lane, until it ends; the server stays.
+  local function child_pump(running: Child.Handle, lane: Serve.Feed)
     local why, _, _ = read_out(running, function(line: string)
       lane.feed(line)
       hand_on(line)
-      if line:find('"assistant"', 1, true) == nil and line:find('"end"', 1, true) == nil then
-        return
-      end
-      local object, _ = Json.decode_object(line)
-      local kind = if object ~= nil then object["type"] else nil end
-      if object ~= nil and kind == "message" then
-        local m = Json.object_of(object["message"])
-        if m ~= nil and m["role"] == "assistant" then
-          local words = Serve.words(m["content"])
-          if words ~= "" then last = words end
-        end
-      elseif object ~= nil and kind == "end" then
-        local trouble = object["error"]
-        local said = if trouble is string then trouble else "" end
-        -- Only the root's children report to it; a session continued on its own reports to nobody.
-        local b = made
-        if b ~= nil and parent ~= 0 and parent == b.root() then
-          report(Serve.report(lane.session(), task, object["ok"] == true, said, last))
-        end
-        last = ""
-      end
     end, function() tells[lane.session()] = nil end)
     Events.note(setup.events, "rpc", "child_exit", nil, lane.session(), { why = why })
     lane.finish(why)
   end
 
-  -- A server that starts again (deploy/neo/dev-reload.sh) leaves its children asleep: each starts again when the
-  -- root tells it something or its page opens, so no idle child holds memory.
-  --- Starts a child session of `parent` with `task` as its first prompt ("" for none): a new one, or session `id`
-  --- where given (one the root made, or one that ended). Its id, or nil and why.
+  -- A server that starts again (deploy/neo/dev-reload.sh) leaves its sessions asleep: each starts again when a
+  -- session tells it something or its page opens, so no idle session holds memory.
+  --- Starts a sibling of the meta session with `task` as its first prompt ("" for none): a new one, or session `id`
+  --- where given (one a session made, or one that ended). `parent` is not used. Its id, or nil and why.
   local function start_child(task: string, parent: integer, id?: integer, with?: Config.Settings): integer?, string
     local built = made
     local child_command = setup.child
@@ -2040,12 +2044,15 @@ function Serve.main(setup: Serve.Setup): integer
     end
     local argv: mut {string} = {}
     for _, word in ipairs(Config.apply(words, config)) do argv[#argv + 1] = word end
-    argv[#argv + 1] = if id ~= nil then "--session" else "--parent" end
-    argv[#argv + 1] = tostring(id or parent)
-    -- A child of the root is of its tree: it may start sessions, tell them things, and name itself.
-    if parent ~= 0 and parent == built.root() then
+    if id ~= nil then
+      argv[#argv + 1] = "--session"
+      argv[#argv + 1] = tostring(id)
+    end
+    -- A sibling of the meta session: it may start sessions, tell them things, and name itself, and asks the meta
+    -- session for a config.
+    if built.root() ~= 0 then
       argv[#argv + 1] = "--root"
-      argv[#argv + 1] = tostring(parent)
+      argv[#argv + 1] = tostring(built.root())
     end
     local started, why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
     if started == nil then return nil, tostring(why) end
@@ -2064,7 +2071,7 @@ function Serve.main(setup: Serve.Setup): integer
     end
     local lane = built.lane(send, parent, task, sleep)
     Poll.spawn(function()
-      child_pump(running, lane, task, parent)
+      child_pump(running, lane)
       gone = true
     end)
     -- Its first event names its session, which is the page's address of it.
@@ -2151,7 +2158,11 @@ function Serve.main(setup: Serve.Setup): integer
     if over then return false, "its process ended" end
     local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
     if ok == nil then return false, tostring(trouble) end
-    if kind_of(line) ~= "abort" then busy = true end
+    -- Only a turn's start makes it busy: a command between turns (model, effort, clear) has no end to wait for.
+    local kind = kind_of(line)
+    if kind == "prompt" or kind == "steer" or kind == "follow_up" or kind == "resume" then
+      busy = true
+    end
     return true, ""
   end
 

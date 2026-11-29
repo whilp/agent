@@ -231,18 +231,19 @@ local function serve_spec(): mut {string: Flags.Option}
   spec["--login"] = { value = "login", about = "with --socket and --origin: sign in this tailnet login by the Tailscale-User-Login header of `tailscale serve`, with no token" }
   spec["--assets"] = { value = "dir", about = "read the page's files from this directory (cmd/cosmic/static/agent in a checkout), so an edit shows in the browser at once, with no rebuild or restart" }
   spec["--bind"] = { value = "address", about = "the address the port is bound at (default 127.0.0.1; 0.0.0.0 in a container whose port the host publishes)" }
-  spec["--manager"] = { about = "hold the root session tight, as a session manager: the sandbox reads alone, with no network, programs or code of its own, " ..
+  spec["--manager"] = { about = "hold the meta session tight, as a session manager: the sandbox reads alone, with no network, programs or code of its own, " ..
       "so it observes and manages other sessions; the sessions it starts keep the flags given here" }
   spec["--open"] = { about = "open the login URL in the browser (open, or xdg-open) when no page comes back within 3 seconds of the start" }
   return spec
 end
 
---- rpc's: a waiting session's, and whether it is the root of a tree of sessions, as serve runs it.
+--- rpc's: a waiting session's, and whether it is the meta session or a sibling of it, as serve runs them.
 local rpc_spec = waiting_spec()
-rpc_spec["--children"] = { about = "let snippets start and message child sessions (Host.session_start, " ..
-    "Host.session_send) and name this one (Host.session_rename), which the program that reads the events runs, as serve does" }
-rpc_spec["--root"] = { value = "id", about = "as --children, for a session of the tree whose root is this id: " ..
-    "the sessions it starts are the root's children" }
+rpc_spec["--children"] = { about = "the meta session, as serve runs it: snippets start and message sibling sessions " ..
+    "(Host.session_start, Host.session_send), name this one (Host.session_rename), and ask the person for a session's " ..
+    "config (Host.session_configure, Host.session_propose); the program that reads the events runs them" }
+rpc_spec["--root"] = { value = "id", about = "as --children, for a sibling of the meta session of this id: it asks " ..
+    "for no config" }
 
 local ask_spec = session_spec()
 ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 3.75 MiB) with the prompt; " ..

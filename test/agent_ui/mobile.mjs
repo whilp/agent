@@ -240,9 +240,9 @@ async function portrait(name) {
   await shot("connect");
 
   // Archive / sessions: a kept session opens by tap, and Back comes home.
-  await p.fill("#text", "/go flaky");
+  await p.fill("#text", "/go archived eviction");
   await p.dispatchEvent("#text", "input");
-  await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("#6"));
+  await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("#2"));
   await p.locator("#slash .item").first().tap();
   await p.waitForSelector("#pastbar");
   const pbs = p.locator("#pastbar button").first();

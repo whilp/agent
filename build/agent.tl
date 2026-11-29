@@ -62,11 +62,11 @@
 ---     {"type":"end","ok":true}             the turn ended; when ok is
 ---                                          false, "error" says why
 ---     {"type":"error","error":"..."}       a command was refused
----     {"type":"spawn","id":9,"task":"..."} rpc --children: a snippet made
----                                          child session 9 (Host.session_start);
+---     {"type":"spawn","id":9,"task":"..."} rpc --children or --root: a
+---                                          snippet made session 9 (Host.session_start);
 ---                                          the reader runs it (serve does)
 ---     {"type":"tell","id":9,"from":7,"text":"..."}  rpc --children or --root:
----                                          a prompt for session 9 of the tree
+---                                          a prompt for session 9
 ---                                          (Host.session_send)
 ---     {"type":"name","id":7,"name":"..."}  rpc --children or --root: this
 ---                                          session named itself (Host.session_rename)
@@ -82,6 +82,10 @@
 ---                                          step (SIGINT stops a tool or
 ---                                          a request at once)
 ---     {"type":"resume"}                    finishes an unfinished turn
+---     {"type":"clear"}                     between turns: empties the
+---                                          context ([`Sessions.clear`]);
+---                                          answered by {"type":"cleared",
+---                                          "id":7,"into":12}
 ---
 --- Between turns, steer and follow_up run as prompts.
 ---
@@ -128,6 +132,7 @@ local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local Prompt = require("cosmic.agent.prompt")
 local Tutorial = require("build.agent_tutorial")
+local Meta = require("build.agent_meta")
 local Models = require("build.agent_models")
 local Name = require("build.agent_name")
 local Sandbox = require("cosmic.sandbox")
@@ -760,10 +765,20 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   -- A role's brief follows the system prompt, so the model knows the job it was started for.
   local role, role_brief = got.values["--role"], ""
   if role ~= nil then
-    if role ~= Tutorial.NAME then
-      return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME)
+    if role ~= Tutorial.NAME and role ~= Meta.NAME then
+      return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME .. ", " .. Meta.NAME)
     end
-    role_brief = "\n\n" .. Tutorial.BRIEF
+    role_brief = "\n\n" .. (if role == Meta.NAME then Meta.BRIEF else Tutorial.BRIEF end)
+    -- The meta session is found by its role ([`Sessions.meta`]), so its config keeps it.
+    if role == Meta.NAME then
+      local kept, kept_why = Sessions.config(db, id)
+      if kept == nil then return refused(kept_why) end
+      if kept.role ~= Meta.NAME then
+        kept.role = Meta.NAME
+        local ok, set_why = Sessions.set_config(db, id, kept)
+        if not ok then return refused(set_why) end
+      end
+    end
   end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
     provider = chosen.provider, namer = namer_for(r), cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
@@ -1189,12 +1204,12 @@ local function name_session(r: Run, s: Agent.Session)
   if ok then emit(r, { type = "name", id = id, name = name }) end
 end
 
---- What serves session `s`'s session.start, session.send and session.rename under `rpc --children` (the root of a
---- tree of sessions: `root` nil) or `rpc --root <id>` (a session of the tree whose root is `root`). A session it
---- starts is made here, in sessions.db, as a child of the root, and the program that reads the events (serve) runs
---- it, told by a `spawn` event (`{"type":"spawn","id":9,"task":"..."}`); a prompt to another session of the tree
---- is a `tell` event (`{"type":"tell","id":9,"from":7,"text":"..."}`); a new name is a `name` event
---- (`{"type":"name","id":7,"name":"..."}`).
+--- What serves session `s`'s session.start, session.send, session.rename and its config proposals under `rpc
+--- --children` (the meta session: `root` nil) or `rpc --root <id>` (a sibling of it, whose meta session is `root`).
+--- Sessions are siblings: a session it starts is made here, in sessions.db, the child of none, and the program that
+--- reads the events (serve) runs it, told by a `spawn` event (`{"type":"spawn","id":9,"task":"..."}`); a prompt to
+--- another session of the directory is a `tell` event (`{"type":"tell","id":9,"from":7,"text":"..."}`); a new name
+--- is a `name` event (`{"type":"name","id":7,"name":"..."}`). Only the meta session proposes a config.
 local function children(r: Run, s: Agent.Session, root?: integer):
     function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
   return function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
@@ -1202,7 +1217,6 @@ local function children(r: Run, s: Agent.Session, root?: integer):
     if db == nil or own == nil then
       return nil, Failure.new(name .. ": this session is kept nowhere")
     end
-    local top = root or own
     if name == "session.rename" then
       local given = args["name"]
       if not (given is string) then
@@ -1214,9 +1228,9 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       return true
     end
     if name == "session.configure" or name == "session.propose" then
-      -- Only the root asks: a child tells the root what it needs, and the root asks the person.
+      -- Only the meta session asks: another tells it what it needs, and it asks the person.
       if root ~= nil then
-        return nil, Failure.new(name .. ": only the root session of the tree asks for a config")
+        return nil, Failure.new(name .. ": only the meta session (#" .. tostring(root) .. ") asks for a config")
       end
       local reason = args["reason"]
       local asked = if reason is string then reason else "" end
@@ -1237,12 +1251,7 @@ local function children(r: Run, s: Agent.Session, root?: integer):
         if target == nil then
           return nil, Failure.new("session.configure: the call names no session's id")
         end
-        local rows, why = db:rows("SELECT parent FROM sessions WHERE id = ?1", { { integer = target } })
-        if rows == nil then return nil, Failure.new("session.configure: " .. tostring(why)) end
-        local row = rows[1]
-        if row == nil or row:is_null(1) or row:integer(1) ~= own then
-          return nil, Failure.new("session.configure: session " .. tostring(target) .. " is not a child of this session")
-        end
+        if target == own then return nil, Failure.new("session.configure: that is this session") end
         local kept, kept_why = Sessions.config(db, target)
         if kept == nil then return nil, Failure.new("session.configure: " .. kept_why) end
         was = kept
@@ -1270,7 +1279,8 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       if not (task is string) or task:match("^%s*$") ~= nil then
         return nil, Failure.new("session.start: the call has no task")
       end
-      local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1), top)
+      -- A sibling: no session is another's child.
+      local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1))
       if id == nil then return nil, Failure.new("session.start: " .. why) end
       emit(r, { type = "spawn", id = id, task = task })
       return { id = id }
@@ -1282,13 +1292,10 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       return nil, Failure.new("session.send: the call has no text")
     end
     if id == own then return nil, Failure.new("session.send: that is this session") end
-    if id ~= top then
-      local rows, why = db:rows("SELECT parent FROM sessions WHERE id = ?1", { { integer = id } })
-      if rows == nil then return nil, Failure.new("session.send: " .. tostring(why)) end
-      local row = rows[1]
-      if row == nil or row:is_null(1) or row:integer(1) ~= top then
-        return nil, Failure.new("session.send: session " .. tostring(id) .. " is not of this tree of sessions")
-      end
+    local rows, why = db:rows("SELECT 1 FROM sessions WHERE id = ?1 AND cwd = ?2", { { integer = id }, { text = s.cwd } })
+    if rows == nil then return nil, Failure.new("session.send: " .. tostring(why)) end
+    if rows[1] == nil then
+      return nil, Failure.new("session.send: no session " .. tostring(id) .. " in this directory")
     end
     emit(r, { type = "tell", id = id, from = own, text = text })
     return true
@@ -1388,11 +1395,26 @@ local function rpc(r: Run, got: Flags.Parsed): integer
           else
             emit(r, { type = "error", error = "not an effort: low, medium, high, xhigh or max" })
           end
+        elseif kind == "clear" then
+          -- Between turns: the context starts again empty; what it held goes to a new archived session.
+          local db, id = s.db, s.id
+          if db == nil or id == nil then
+            emit(r, { type = "error", error = "clear: this session is kept nowhere" })
+          else
+            local into, why = Sessions.clear(db, id, Clock.now_ns() // Clock.seconds(1))
+            if into == nil then
+              emit(r, { type = "error", error = "clear: " .. why })
+            else
+              while #s.messages > 0 do table.remove(s.messages) end
+              s.restarts, s.ended, s.last_reply, s.sent_ns = 0, true, nil, nil
+              emit(r, { type = "cleared", id = id, into = into })
+            end
+          end
         elseif kind == "refused" then
           -- Its images were refused above.
         elseif go == nil then
           emit(r, { type = "error", error = "not a command: prompt, steer, follow_up, model, effort (each with text), " ..
-              "abort or resume" })
+              "abort, resume or clear" })
         else
           stopping = false
           local ok, trouble = turn(r, s, events, go, poll, steers)
@@ -1916,7 +1938,42 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     for _, word in ipairs(Config.apply(command, MANAGER)) do tight[#tight + 1] = word end
     command = tight
   end
-  -- The root's snippets start and message children; a child's start none, so the tree is one deep.
+  -- The first session is the directory's meta session ([`build.agent_meta`]): the one its role marks, else the
+  -- newest (the root of a serve before sessions were siblings), else a new one, which its role marks.
+  local here_db, here_why = store(r)
+  if here_db == nil then
+    r.complain("serve: " .. here_why)
+    return bare.refused
+  end
+  local meta, meta_why = Sessions.meta(here_db, cwd(r))
+  if meta == nil and meta_why == "" then meta, meta_why = Sessions.latest(here_db, cwd(r)) end
+  local _, _ = here_db:close()
+  if meta == nil and meta_why ~= "" then
+    r.complain("serve: " .. meta_why)
+    return bare.refused
+  end
+  local first: mut {string} = {}
+  local k = 1
+  while k <= #command do
+    local word = command[k] or ""
+    k = k + 1
+    local name = word:match("^(%-%-[%w-]+)=") or word
+    if name == word and (word == "--session" or word == "--role") then
+      k = k + 1
+    elseif name ~= "--session" and name ~= "--continue" and name ~= "--fork" and name ~= "--new" and name ~= "--role" then
+      first[#first + 1] = word
+    end
+  end
+  if meta ~= nil then
+    first[#first + 1] = "--session"
+    first[#first + 1] = tostring(meta)
+  else
+    first[#first + 1] = "--new"
+  end
+  first[#first + 1] = "--role"
+  first[#first + 1] = Meta.NAME
+  command = first
+  -- The meta session's snippets start, message and configure the other sessions, its siblings.
   command[#command + 1] = "--children"
   -- Each read opens the store and closes it again, so the page holds no handle while the child writes.
   local here = cwd(r)
@@ -2075,7 +2132,8 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     fork = function(id: integer, keep: integer, model: string, parent: integer): integer?, string
       local db, why = store(r)
       if db == nil then return nil, why end
-      local made, fork_why = Sessions.fork(db, id, here, model, Clock.now_ns() // Clock.seconds(1), keep, parent)
+      local made, fork_why = Sessions.fork(db, id, here, model, Clock.now_ns() // Clock.seconds(1), keep,
+        if parent ~= 0 then parent else nil end)
       local _, _ = db:close()
       if made == nil then return nil, fork_why end
       return made, ""

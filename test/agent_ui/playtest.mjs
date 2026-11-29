@@ -142,7 +142,7 @@ await p.fill("#text", "");
 // ⌘K puts "/go " in the line: the sessions; Esc gives back what the line held.
 await p.fill("#text", "half a thought");
 await p.keyboard.press("Control+k");
-await p.waitForFunction(() => document.getElementById("text").value === "/go " && document.querySelector("#slash:not([hidden]) .item[hx-push-url^='/s/']"));
+await p.waitForFunction(() => document.getElementById("text").value === "/go " && document.querySelectorAll("#slash:not([hidden]) .item").length >= 3);
 check(await p.locator("#slash .item[data-fill]").count() === 0, "⌘K lists the sessions");
 await shot(p, "2b-desktop-scope");
 await p.keyboard.press("Control+n");
@@ -155,7 +155,7 @@ await p.fill("#text", "");
 
 // Sessions: each has its own URL; Back returns; a direct load of /s/5 shows it.
 await p.keyboard.press("Control+k");
-await p.keyboard.type("flaky");
+await p.keyboard.type("archived flaky");
 await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("#6"));
 await p.keyboard.press("Enter");
 await p.waitForSelector("#pastbar");
@@ -359,7 +359,7 @@ if (process.env.SERVE_MATCH) {
   const note = (text) => p.waitForFunction((t) => new RegExp(t, "i").test(document.getElementById("model-chip").textContent), text, { timeout: 8000 }).then(() => true, () => false);
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
-  await run("/new fix the bug", "New child");
+  await run("/new fix the bug", "New session");
   await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 });
   await p.waitForSelector("#link.up");
   const childUrl = p.url();
@@ -381,6 +381,36 @@ if (process.env.SERVE_MATCH) {
   const switched = await note("opus");
   const notice = (await p.textContent("#notice")) || "";
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
+  // ⌘2 (Ctrl+2) goes to the lowest-numbered session but the meta session (#3, asleep, which wakes), ⌘1 back to the
+  // meta session; a slot with no session leaves the page where it is.
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  await p.keyboard.press("Control+2");
+  const two = await p.waitForURL(origin + "/s/3", { timeout: 8000 }).then(() => true, () => false);
+  check(two, "Ctrl+2 goes to the lowest-numbered other session");
+  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  // /clear empties the log of the session, which keeps its number.
+  await p.fill("#text", "say something first");
+  await p.press("#text", "Enter");
+  await p.waitForFunction(() => /You said: say something first/.test(document.getElementById("log").textContent), null, { timeout: 10000 }).catch(() => {});
+  await p.waitForFunction(() => !document.querySelector("#actions #stop"), null, { timeout: 15000 }).catch(() => {});
+  await run("/clear", "/clear");
+  const cleared = await p.waitForFunction(() => /Context cleared/.test(document.getElementById("log").textContent) &&
+    document.querySelectorAll("#log .msg").length === 0, null, { timeout: 8000 }).then(() => true, () => false);
+  check(cleared, "/clear empties the log");
+  await shot(p, "clear");
+  check(new URL(p.url()).pathname === "/s/3" && await p.textContent("#session .sid") === "3", "/clear keeps the session's number");
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  await p.waitForTimeout(300);
+  check(await p.locator("#log .msg").count() === 0, "a page loaded after /clear shows none of the old messages");
+  await p.keyboard.press("Control+1");
+  const one = await p.waitForURL(origin + "/", { timeout: 8000 }).then(() => true, () => false);
+  check(one, "Ctrl+1 goes back to the meta session");
+  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.keyboard.press("Control+9");
+  await p.waitForTimeout(500);
+  check(new URL(p.url()).pathname === "/", "a slot with no session leaves the page where it is");
   // /tutorial: a child of role tutorial, begun by a "[begin]" the log does not show.
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
@@ -576,19 +606,6 @@ if (process.env.SERVE_MATCH) {
     .then((ok) => check(ok, "a picture pasted off the composer becomes a chip"));
   await p.click("#chips .unpic").catch(() => {});
 
-  // A child's report is one line: who, its task, done, the gist; its #id opens the child.
-  await p.fill("#text", "split this");
-  await p.press("#text", "Enter");
-  await p.waitForSelector("#log details.msg.report", { timeout: 15000 }).then(() => true, () => false)
-    .then((ok) => check(ok, "a child's report comes"));
-  const report = p.locator("#log details.msg.report").first();
-  if (await report.count()) {
-    const h = await report.locator("summary").evaluate((s) => s.getBoundingClientRect().height);
-    check(h < 40 && await report.locator("summary .state").textContent() === "done", `a child's report is one line, done (${Math.round(h)} px)`);
-    check(await report.locator("summary a.sref").count() === 1, "its #id links to the child");
-    await shot(p, "child-report");
-  }
-  await idle();
 
   // Fork from a prompt: a new session, the prompt in its composer.
   await third.click({ button: "right" });

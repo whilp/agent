@@ -87,7 +87,7 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   add("model", "name · the model for the next turn", true, true)
   add("effort", "level · how hard the next turn thinks", true, true)
   if input.can_spawn and input.root > 0 then
-    add("new", "task · start a session under the root", true, true)
+    add("new", "task · start a session", true, true)
   end
   add("sessions", "list every session", true, false)
   add("connect", "service [token] · GitHub, OpenRouter, Anthropic", true, true)
@@ -97,8 +97,18 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   if input.can_spawn and input.root > 0 then
     add("tutorial", "learn this page, one step at a time", true, false)
   end
-  if input.working > 0 then add("stop-children", "stop every child's turn", false, false) end
-  if input.can_sleep then add("sleep", "put this child to sleep", false, false) end
+  if input.working > 0 then
+    add("stop-children", "stop every other session's turn", false, false)
+  end
+  if input.can_sleep then add("sleep", "put this session to sleep", false, false) end
+  -- A live session's context empties in place: its number, name and config stay.
+  local shown_live = input.shown == input.root and input.root > 0
+  for _, one in ipairs(input.live) do
+    if one.id == input.shown then shown_live = true end
+  end
+  if shown_live and not view.busy then
+    add("clear", "empty this session's context", false, false)
+  end
   if input.can_rename and input.shown > 0 then
     add("rename", "name · rename this session", false, true)
   end

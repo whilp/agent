@@ -489,9 +489,9 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(assert(Fs.stat(home .. "/.local/share/cosmic/agent/sessions.db")).mode & 0x1ff == 0x180)
 end
 
---- rpc --children: a snippet starts a child session, made here as a child of this one and told to the program
---- that reads the events, and sends it a prompt; the prompt says how. Without it, or to a session that is no
---- child, the call fails.
+--- rpc --children (the meta session): a snippet starts a session, made here as a sibling (the child of none) and
+--- told to the program that reads the events, and sends it a prompt; the prompt says how. Without it, or to a
+--- session not in this directory, the call fails.
 local function test_rpc_children_start_and_tell_child_sessions()
   home = scratch()
   local code = 'local id = Host.session_start("count the files")\nHost.session_send(id, "and the lines")\n' ..
@@ -504,14 +504,14 @@ local function test_rpc_children_start_and_tell_child_sessions()
   assert(spawned ~= nil, r.out)
   assert(r.out:find('{"from":1,"id":' .. spawned .. ',"text":"and the lines","type":"tell"}', 1, true) ~= nil, r.out)
   assert(said(a, 2):find("that is this session", 1, true) ~= nil, said(a, 2))
-  assert(said(a, 2):find("session 99 is not of this tree of sessions", 1, true) ~= nil, said(a, 2))
-  assert(agent_fixture.said_whole(a, 1):find("root of a tree of sessions", 1, true) ~= nil)
+  assert(said(a, 2):find("no session 99 in this directory", 1, true) ~= nil, said(a, 2))
+  assert(agent_fixture.said_whole(a, 1):find("are all siblings, this one too", 1, true) ~= nil)
   local plain: Api
   r, plain = cli({ "rpc" }, KEYED, { { content = { run_call("t1", 'local ok, why = pcall(Host.session_start, "x")\nprint(ok, why)') },
     stop_reason = "tool_use" }, text_reply("done") }, { '{"type":"prompt","text":"go"}' })
   assert(r.out:find('"type":"spawn"', 1, true) == nil, r.out)
   assert(said(plain, 2):find("is of no tree of sessions", 1, true) ~= nil, said(plain, 2))
-  assert(agent_fixture.said_whole(plain, 1):find("root of a tree of sessions", 1, true) == nil)
+  assert(agent_fixture.said_whole(plain, 1):find("all siblings", 1, true) == nil)
 end
 
 --- The root asks the person to change a child's config or to start one with a config: each is kept as a proposal and
@@ -533,24 +533,24 @@ local function test_rpc_children_propose_configs_and_only_the_root_asks()
   assert(r.out:find('"wider":["network: off → on"]', 1, true) ~= nil, r.out)
   assert(r.out:find('"kind":"new"', 1, true) ~= nil and r.out:find('"task":"fix the lexer"', 1, true) ~= nil, r.out)
   assert(said(a, 2):find("effort is low", 1, true) ~= nil, said(a, 2))
-  assert(said(a, 2):find("is not a child of this session", 1, true) ~= nil, said(a, 2))
-  -- A child of the tree does not ask.
-  local child = cli({ "rpc", "--new", "--parent", "1", "--root", "1" }, KEYED, { { content = { run_call("t1",
+  assert(said(a, 2):find("no session 99", 1, true) ~= nil, said(a, 2))
+  -- A sibling of the meta session does not ask.
+  local child = cli({ "rpc", "--new", "--root", "1" }, KEYED, { { content = { run_call("t1",
     'local ok, why = pcall(Host.session_configure, 1, { network = true }, "x")\nprint(ok, why)') }, stop_reason = "tool_use" },
     text_reply("done") }, { '{"type":"prompt","text":"go"}' })
   assert(child.out:find('"type":"propose"', 1, true) == nil, child.out)
 end
 
---- rpc --root: a session of a tree names itself, starts a session as a child of the root, and tells the root and
---- that child something; its prompt names the root.
+--- rpc --root: a sibling of the meta session names itself, starts a session (a sibling too), and tells the meta
+--- session and that session something; its prompt names the meta session.
 local function test_rpc_root_names_itself_and_tells_the_tree()
   home = scratch()
-  -- Session 1 is the root; this one (2) is its child.
+  -- Session 1 is the meta session; this one (2) is a sibling.
   local first = cli({ "ask", "--new", "x" }, KEYED, { text_reply("r") })
   assert(first.code == 0, first.err)
   local code = 'Host.session_rename("  counting   files ")\nlocal id = Host.session_start("count the lines")\n' ..
     'Host.session_send(1, "half done")\nHost.session_send(id, "and the words")\nprint(id)'
-  local r, a = cli({ "rpc", "--new", "--parent", "1", "--root", "1" }, KEYED,
+  local r, a = cli({ "rpc", "--new", "--root", "1" }, KEYED,
     { { content = { run_call("t1", code) }, stop_reason = "tool_use" }, text_reply("done") }, { '{"type":"prompt","text":"go"}' })
   assert(r.code == 0, r.out .. r.err)
   assert(r.out:find('{"id":2,"name":"counting files","type":"name"}', 1, true) ~= nil, r.out)
@@ -558,9 +558,28 @@ local function test_rpc_root_names_itself_and_tells_the_tree()
   assert(spawned == "3", r.out)
   assert(r.out:find('{"from":2,"id":1,"text":"half done","type":"tell"}', 1, true) ~= nil, r.out)
   assert(r.out:find('{"from":2,"id":3,"text":"and the words","type":"tell"}', 1, true) ~= nil, r.out)
-  assert(agent_fixture.said_whole(a, 1):find("whose root is #1", 1, true) ~= nil)
+  assert(agent_fixture.said_whole(a, 1):find("#1 is the meta session", 1, true) ~= nil)
   local listed = cli({ "sessions" }, KEYED, {})
   assert(listed.out:find("counting files", 1, true) ~= nil, listed.out)
+end
+
+--- rpc --role meta: the session's config marks it as the directory's meta session, and its prompt says its job. A
+--- clear between turns empties its context: the next request holds the next prompt alone, and the earlier messages
+--- are kept in a new archived session.
+local function test_rpc_role_meta_marks_the_session_and_clear_empties_its_context()
+  home = scratch()
+  local r, a = cli({ "rpc", "--role", "meta", "--children" }, KEYED,
+    { text_reply("one"), text_reply("\"Meta work\""), text_reply("two") },
+    { '{"type":"prompt","text":"first"}', '{"type":"clear"}', '{"type":"prompt","text":"second"}' })
+  assert(r.code == 0, r.out .. r.err)
+  assert(r.out:find('{"id":1,"into":2,"type":"cleared"}', 1, true) ~= nil, r.out)
+  assert(agent_fixture.said_whole(a, 1):find("Your role: the meta session", 1, true) ~= nil)
+  local again = assert(Json.array_of(sent(a, 3)["messages"]))
+  assert(#again == 1, tostring(#again))
+  local listed = cli({ "sessions" }, KEYED, {})
+  assert(listed.out:find("cleared from #1", 1, true) ~= nil, listed.out)
+  local wrong = cli({ "rpc", "--role", "boss" }, KEYED, {}, {})
+  assert(wrong.code ~= 0 and wrong.err:find("the roles: tutorial, meta", 1, true) ~= nil, wrong.err)
 end
 
 --- A session of a tree with no name is named after its first turn that ends well, by a request to Haiku that is

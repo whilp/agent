@@ -64,10 +64,14 @@ local library: Serve.Library = {
   list = function(): {Sessions.Summary}?, string
     if broken then return nil, "the sessions store is locked" end
     local out: mut {Sessions.Summary} = kept_sessions()
+    -- 6, 5 and 2 are archived, so each opens as a kept page; 4 and 3 are siblings, asleep, which wake as they open.
     local fixed: {Sessions.Summary} = {
-      { id = 6, started = "2026-11-28 20:10:00", model = "claude-opus-4-5", messages = 4, first = "Fix the flaky retry test in the http client", cost = 0.41, context = 9000 },
-      { id = 5, started = "2026-11-28 18:02:00", model = "claude-sonnet-4-5", messages = 2, first = "Explain how the overlay reload works", cost = 0.08, context = 3000 },
+      { id = 6, started = "2026-11-28 20:10:00", model = "claude-opus-4-5", messages = 4, first = "Fix the flaky retry test in the http client", cost = 0.41, context = 9000, archived = true },
+      { id = 5, started = "2026-11-28 18:02:00", model = "claude-sonnet-4-5", messages = 2, first = "Explain how the overlay reload works", cost = 0.08, context = 3000, archived = true },
       { id = 4, started = "2026-11-27 09:30:00", model = "claude-haiku-4-5", messages = 0, first = "", cost = 0, context = 0 },
+      { id = 3, started = "2026-11-27 08:00:00", model = "claude-haiku-4-5", messages = 0, first = "Draft the release notes", cost = 0, context = 0 },
+      -- The phone test's kept session: archived, and never continued, so it is always a kept page.
+      { id = 2, started = "2026-11-26 08:00:00", model = "claude-opus-4-5", messages = 4, first = "Sketch the cache eviction", cost = 0.2, context = 5000, archived = true },
     }
     for _, one in ipairs(fixed) do out[#out + 1] = one end
     return out, ""
@@ -98,7 +102,7 @@ local library: Serve.Library = {
       end
       return { model = "claude-sonnet-4-5", restarts = 0, ended = true, messages = many }, ""
     end
-    if id < 4 or id > 6 then return nil, "no session " .. tostring(id) end
+    if (id < 4 and id ~= 2) or id > 6 then return nil, "no session " .. tostring(id) end
     return { model = "claude-opus-4-5", restarts = 0, ended = true, messages = {
       { role = "user", content = "Question of session " .. tostring(id) },
       { role = "assistant", content = { { type = "text", text = "Here is **session " .. tostring(id) .. "**:\n\n```\nold output\n```" },

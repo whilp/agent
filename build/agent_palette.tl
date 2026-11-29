@@ -31,19 +31,19 @@ local record Palette
     theme: string
     --- The page's live session.
     view: View.State
-    --- Whether the page's live session is a child that may be put to sleep.
+    --- Whether the page's live session may be put to sleep (any but the meta session).
     can_sleep: boolean
-    --- The live sessions, the root first.
+    --- The live sessions, the meta session first.
     live: {Palette.Live}
-    --- How many children have a turn on.
+    --- How many sessions but the meta session have a turn on.
     working: integer
-    --- The root's children that are kept but not live.
+    --- The sessions not archived that are kept but not live, which wake as they open.
     asleep: {Sessions.Summary}
     --- The kept sessions of this directory, newest first.
     sessions: {Sessions.Summary}
     --- The session the page shows: its URL's, else its live session's.
     shown: integer
-    --- The root session's id, 0 until it names it.
+    --- The meta session's id, 0 until it names it.
     root: integer
     --- OpenRouter's models, as [`Serve.models`] gives them; asked for only by a search in the "model " scope.
     models?: function(): {Json.Value}?, string
@@ -179,11 +179,11 @@ function Palette.items(input: Palette.Input): {View.Item}
   end
   model_rows(input, add)
   if input.working > 0 then
-    add({ group = "Live", label = "Stop every child's turn", hint = tostring(input.working) .. " working",
+    add({ group = "Live", label = "Stop every other session's turn", hint = tostring(input.working) .. " working",
       words = "abort cancel children all", method = "post", cmd = "stop-children" })
   end
   if input.can_sleep then
-    add({ group = "Live", label = "Put this child to sleep", hint = "ends its process; it wakes when opened",
+    add({ group = "Live", label = "Put this session to sleep", hint = "ends its process; it wakes when opened",
       words = "close end quit sleep free memory", method = "post", cmd = "sleep" })
   end
   local is_live: mut {integer: boolean} = {}
@@ -211,22 +211,25 @@ function Palette.items(input: Palette.Input): {View.Item}
       end
     end
   end
-  -- The tree of live sessions: the root, then each child.
+  -- The live sessions: the meta session first, then its siblings; then the asleep ones, which wake as they open.
+  local listed_live: mut {integer: boolean} = {}
   for i, one in ipairs(input.live) do
-    local name = if i == 1 then ("Root #" .. tostring(one.id) .. (if one.name ~= "" then " " .. one.name else "" end))
-      else "  Child #" .. tostring(one.id) .. " " .. called(one.name, one.task) end
+    listed_live[one.id] = true
+    local name = if i == 1 then ("Meta #" .. tostring(one.id) .. (if one.name ~= "" then " " .. one.name else "" end))
+      else "#" .. tostring(one.id) .. " " .. called(one.name, one.task) end
     add({ group = "Live", label = name, hint = one.state .. (if one.id == view.session then " · here" else "" end),
-      words = "live tree session go switch " .. (if i == 1 then "root" else "child" end), method = "get",
+      words = "live session go switch " .. (if i == 1 then "meta root" else "sibling" end), method = "get",
       url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
   for _, one in ipairs(input.asleep) do
-    add({ group = "Live", label = "  Child #" .. tostring(one.id) .. " " .. called(one.name, one.first), hint = "asleep", cols = session_cols(one),
-      words = "live tree session go switch child wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" })
+    listed_live[one.id] = true
+    add({ group = "Live", label = "#" .. tostring(one.id) .. " " .. called(one.name, one.first), hint = "asleep", cols = session_cols(one),
+      words = "live session go switch sibling wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
   -- An archived session is found only by a search that says so.
   local archived_too = q:lower():find("archiv", 1, true) ~= nil
   for _, one in ipairs(input.sessions) do
-    if is_live[one.id] == nil and (one.parent == nil or one.parent ~= root) and (one.archived ~= true or archived_too) then
+    if listed_live[one.id] == nil and one.id ~= root and (one.archived ~= true or archived_too) then
       local url = "/s/" .. tostring(one.id)
       add({ group = "Session", label = "#" .. tostring(one.id) .. " " ..
           called(one.name, if one.first ~= "" then one.first else "(no prompt)" end) .. (if one.archived == true then " (archived)" else "" end),
@@ -247,7 +250,7 @@ function Palette.items(input: Palette.Input): {View.Item}
   add({ group = "Settings", label = "Connections", hint = "/connect", words = "settings api key token openrouter anthropic github credentials connect",
     method = "post", cmd = "connect", arg = "" })
   for _, t in ipairs(View.theme_items(input.theme)) do add(t) end
-  -- Last, so that Enter on a search that names something else does that: a child with the search as its task.
+  -- Last, so that Enter on a search that names something else does that: a session with the search as its task.
   local task = q:match("^%s*(.-)%s*$") or ""
   local new_name = task:match("^[Rr]ename%s+(.-)$")
   if input.can_rename and shown_id > 0 and new_name ~= nil and new_name ~= "" then
@@ -255,7 +258,7 @@ function Palette.items(input: Palette.Input): {View.Item}
       words = "rename name call title", method = "post", cmd = "rename", arg = tostring(shown_id) .. " " .. new_name })
   end
   if input.can_spawn and #task >= 3 and root > 0 then
-    add({ group = "New", label = "New child: " .. task, hint = "under #" .. tostring(root),
+    add({ group = "New", label = "New session: " .. task,
       words = "new child session task spawn start", method = "post", cmd = "child", arg = task })
   end
   return items

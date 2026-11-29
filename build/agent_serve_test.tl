@@ -354,11 +354,11 @@ local function test_the_stylesheet_keeps_to_the_type_scale()
         error("font-style: " .. value .. " (no italic Plex Mono is served; the faces set the style)")
       elseif prop == "font" and value ~= "inherit" then
         local weight, size, family = value:match("^([46]?0?0?)%s*(var%(%-%-t%-%a+%))[/%d.]*%s+(var%(%-%-%a+%))$")
-        assert(size ~= nil and sizes[size] == true and (weight == "" or weight == "400" or weight == "600")
-          and (family == "var(--sans)" or family == "var(--mono)"), "font: " .. value)
+        assert(size ~= nil and sizes[size] == true and (weight == "" or weight == "400" or weight == "600") and
+            (family == "var(--sans)" or family == "var(--mono)"), "font: " .. value)
       elseif prop:sub(1, 2) ~= "--" and prop:find("radius$") ~= nil then
-        assert(value:find("^var%(%-%-radius[%a%-]*%)$") ~= nil or value == "0" or value == "999px" or value == "50%"
-          or value == "inherit", prop .. ": " .. value)
+        assert(value:find("^var%(%-%-radius[%a%-]*%)$") ~= nil or value == "0" or value == "999px" or value == "50%" or
+            value == "inherit", prop .. ": " .. value)
       end
     end
   end)
@@ -933,11 +933,11 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
   Web.with_client(fx.app, function(client: Web.TestClient)
     signed_in(client)
     local offered = get(client, "/ui/palette", { query = { q = "fix the bug" } }).body:gsub("</?b>", "")
-    assert(offered:find("New child: fix the bug", 1, true) ~= nil, offered)
+    assert(offered:find("New session: fix the bug", 1, true) ~= nil, offered)
     local made = ui_post(client, "/ui/do", { cmd = "child", arg = " fix the bug " }, { ["x-agent-ui"] = "1", origin = ORIGIN,
       ["hx-request"] = "true" })
     assert(made.headers["hx-redirect"] == "/s/8", made.body)
-    assert(asked[1] == "fix the bug@7", tostring(asked[1]))
+    assert(asked[1] == "fix the bug@0", tostring(asked[1]))
     local lane = assert(feed)
     lane.feed('{"type":"message","message":{"role":"user","content":"child words"}}')
     -- Its page names it in its events and its commands.
@@ -948,59 +948,47 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     local body = assert(res.stream)
     local first = ui_wrote(body, 3)
     assert(first:find("child words", 1, true) ~= nil and first:find('<span class="sid">8</span>', 1, true) ~= nil, first)
-    assert(first:find('under <a class="sref" href="/">#7</a>', 1, true) ~= nil, first)
+    assert(first:find('under ', 1, true) == nil, first)
     assert(body:close())
     assert(get(client, "/ui/events", { query = { s = "99" } }).status == 404)
     assert(ui_post(client, "/ui/send", { text = "go on" }, { ["x-agent-ui"] = "1", origin = ORIGIN,
       ["x-agent-session"] = "8" }).status == 204)
     assert(child_sent[1] == '{"text":"go on","type":"steer"}' and #root_sent == 0, tostring(child_sent[1]))
     assert(ui_post(client, "/ui/send", { text = "root" }).status == 204 and #root_sent == 1)
-    -- The palette shows the tree, and the root's own URL is the page itself.
+    -- The palette shows the meta session and its siblings, and the meta session's own URL is the page itself.
     local tree = get(client, "/ui/palette").body
-    assert(tree:find("Root #7", 1, true) ~= nil and tree:find("Child #8 fix the bug", 1, true) ~= nil, tree)
+    assert(tree:find("Meta #7", 1, true) ~= nil and tree:find("#8 fix the bug", 1, true) ~= nil, tree)
     assert(tree:find('hx-get="/ui/go/8"', 1, true) ~= nil, tree)
     local go = get(client, "/ui/go/7", { headers = { ["hx-request"] = "true" } })
     assert(go.headers["hx-redirect"] == "/", tostring(go.status))
-    -- A child at work can be stopped from any page; an idle one is put to sleep from its own.
+    -- A session at work can be stopped from any page; an idle one is put to sleep from its own.
     local stops = get(client, "/ui/palette").body
-    assert(stops:find("Stop every child", 1, true) ~= nil, stops)
+    assert(stops:find("Stop every other session", 1, true) ~= nil, stops)
     assert(ui_post(client, "/ui/do", { cmd = "stop-children" }).status == 204)
     assert(child_sent[#child_sent] == '{"type":"abort"}', tostring(child_sent[#child_sent]))
     lane.feed('{"type":"end","ok":false,"error":"stopped"}')
     local mine: {string: string} = { ["x-agent-ui"] = "1", origin = ORIGIN, ["x-agent-session"] = "8", ["hx-request"] = "true" }
-    assert(get(client, "/ui/palette", { headers = mine }).body:find("Put this child to sleep", 1, true) ~= nil)
-    assert(get(client, "/ui/palette").body:find("Put this child to sleep", 1, true) == nil)
+    assert(get(client, "/ui/palette", { headers = mine }).body:find("Put this session to sleep", 1, true) ~= nil)
+    assert(get(client, "/ui/palette").body:find("Put this session to sleep", 1, true) == nil)
     local slept = ui_post(client, "/ui/do", { cmd = "sleep" }, mine)
     assert(slept.headers["hx-redirect"] == "/" and closed == 1, slept.body)
     lane.finish("done")
     assert(get(client, "/ui/events", { query = { s = "8" } }).status == 404)
-    -- /tutorial starts a session of role tutorial under the root, begun by "[begin]", and goes to it.
+    -- /tutorial starts a session of role tutorial, begun by "[begin]", and goes to it.
     local tut = ui_post(client, "/ui/do", { cmd = "tutorial" }, { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" })
     assert(tut.headers["hx-redirect"] == "/s/8", tut.body)
-    assert(asked[#asked] == "[begin]@7 as tutorial", asked[#asked])
+    assert(asked[#asked] == "[begin]@0 as tutorial", asked[#asked])
   end)
 end
 
---- A child's report names it and its task, says how its turn ended, and holds its last words, cut where long.
-local function test_a_childs_report_names_it_and_holds_its_last_words()
-  local done = Serve.report(9, "count  the\nfiles", true, "", "There are **3**.")
-  assert(done == "[child #9 · count the files] finished its turn. Its last words:\n\nThere are **3**.", done)
-  local failed = Serve.report(9, "", false, "HTTP 500", "")
-  assert(failed == "[child #9] ended its turn early: HTTP 500. It said nothing.", failed)
-  local long = Serve.report(9, string.rep("t", 200), true, "", string.rep("w", Serve.REPORT + 10))
-  assert(long:find(string.rep("t", 77) .. "...]", 1, true) ~= nil and long:find("(cut; Host.history reads the rest)", 1, true) ~= nil)
-  assert(#long < Serve.REPORT + 200, tostring(#long))
-end
-
---- A child of the root that is kept but not live is asleep: the palette shows it, and its page starts it
---- again.
-local function test_an_asleep_child_shows_and_its_page_wakes_it()
+--- A session that is kept, not archived and not live is asleep, whatever its parent: the palette shows it, and its
+--- page starts it again.
+local function test_an_asleep_session_shows_and_its_page_wakes_it()
   local woken: mut {string} = {}
   local built: Serve.Built? = nil
   local library: Serve.Library = {
     list = function(): {Sessions.Summary}?, string
-      return { { id = 12, started = "2026-11-28 18:00:00", model = "m", messages = 3, first = "old task", cost = 0, context = 0,
-        parent = 7 } }, ""
+      return { { id = 12, started = "2026-11-28 18:00:00", model = "m", messages = 3, first = "old task", cost = 0, context = 0 } }, ""
     end,
     load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
   }
@@ -1020,13 +1008,75 @@ local function test_an_asleep_child_shows_and_its_page_wakes_it()
   Web.with_client(fx.app, function(client: Web.TestClient)
     signed_in(client)
     local palette = get(client, "/ui/palette").body
-    assert(palette:find("Child #12 old task", 1, true) ~= nil and palette:find("asleep", 1, true) ~= nil, palette)
-    -- A page left open over a restart goes on: its command wakes its child first.
+    assert(palette:find("#12 old task", 1, true) ~= nil and palette:find("asleep", 1, true) ~= nil, palette)
+    -- A page left open over a restart goes on: its command wakes its session first.
     local done = ui_post(client, "/ui/do", { cmd = "model", arg = "haiku" }, { ["x-agent-ui"] = "1", origin = ORIGIN,
       ["x-agent-session"] = "12" })
     assert(done.status == 204 and woken[1] == "12@7", done.body)
     local page = get(client, "/s/12").body
     assert(#woken == 1 and page:find('sse-connect="/ui/events?s=12"', 1, true) ~= nil, page)
+  end)
+end
+
+--- /clear sends the session a clear between turns; its `cleared` event starts the log over on every page, and a page
+--- that loads after it is given only what came after. During a turn it is refused.
+local function test_clear_empties_a_sessions_log_on_its_cleared_event()
+  local sent: mut {string} = {}
+  local fx = Serve.build{ token = TOKEN, port = 8765, library = LIBRARY,
+    send = function(line: string): boolean, string
+      sent[#sent + 1] = line
+      return true, ""
+    end }
+  fx.feed('{"type":"session","id":7,"model":"m"}')
+  fx.feed('{"type":"message","message":{"role":"user","content":"old words"}}')
+  fx.feed('{"type":"end","ok":true}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(ui_post(client, "/ui/do", { cmd = "clear" }).status == 204)
+    assert(sent[#sent] == '{"type":"clear"}', tostring(sent[#sent]))
+    fx.feed('{"type":"cleared","id":7,"into":12}')
+    fx.feed('{"type":"message","message":{"role":"user","content":"new words"}}')
+    local res = get(client, "/ui/events", { stream = true })
+    local body = assert(res.stream)
+    local shown = ui_wrote(body, 3)
+    assert(shown:find("old words", 1, true) == nil and shown:find("new words", 1, true) ~= nil, shown)
+    assert(shown:find('<div id="log" hx-swap-oob="innerHTML"><div class="note">Context cleared.', 1, true) ~= nil, shown)
+    assert(shown:find('href="/s/12"', 1, true) ~= nil or shown:find("#12", 1, true) ~= nil, shown)
+    assert(body:close())
+    fx.feed('{"type":"message","message":{"role":"user","content":"go"}}')
+    local busy = ui_post(client, "/ui/do", { cmd = "clear" }, { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" })
+    assert(busy.headers["hx-retarget"] == "#notice", busy.body)
+  end)
+end
+
+--- ⌘1 goes to the meta session; ⌘2 on to the other sessions not archived, lowest number first, live or asleep; a slot
+--- with no session is a 204, so the page stays.
+local function test_a_slot_goes_to_the_meta_session_then_the_lowest_numbered()
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return {
+        { id = 15, started = "s", model = "m", messages = 1, first = "late", cost = 0, context = 0 },
+        { id = 9, started = "s", model = "m", messages = 1, first = "hidden", cost = 0, context = 0, archived = true },
+        { id = 7, started = "s", model = "m", messages = 1, first = "meta", cost = 0, context = 0 },
+        { id = 3, started = "s", model = "m", messages = 1, first = "early", cost = 0, context = 0 },
+      }, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+  }
+  local fx = Serve.build{ token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end }
+  fx.feed('{"type":"session","id":7}')
+  local lane = fx.lane(function(_line: string): boolean, string return true, "" end, 0, "")
+  lane.feed('{"type":"session","id":11}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local function slot(n: integer): string
+      local res = get(client, "/slot/" .. tostring(n))
+      if res.status == 204 then return "stay" end
+      return res.headers["location"] or tostring(res.status)
+    end
+    assert(slot(1) == "/" and slot(2) == "/s/3" and slot(3) == "/s/11" and slot(4) == "/s/15", slot(2) .. slot(3))
+    assert(slot(5) == "stay" and slot(0) == "stay")
   end)
 end
 
@@ -1145,12 +1195,12 @@ local function test_a_fork_from_a_prompt_holds_what_came_before_it()
     signed_in(client)
     local page: {string: string} = { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" }
     local went = ui_post(client, "/ui/do", { cmd = "fork", arg = "turn 2" }, page)
-    assert(went.headers["hx-redirect"] == "/s/21" and forked[1] == "7:6:m@7" and woken[1] == "21@7", went.body)
+    assert(went.headers["hx-redirect"] == "/s/21" and forked[1] == "7:6:m@0" and woken[1] == "21@0", went.body)
     assert(names[21] == "fork of #7")
     local first = ui_post(client, "/ui/do", { cmd = "fork", arg = "turn 1" }, page)
-    assert(first.headers["hx-redirect"] == "/s/22" and forked[2] == "7:2:m@7", forked[2])
+    assert(first.headers["hx-redirect"] == "/s/22" and forked[2] == "7:2:m@0", forked[2])
     local kept = ui_post(client, "/ui/do", { cmd = "fork", arg = "7 seq 1" }, page)
-    assert(kept.headers["hx-redirect"] == "/s/23" and forked[3] == "7:0:m@7", forked[3])
+    assert(kept.headers["hx-redirect"] == "/s/23" and forked[3] == "7:0:m@0", forked[3])
     for _, bad in ipairs({ "turn 3", "7 seq 9", "8 seq 1", "nonsense" }) do
       assert(ui_post(client, "/ui/do", { cmd = "fork", arg = bad }, page).headers["hx-retarget"] == "#notice", bad)
     end
@@ -1187,16 +1237,16 @@ local function test_a_session_is_named_by_itself_and_by_the_page()
     local res = get(client, "/ui/events", { query = { s = "8" }, stream = true })
     local body = assert(res.stream)
     local had = ui_wrote(body, 2)
-    assert(had:find('<span class="sid">8</span> counter under', 1, true) ~= nil, had)
+    assert(had:find('<span class="sid">8</span> counter</span>', 1, true) ~= nil, had)
     assert(body:close())
     lane.feed('{"type":"name","id":8,"name":"lines <b>"}')
     local tree = get(client, "/ui/palette").body:gsub("</?b>", "")
-    assert(tree:find("Child #8 lines &lt;", 1, true) ~= nil, tree)
+    assert(tree:find("#8 lines &lt;", 1, true) ~= nil, tree)
     local offered = get(client, "/ui/palette", { query = { q = "rename tidy up" } }).body:gsub("</?b>", "")
     assert(offered:find("Rename session #7 to tidy up", 1, true) ~= nil, offered)
     assert(ui_post(client, "/ui/do", { cmd = "rename", arg = "7 tidy up" }).status == 204 and names[7] == "tidy up")
     local root = get(client, "/ui/palette").body:gsub("</?b>", "")
-    assert(root:find("Root #7 tidy up", 1, true) ~= nil, root)
+    assert(root:find("Meta #7 tidy up", 1, true) ~= nil, root)
     local again = get(client, "/ui/events", { stream = true })
     local root_body = assert(again.stream)
     local shown = ui_wrote(root_body, 2)
@@ -1329,7 +1379,6 @@ local function test_the_theme_command_sets_a_cookie_that_paints_the_next_page()
     assert(ui_post(client, "/ui/do", { cmd = "theme", arg = "neon" }).headers["hx-retarget"] == "#notice")
   end)
 end
-
 
 local function test_a_child_page_from_an_index_that_lost_its_marks_is_an_error(tmp: string)
   assert(Fs.write(tmp .. "/index.html", "<body><main></main></body>"))
@@ -1484,7 +1533,7 @@ local function test_the_line_completes_connect_and_never_shows_a_token()
     signed_in(client)
     local all = get(client, "/ui/line", { query = { text = "connect " } }).body
     assert(all:find("/connect github", 1, true) ~= nil and all:find("/connect openrouter", 1, true) ~= nil and
-      all:find("/connect anthropic", 1, true) ~= nil, all)
+        all:find("/connect anthropic", 1, true) ~= nil, all)
     local some = get(client, "/ui/line", { query = { text = "connect git" } }).body
     assert(some:find("/connect github", 1, true) ~= nil and some:find("/connect anthropic", 1, true) == nil, some)
     local token = get(client, "/ui/line", { query = { text = "connect github ghp_secret" } }).body

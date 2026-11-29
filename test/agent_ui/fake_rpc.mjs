@@ -48,7 +48,7 @@ const MD = "## Plan\n\nI will **read** the file, then change `main.tl`:\n\n- par
 const ESSAY = ["## Findings", "The page swaps the whole answer each time a block ends. Earlier blocks are rebuilt, so they flash and any selection is lost. A long paragraph also arrives in one piece, which moves the log by many lines at once.", "- first, the server sends every settled block again\n- then the page replaces the live box\n- last, the log jumps to its end with no easing", "```lua\nlocal function stream(blocks)\n  for _, b in ipairs(blocks) do\n    show(b)\n  end\nend\n```", "Short paragraph.", "Another long paragraph follows. It has `code`, **bold** words and enough text to wrap onto several lines on a phone, so that its height is large when it appears whole. The reader should see it fade in, with the log following gently.", "> A quote to finish.", "That is all."].join("\n\n");
 const SCRIPTS = {
   async essay() { if (await stream(ESSAY, 30)) say(ESSAY); },
-  // The root starts two children (rpc --children's spawn events) and ends its turn; their reports start its next.
+  // The session starts two siblings (spawn events) and ends its turn; nothing reports back on its own.
   // The root asks the person to start a session (a propose event); the page's line asks OK?.
   async propose() {
     say("I'd like to start a session for that; it needs your OK.");
@@ -59,11 +59,11 @@ const SCRIPTS = {
     say("I'll split this across two children.");
     let next = 200 + (process.pid % 50) * 2;
     for (const [id, task] of [[next, "count the files under src"], [next + 1, "list the TODOs under src"]]) {
-      keep({ id, parent: sessionId, first: task });
+      keep({ id, first: task });
       emit({ type: "spawn", id, task });
     }
     await sleep(300);
-    say("Started children #" + next + " and #" + (next + 1) + "; their reports will come when they finish.");
+    say("Started #" + next + " and #" + (next + 1) + ".");
   },
   async "rename as"(text) {
     const name = text.replace(/^.*rename as\s*/is, "").trim();
@@ -139,10 +139,11 @@ async function run(text) {
 const waiting = [];
 let named = false;
 
-// A child session (serve's --new --parent <id>, or --session <id>) names an id of its own.
+// A new session (serve's --new), or --session <id>, names an id of its own; the meta session (no flag) is #7.
 const argAfter = (name) => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
-const sessionId = +(argAfter("--session") || (argAfter("--parent") ? 100 + (process.pid % 900) : 7));
-if (argAfter("--parent")) keep({ id: sessionId, parent: +argAfter("--parent"), first: "" });
+const fresh = process.argv.includes("--new");
+const sessionId = +(argAfter("--session") || (fresh ? 100 + (process.pid % 900) : 7));
+if (fresh) keep({ id: sessionId, first: "" });
 // As the real rpc shows a message with pictures: each image block keeps its type and media, its bytes give way to their sha.
 let pictures = 0;
 const userContent = (c) => (c.images || []).length === 0 ? c.text : [
@@ -157,7 +158,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   try { c = JSON.parse(line); } catch { emit({ type: "error", error: "not JSON: " + line }); return; }
   if (c.type === "prompt" || c.type === "follow_up") {
     // As the real rpc does, a prompt that comes during a turn waits for it to end.
-    if (argAfter("--parent") && !firstKept) { firstKept = true; keep({ id: sessionId, first: c.text }); }
+    if (fresh && !firstKept) { firstKept = true; keep({ id: sessionId, first: c.text }); }
     if (turn) { waiting.push(c.text); return; }
     emit({ type: "message", message: { role: "user", content: userContent(c) } });
     pictures = (c.images || []).length;
@@ -166,6 +167,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   else if (c.type === "abort") { if (turn) turn.aborted = true; }
   else if (c.type === "model") { model = c.text; emit({ type: "model", model }); }
   else if (c.type === "effort") { emit({ type: "effort", effort: c.text }); }
+  else if (c.type === "clear") { if (turn) emit({ type: "error", error: "clear: a turn is on" }); else emit({ type: "cleared", id: sessionId, into: 900 + (process.pid % 90) }); }
   else if (c.type === "resume") { emit({ type: "message", message: { role: "user", content: "(resume)" } }); run("resume"); }
   else emit({ type: "error", error: "unknown command " + c.type });
 });

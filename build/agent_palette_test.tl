@@ -71,16 +71,16 @@ local function test_a_kept_session_shown_offers_continue_archive_and_rename()
   local rows = labels(Palette.items(input({ sessions = { kept }, shown = 4, q = "rename tidy" })))
   assert(rows["Continue session #4"] ~= nil and rows["Archive session #4"] ~= nil)
   assert(rows["Rename session #4 to tidy"] ~= nil and rows["Rename session #4 to tidy"]!.arg == "4 tidy")
-  -- The search names no command: the last row starts a child with it as its task.
-  assert(rows["New child: rename tidy"] ~= nil)
+  -- The search names no command: the last row starts a session with it as its task.
+  assert(rows["New session: rename tidy"] ~= nil)
 end
 
-local function test_the_live_tree_lists_the_root_its_children_and_those_asleep()
+local function test_live_lists_the_meta_session_its_siblings_and_those_asleep()
   local rows = Palette.items(input({ live = { { id = 7, name = "main", task = "", state = "idle" }, { id = 8, name = "", task = "lint", state = "working" } }, working = 1,
     asleep = { { id = 9, started = "s", model = "m", messages = 1, first = "docs", cost = 0, context = 0, parent = 7 } } }))
   local by = labels(rows)
-  assert(by["Root #7 main"]!.hint == "idle · here" and by["  Child #8 lint"]!.hint == "working")
-  assert(by["  Child #9 docs"]!.hint == "asleep" and by["Stop every child's turn"]!.hint == "1 working")
+  assert(by["Meta #7 main"]!.hint == "idle · here" and by["#8 lint"]!.hint == "working")
+  assert(by["#9 docs"]!.hint == "asleep" and by["Stop every other session's turn"]!.hint == "1 working")
 end
 
 local function test_a_session_is_called_by_its_name_else_its_first_prompt()

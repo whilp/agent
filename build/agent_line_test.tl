@@ -39,10 +39,20 @@ end
 local function test_value_rows_say_what_tab_puts_in_the_line()
   local go = labels(Line.items(input(false, {
     { id = 3, started = "2026-11-28", model = "m", messages = 2, first = "flaky test", cost = 0, context = 0 } }), "go "))
-  assert(go["Root #7"]!.complete == "/go 7" and go["#3 flaky test"]!.complete == "/go 3")
+  assert(go["Meta #7"]!.complete == "/go 7" and go["#3 flaky test"]!.complete == "/go 3")
   for _, one in ipairs(Line.items(input(), "effort h").items) do
     assert(one.complete == "/effort " .. (one.arg or "?"))
   end
+end
+
+--- /clear empties the context of a live session the page shows, between turns: never a kept session's, never
+--- during a turn.
+local function test_clear_is_offered_for_a_live_session_between_turns()
+  local live = labels(Line.items(input(), "clear"))
+  assert(live["/clear"] ~= nil and live["/clear"]!.cmd == "clear")
+  assert(labels(Line.items(input(false, nil, 8), "clear"))["/clear"] ~= nil, "a live sibling clears too")
+  assert(labels(Line.items(input(true), "clear"))["/clear"] == nil, "not during a turn")
+  assert(labels(Line.items(input(false, nil, 3), "clear"))["/clear"] == nil, "not a kept session")
 end
 
 local function test_a_typed_name_finds_the_rare_functions_too()
@@ -50,10 +60,10 @@ local function test_a_typed_name_finds_the_rare_functions_too()
   assert(rows.query == "the" and labels(rows)["/theme"] ~= nil)
 end
 
-local function test_go_lists_the_live_tree_and_the_kept_sessions()
+local function test_go_lists_the_meta_session_its_siblings_and_the_kept_sessions()
   local by = labels(Line.items(input(false, {
     { id = 3, started = "2026-11-28", model = "m", messages = 2, first = "flaky test", cost = 0, context = 0 } }), "go "))
-  assert(by["Root #7"] ~= nil and by["  Child #8 lint"] ~= nil and by["#3 flaky test"] ~= nil)
+  assert(by["Meta #7"] ~= nil and by["#8 lint"] ~= nil and by["#3 flaky test"] ~= nil)
   assert(by["/go"] == nil and by["Effort: low"] == nil)
 end
 
