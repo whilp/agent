@@ -277,6 +277,8 @@ local record Serve
   link_sessions: function(html: string, known: function(id: integer): boolean, root: integer): string
   --- `line` with an `html` member where it is an assistant's message with words, else as it is.
   with_html: function(line: string): string
+  --- Whether a saved message is a prompt as the log counts them: from the person, not opening with tool results.
+  is_prompt: function(m: Json.Value): boolean
   --- The models of OpenRouter's /v1/models reply `body` that take tools, each as {id, name, context, prompt,
   --- completion} (USD a million tokens), by id. Nil and why where it is not that reply.
   models: function(body: string): {Json.Value}?, string
@@ -599,6 +601,16 @@ function Serve.with_html(line: string): string
   return body .. ',"html":' .. quoted .. "}"
 end
 
+--- Whether `m` is a prompt as the log counts them (View.State.prompts): a message from the person that does not
+--- open with tool results.
+function Serve.is_prompt(m: Json.Value): boolean
+  local message = Json.object_of(m)
+  if message == nil or message["role"] ~= "user" then return false end
+  local blocks = Json.array_of(message["content"])
+  local first = if blocks ~= nil and #blocks > 0 then Json.object_of(blocks[1]) else nil end
+  return not (first ~= nil and first["type"] == "tool_result")
+end
+
 function Serve.build(options: Serve.Options): Serve.Built
   local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
   local sid = options.sid or random_text()
@@ -645,6 +657,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     --- The calls the page ran in this session since its last prompt ("/model haiku"): the next prompt opens with
     --- them, a "[you ran ...]" line each, so the session sees what was done on the page.
     mut ran: mut {string}
+    --- What a page that loads afresh is shown first ("Context cleared."): "" for nothing.
+    mut intro: string
   end
   local lanes: mut {Lane} = {}
   -- How many lanes were made: each lane's topic is its own number, never reused, as an ended child leaves `lanes`.
@@ -653,7 +667,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     made_lanes = made_lanes + 1
     local lane: Lane = { view = View.new(), kept = new_kept(), seq = 0,
       topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
-      parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {} }
+      parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {}, intro = "" }
     lanes[#lanes + 1] = lane
     return lane
   end
@@ -717,14 +731,17 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- Shows a lane's header: its session and its name.
-  local function header(lane: Lane)
+  local function header_html(lane: Lane): string
     local id = lane.view.session
-    if id <= 0 then return end
+    if id <= 0 then return "" end
     -- The header names the session; the model, size and cost are the composer's and the meter's.
     -- The id's "#" is the stylesheet's, so it is not linked to the page it is on.
     local text = if lane.name ~= "" then " " .. View.escape(lane.name) else "" end
-    ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true"><span class="sid">' ..
-        tostring(id) .. "</span>" .. text .. "</span>" })
+    return '<span id="session" hx-swap-oob="true"><span class="sid">' .. tostring(id) .. "</span>" .. text .. "</span>"
+  end
+  local function header(lane: Lane)
+    if lane.view.session <= 0 then return end
+    ui_publish(lane, { event = "log", keep = true, data = header_html(lane) })
   end
 
   -- A kept session's messages as the log shows them, "" where it has none: set once the library's pictures are
@@ -765,7 +782,13 @@ function Serve.build(options: Serve.Options): Serve.Built
   local function ui_feed(lane: Lane, line: string)
     local before = lane.view.session
     local was_busy = lane.view.busy
-    for _, out in ipairs(View.render(lane.view, line)) do ui_publish(lane, out) end
+    local prompts = lane.view.prompts
+    local outs = View.render(lane.view, line)
+    -- A new prompt: what a page that loads afresh is given of this lane's events starts here. What came before
+    -- it, the session's saved messages give (snapshot, below): kept events alone, past their limits, lost the parts
+    -- (messages, tool boxes) that the later ones update, and the page showed an empty log.
+    if lane.view.prompts > prompts then lane.kept = new_kept() end
+    for _, out in ipairs(outs) do ui_publish(lane, out) end
     turn_times(lane, was_busy, line)
     if line:find('"session"', 1, true) == nil and line:find('"name"', 1, true) == nil and
         line:find('"cleared"', 1, true) == nil then
@@ -782,8 +805,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       lane.view, lane.kept, lane.ran = fresh, new_kept(), {}
       local into = object["into"]
       local where = if into is number then " Its earlier messages are in #" .. tostring(math.tointeger(into)) .. "." else "" end
-      ui_publish(lane, { event = "log", keep = true, data = '<div id="log" hx-swap-oob="innerHTML"><div class="note">' ..
-          "Context cleared." .. where .. "</div></div>" })
+      lane.intro = '<div id="log" hx-swap-oob="innerHTML"><div class="note">' .. "Context cleared." .. where .. "</div></div>"
+      ui_publish(lane, { event = "log", keep = true, data = lane.intro })
       if lane.name ~= "" then header(lane) end
     elseif object ~= nil and kind == "name" then
       local given = object["name"]
@@ -792,8 +815,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     elseif kind == "session" and lane.view.session > 0 then
       if before == 0 then
         -- A session that starts again shows what it said before, ahead of its new turns.
+        -- Not kept: a page that loads afresh reads it from the saved messages.
         local earlier = history_html(lane.view.session)
-        if earlier ~= "" then ui_publish(lane, { event = "log", keep = true, data = earlier }) end
+        if earlier ~= "" then ui_publish(lane, { event = "log", keep = false, data = earlier }) end
         -- A session that starts again has the name it was given before.
         local list, _ = options.library.list()
         for _, one in ipairs(list or {}) do
@@ -1225,6 +1249,56 @@ function Serve.build(options: Serve.Options): Serve.Built
     return View.history(id, loaded.messages, html)
   end
 
+  --- What a page that loads afresh is given ahead of its lane's kept events: the session's saved messages before
+  --- the lane's last prompt (all of them while it has had none), in events of at most half [`Serve.MAX_EVENT`]
+  --- each, then the header and the totals as they are now.
+  local function snapshot(lane: Lane): {Sse.Event}
+    local out: mut {Sse.Event} = {}
+    local id = lane.view.session
+    if id <= 0 then return out end
+    if lane.intro ~= "" and lane.view.prompts > 0 then
+      local intro: Sse.Event = { event = "log", data = Serve.link_sessions(lane.intro, known, root.view.session) }
+      out[#out + 1] = intro
+    end
+    local loaded, _ = options.library.load(id)
+    local messages: {Json.Value} = if loaded ~= nil then loaded.messages else {} end
+    local upto = #messages
+    if lane.view.prompts > 0 then
+      for i, m in ipairs(messages) do
+        if Serve.is_prompt(m) then upto = i - 1 end
+      end
+    end
+    local slice: mut {Json.Value} = {}
+    for i, m in ipairs(messages) do
+      if i <= upto then slice[#slice + 1] = m end
+    end
+    if #slice > 0 then
+      remember_pictures(slice)
+      local html: mut {Json.Value} = {}
+      for i, m in ipairs(slice) do html[i] = message_html(m) or "" end
+      local chunk: mut {string} = {}
+      local size = 0
+      local function emit()
+        if #chunk == 0 then return end
+        local data = Serve.link_sessions(table.concat(chunk), known, root.view.session)
+        if #data > Serve.MAX_EVENT then
+          data = '<div class="note">(a part of ' .. tostring(#data // 1024) .. ' KiB was too long to show)</div>'
+        end
+        out[#out + 1] = { event = "log", data = data }
+        chunk, size = {}, 0
+      end
+      for _, part in ipairs(View.history_parts(id, slice, html)) do
+        if #chunk > 0 and size + #part > Serve.MAX_EVENT // 2 then emit() end
+        chunk[#chunk + 1] = part
+        size = size + #part
+      end
+      emit()
+    end
+    local now: Sse.Event = { event = "log", data = header_html(lane) .. View.meta(lane.view) }
+    out[#out + 1] = now
+    return out
+  end
+
   --- Every session as the list and detail views show it: the live ones, then the asleep ones, then the archived ones.
   local function session_rows(archived_too: boolean, here: integer): {View.Row}
     local out: mut {View.Row} = {}
@@ -1362,6 +1436,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if last ~= nil and last > lane.seq then after = nil end
       if after == nil then
         local copy: mut {Sse.Event} = { { event = "log", data = View.clear() } }
+        for _, ev in ipairs(snapshot(lane)) do copy[#copy + 1] = ev end
         for _, ev in ipairs(lane.kept.events) do copy[#copy + 1] = ev end
         initial = copy
       end

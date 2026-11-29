@@ -165,6 +165,8 @@ local record View
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string): string
   --- A kept session's messages as the live log draws them, with no bar.
   history: function(id: integer, messages: {Json.Value}, html: {Json.Value}): string
+  --- The same, its top-level parts one by one.
+  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}): {string}
   --- The session list.
   sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer): string
   --- One session's detail view, with what may be done with it.
@@ -1340,6 +1342,11 @@ end
 
 --- A kept session's messages as the live log draws them, with each tool's result in its box.
 function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}): string
+  return table.concat(View.history_parts(id, messages, html))
+end
+
+--- As [`View.history`], its top-level parts one by one, so a long session can be sent in pieces.
+function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}): {string}
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
     local message = Json.object_of(one)
@@ -1395,7 +1402,7 @@ function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}): 
     end
   end
   flush()
-  return table.concat(parts)
+  return parts
 end
 
 --- A kept session, read only: its bar, then its messages.

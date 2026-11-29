@@ -1542,3 +1542,51 @@ local function test_the_line_completes_connect_and_never_shows_a_token()
     assert(not token:find(">[^<]*ghp_secret"), token)
   end)
 end
+
+--- A page that loads afresh is given the session's saved messages, then only this turn's events: kept events alone,
+--- past their limits, lost the history and the tool boxes that later events update, and the page showed an empty log.
+local function test_a_fresh_page_gets_the_saved_messages_then_this_turns_events()
+  local messages: {Json.Value} = {
+    { role = "user", content = "hi" },
+    { role = "assistant", content = { { type = "text", text = "**earlier**" } } },
+    { role = "user", content = "go" },
+  }
+  local library: Serve.Library = {
+    list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set, models = LIBRARY.models,
+    load = function(id: integer): Sessions.Loaded?, string
+      if id ~= 4 then return nil, "no session " .. tostring(id) end
+      return { model = "m", restarts = 0, ended = false, messages = messages }, ""
+    end,
+  }
+  local function read_until(body: Stream.Reader, mark: string): string
+    local text = ""
+    while text:find(mark, 1, true) == nil do
+      local chunk, why = body:read()
+      assert(chunk is string, tostring(why) .. ": " .. text)
+      text = text .. chunk
+    end
+    return text
+  end
+  local fx = fixture(library)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    -- The session starts again: its history, then more kept events than the limit holds.
+    fx.built.feed('{"type":"session","id":4,"model":"m"}')
+    for _ = 1, Serve.KEPT + 5 do fx.built.feed('{"type":"request","request":{"input_tokens":10,"output_tokens":1}}') end
+    local res = get(client, "/ui/events", { stream = true })
+    local body = assert(res.stream)
+    local before = read_until(body, 'id="meta"')
+    assert(before:find("<strong>earlier</strong>", 1, true) ~= nil and before:find(">hi<", 1, true) ~= nil, before)
+    assert(body:close())
+    -- A prompt: the history up to it comes from the saved messages, once, and the turn from its events.
+    fx.built.feed('{"type":"message","message":{"role":"user","content":"go"}}')
+    fx.built.feed('{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"**now**"}]}}')
+    local again = assert(get(client, "/ui/events", { stream = true }).stream)
+    local after = read_until(again, "<strong>now</strong>")
+    local _, his = after:gsub("<strong>earlier</strong>", "")
+    local _, gos = after:gsub(">go<", "")
+    assert(his == 1 and gos == 1 and after:find('<span class="sid">4</span>', 1, true) ~= nil, after)
+    assert(after:find("<strong>earlier</strong>", 1, true)! < after:find(">go<", 1, true)!, after)
+    assert(again:close())
+  end)
+end
