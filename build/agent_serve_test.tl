@@ -952,8 +952,12 @@ local function test_an_asleep_child_shows_and_its_page_wakes_it()
     signed_in(client)
     local palette = get(client, "/ui/palette").body
     assert(palette:find("Child #12 old task", 1, true) ~= nil and palette:find("asleep", 1, true) ~= nil, palette)
+    -- A page left open over a restart goes on: its command wakes its child first.
+    local done = ui_post(client, "/ui/do", { cmd = "model", arg = "haiku" }, { ["x-agent-ui"] = "1", origin = ORIGIN,
+      ["x-agent-session"] = "12" })
+    assert(done.status == 204 and woken[1] == "12@7", done.body)
     local page = get(client, "/s/12").body
-    assert(woken[1] == "12@7" and page:find('sse-connect="/ui/events?s=12"', 1, true) ~= nil, page)
+    assert(#woken == 1 and page:find('sse-connect="/ui/events?s=12"', 1, true) ~= nil, page)
   end)
 end
 

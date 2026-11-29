@@ -634,6 +634,31 @@ function Serve.build(options: Serve.Options): Serve.Built
     return out
   end
 
+  --- As [`lane_of`], but a child of the root that is asleep (a server that started again under an open page) is
+  --- started again first, so its open page goes on.
+  local function lane_for(req: Web.Request): Lane?
+    local lane = lane_of(req)
+    if lane ~= nil then return lane end
+    local wake = options.wake
+    if wake == nil then return nil end
+    local given = req:header("x-agent-session")
+    if given == nil then
+      local query, _ = req:query()
+      if query ~= nil then given = Url.query_first(query, "s") end
+    end
+    if given == nil or given:match("^%d+$") == nil then return nil end
+    local n = math.tointeger(tonumber(given))
+    if n == nil then return nil end
+    for _, one in ipairs(asleep()) do
+      if one.id == n then
+        local ok, _ = wake(n, root.view.session)
+        if ok then return live(n) end
+        return nil
+      end
+    end
+    return nil
+  end
+
   local function publish(data: string, kept_too?: boolean)
     seq = seq + 1
     local ev: Sse.Event = { id = tostring(seq), event = "agent", data = data }
@@ -944,7 +969,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
       local initial: {Sse.Event} = {}
-      local lane = lane_of(req)
+      local lane = lane_for(req)
       if lane == nil then return Web.text("no such live session\n", { status = 404 }) end
       if after == nil then
         local copy: mut {Sse.Event} = { { event = "log", data = View.clear() } }
@@ -966,7 +991,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local text = Url.query_first(form, "text") or ""
       if text:match("^%s*$") then return Web.empty(204) end
       if #text > MAX_COMMAND then return ui_fail("that command is too long") end
-      local lane = lane_of(req)
+      local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
       return ui_send(lane, if lane.view.busy then "steer" else "prompt" end, text)
     end),
@@ -974,7 +999,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if not from_page(req) then
         return Web.text("a command comes from the page\n", { status = 403 })
       end
-      local lane = lane_of(req)
+      local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
       return ui_send(lane, "abort")
     end),
@@ -982,7 +1007,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if not from_page(req) then
         return Web.text("a command comes from the page\n", { status = 403 })
       end
-      local lane = lane_of(req)
+      local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
       return ui_send(lane, "resume")
     end),
@@ -993,6 +1018,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
+<<<<<<< Updated upstream
       if cmd == "theme" then
         if View.theme(given) ~= given then return ui_fail("not a theme: " .. given) end
         local res = ui_html("")
@@ -1004,6 +1030,9 @@ function Serve.build(options: Serve.Options): Serve.Built
         return applied
       end
       local lane = lane_of(req)
+=======
+      local lane = lane_for(req)
+>>>>>>> Stashed changes
       if lane == nil then return ui_fail("that session is not live") end
       if cmd == "stop" then return ui_send(lane, "abort") end
       if cmd == "resume" then return ui_send(lane, "resume") end
