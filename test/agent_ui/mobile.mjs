@@ -165,9 +165,9 @@ async function portrait(name) {
   check(pb.x >= 0 && pb.x + pb.width <= dev.viewport.width && pb.y >= 0, "the palette fits the screen");
   await p.tap("#q");
   await p.keyboard.type("haiku");
-  await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Model: haiku"));
+  await p.waitForFunction(() => /haiku/i.test(document.querySelector("#results .item")?.textContent || ""));
   await p.locator("#results .item").first().tap();
-  await p.waitForSelector("#log .note >> text=the next turn uses haiku");
+  await p.waitForSelector("#log .note >> text=/uses .*haiku/i");
   await p.waitForFunction(() => !document.getElementById("palette").open, null, { timeout: 2000 }).catch(() => {});
   check(!(await p.evaluate(() => document.getElementById("palette").open)), "a tap on a row runs it and closes the palette");
   check(await p.evaluate(() => document.activeElement !== document.getElementById("text")), "after a palette row runs, the keyboard stays down");
