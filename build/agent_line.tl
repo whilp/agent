@@ -34,6 +34,9 @@ local record Line
     secret: string
   end
   SERVICES: {Line.Service}
+  --- What a /connect row carries in place of the secret typed after the service: the page puts the secret there
+  --- from the line as it posts. So a secret is never in a URL (the page asks for rows by GET) or in a row.
+  SECRET: string
 
   items: function(input: Palette.Input, text: string): Line.Rows
   --- The functions there are now, the most used first.
@@ -69,6 +72,8 @@ local function run_row(fn: Line.Fn, cmd: string, given?: string): View.Item
 end
 
 --- The services /connect knows: each one's name, what it gives, and what its secret is called.
+Line.SECRET = "<secret>"
+
 Line.SERVICES = {
   { name = "github", about = "push and open pull requests as you", secret = "token" },
   { name = "openrouter", about = "OpenRouter's models", secret = "key" },
@@ -222,7 +227,8 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
         local off = given == "off"
         out[#out + 1] = { group = "Functions", fn = true, label = "/connect " .. one.name .. (if off then " off" else "" end),
           hint = if off then "forget it" elseif given == "" then one.about else "save this " .. one.secret .. " (not shown or sent to the model)" end,
-          words = "connect " .. one.name, method = "post", cmd = "connect", arg = one.name .. " " .. given }
+          words = "connect " .. one.name, method = "post", cmd = "connect",
+          arg = one.name .. " " .. (if off or given == "" then given else Line.SECRET end) }
       end
     end
     if service == "" then
