@@ -491,3 +491,13 @@ details.msg.report[open] > summary .gist { display: none; }
 .frow .fm { margin-left: auto; color: var(--dim); font-size: var(--t-small); flex: none; padding-left: 8px; }
 .frow.archived .ft { color: var(--dim); }
 @media (pointer: coarse), (hover: none) { .frow { min-height: var(--tap); align-items: center; } }
+
+/* OK?: a session's proposal holds the line until it is answered */
+#ask[hidden] { display: none; }
+#ask { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px 0; min-width: 0; font-size: var(--t-ui); }
+#ask .okq { font: 600 var(--t-ui) var(--mono); color: var(--warn); flex: none; }
+#ask .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+#ask button { background: none; border: 0; padding: 0 4px; font: var(--t-small) var(--mono); color: var(--dim); flex: none; }
+#ask button.run { margin-left: auto; color: var(--warn); }
+#form.ask .field { border-color: var(--warn); }
+@media (pointer: coarse), (hover: none) { #ask button { min-height: var(--tap); padding: 0 10px; } #ask { align-items: center; padding-top: 4px; } }

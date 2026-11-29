@@ -785,8 +785,9 @@ local function list_items(object: {string: Json.Value}, name: string): string
 end
 
 --- The card of a proposal (a `propose` event: the root asks to change a child's config, or to start a child with
---- one): what it would change, why it asks, and the buttons that approve or deny it. It is `#proposal-<id>`, which
---- [`View.proposal_done`] swaps for the answer.
+--- one): what it would change and why it asks. The page's line answers the newest pending card ("OK?": Enter approves,
+--- Esc denies, through `/ui/do` cmd approve or deny), read from its `data-proposal` and `data-what`. It is
+--- `#proposal-<id>`, which [`View.proposal_done`] swaps for the answer.
 function View.proposal(object: {string: Json.Value}): string
   local id = Json.integer_of(object["id"]) or 0
   local target = Json.integer_of(object["target"]) or 0
@@ -795,17 +796,14 @@ function View.proposal(object: {string: Json.Value}): string
   local what = if Json.string_of(object["kind"]) == "change" then "change the config of #" .. tostring(target)
     else "start a session" end
   local wider = list_items(object, "wider")
-  local function button(cmd: string, label: string, class: string): string
-    return '<button type="button"' .. class .. ' hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"' .. cmd ..
-      '","arg":"' .. tostring(id) .. '"}\'>' .. label .. "</button>"
-  end
-  return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal"><div class="head"><span class="who">proposal #' ..
+  local summary = what .. (if task ~= "" then ": " .. task else "" end)
+  return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal" data-proposal="' .. tostring(id) .. '" data-what="' ..
+    Html.raw_attr(Html.escape_attr(summary)) .. '"><div class="head"><span class="who">proposal #' ..
     tostring(id) .. '</span> <span class="what">' .. esc(what) .. "</span></div>" ..
     (if task ~= "" then '<div class="task">' .. esc(task) .. "</div>" else "" end) ..
     '<ul class="lines">' .. list_items(object, "lines") .. "</ul>" ..
     (if wider ~= "" then '<div class="wider">wider than now:<ul>' .. wider .. "</ul></div>" else "" end) ..
-    (if reason ~= "" then '<div class="reason">' .. esc(reason) .. "</div>" else "" end) ..
-    '<div class="row">' .. button("approve", "Approve", "") .. button("deny", "Deny", ' class="quiet"') .. "</div></div>"
+    (if reason ~= "" then '<div class="reason">' .. esc(reason) .. "</div>" else "" end) .. "</div>"
 end
 
 --- What replaces a proposal's card once the person answers it (a `proposal` event: its id, status and note).

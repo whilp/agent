@@ -56,6 +56,9 @@ local function kept_sessions(): mut {Sessions.Summary}
 end
 
 local forks = 0
+-- Proposals: the fake root's propose events name ids only, so each is "start a session that says hello", its status kept here.
+local decided: mut {integer: string} = {}
+local noted: mut {integer: string} = {}
 
 local library: Serve.Library = {
   list = function(): {Sessions.Summary}?, string
@@ -103,6 +106,18 @@ local library: Serve.Library = {
       { role = "user", content = { { type = "tool_result", tool_use_id = "p" .. tostring(id), content = text("old") } } },
       { role = "assistant", content = text("Done.") },
     } }, ""
+  end,
+  proposal = function(id: integer): Sessions.Proposal?, string
+    if id <= 0 then return nil, "no proposal " .. tostring(id) end
+    return { id = id, session = 7, kind = "new", task = "say hello", config = "{}", reason = "to try the OK line",
+      status = decided[id] or "pending", at = 0, note = noted[id] or "" }, ""
+  end,
+  resolve = function(id: integer, status: string, note: string): boolean, string
+    if decided[id] ~= nil then
+      return false, "proposal " .. tostring(id) .. " is " .. decided[id]!
+    end
+    decided[id], noted[id] = status, note
+    return true, ""
   end,
   settings = function(): {string: boolean}?, string
     if broken then return nil, "the settings file is unreadable" end

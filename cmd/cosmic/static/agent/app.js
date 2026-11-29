@@ -702,3 +702,41 @@ document.addEventListener("drop", (ev) => {
   addPictures(ev.dataTransfer.files);
   box.focus();
 });
+
+// OK?: the newest pending proposal in the log (a session asks to change a config or start a session) takes the
+// line. Enter on an empty line (or Run) approves it, Esc (or No) denies it, and words sent deny it and go to the
+// session as a message, so it hears why. The card's answer swaps it out of pending, and the line is itself again.
+const ask = $("ask"), PLAIN = box.placeholder;
+let asking = null;
+function pendingProposal() {
+  const all = $("log").querySelectorAll(".msg.proposal[data-proposal]:not(.done)");
+  return all.length ? all[all.length - 1] : null;
+}
+function askPart(tag, cls, text) { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e; }
+function askShow() {
+  const card = pendingProposal();
+  const id = card ? card.dataset.proposal : null;
+  if (id === asking) return;
+  asking = id;
+  form.classList.toggle("ask", !!id);
+  ask.hidden = !id;
+  if (!id) { ask.replaceChildren(); box.placeholder = PLAIN; return; }
+  const run = askPart("button", "run", "Run"), no = askPart("button", "no", "No");
+  run.type = no.type = "button";
+  run.addEventListener("click", () => answer(true));
+  no.addEventListener("click", () => answer(false));
+  ask.replaceChildren(askPart("span", "okq", "OK?"), askPart("span", "what", card.dataset.what || "proposal #" + id), run, no);
+  box.placeholder = "Enter runs it · Esc says no · words say no, and why";
+}
+function answer(yes) { if (asking) command(yes ? "approve" : "deny", asking); }
+new MutationObserver(askShow).observe($("log"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+askShow();
+box.addEventListener("keydown", (ev) => {
+  if (!asking || !slash.hidden || ev.isComposing) return;
+  if (ev.key === "Enter" && !ev.shiftKey && val().trim() === "") { ev.preventDefault(); ev.stopImmediatePropagation(); answer(true); }
+  else if (ev.key === "Escape") { ev.preventDefault(); answer(false); }
+}, true);
+form.addEventListener("htmx:beforeRequest", (ev) => {
+  if (ev.target !== form || !asking || !slash.hidden) return;
+  if (val().trim() === "") { ev.preventDefault(); answer(true); } else answer(false);
+});

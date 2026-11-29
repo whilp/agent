@@ -488,6 +488,19 @@ if (process.env.SERVE_MATCH) {
     .then((ok) => check(ok, "a \"/\" line that matches no row is sent as a prompt"));
   await idle();
 
+  // OK?: the root asks to start a session; the line asks what it asks; Enter on the empty line approves it.
+  await p.fill("#text", "propose a helper");
+  await p.keyboard.press("Enter");
+  await p.waitForSelector("#form.ask #ask .okq", { timeout: 6000 }).catch(() => {});
+  check(/start a session: say hello/.test(await p.textContent("#ask .what").catch(() => "")), "a proposal puts OK? and what it asks in the line");
+  await idle();
+  await shot(p, "ok-line");
+  await p.focus("#text");
+  await p.keyboard.press("Enter");
+  const answered = await p.waitForSelector("#log .msg.proposal.done", { timeout: 6000 }).then(() => true, () => false);
+  check(answered && !(await p.evaluate(() => document.getElementById("form").classList.contains("ask"))), "Enter on the empty line approves it, and the line is itself again");
+  await idle();
+
   // A picture pasted where no field has the focus joins the composer.
   await p.evaluate(() => document.activeElement.blur());
   await p.evaluate(async () => {
