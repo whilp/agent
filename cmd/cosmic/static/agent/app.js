@@ -667,8 +667,10 @@ box.addEventListener("keydown", (ev) => {
   else if (n && (ev.key === "ArrowDown" || (ctrl && ev.key === "n"))) slashPick((slashPicked() + 1) % n);
   else if (n && (ev.key === "ArrowUp" || (ctrl && ev.key === "p"))) slashPick((slashPicked() - 1 + n) % n);
   else if (ev.key === "Tab" && !ev.shiftKey && n) {
+    // Tab completes, shell style: a function's name, or the picked value's whole call, goes in the line.
     const row = slashRows()[Math.max(0, slashPicked())];
     if (row.dataset.fill) fill(row);
+    else if (row.dataset.complete) { draft(row.dataset.complete); caretEnd(); slashShow(); }
   }
   else if (ev.key === "Enter" && !ev.shiftKey && n) slashRows()[Math.max(0, slashPicked())].click();
   else used = false;

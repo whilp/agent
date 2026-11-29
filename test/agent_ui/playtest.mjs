@@ -507,6 +507,11 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.press("Escape");
   check(await p.isHidden("#slash"), "Esc closes the rows");
   await p.fill("#text", "");
+  await p.keyboard.type("/effort hi");
+  await p.waitForSelector("#slash:not([hidden]) .item[data-complete='/effort high']", { timeout: 3000 }).catch(() => {});
+  await p.keyboard.press("Tab");
+  check(await p.inputValue("#text") === "/effort high" && await p.isVisible("#slash"), "Tab completes the picked value into the line");
+  await p.fill("#text", "");
   await p.keyboard.type("/model haiku");
   await p.waitForFunction(() => { const s = document.getElementById("slash"); return !s.hidden && /haiku/i.test(s.textContent); }, null, { timeout: 3000 });
   await p.keyboard.press("Enter");

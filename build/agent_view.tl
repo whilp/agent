@@ -113,6 +113,8 @@ local record View
     disabled?: boolean
     --- A row of the line ([`build.agent_line`]) that puts this text in the composer, not a request.
     fill?: string
+    --- What Tab puts in the line for this row, shell style ("/model claude-haiku-4-5"), where it is not `fill`.
+    mut complete?: string
     --- A function's own row in the line (drawn in mono), not one of its values.
     fn?: boolean
     --- How a "get" swaps its answer into `target` (htmx's hx-swap), "innerHTML" when not given.
@@ -1184,6 +1186,10 @@ function View.palette(items: {View.Item}, query: string): string
       end
       local attrs: mut {string} = { 'type="button" class="item' .. (if item.fn == true then " fn" else "" end) .. '" role="option"' }
       if item.disabled == true then attrs[#attrs + 1] = "disabled" end
+      local complete = item.complete
+      if complete ~= nil then
+        attrs[#attrs + 1] = 'data-complete="' .. Html.raw_attr(Html.escape_attr(complete)) .. '"'
+      end
       if item.fill ~= nil then
         attrs[#attrs + 1] = 'data-fill="' .. Html.raw_attr(Html.escape_attr(item.fill)) .. '"'
       elseif item.method == "get" then

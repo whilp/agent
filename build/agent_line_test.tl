@@ -35,6 +35,16 @@ local function test_continue_is_common_on_a_kept_sessions_page()
   assert(labels(Line.items(input(false, nil, 8), ""))["/continue"] == nil, "a live child has no /continue in the empty line")
 end
 
+--- Tab completes a value row into the line, shell style: each says the call it stands for.
+local function test_value_rows_say_what_tab_puts_in_the_line()
+  local go = labels(Line.items(input(false, {
+    { id = 3, started = "2026-11-28", model = "m", messages = 2, first = "flaky test", cost = 0, context = 0 } }), "go "))
+  assert(go["Root #7"]!.complete == "/go 7" and go["#3 flaky test"]!.complete == "/go 3")
+  for _, one in ipairs(Line.items(input(), "effort h").items) do
+    assert(one.complete == "/effort " .. (one.arg or "?"))
+  end
+end
+
 local function test_a_typed_name_finds_the_rare_functions_too()
   local rows = Line.items(input(), "the")
   assert(rows.query == "the" and labels(rows)["/theme"] ~= nil)

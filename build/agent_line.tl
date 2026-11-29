@@ -145,19 +145,30 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
   local words = rest or ""
   local n = fn.name
   if not fn.takes then return { items = { fn_row(input, fn) }, query = "" } end
+  -- Each value row says what Tab puts in the line: the function and the value it names, shell style.
+  local function completed(items: {View.Item}, value: function(item: View.Item): string?): {View.Item}
+    for _, item in ipairs(items) do
+      local v = value(item)
+      if v ~= nil and v ~= "" then item.complete = "/" .. n .. " " .. v end
+    end
+    return items
+  end
+  local function value_of(item: View.Item): string? return item.arg end
   if n == "go" then
     local items = rows_of(input, words, function(item: View.Item): boolean
       return item.method == "get" and (item.group == "Live" or item.group == "Session")
     end)
-    return { items = items, query = words }
-  elseif n == "model" then
-    return { items = rows_of(input, "model " .. words, function(item: View.Item): boolean
-      return item.group == "Model"
+    return { items = completed(items, function(item: View.Item): string?
+      return (item.url or ""):match("^/[%w/]-/(%d+)$")
     end), query = words }
+  elseif n == "model" then
+    return { items = completed(rows_of(input, "model " .. words, function(item: View.Item): boolean
+      return item.group == "Model"
+    end), value_of), query = words }
   elseif n == "effort" then
-    return { items = rows_of(input, words, cmd_is("effort")), query = words }
+    return { items = completed(rows_of(input, words, cmd_is("effort")), value_of), query = words }
   elseif n == "theme" then
-    return { items = rows_of(input, words, cmd_is("theme")), query = words }
+    return { items = completed(rows_of(input, words, cmd_is("theme")), value_of), query = words }
   elseif n == "new" then
     -- The new session's task is the words as typed: one row, which fits any words.
     return { items = rows_of(input, words, cmd_is("child")), query = "" }
