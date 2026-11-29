@@ -67,10 +67,11 @@ document.addEventListener("touchmove", (ev) => {
   if (!(t instanceof Element)) return;
   const dy = ev.touches[0].clientY - touchY, dx = ev.touches[0].clientX - touchX;
   if (t === box) { if (box.scrollHeight > box.clientHeight + 1) return; ev.preventDefault(); return; }
+  // A swipe down anywhere on the log (a code block in it too) puts the keyboard away.
+  if (dy > 24 && Math.abs(dy) > Math.abs(dx) && document.activeElement === box && t.closest("#scroller, #past")) box.blur();
   const el = t.closest(SCROLLS);
   if (!el) { ev.preventDefault(); return; }
   if (Math.abs(dx) > Math.abs(dy)) return;
-  if ((el === scroller || el === $("past")) && dy > 24 && document.activeElement === box) box.blur();
   const top = el.scrollTop <= 0, end = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
   if ((dy > 0 && top) || (dy < 0 && end)) ev.preventDefault();
 }, { passive: false });
@@ -84,17 +85,12 @@ form.addEventListener("pointerdown", (ev) => {
 // The model, beside the picture button: what the header says, and a tap opens the model picker.
 // (The server swaps #meta whole, so watch the header and read it afresh.)
 const modelChip = $("model-chip"), effortChip = $("effort-chip"), meter = $("ctx");
-// "claude-sonnet-5-5" is "Sonnet 5.5"; "openai/gpt-5" is "gpt-5".
-function pretty(id) {
-  const m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?(\[1m\])?/);
-  if (m) return m[1][0].toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] ? "." + m[3] : "") + (m[4] ? " 1M" : "");
-  return id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
-}
 function showModel() {
   const meta = $("meta");
   if (!meta) return;
-  const id = (meta.textContent || "").split(" · ")[0].trim();
-  const name = pretty(id);
+  // The server names the model as people say it ("Sonnet 4.5"); the id is in the title.
+  const id = meta.dataset.model || "";
+  const name = meta.dataset.name || id;
   if (modelChip.textContent !== name) modelChip.textContent = name;
   modelChip.title = id ? id + " (change the model)" : "Change the model";
   const effort = meta.dataset.effort || "";
@@ -469,3 +465,19 @@ document.body.addEventListener("htmx:afterSwap", (ev) => {
 })();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+// A turn that failed for a while ("try again in 20 s") offers Retry once the wait is over.
+function arm() {
+  const b = document.querySelector("#resume button[data-wait]");
+  if (!b || b.dataset.armed) return;
+  b.dataset.armed = "1";
+  let left = Number(b.dataset.wait) || 0;
+  const tick = () => {
+    if (!b.isConnected) return;
+    b.disabled = left > 0;
+    b.textContent = left > 0 ? "Retry in " + left + " s" : "Retry";
+    if (left-- > 0) setTimeout(tick, 1000);
+  };
+  tick();
+}
+new MutationObserver(arm).observe(scroller, { childList: true });

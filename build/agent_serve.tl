@@ -623,11 +623,12 @@ function Serve.build(options: Serve.Options): Serve.Built
   local function header(lane: Lane)
     local id = lane.view.session
     if id <= 0 then return end
-    local text = "session " .. tostring(id)
-    if lane.name ~= "" then text = text .. " · " .. lane.name end
-    if lane.parent ~= 0 then text = text .. " · child of #" .. tostring(lane.parent) end
-    ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true">' ..
-        View.escape(text) .. "</span>" })
+    -- The header names the session; the model, size and cost are the composer's and the meter's.
+    -- The id's "#" is the stylesheet's, so it is not linked to the page it is on.
+    local text = if lane.name ~= "" then " " .. View.escape(lane.name) else "" end
+    if lane.parent ~= 0 then text = text .. " · under #" .. tostring(lane.parent) end
+    ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true"><span class="sid">' ..
+        tostring(id) .. "</span>" .. text .. "</span>" })
   end
 
   -- A kept session's messages as the log shows them, "" where it has none: set once the library's pictures are
@@ -1211,12 +1212,12 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/sessions", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session), archived_too))
+      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session), archived_too, Clock.now_ns() // 1000000000))
     end),
     Web.get("/list", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      local html = View.sessions(session_rows(archived_too, root.view.session), archived_too)
+      local html = View.sessions(session_rows(archived_too, root.view.session), archived_too, Clock.now_ns() // 1000000000)
       if Htmx.partial(req) then return ui_html(html) end
       return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
     end),

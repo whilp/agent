@@ -76,7 +76,8 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   local html = done[1]!.data
   assert(html:find('<div class="tool ok" id="t-r1" hx-swap-oob="outerHTML">', 1, true) ~= nil, html)
   assert(html:find('<div class="note runnote">Output cut: a note</div>', 1, true) ~= nil, html)
-  assert(html:find('<details class="output"><summary>output · 2 lines</summary><pre class="out">hello\n&lt;b&gt;</pre></details>', 1, true) ~= nil, html)
+  assert(html:find('<details class="output"><summary>output · 2 lines · cut</summary><div class="note runnote">Output cut: a note</div>' ..
+      '<pre class="out">hello\n&lt;b&gt;</pre></details>', 1, true) ~= nil, html)
   assert(html:find('<span class="label">returned</span>', 1, true) ~= nil and html:find('<span class="p">&quot;n&quot;</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="meta">2 lines, returned</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="path">a.md</span> <span class="add">+1</span> <span class="del">−1</span>', 1, true) ~= nil, html)
@@ -116,7 +117,35 @@ local function test_the_totals_add_up()
   local state = View.new()
   View.render(state, '{"type":"request","request":{"model":"m","input_tokens":10,"output_tokens":5,"cost":0.5}}')
   local second = View.render(state, '{"type":"request","request":{"input_tokens":1,"output_tokens":0,"cost":0.25}}')
-  assert(second[1]!.data:find(">m · 16 tokens · $0.7500</span>", 1, true) ~= nil, second[1]!.data)
+  assert(second[1]!.data == '<span id="meta" hx-swap-oob="true" data-context="1" data-window="200000" data-effort="" data-model="m" ' ..
+      'data-name="m">16 tokens · $0.7500</span>', second[1]!.data)
+end
+
+local function test_a_model_is_named_as_people_say_it()
+  assert(View.model_name("claude-sonnet-4-5") == "Sonnet 4.5" and View.model_name("claude-opus-4-5-20251101") == "Opus 4.5")
+  assert(View.model_name("claude-sonnet-4[1m]") == "Sonnet 4 1M" and View.model_name("haiku") == "Haiku")
+  assert(View.model_name("openai/gpt-5") == "gpt-5" and View.model_name("m") == "m")
+end
+
+local function test_a_time_is_said_as_how_long_ago()
+  local now = 1795910400 -- 2026-11-29 00:00:00 UTC
+  assert(View.ago("2026-11-28 23:55:00", now) == "5 min ago", View.ago("2026-11-28 23:55:00", now))
+  assert(View.ago("2026-11-28 18:00:00", now) == "6 h ago" and View.ago("2026-11-26 00:00:00", now) == "3 d ago")
+  assert(View.ago("2026-10-01 00:00:00", now) == "2026-10-01" and View.ago("", now) == "")
+end
+
+local function test_a_turn_that_did_not_end_well_offers_to_go_on()
+  local state = View.new()
+  View.render(state, '{"type":"message","message":{"role":"user","content":"hi"}}')
+  local failed = View.render(state, '{"type":"end","ok":false,"error":"429 rate limited: try again in 20 s"}')[1]!.data
+  assert(failed:find('id="resume" class="note again"', 1, true) ~= nil and failed:find('data-wait="20">Retry<', 1, true) ~= nil, failed)
+  View.render(state, '{"type":"message","message":{"role":"user","content":"again"}}')
+  local stopped = View.render(state, '{"type":"end","ok":false,"error":"aborted"}')[1]!.data
+  assert(stopped:find(">Continue<", 1, true) ~= nil, stopped)
+  -- A turn that ends well with nothing shown says so, and takes the offer away.
+  View.render(state, '{"type":"message","message":{"role":"user","content":"x"}}')
+  local quiet = View.render(state, '{"type":"end","ok":true}')[1]!.data
+  assert(quiet:find("no reply", 1, true) ~= nil and quiet:find('<div id="resume" hx-swap-oob="true"></div>', 1, true) ~= nil, quiet)
 end
 
 local function test_an_unfinished_session_offers_to_finish()
@@ -204,7 +233,7 @@ local function test_a_theme_is_one_the_page_has_and_the_palette_offers_them()
   local rows = View.palette(View.theme_items("system"), "theme light")
   assert(rows:find("<b>Light</b> Colorblind", 1, true) ~= nil and rows:find("&quot;arg&quot;:&quot;github-light-colorblind&quot;", 1, true) ~= nil, rows)
   local all = View.palette(View.theme_items("system"), "")
-  assert(all:find("Same as the system</span> <small>current</small>", 1, true) ~= nil, all)
+  assert(all:find('Same as the system</span> <small>current</small>', 1, true) ~= nil, all)
 end
 
 local ROW <const>: View.Row = { id = 7, title = "fix <it>", kind = "", state = "", started = "2026-11-28 18:00:00", model = "m",
@@ -213,7 +242,9 @@ local ROW <const>: View.Row = { id = 7, title = "fix <it>", kind = "", state = "
 local function test_the_session_list_is_escaped_and_says_its_facts()
   local list = View.sessions({ ROW }, false)
   assert(list:find("<b>#7</b> fix &lt;it&gt;", 1, true) ~= nil, list)
-  assert(list:find("m · 1 msg · $0.25 · 2026-11-28 18:00:00", 1, true) ~= nil, list)
+  assert(list:find("m · 1 msg · $0.25 · 2026-11-28", 1, true) ~= nil and list:find(">Earlier<", 1, true) ~= nil, list)
+  local today = View.sessions({ ROW }, false, 1795910400 - 3600)
+  assert(today:find("5 h ago", 1, true) ~= nil and today:find(">Today<", 1, true) ~= nil, today)
   assert(list:find('hx-get="/ui/info/7"', 1, true) ~= nil and list:find("show archived", 1, true) ~= nil, list)
   assert(View.sessions({}, true):find("no sessions yet", 1, true) ~= nil)
   assert(View.sessions({}, true):find("hide archived", 1, true) ~= nil)
@@ -234,7 +265,8 @@ end
 local function test_settings_say_whether_each_is_set_and_never_a_value()
   local html = View.settings({ { name = "ANTHROPIC_API_KEY", about = "the <key>", set = true },
     { name = "OPENROUTER_API_KEY", about = "", set = false } }, "")
-  assert(html:find("ANTHROPIC_API_KEY (set)", 1, true) ~= nil and html:find("OPENROUTER_API_KEY (not set)", 1, true) ~= nil, html)
+  assert(html:find('Anthropic API key <span class="tag set">set</span><code class="env">ANTHROPIC_API_KEY</code>', 1, true) ~= nil, html)
+  assert(html:find('OpenRouter API key <span class="tag">not set</span>', 1, true) ~= nil, html)
   assert(html:find("the &lt;key&gt;", 1, true) ~= nil and html:find('type="password"', 1, true) ~= nil, html)
   -- Only a setting with a value can be forgotten.
   local _, forgets = html:gsub('name="forget"', "")
@@ -245,9 +277,9 @@ end
 
 local function test_the_header_and_the_buttons_follow_the_state()
   local state = View.new()
-  assert(View.meta(state):find('<span id="meta" hx-swap-oob="true"', 1, true) == 1 and View.meta(state):find("></span>", 1, true) ~= nil)
+  assert(View.meta(state):find('data-name=""></span>', 1, true) ~= nil, View.meta(state))
   state.model, state.tokens, state.cost = "m<", 1, 0.5
-  assert(View.meta(state):find("m&lt; · 1 token · $0.5000", 1, true) ~= nil, View.meta(state))
+  assert(View.meta(state):find('data-model="m&lt;"', 1, true) ~= nil and View.meta(state):find(">1 token · $0.5000<", 1, true) ~= nil, View.meta(state))
   local idle = View.actions(state, true)
   assert(idle:find('aria-label="Send"', 1, true) ~= nil and idle:find('id="stop"', 1, true) == nil, idle)
   state.busy = true

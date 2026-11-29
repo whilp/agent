@@ -39,7 +39,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overscroll-behavi
 button, summary, a, label { touch-action: manipulation; }
 .touch { display: none; }
 #sessions-link { display: none; }
-:root { --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; --radius: 3px; --col: 50rem; }
+:root { --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; --radius: 6px; --col: 50rem; }
 html, body { height: 100%; }
 body { margin: 0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg);
   display: flex; flex-direction: column; height: 100dvh; overflow: hidden; -webkit-font-smoothing: antialiased;
@@ -92,11 +92,10 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
   box-shadow: var(--shadow); padding: 4px 12px; }
 #jump[hidden] { display: none; }
 
-/* messages: the person's turn is a prompt line, not a bubble; a rule marks where each turn starts */
+/* messages: the person's words sit on the composer's ground, so they read as what was typed there */
 .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.user { position: relative; margin-top: 10px; padding: 12px 0 0 20px; border-top: 1px solid var(--line-muted); font-weight: 500; }
-.msg.user::before { content: "›"; position: absolute; left: 2px; top: 12px; color: var(--accent); font: 700 15px/1.6 var(--mono); }
-#log > .msg.user:first-child, #past > .msg.user:first-of-type { border-top: 0; margin-top: 0; }
+.msg.user { margin-top: 12px; padding: 10px 14px; background: var(--bg-subtle); border-radius: var(--radius); }
+#log > .msg.user:first-child, #past > .msg.user:first-of-type { margin-top: 0; }
 .msg.bad { color: var(--bad); font-size: 14px; }
 .note { color: var(--dim); font: 12px var(--mono); }
 .note.bad { color: var(--bad); }
@@ -166,8 +165,8 @@ a.sref:hover { border-color: var(--accent); }
   user-select: none; text-transform: lowercase; }
 .tool details > summary:hover { color: var(--fg); }
 .tool details > summary::-webkit-details-marker { display: none; }
-.tool details > summary::before { content: "+ "; color: var(--dim); }
-.tool details[open] > summary::before { content: "− "; }
+.tool details > summary::before { content: "▸ "; color: var(--dim); }
+.tool details[open] > summary::before { content: "▾ "; }
 .tool details.code[open] pre, .tool details.output[open] pre { padding-top: 0; }
 .tool .returned { padding: 6px 14px; font: 12.5px var(--mono); overflow-x: auto; white-space: nowrap; }
 .tool .returned .label, .tool .refused .label { color: var(--dim); font: 11px var(--mono); margin-right: 8px; }
@@ -288,7 +287,6 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   header#top { height: calc(var(--tap) + 4px); box-sizing: border-box; }
   /* flat and quiet: no boxes on the header or composer buttons; the glyph sits on the content's
      margin and the touch area reaches past it */
-  button { border-radius: 0; }
   #open-palette { padding: 0 12px; margin-right: -12px; height: 100%; border: 0; background: none; color: var(--dim); font: 13px var(--mono); }
   #open-palette kbd { display: none; }
   #sessions-link { display: inline-flex; align-items: center; height: 100%; padding: 0 12px; color: var(--dim); font: 13px var(--mono); flex: none; border: 0; background: none; }
@@ -347,3 +345,69 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
 .sinfo .sacts { display: flex; gap: 8px; flex-wrap: wrap; }
 .sinfo .sacts button { border: 0; border-radius: 0; background: var(--bg-subtle); }
 .sinfo .sacts button.quiet { background: none; color: var(--dim); }
+
+/* Rounded corners (the page's boxes, fields and buttons), and the composer as one rounded field. */
+.tool { border-radius: var(--radius); overflow: hidden; }
+.msg.md pre, .msg.md table, .tool .changes, .pic img, .chip img { border-radius: var(--radius); }
+.field { border: 1px solid var(--line-muted); border-radius: 12px; }
+dialog { border-radius: 10px; overflow: hidden; }
+#results .item { border-radius: var(--radius); }
+#notice:not(:empty) { border-radius: var(--radius); }
+
+/* A tool box's folded parts are one quiet line of toggles under its head; an open one takes the width. */
+.tool > details:not([open]) { display: inline-block; background: none; box-shadow: none; }
+.tool > details:not([open]) + details:not([open]) > summary { padding-left: 4px; }
+.tool details > summary { display: flex; gap: 6px; align-items: center; }
+.tool details > summary::before { margin-right: -2px; }
+.tool .runnote { color: var(--dim); }
+
+/* Prose keeps a readable measure; code, diffs and tables keep the column's width. */
+.msg.md > p, .msg.md > ul, .msg.md > ol, .msg.md > blockquote, .msg.md > h1, .msg.md > h2, .msg.md > h3,
+.msg.md > h4, .msg.md > h5, .msg.md > h6 { max-width: 72ch; }
+
+/* The header names the session; its totals are a quiet aside on a wide screen. */
+header#top #session { color: var(--fg); font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; flex: 0 1 auto; }
+.sid { font: 12px var(--mono); color: var(--dim); }
+.sid::before { content: "#"; }
+#link { width: 8px; height: 8px; border-radius: 50%; }
+
+/* Notes that come one after another read as one block. */
+#log > .note + .note { margin-top: -10px; }
+
+/* A turn that did not end well: what happened, and the button that goes on. */
+#resume.again { display: flex; align-items: center; gap: 8px; }
+#resume.again button { margin-left: 0; background: none; color: var(--accent); border-color: var(--line); }
+
+/* The session list: groups, a dot for a live session, and a bar of flat buttons over it. */
+.sgroup { font: 11px var(--mono); color: var(--dim); text-transform: lowercase; padding: 14px 0 2px; }
+.srow.live .stitle::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok);
+  margin-right: 8px; vertical-align: 1px; }
+.srow.live.working .stitle::before { animation: pulse 1s ease-in-out infinite; }
+.srow.live.ended .stitle::before { background: var(--line); }
+#pastbar .where { color: var(--fg); font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; }
+#pastbar .flat { color: var(--accent); }
+
+/* Settings: what a key is for, whether it is set, and its variable as a caption. */
+#settings-body label { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+#settings-body .tag { font: 11px var(--mono); color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-weight: 400; }
+#settings-body .tag.set { color: var(--ok); border-color: var(--ok); }
+#settings-body .env { font: 11px var(--mono); color: var(--dim); font-weight: 400; margin-left: auto; }
+#settings-body button[type=submit]:not([name]) { background: none; color: var(--accent); border-color: var(--line); }
+#settings-body form:has(input[type=password]:not(:placeholder-shown)) button[type=submit]:not([name]) {
+  background: var(--accent-bg); border-color: var(--accent-bg); color: var(--on-accent); }
+
+@media (pointer: coarse), (hover: none), (max-width: 600px) {
+  header#top #meta, header#top > strong { display: none; }
+  header#top #session { display: inline; font-size: 15px; }
+  /* the composer: a rounded field on the page's ground, the home indicator's inset under it */
+  #form { background: var(--bg); border-top: 0; padding: 4px 8px calc(6px + env(safe-area-inset-bottom)); }
+  html.kb #form { padding-bottom: 6px; }
+  .field { background: var(--bg-subtle); border: 1px solid var(--line-muted); border-radius: 18px; }
+  #send { border-radius: 999px; }
+  .tool pre.diff { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .tool > details:not([open]) > summary { padding-right: 6px; }
+}
+/* A phone on its side with the keyboard up has no height to spare for the header. */
+@media (orientation: landscape) and (max-height: 500px) {
+  html.kb header#top { display: none; }
+}

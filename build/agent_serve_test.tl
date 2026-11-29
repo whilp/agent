@@ -526,7 +526,7 @@ local function test_the_page_says_which_settings_are_set_but_not_their_values()
     local res = get(client, "/ui/settings")
     assert(res.status == 200 and res.headers["cache-control"] == "no-store", tostring(res.status))
     assert(res.body:find("sk-secret", 1, true) == nil, res.body)
-    assert(res.body:find("ANTHROPIC_API_KEY (set)", 1, true) ~= nil, res.body)
+    assert(res.body:find('<span class="tag set">set</span>', 1, true) ~= nil, res.body)
   end)
 end
 
@@ -699,7 +699,7 @@ local function test_the_page_is_sent_its_events_as_html()
     -- A fresh page: the log emptied, then what was kept, but not the delta.
     local first = ui_wrote(body, 5)
     assert(first:find('event: log\ndata: <div id="log" hx-swap-oob="innerHTML"></div>', 1, true) ~= nil, first)
-    assert(first:find('<span id="session" hx-swap-oob="true">session 7</span>', 1, true) ~= nil, first)
+    assert(first:find('<span id="session" hx-swap-oob="true"><span class="sid">7</span></span>', 1, true) ~= nil, first)
     assert(first:find('<div class="msg user">&lt;i&gt;hi&lt;/i&gt;</div>', 1, true) ~= nil, first)
     assert(first:find("<strong>ok</strong>", 1, true) ~= nil and first:find('id="t-t1"', 1, true) ~= nil, first)
     assert(first:find("event: delta", 1, true) == nil, first)
@@ -750,18 +750,18 @@ local function test_the_palette_searches_on_the_server()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     local all = get(client, "/ui/palette").body
-    assert(all:find("Anthropic mid", 1, true) ~= nil and all:find("Settings", 1, true) ~= nil, all)
+    assert(all:find(">Sonnet<", 1, true) ~= nil and all:find("Settings", 1, true) ~= nil, all)
     assert(all:find("Stop the turn", 1, true) == nil and all:find("openai/gpt-5", 1, true) == nil, all)
     -- A session's first words are text; each opens at its own URL.
     assert(all:find("#2 &lt;b&gt;x&lt;/b&gt;", 1, true) ~= nil and all:find('hx-push-url="/s/4"', 1, true) ~= nil, all)
     -- "model " is the model picker: the short list, with a row for a key it lacks marked; a word
     -- searches OpenRouter's whole list.
     local picker = get(client, "/ui/palette", { query = { q = "model " } }).body
-    assert(picker:find("Anthropic large", 1, true) ~= nil and picker:find("deepseek/deepseek-v3.2", 1, true) ~= nil, picker)
-    assert(picker:find("needs OPENROUTER_API_KEY", 1, true) ~= nil and picker:find("openai/gpt-5", 1, true) == nil, picker)
+    assert(picker:find(">Opus<", 1, true) ~= nil and picker:find("deepseek/deepseek-v3.2", 1, true) == nil, picker)
+    assert(picker:find("add an OpenRouter key", 1, true) ~= nil and picker:find("openai/gpt-5", 1, true) == nil, picker)
     assert(picker:find('class="col"', 1, true) ~= nil and picker:find("Settings", 1, true) == nil, picker)
     local some = get(client, "/ui/palette", { query = { q = "model gpt" } }).body
-    assert(some:find("openai/gpt-5", 1, true) ~= nil and some:find("Anthropic mid", 1, true) == nil, some)
+    assert(some:find("openai/gpt-5", 1, true) ~= nil and some:find(">Sonnet<", 1, true) == nil, some)
     -- The letters a search found are bold: read the rows' text without that.
     local made = get(client, "/ui/palette", { query = { q = "model x/y" } }).body:gsub("</?b>", "")
     assert(made:find("Use model x/y", 1, true) ~= nil, made)
@@ -777,7 +777,7 @@ local function test_the_server_paints_the_theme_of_its_cookie_and_the_picker_run
     local light = get(client, "/", { headers = { cookie = "agent_theme=github-light-colorblind" } }).body
     assert(light:find('data-theme="github-light-colorblind"', 1, true) ~= nil, light)
     local picked = get(client, "/ui/palette", { query = { q = "haiku" } }).body
-    local row = picked:find("Anthropic small", 1, true)
+    local row = picked:find(">Haiku<", 1, true)
     assert(row ~= nil and picked:find("&quot;arg&quot;:&quot;haiku&quot;", 1, true) ~= nil, picked)
   end)
 end
@@ -809,7 +809,7 @@ local function test_settings_save_from_their_form()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     local shown = get(client, "/ui/settings").body
-    assert(shown:find("ANTHROPIC_API_KEY (not set)", 1, true) ~= nil, shown)
+    assert(shown:find('Anthropic API key <span class="tag">not set</span>', 1, true) ~= nil, shown)
     local saved = ui_post(client, "/ui/settings", { name = "ANTHROPIC_API_KEY", value = " sk-1 " })
     assert(saved.body:find("ANTHROPIC_API_KEY is saved.", 1, true) ~= nil, saved.body)
     assert(store["ANTHROPIC_API_KEY"] == "sk-1" and calls == 1)
@@ -868,8 +868,8 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     local res = get(client, "/ui/events", { query = { s = "8" }, stream = true })
     local body = assert(res.stream)
     local first = ui_wrote(body, 3)
-    assert(first:find("child words", 1, true) ~= nil and first:find("session 8", 1, true) ~= nil, first)
-    assert(first:find('child of <a class="sref" href="/">#7</a>', 1, true) ~= nil, first)
+    assert(first:find("child words", 1, true) ~= nil and first:find('<span class="sid">8</span>', 1, true) ~= nil, first)
+    assert(first:find('under <a class="sref" href="/">#7</a>', 1, true) ~= nil, first)
     assert(body:close())
     assert(get(client, "/ui/events", { query = { s = "99" } }).status == 404)
     assert(ui_post(client, "/ui/send", { text = "go on" }, { ["x-agent-ui"] = "1", origin = ORIGIN,
@@ -1043,7 +1043,7 @@ local function test_a_session_is_named_by_itself_and_by_the_page()
     local res = get(client, "/ui/events", { query = { s = "8" }, stream = true })
     local body = assert(res.stream)
     local had = ui_wrote(body, 2)
-    assert(had:find("session 8 · counter · child of", 1, true) ~= nil, had)
+    assert(had:find('<span class="sid">8</span> counter · under', 1, true) ~= nil, had)
     assert(body:close())
     lane.feed('{"type":"name","id":8,"name":"lines <b>"}')
     local tree = get(client, "/ui/palette").body:gsub("</?b>", "")
@@ -1056,7 +1056,7 @@ local function test_a_session_is_named_by_itself_and_by_the_page()
     local again = get(client, "/ui/events", { stream = true })
     local root_body = assert(again.stream)
     local shown = ui_wrote(root_body, 2)
-    assert(shown:find("session 7 · tidy up", 1, true) ~= nil, shown)
+    assert(shown:find('<span class="sid">7</span> tidy up', 1, true) ~= nil, shown)
     assert(root_body:close())
   end)
 end

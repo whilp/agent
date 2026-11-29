@@ -39,13 +39,15 @@ local function test_a_turn_offers_stop_and_an_idle_root_does_not()
   local busy = labels(Palette.items(input({ busy = true })))
   assert(busy["Stop the turn"] ~= nil)
   -- A model is not changed during a turn.
-  assert(busy["Anthropic small"] ~= nil and busy["Anthropic small"]!.disabled == true)
+  assert(busy["Haiku"] ~= nil and busy["Haiku"]!.disabled == true)
 end
 
 local function test_the_model_rows_say_which_is_current_and_what_needs_a_key()
   local rows = labels(Palette.items(input({ q = "model " })))
-  assert(rows["Anthropic mid"]!.hint == "current", tostring(rows["Anthropic mid"]!.hint))
-  assert(rows["DeepSeek small"]!.hint == "needs OPENROUTER_API_KEY" and rows["DeepSeek small"]!.disabled == true)
+  assert(rows["Sonnet"]!.hint == "current", tostring(rows["Sonnet"]!.hint))
+  -- Models that need a key not set are one row that opens the settings.
+  assert(rows["9 more models"] ~= nil and rows["9 more models"]!.url == "/ui/settings" and rows["deepseek-chat-v3.1"] == nil)
+  assert((rows["Sonnet"]!.cols or {})[1] == "Anthropic mid")
   assert(rows["More: type to search every OpenRouter model, or a vendor/name id"] ~= nil)
   -- The whole list is asked for only by a search in the scope, and lists what the short list has not.
   local asked = 0

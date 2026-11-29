@@ -80,7 +80,7 @@ async function portrait(name) {
     const bw = (e) => parseFloat(getComputedStyle(e).borderTopWidth);
     return { headMid: (h.top + h.bottom - 1) / 2, btnMid: (o.top + o.bottom) / 2, sendMid: (s.top + s.bottom) / 2, line,
       btnBorder: bw(document.getElementById("open-palette")), sendBorder: bw(document.getElementById("send")),
-      formBottom: f.bottom, vh: innerHeight, bg: getComputedStyle(document.getElementById("form")).backgroundColor,
+      formBottom: f.bottom, vh: innerHeight, fieldBottom: document.querySelector("#form .field").getBoundingClientRect().bottom,
       bodyPadL: parseFloat(getComputedStyle(document.body).paddingLeft), textLeft: t.getBoundingClientRect().left + parseFloat(cs.paddingLeft),
       openRight: o.right - parseFloat(getComputedStyle(document.getElementById("open-palette")).paddingRight), vw: innerWidth };
   });
@@ -96,7 +96,7 @@ async function portrait(name) {
   await tall(p, "#attach", "the picture button");
   await tall(p, "#model-chip", "the model chip");
   check(lv.btnBorder === 0 && lv.sendBorder === 0, "the header and composer buttons have no box");
-  check(Math.abs(lv.formBottom - lv.vh) <= 1 && lv.bg === "rgb(22, 27, 34)", "the composer's bar reaches the bottom edge with no band under it");
+  check(Math.abs(lv.formBottom - lv.vh) <= 1 && lv.vh - lv.fieldBottom <= 8, `the composer sits at the bottom edge, its field ${Math.round(lv.vh - lv.fieldBottom)} px above it`);
   check(Math.abs(lv.vw - lv.openRight - 12) <= 1, "the Commands label keeps the content's 12 px margin (its touch area reaches past it)");
 
   // A long turn with wide code: nothing makes the page wider; the block scrolls inside itself.
@@ -142,7 +142,7 @@ async function portrait(name) {
   let scrolled = false, overflowing = 0;
   for (let i = 0; i < n && !scrolled; i++) {
     const el = wide.nth(i);
-    if (!(await el.evaluate((e) => e.scrollWidth > e.clientWidth + 8 && e.getBoundingClientRect().height > 0))) continue;
+    if (!(await el.evaluate((e) => e.scrollWidth > e.clientWidth + 8 && e.checkVisibility()))) continue;
     overflowing++;
     await el.scrollIntoViewIfNeeded();
     const b = await el.boundingBox();
@@ -313,8 +313,8 @@ async function portrait(name) {
   await tall(p, ".sinfo .sacts button", "a detail action");
   await shot("detail");
   await p.locator(".sinfo .sacts button", { hasText: "Read it" }).tap();
-  await p.waitForSelector("#pastbar >> text=read only");
-  await p.locator("#pastbar a.flat", { hasText: "Info" }).tap();
+  await p.waitForSelector("#pastbar >> text=Read only");
+  await p.locator("#pastbar button.flat", { hasText: "Info" }).tap();
   await p.waitForSelector("#past .sinfo");
   check(true, "a kept session's Info link opens its detail");
   await p.goto(origin + "/");

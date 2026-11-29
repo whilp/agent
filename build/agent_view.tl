@@ -30,6 +30,8 @@ local record View
     --- The effort the next turn thinks at, once one is chosen here ("" for the model's own).
     mut effort: string
     mut busy: boolean
+    --- Whether the turn on has shown any words or tool call yet.
+    mut replied: boolean
     --- The live session's id, 0 until the child names it.
     mut session: integer
     --- Whether the session's last turn did not finish, until a turn starts.
@@ -135,7 +137,7 @@ local record View
   --- A kept session's messages as the live log draws them, with no bar.
   history: function(id: integer, messages: {Json.Value}, html: {Json.Value}): string
   --- The session list.
-  sessions: function(rows: {View.Row}, archived_too: boolean): string
+  sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer): string
   --- One session's detail view, with what may be done with it.
   info: function(row: View.Row): string
   --- The settings dialog's forms, with `note` over them.
@@ -157,8 +159,13 @@ local record View
   words: function(content?: Json.Value): string
   --- The most bytes of a tool's output shown.
   LIMIT: integer
-  --- The header's model, tokens and cost, swapped in where they are.
+  --- The header's tokens and cost, swapped in where they are; the model and the context as data for the composer.
   meta: function(state: View.State): string
+  --- A model's name as people say it: "claude-sonnet-4-5" is "Sonnet 4.5", "haiku" is "Haiku", "openai/gpt-5" is "gpt-5".
+  model_name: function(id: string): string
+  --- How long ago a UTC time ("2026-11-28 18:00:00") was, from `now` (Unix time): "5 min ago", "3 h ago", "2 d ago",
+  --- else its day; "" for "".
+  ago: function(started: string, now: integer): string
   --- The send and stop buttons and the status line; `live` is false once the session has ended.
   actions: function(state: View.State, live: boolean): string
 end
@@ -166,7 +173,7 @@ end
 View.LIMIT = 8000
 
 function View.new(): View.State
-  return { model = "", cost = 0, tokens = 0, context = 0, effort = "", busy = false, session = 0, unfinished = false, tools = {}, pending = {},
+  return { model = "", cost = 0, tokens = 0, context = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
     changes = {}, live = "", settled = 0 }
 end
 
@@ -260,9 +267,51 @@ local function bad(text: string): string
   return '<div class="msg bad">' .. esc(text) .. "</div>"
 end
 
+function View.model_name(id: string): string
+  local wide = id:find("[1m]", 1, true) ~= nil
+  local base = (id:gsub("%[1m%]", ""))
+  local family, major, minor = base:match("^claude%-(%a+)%-(%d+)%-(%d)%f[%D]")
+  if family == nil then family, major = base:match("^claude%-(%a+)%-(%d+)%f[%D]") end
+  local name = base
+  if family ~= nil and major ~= nil then
+    name = family:sub(1, 1):upper() .. family:sub(2) .. " " .. major .. (if minor ~= nil then "." .. minor else "" end)
+  elseif base == "haiku" or base == "sonnet" or base == "opus" then
+    name = base:sub(1, 1):upper() .. base:sub(2)
+  elseif base:find("/", 1, true) ~= nil then
+    name = base:match("/(.*)$") or base
+  end
+  return name .. (if wide then " 1M" else "" end)
+end
+local model_name = View.model_name
+
+--- Days from 1970-01-01 to a day of the (proleptic Gregorian) calendar.
+local function days_from_civil(y: integer, m: integer, d: integer): integer
+  if m <= 2 then y = y - 1 end
+  local era = (if y >= 0 then y else y - 399 end) // 400
+  local yoe = y - era * 400
+  local doy = (153 * (if m > 2 then m - 3 else m + 9 end) + 2) // 5 + d - 1
+  local doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+  return era * 146097 + doe - 719468
+end
+
+function View.ago(started: string, now: integer): string
+  local y, mo, d, h, mi, se = started:match("^(%d+)%-(%d+)%-(%d+)[ T](%d+):(%d+):(%d+)")
+  if y == nil or mo == nil or d == nil or h == nil or mi == nil or se == nil then
+    return started:sub(1, 10)
+  end
+  local function n(text: string): integer return math.tointeger(tonumber(text)) or 0 end
+  local at = days_from_civil(n(y), n(mo), n(d)) * 86400 + n(h) * 3600 + n(mi) * 60 + n(se)
+  local age = now - at
+  if age < 0 then return started:sub(1, 10) end
+  if age < 60 then return "just now" end
+  if age < 3600 then return tostring(age // 60) .. " min ago" end
+  if age < 86400 then return tostring(age // 3600) .. " h ago" end
+  if age < 7 * 86400 then return tostring(age // 86400) .. " d ago" end
+  return started:sub(1, 10)
+end
+
 function View.meta(state: View.State): string
   local parts: mut {string} = {}
-  if state.model ~= "" then parts[#parts + 1] = state.model end
   if state.tokens > 0 then
     parts[#parts + 1] = plural.count(state.tokens, "token")
     parts[#parts + 1] = string.format("$%.4f", state.cost)
@@ -270,7 +319,8 @@ function View.meta(state: View.State): string
   -- The composer's model chip reads these: the context used against the model's window, and the effort.
   local window = if state.model:find("[1m]", 1, true) ~= nil then 1000000 else 200000 end
   return '<span id="meta" hx-swap-oob="true" data-context="' .. tostring(state.context) .. '" data-window="' .. tostring(window) ..
-    '" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) .. '">' .. esc(table.concat(parts, " · ")) .. "</span>"
+    '" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) ..
+    '" data-model="' .. Html.raw_attr(Html.escape_attr(state.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.model))) .. '">' .. esc(table.concat(parts, " · ")) .. "</span>"
 end
 
 --- The send and stop buttons and the status line, by whether a turn is on; `live` is false once
@@ -416,6 +466,7 @@ end
 --- What run answered, in its parts: the notes in brackets before it, what it printed, what it returned, its error.
 local function run_output(text: string, failed: boolean): string, string
   local parts: mut {string} = {}
+  local notes: mut {string} = {}
   local meta = ""
   local rest = text
   if rest:find("^The checker refused the snippet") ~= nil then
@@ -427,7 +478,7 @@ local function run_output(text: string, failed: boolean): string, string
   while rest:sub(1, 1) == "[" do
     local stop = rest:find("%]\n") or rest:find("%]$")
     if stop == nil then break end
-    parts[#parts + 1] = '<div class="note runnote">' .. esc(rest:sub(2, stop - 1)) .. "</div>"
+    table.insert(notes, '<div class="note runnote">' .. esc(rest:sub(2, stop - 1)) .. "</div>")
     rest = rest:sub(stop + 2)
   end
   local error_text = ""
@@ -450,9 +501,12 @@ local function run_output(text: string, failed: boolean): string, string
   if rest ~= "" then
     local shown, more = cut_note(rest, View.LIMIT)
     meta = plural.count(count_lines(rest), "line")
-    -- What it printed is folded, its size in the summary; errors and the returned value stay open.
-    parts[#parts + 1] = '<details class="output"><summary>output · ' .. meta .. '</summary><pre class="out">' ..
-      esc(shown) .. more .. "</pre></details>"
+    -- What it printed is folded, its size in the summary; errors and the returned value stay open. The notes before
+    -- it (the output was cut, say) are about it, so they fold with it, and the summary says it was cut.
+    local cut = table.concat(notes):find("cut", 1, true) ~= nil
+    parts[#parts + 1] = '<details class="output"><summary>output · ' .. meta .. (if cut then " · cut" else "" end) .. "</summary>" ..
+      table.concat(notes) .. '<pre class="out">' .. esc(shown) .. more .. "</pre></details>"
+    notes = {}
   end
   if returned ~= "" then
     local shown, more = cut_note(returned, 2000)
@@ -464,7 +518,7 @@ local function run_output(text: string, failed: boolean): string, string
     local shown, more = cut_note(error_text, View.LIMIT)
     parts[#parts + 1] = '<pre class="err">' .. esc(shown) .. more .. "</pre>"
   end
-  return table.concat(parts), meta
+  return table.concat(notes) .. table.concat(parts), meta
 end
 
 --- A tool call's box, by the tool: run's code (Teal, highlighted, folded), bash's command, an edit's diff;
@@ -566,6 +620,7 @@ function View.render(state: View.State, line: string): {View.Out}
     local text = Json.string_of(object["text"])
     if text == nil then return {} end
     local first = state.live == ""
+    state.replied = true
     state.live = state.live .. text
     local cut = settled_length(state.live)
     if cut > state.settled then
@@ -593,13 +648,16 @@ function View.render(state: View.State, line: string): {View.Out}
       offer = '<div id="resume" class="note" hx-swap-oob="true">This session\'s last turn did not finish. ' ..
         '<button type="button" hx-post="/ui/resume" hx-swap="none">Finish it</button></div>'
     end
-    return log('<span id="session" hx-swap-oob="true">' .. (if id ~= nil then "session " .. tostring(id) else "" end) .. "</span>" ..
+    return log('<span id="session" hx-swap-oob="true">' .. (if id ~= nil then '<span class="sid">' .. tostring(id) .. "</span>" else "" end) .. "</span>" ..
         View.meta(state) .. offer)
   elseif kind == "message" then
     local message = Json.object_of(object["message"])
     if message == nil then return {} end
     local role = Json.string_of(message["role"])
-    if role == "assistant" then return log(assistant(object, message, nil, state)) end
+    if role == "assistant" then
+      state.replied = true
+      return log(assistant(object, message, nil, state))
+    end
     local blocks = Json.array_of(message["content"])
     local results: mut {string} = {}
     if blocks ~= nil then
@@ -626,13 +684,14 @@ function View.render(state: View.State, line: string): {View.Out}
       return log(table.concat(results))
     end
     state.busy = true
+    state.replied = false
     state.unfinished = false
     return log(View.user(words(message["content"]), pictures_of(message["content"], state.session)) .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
     state.model = model
     state.effort = ""
-    return log(note("the next turn uses " .. model) .. View.meta(state))
+    return log(note("the next turn uses " .. model_name(model)) .. View.meta(state))
   elseif kind == "effort" then
     local effort = Json.string_of(object["effort"]) or ""
     state.effort = effort
@@ -658,11 +717,20 @@ function View.render(state: View.State, line: string): {View.Out}
   elseif kind == "end" then
     state.busy = false
     state.unfinished = false
-    local html = clear_live() .. clear_resume() .. View.actions(state, true)
+    local html = clear_live() .. View.actions(state, true)
     if object["ok"] ~= true then
+      -- A turn that did not end well offers to go on: the turn starts again from where it stopped.
       local why = Json.string_of(object["error"]) or "the turn failed"
-      html = (if aborted(why) then note("stopped") else bad(why) end) .. html
+      local stopped = aborted(why)
+      local wait = why:match("try again in (%d+) ?s")
+      html = (if stopped then note("stopped") else bad(why) end) .. html ..
+        '<div id="resume" class="note again" hx-swap-oob="true">' .. (if stopped then "Stopped." else "The turn failed." end) ..
+        ' <button type="button" hx-post="/ui/resume" hx-swap="none"' .. (if wait ~= nil then ' data-wait="' .. wait .. '"' else "" end) ..
+        ">" .. (if stopped then "Continue" else "Retry" end) .. "</button></div>"
+    else
+      html = (if state.replied then "" else note("no reply") end) .. html .. clear_resume()
     end
+    state.replied = false
     return log(html)
   elseif kind == "error" then
     return log(bad(Json.string_of(object["error"]) or "error"))
@@ -819,7 +887,7 @@ function View.palette(items: {View.Item}, query: string): string
   local scope, wanted = split.group, split.words
   if scope ~= "" then
     out[#out + 1] = '<div class="scope" data-scope="' .. Html.raw_attr(Html.escape_attr(scope)) .. '">' .. esc(scope) ..
-      " <small>⌫ to search all</small></div>"
+      " <small>backspace for all</small></div>"
   end
   -- The rows that fit, best first: each group goes where its best row is, its rows by how well they
   -- fit, and ties keep the order they were given in. The "New" group (a row that makes something
@@ -886,34 +954,49 @@ function View.palette(items: {View.Item}, query: string): string
 end
 
 --- The button back from a kept session's view to the live one.
-local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Live session</button>'
+local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Back to live</button>'
 
-local function row_meta(r: View.Row): string
+local function row_meta(r: View.Row, now: integer): string
   local bits: mut {string} = {}
   if r.kind == "live" then
-    bits[#bits + 1] = "live · " .. r.state
+    bits[#bits + 1] = r.state
   elseif r.kind == "asleep" then
     bits[#bits + 1] = "asleep"
   elseif r.kind == "archived" then
     bits[#bits + 1] = "archived"
   end
-  if r.model ~= "" then bits[#bits + 1] = r.model end
+  if r.model ~= "" then bits[#bits + 1] = model_name(r.model) end
   bits[#bits + 1] = plural.count(r.messages, "msg")
   if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
-  if r.started ~= "" then bits[#bits + 1] = r.started end
+  if r.started ~= "" then bits[#bits + 1] = View.ago(r.started, now) end
   return table.concat(bits, " · ")
 end
 
---- The sessions as a list a thumb can read: each a row of its id and title (wrapped, not cut) over a line of facts.
-function View.sessions(rows: {View.Row}, archived_too: boolean): string
+--- The sessions as a list a thumb can read, under Live, Today and Earlier: each a row of its id and title (wrapped,
+--- not cut) over a line of facts.
+function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer): string
+  local at = now or 0
   local out: mut {string} = {}
-  table.insert(out, '<div class="note" id="pastbar">sessions ' .. BACK .. "</div>")
+  table.insert(out, '<div class="note" id="pastbar"><span class="where">Sessions</span> ' .. BACK .. "</div>")
   table.insert(out, '<div class="slist">')
+  local today = (if at > 0 then at // 86400 else -1 end)
+  local heading = ""
   for _, r in ipairs(rows) do
+    local y, mo, d = r.started:match("^(%d+)%-(%d+)%-(%d+)")
+    local day = -2
+    if y ~= nil and mo ~= nil and d ~= nil then
+      day = days_from_civil(math.tointeger(tonumber(y)) or 0, math.tointeger(tonumber(mo)) or 0, math.tointeger(tonumber(d)) or 0)
+    end
+    local group = if r.kind == "live" then "Live" elseif day == today then "Today" else "Earlier" end
+    if group ~= heading then
+      heading = group
+      table.insert(out, '<div class="sgroup">' .. group .. "</div>")
+    end
     local url = "/info/" .. tostring(r.id)
-    table.insert(out, '<a class="srow ' .. r.kind .. '" href="' .. url .. '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
+    table.insert(out, '<a class="srow ' .. r.kind .. (if r.kind == "live" then " " .. r.state else "" end) .. '" href="' .. url ..
+        '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
         url .. '"><span class="stitle"><b>#' .. tostring(r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
-        '</span><span class="smeta">' .. esc(row_meta(r)) .. "</span></a>")
+        '</span><span class="smeta">' .. esc(row_meta(r, at)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
   table.insert(out, "</div>")
@@ -926,13 +1009,13 @@ end
 --- One session's detail: everything about it, whole, and what can be done with it.
 function View.info(r: View.Row): string
   local out: mut {string} = {}
-  table.insert(out, '<div class="note" id="pastbar">session ' .. tostring(r.id) .. ' <a class="flat" href="/list" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</a></div>')
+  table.insert(out, '<div class="note" id="pastbar"><span class="where"><span class="sid">' .. tostring(r.id) .. '</span></span> <button type="button" class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>')
   table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
   local function fact(k: string, val: string)
     if val ~= "" then table.insert(out, "<dt>" .. k .. "</dt><dd>" .. esc(val) .. "</dd>") end
   end
-  fact("state", if r.kind == "live" then "live · " .. r.state elseif r.kind == "" then "kept" else r.kind end)
-  fact("model", r.model)
+  fact("state", if r.kind == "live" then "live · " .. r.state elseif r.kind == "" then "saved" else r.kind end)
+  fact("model", if r.model ~= "" and model_name(r.model) ~= r.model then model_name(r.model) .. " (" .. r.model .. ")" else r.model end)
   fact("started", r.started)
   fact("messages", tostring(r.messages))
   fact("cost", if r.cost > 0 then string.format("$%.2f", r.cost) else "" end)
@@ -992,10 +1075,13 @@ end
 
 --- A kept session, read only: its bar, then its messages.
 function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean): string
-  local bar = '<div class="note" id="pastbar">session ' .. tostring(id) .. (if model ~= "" then " (" .. esc(model) .. ")" else "" end) ..
-    ', read only <a class="flat" href="/info/' .. tostring(id) .. '" hx-get="/ui/info/' .. tostring(id) ..
-    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</a>' ..
-    (if can_continue == true then ' <button type="button" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"continue","arg":"' .. tostring(id) .. '"}\'>Continue</button>' else "" end) .. "</div>"
+  -- One bar of flat buttons: what this is, then what can be done from here.
+  local bar = '<div class="note" id="pastbar"><span class="where">Read only · <span class="sid">' .. tostring(id) .. "</span>" ..
+    (if model ~= "" then " · " .. esc(model_name(model)) else "" end) .. "</span>" ..
+    ' <button type="button" class="flat" hx-get="/ui/info/' .. tostring(id) ..
+    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button>' ..
+    (if can_continue == true then ' <button type="button" class="flat" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"continue","arg":"' ..
+        tostring(id) .. '"}\'>Continue</button>' else "" end) .. "</div>"
   return bar .. View.history(id, messages, html)
 end
 
@@ -1010,14 +1096,23 @@ function View.notice(text: string): string
   return '<div class="note bad" role="alert">' .. esc(text) .. "</div>"
 end
 
+--- What a setting is called on the page: "ANTHROPIC_API_KEY" is "Anthropic API key".
+local VENDORS <const>: {string: string} = { ANTHROPIC = "Anthropic", OPENROUTER = "OpenRouter", OPENAI = "OpenAI" }
+local function setting_label(name: string): string
+  local vendor = name:match("^(%u+)_API_KEY$")
+  if vendor == nil then return name end
+  return (VENDORS[vendor] or (vendor:sub(1, 1) .. vendor:sub(2):lower())) .. " API key"
+end
+
 function View.settings(items: {View.Setting}, text: string): string
   local out: mut {string} = {}
   out[#out + 1] = '<p class="note">' .. esc(if text ~= "" then text else "A new value is used by the next session." end) .. "</p>"
   for _, one in ipairs(items) do
-    out[#out + 1] = '<form hx-post="/ui/settings" hx-target="#settings-body" hx-swap="innerHTML"><label>' .. esc(one.name) ..
-      (if one.set then " (set)" else " (not set)" end) .. "</label><small>" .. esc(one.about) .. "</small>" ..
+    out[#out + 1] = '<form hx-post="/ui/settings" hx-target="#settings-body" hx-swap="innerHTML"><label>' .. esc(setting_label(one.name)) ..
+      ' <span class="tag' .. (if one.set then " set" else "" end) .. '">' .. (if one.set then "set" else "not set" end) .. "</span>" ..
+      '<code class="env">' .. esc(one.name) .. "</code></label><small>" .. esc(one.about) .. "</small>" ..
       '<input type="hidden" name="name" value="' .. Html.raw_attr(Html.escape_attr(one.name)) .. '">' ..
-      '<input type="password" name="value" autocomplete="off" placeholder="' .. (if one.set then "a new value" else "the value" end) .. '">' ..
+      '<input type="password" name="value" autocomplete="off" placeholder="paste a key">' ..
       '<button type="submit">Save</button>' ..
       (if one.set then '<button type="submit" name="forget" value="1" formnovalidate>Forget</button>' else "" end) ..
       "</form>"

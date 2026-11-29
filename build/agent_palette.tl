@@ -7,6 +7,7 @@
 local Json = require("cosmic.json")
 local Models = require("build.agent_models")
 local View = require("build.agent_view")
+local plural = require("build.plural")
 local type Sessions = require("cosmic.agent.sessions")
 
 local record Palette
@@ -68,10 +69,10 @@ local called = Palette.called
 --- A kept session's model, size, cost and day, as a palette row's detail columns.
 local function session_cols(one: Sessions.Summary): {string}
   local cols: mut {string} = {}
-  if one.model ~= "" then cols[#cols + 1] = one.model end
-  cols[#cols + 1] = tostring(one.messages) .. " msgs"
+  if one.model ~= "" then cols[#cols + 1] = View.model_name(one.model) end
+  table.insert(cols, plural.count(one.messages, "msg"))
   if one.cost > 0 then cols[#cols + 1] = string.format("$%.2f", one.cost) end
-  if one.started ~= "" then cols[#cols + 1] = one.started:sub(1, 10) end
+  if one.started ~= "" then cols[#cols + 1] = one.started:sub(1, 10) end -- TODO: View.ago once Palette.Input carries the time
   return cols
 end
 
@@ -116,22 +117,32 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
     end
   end
   local shown_ids: mut {string: boolean} = {}
+  -- Models that need a key not set are one row that opens the settings, not a row each that cannot be picked.
+  local locked = 0
   for _, row in ipairs(Models.ROWS) do
     shown_ids[row.id] = true
-    local current = view.model == row.id or (not row.routed and view.model:find(row.id, 1, true) ~= nil)
-    local cols: mut {string} = { row.id }
-    local entry = offered[row.id]
-    for _, c in ipairs(detail(entry)) do cols[#cols + 1] = c end
-    local why = ""
-    if row.routed and not input.keyed then
-      why = "needs OPENROUTER_API_KEY"
-    elseif row.routed and listed and entry == nil then
-      why = "not on OpenRouter"
+    if row.routed and not input.keyed and not searching then
+      locked = locked + 1
+    else
+      local current = view.model == row.id or (not row.routed and view.model:find(row.id, 1, true) ~= nil)
+      local cols: mut {string} = { row.vendor .. " " .. row.tier }
+      local entry = offered[row.id]
+      for _, c in ipairs(detail(entry)) do cols[#cols + 1] = c end
+      local why = ""
+      if row.routed and not input.keyed then
+        why = "needs OPENROUTER_API_KEY"
+      elseif row.routed and listed and entry == nil then
+        why = "not on OpenRouter"
+      end
+      add({ group = "Model", label = View.model_name(row.id),
+        hint = if current then "current" elseif why ~= "" then why else wait end,
+        cols = cols, words = row.id .. " " .. row.vendor .. " " .. row.tier .. " switch use" .. (if row.routed then " openrouter" else "" end),
+        method = "post", cmd = "model", arg = row.id, disabled = view.busy or why ~= "" })
     end
-    add({ group = "Model", label = Models.label(row),
-      hint = if current then "current" elseif why ~= "" then why else wait end,
-      cols = cols, words = row.id .. " " .. row.vendor .. " " .. row.tier .. " switch use" .. (if row.routed then " openrouter" else "" end),
-      method = "post", cmd = "model", arg = row.id, disabled = view.busy or why ~= "" })
+  end
+  if locked > 0 then
+    add({ group = "Model", label = plural.count(locked, "more model"), hint = "add an OpenRouter key",
+      words = "openrouter key deepseek gemini glm unlock", method = "get", url = "/ui/settings", target = "#settings-body" })
   end
   if picking and searching then
     local ids: mut {string} = {}
