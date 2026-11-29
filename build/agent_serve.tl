@@ -34,6 +34,8 @@ local Csp = require("cosmic.web.csp")
 local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
+local Htmx = require("cosmic.web.htmx")
+local View = require("build.agent_view")
 local Json = require("cosmic.json")
 local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
@@ -219,14 +221,18 @@ local FILES <const>: {{string}} = {
   { "/app.js", "app.js", "text/javascript; charset=utf-8" },
   { "/app.css", "app.css", "text/css; charset=utf-8" },
   { "/sw.js", "sw.js", "text/javascript; charset=utf-8" },
-  -- TODO: add PNG icons (192 and 512) if a browser will not install the app from the SVG alone.
   { "/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json" },
   { "/icon.svg", "icon.svg", "image/svg+xml" },
+  { "/icon-192.png", "icon-192.png", "image/png" },
+  { "/icon-512.png", "icon-512.png", "image/png" },
+  { "/icon-maskable.png", "icon-maskable.png", "image/png" },
+  { "/apple-touch-icon.png", "apple-touch-icon.png", "image/png" },
 }
 
 --- The paths a request without the cookie may have: the login, and the
 --- manifest and icon, which a browser fetches without credentials.
-local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmanifest"] = true, ["/icon.svg"] = true }
+local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmanifest"] = true, ["/icon.svg"] = true,
+  ["/icon-192.png"] = true, ["/icon-512.png"] = true, ["/icon-maskable.png"] = true }
 
 local TOPIC <const> = "agent"
 local MAX_COMMAND <const> = 256 * 1024
@@ -250,13 +256,24 @@ function Serve.assets(dir?: string): Assets.Source
   return Assets.directory(DIRECTORY)
 end
 
---- A file of the page, as a response of its own type and a cache of none.
-local function page(source: Assets.Source, name: string, content_type: string): Web.Response
+--- A file of the page, as a response of its own type and a cache of none. The page itself,
+--- index.html, gets the htmx the binary carries (with its integrity values) where it says
+--- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
+local function page(source: Assets.Source, name: string, content_type: string, past?: string): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
   end
-  return Web.text(file.data, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
+  local data = file.data
+  if name == "index.html" then
+    local function put(mark: string, with: string)
+      local at, stop = data:find(mark, 1, true)
+      if at ~= nil and stop ~= nil then data = data:sub(1, at - 1) .. with .. data:sub(stop + 1) end
+    end
+    put("<!--htmx-->", Html.raw(Htmx.head{ sse = true }))
+    put("<!--past-->", past or "")
+  end
+  return Web.text(data, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
 end
 
 --- What the page's files are now, as one text, so a page open in a browser knows an edit was
@@ -403,6 +420,36 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
   end
 
+  -- The page's own events: HTML fragments (build.agent_view) of the same lines, kept the same way.
+  local view = View.new()
+  local ui_kept: mut {Sse.Event} = {}
+  local ui_sizes: mut {integer} = {}
+  local ui_total = 0
+  local ui_seq = 0
+
+  local function ui_publish(out: View.Out)
+    ui_seq = ui_seq + 1
+    local data = out.data
+    if #data > Serve.MAX_EVENT then
+      data = '<div class="note">(a part of ' .. tostring(#data // 1024) .. ' KiB was too long to show)</div>'
+    end
+    local ev: Sse.Event = { id = tostring(ui_seq), event = out.event, data = data }
+    if out.keep then
+      ui_kept[#ui_kept + 1] = ev
+      ui_sizes[#ui_sizes + 1] = #data
+      ui_total = ui_total + #data
+      while #ui_kept > Serve.KEPT or ui_total > Serve.KEPT_BYTES do
+        table.remove(ui_kept, 1)
+        ui_total = ui_total - (table.remove(ui_sizes, 1) or 0)
+      end
+    end
+    hub:publish("ui", ev)
+  end
+
+  local function ui_feed(line: string)
+    for _, out in ipairs(View.render(view, line)) do ui_publish(out) end
+  end
+
   local function publish(data: string, kept_too?: boolean)
     seq = seq + 1
     local ev: Sse.Event = { id = tostring(seq), event = "agent", data = data }
@@ -432,6 +479,110 @@ function Serve.build(options: Serve.Options): Serve.Built
     if req:header("x-agent-ui") ~= "1" then return false end
     local from = req:header("origin")
     return from ~= nil and (from == origin or from == origin_name or from == public)
+  end
+
+  local function ui_html(body: string): Web.Response
+    return Web.html(Html.trust(body), { headers = { ["cache-control"] = "no-store" } })
+  end
+
+  --- An error as a notice in the page's #notice, which htmx swaps in place of the target.
+  local function ui_fail(why: string): Web.Response
+    local res = ui_html(View.notice(why))
+    local ok, _ = Htmx.apply(res, { retarget = "#notice", reswap = "innerHTML" })
+    if not ok then return Web.text(why .. "\n", { status = 422 }) end
+    return res
+  end
+
+  local function ui_form(req: Web.Request): Url.Query?
+    local body, _ = req:text()
+    if body == nil or #body > MAX_COMMAND then return nil end
+    local form, _ = Url.decode_query(body)
+    return form
+  end
+
+  local function ui_send(kind: string, text?: string): Web.Response
+    local line = if text ~= nil then Json.encode({ type = kind, text = text }) else Json.encode({ type = kind }) end
+    local ok, trouble = options.send(assert(line))
+    if not ok then return ui_fail("the session: " .. trouble) end
+    return Web.empty(204)
+  end
+
+  local function ui_settings(text: string): Web.Response
+    local set, why = options.library.settings()
+    if set == nil then return ui_fail("the settings: " .. why) end
+    local names: mut {string} = {}
+    for name in pairs(Settings.NAMES) do names[#names + 1] = name end
+    table.sort(names)
+    local items: mut {View.Setting} = {}
+    for _, name in ipairs(names) do
+      items[#items + 1] = { name = name, about = Settings.NAMES[name] or "", set = set[name] == true }
+    end
+    local note = text
+    if note == "" and options.started ~= nil and not options.started() then
+      note = "The session starts once the API key is set."
+    end
+    return ui_html(View.settings(items, note))
+  end
+
+  --- A kept session as the page shows it, read only, by its id as the URL gives it.
+  local function past_view(given: string): string?, string
+    local id = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+    if id == nil then return nil, "a session's id is a number" end
+    local loaded, why = options.library.load(id)
+    if loaded == nil then return nil, why end
+    local html: mut {Json.Value} = {}
+    for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
+    return View.past(id, loaded.model, loaded.messages, html), ""
+  end
+
+  --- What the palette offers now, in the order it shows it; the search is View.palette's.
+  local function palette_items(q: string): {View.Item}
+    local items: mut {View.Item} = {}
+    if view.busy then
+      items[#items + 1] = { group = "Turn", label = "Stop the turn", words = "abort cancel", method = "post", cmd = "stop" }
+    end
+    if view.unfinished then
+      items[#items + 1] = { group = "Turn", label = "Finish the interrupted turn", words = "resume continue", method = "post", cmd = "resume" }
+    end
+    local wait = if view.busy then "after the turn ends" else "" end
+    local free = q:match("^%s*model%s+(%S+)%s*$")
+    if free ~= nil then
+      items[#items + 1] = { group = "Model", label = "Use model " .. free, hint = wait, words = "model", method = "post", cmd = "model", arg = free, disabled = view.busy }
+    end
+    for _, name in ipairs({ "opus", "sonnet", "haiku" }) do
+      local current = view.model:find(name, 1, true) ~= nil
+      items[#items + 1] = { group = "Model", label = "Model: " .. name, hint = if current then "current" else wait end, words = "switch use",
+        method = "post", cmd = "model", arg = name, disabled = view.busy }
+    end
+    -- OpenRouter's list may be fetched over the network: only a search asks for it.
+    local models = options.library.models
+    if models ~= nil and #q >= 2 then
+      local list, _ = models()
+      for _, one in ipairs(list or {}) do
+        local m = Json.object_of(one)
+        local id = if m ~= nil then Json.string_of(m["id"]) else nil end
+        if id ~= nil then
+          local prompt = if m ~= nil then Json.number_of(m["prompt"]) else nil end
+          local price = ""
+          if prompt ~= nil and m ~= nil then
+            price = string.format("$%.2f/$%.2f per M", prompt, Json.number_of(m["completion"]) or 0)
+          end
+          items[#items + 1] = { group = "Model", label = "Model: " .. id, hint = (if id == view.model then "current " else "" end) .. price,
+            words = (if m ~= nil then Json.string_of(m["name"]) or "" else "" end) .. " openrouter", method = "post", cmd = "model", arg = id, disabled = view.busy }
+        end
+      end
+    end
+    items[#items + 1] = { group = "Session", label = "Live session" .. (if view.session > 0 then " #" .. tostring(view.session) else "" end),
+      words = "back current", method = "get", url = "/ui/past/0", target = "#past", push = "/" }
+    local sessions, _ = options.library.list()
+    for _, one in ipairs(sessions or {}) do
+      if one.id ~= view.session then
+        items[#items + 1] = { group = "Session", label = "#" .. tostring(one.id) .. " " .. (if one.first ~= "" then one.first else "(no prompt)" end),
+          hint = one.started, words = "open switch session read " .. one.model, method = "get", url = "/s/" .. tostring(one.id), target = "#past", push = "/s/" .. tostring(one.id) }
+      end
+    end
+    items[#items + 1] = { group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get", url = "/ui/settings", target = "#settings-body" }
+    return items
   end
 
   local files = options.assets or Serve.assets()
@@ -569,6 +720,101 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       return Web.empty(204)
     end),
+    Web.get("/ui/events", function(req: Web.Request): Web.Response
+      local after = Sse.last_event_id(req)
+      local initial: {Sse.Event} = {}
+      if after == nil then
+        local copy: mut {Sse.Event} = { { event = "log", data = View.clear() } }
+        for _, ev in ipairs(ui_kept) do copy[#copy + 1] = ev end
+        initial = copy
+      end
+      local sub, why = hub:subscribe({ "ui" }, { after = after })
+      if sub == nil then
+        return Web.text(tostring(why), { status = 503, headers = { ["Retry-After"] = "5" } })
+      end
+      return Sse.EventStream(req, sub, { retry_ms = 1000, initial = initial })
+    end),
+    Web.post("/ui/send", function(req: Web.Request): Web.Response
+      if not from_page(req) then
+        return Web.text("a command comes from the page\n", { status = 403 })
+      end
+      local form = ui_form(req)
+      if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      local text = Url.query_first(form, "text") or ""
+      if text:match("^%s*$") then return Web.empty(204) end
+      if #text > MAX_COMMAND then return ui_fail("that command is too long") end
+      return ui_send(if view.busy then "steer" else "prompt" end, text)
+    end),
+    Web.post("/ui/stop", function(req: Web.Request): Web.Response
+      if not from_page(req) then
+        return Web.text("a command comes from the page\n", { status = 403 })
+      end
+      return ui_send("abort")
+    end),
+    Web.post("/ui/resume", function(req: Web.Request): Web.Response
+      if not from_page(req) then
+        return Web.text("a command comes from the page\n", { status = 403 })
+      end
+      return ui_send("resume")
+    end),
+    Web.post("/ui/do", function(req: Web.Request): Web.Response
+      if not from_page(req) then
+        return Web.text("a command comes from the page\n", { status = 403 })
+      end
+      local form = ui_form(req)
+      if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
+      if cmd == "stop" then return ui_send("abort") end
+      if cmd == "resume" then return ui_send("resume") end
+      if cmd == "model" then
+        if given:match("^%s*$") then return ui_fail("name a model") end
+        if view.busy then return ui_fail("wait for the turn to end to change the model") end
+        return ui_send("model", given)
+      end
+      return ui_fail("not a command: " .. cmd)
+    end),
+    Web.get("/ui/palette", function(req: Web.Request): Web.Response
+      local query, _ = req:query()
+      local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
+      return ui_html(View.palette(palette_items(q), q))
+    end),
+    Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
+      local given = req.params["id"] or ""
+      if given == "0" then return ui_html("") end
+      local html, why = past_view(given)
+      if html == nil then return ui_fail(why) end
+      return ui_html(html)
+    end),
+    -- A kept session's own URL: the whole page with the session shown, or for htmx the view alone.
+    Web.get("/s/:id", function(req: Web.Request): Web.Response
+      local given = req.params["id"] or ""
+      if given == tostring(view.session) then return Web.redirect("/") end
+      local html, why = past_view(given)
+      if html == nil then return Web.text(why .. "\n", { status = 404 }) end
+      if Htmx.partial(req) then return ui_html(html) end
+      return page(files, "index.html", "text/html; charset=utf-8", html)
+    end),
+    Web.get("/ui/settings", function(_req: Web.Request): Web.Response
+      return ui_settings("")
+    end),
+    Web.post("/ui/settings", function(req: Web.Request): Web.Response
+      if not from_page(req) then
+        return Web.text("a setting comes from the page\n", { status = 403 })
+      end
+      local form = ui_form(req)
+      if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      local name = Url.query_first(form, "name") or ""
+      local value = Url.query_first(form, "value") or ""
+      local forget = Url.query_first(form, "forget") == "1"
+      if Settings.NAMES[name] == nil then return ui_fail("not a setting: " .. name) end
+      if #value > Settings.MAX_VALUE then return ui_fail("that setting is too long") end
+      if not forget and value:match("^%s*$") ~= nil then return ui_settings("") end
+      local ok, trouble = options.library.set(name, if forget then nil else (value:match("^%s*(.-)%s*$") or value) end)
+      if not ok then return ui_fail(trouble) end
+      local changed = options.changed
+      if changed ~= nil then changed() end
+      return ui_settings(if forget then name .. " is forgotten." else name .. " is saved." end)
+    end),
   }
 
   for _, one in ipairs(FILES) do
@@ -597,23 +843,28 @@ function Serve.build(options: Serve.Options): Serve.Built
     feed = function(line: string)
       if line:match("^%s*$") then return end
       if #line > Serve.MAX_EVENT then
-        publish(stub(line))
+        local small = stub(line)
+        publish(small)
+        ui_feed(small)
         return
       end
       -- A delta is told and let go: the message it is part of is kept, and many deltas would push older events out.
       local object, _ = Json.decode_object(line)
       if object ~= nil and object["type"] == "delta" then
         publish(line, false)
+        ui_feed(line)
         return
       end
       local shown = Serve.with_html(line)
       publish(if #shown > Serve.MAX_EVENT then line else shown end)
+      ui_feed(line)
     end,
     finish = function(why: string)
       if ended then return end
       ended = true
       local text, _ = Json.encode({ type = "exit", why = why })
       publish(text or '{"type":"exit"}')
+      ui_feed(text or '{"type":"exit"}')
     end,
     kept = function(): integer return #kept end,
     watchers = function(): integer return hub:subscribers(TOPIC) end,

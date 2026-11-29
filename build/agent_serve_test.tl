@@ -311,10 +311,8 @@ local function test_the_script_writes_no_markup_but_the_servers()
         "createContextualFragment" }) do
       assert(script:find(word, 1, true) == nil, word)
     end
-    -- Markup is parsed in one place, from the html the server made of a message.
-    local _, parses = script:gsub("parseFromString", "")
-    local _, uses = script:gsub("nodes%(", "")
-    assert(parses == 1 and uses == 2, tostring(parses) .. " " .. tostring(uses))
+    -- The script parses no markup: htmx swaps in the fragments the server made.
+    assert(script:find("parseFromString", 1, true) == nil)
   end)
 end
 
@@ -691,4 +689,144 @@ local function test_a_drain_waits_for_the_turn_and_no_longer_than_its_limit()
   assert(Serve.drain(still, Serve.DRAIN_NS) == true)
   assert(left < 0, tostring(left))
   assert(Serve.drain(function(): boolean return true end, 0) == false)
+end
+
+--- What htmx posts from the page: a form, with the page's header and Origin.
+local function ui_post(client: Web.TestClient, path: string, form: {string: string}, given?: {string: string}): Web.TestResponse
+  return client:post(path, { form = form, headers = headers(given or { ["x-agent-ui"] = "1", origin = ORIGIN }) })
+end
+
+--- Reads `/ui/events` until `count` events of the page's own have come.
+local function ui_wrote(body: Stream.Reader, count: integer): string
+  local text = ""
+  local function seen(): integer
+    local n = 0
+    for _ in text:gmatch("\n\n") do n = n + 1 end
+    return n
+  end
+  while seen() < count do
+    local chunk, why = body:read()
+    assert(chunk is string, tostring(why))
+    text = text .. chunk
+  end
+  return text
+end
+
+local function test_the_page_loads_htmx_the_binary_carries()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local page = get(client, "/").body
+    assert(page:find('<script src="/_web/htmx-', 1, true) ~= nil and page:find("integrity=", 1, true) ~= nil, page)
+    assert(page:find("<!--htmx-->", 1, true) == nil and page:find('sse-connect="/ui/events"', 1, true) ~= nil)
+  end)
+end
+
+local function test_the_page_is_sent_its_events_as_html()
+  local fx = fixture()
+  fx.built.feed('{"type":"session","id":7,"model":"m"}')
+  fx.built.feed('{"type":"message","message":{"role":"user","content":"<i>hi</i>"}}')
+  fx.built.feed('{"type":"delta","text":"**o"}')
+  fx.built.feed('{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"**ok**"},' ..
+      '{"type":"tool_use","id":"t1","name":"run","input":{"code":"ls"}}]}}')
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = get(client, "/ui/events", { stream = true })
+    assert(res.status == 200 and res.headers["content-type"] == "text/event-stream")
+    local body = assert(res.stream)
+    -- A fresh page: the log emptied, then what was kept, but not the delta.
+    local first = ui_wrote(body, 5)
+    assert(first:find('event: log\ndata: <div id="log" hx-swap-oob="innerHTML"></div>', 1, true) ~= nil, first)
+    assert(first:find('<span id="session" hx-swap-oob="true">session 7</span>', 1, true) ~= nil, first)
+    assert(first:find('<div class="msg user">&lt;i&gt;hi&lt;/i&gt;</div>', 1, true) ~= nil, first)
+    assert(first:find("<strong>ok</strong>", 1, true) ~= nil and first:find('id="t-t1"', 1, true) ~= nil, first)
+    assert(first:find("event: delta", 1, true) == nil, first)
+    fx.built.feed('{"type":"delta","text":"<b>"}')
+    local delta = ui_wrote(body, 1)
+    assert(delta:find("event: delta\n", 1, true) ~= nil and delta:find("data: &lt;b&gt;\n", 1, true) ~= nil, delta)
+    fx.built.feed('{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}')
+    local result = ui_wrote(body, 1)
+    assert(result:find('id="out-t1" hx-swap-oob="innerHTML"><pre>x</pre>', 1, true) ~= nil, result)
+    assert(body:close())
+  end)
+end
+
+local function test_send_is_a_prompt_and_during_a_turn_a_steer()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(ui_post(client, "/ui/send", { text = "go" }).status == 204)
+    assert(fx.sent[1] == '{"text":"go","type":"prompt"}', fx.sent[1])
+    fx.built.feed('{"type":"message","message":{"role":"user","content":"go"}}')
+    assert(ui_post(client, "/ui/send", { text = "also" }).status == 204)
+    assert(fx.sent[2] == '{"text":"also","type":"steer"}', fx.sent[2])
+    assert(ui_post(client, "/ui/send", { text = "   " }).status == 204 and #fx.sent == 2)
+    assert(ui_post(client, "/ui/stop", {}).status == 204 and fx.sent[3] == '{"type":"abort"}')
+    -- A model is not changed during a turn: the page is told why, in its notice.
+    local refused = ui_post(client, "/ui/do", { cmd = "model", arg = "haiku" })
+    assert(refused.status == 200 and refused.headers["hx-retarget"] == "#notice", refused.body)
+    assert(refused.body:find("wait for the turn", 1, true) ~= nil and #fx.sent == 3)
+    fx.built.feed('{"type":"end","ok":true}')
+    assert(ui_post(client, "/ui/do", { cmd = "model", arg = "haiku" }).status == 204)
+    assert(fx.sent[4] == '{"text":"haiku","type":"model"}', fx.sent[4])
+    assert(ui_post(client, "/ui/send", { text = "x" }, { ["x-agent-ui"] = "1", origin = "http://evil.example" }).status == 403)
+    assert(ui_post(client, "/ui/send", { text = "x" }, { origin = ORIGIN }).status == 403)
+    fx.hang_up()
+    local gone = ui_post(client, "/ui/send", { text = "x" })
+    assert(gone.headers["hx-retarget"] == "#notice" and gone.body:find("gone", 1, true) ~= nil, gone.body)
+  end)
+end
+
+local function test_the_palette_searches_on_the_server()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local all = get(client, "/ui/palette").body
+    assert(all:find("Model: sonnet", 1, true) ~= nil and all:find("Settings", 1, true) ~= nil, all)
+    assert(all:find("Stop the turn", 1, true) == nil and all:find("openai/gpt-5", 1, true) == nil, all)
+    -- A session's first words are text; each opens at its own URL.
+    assert(all:find("#2 &lt;b&gt;x&lt;/b&gt;", 1, true) ~= nil and all:find('hx-push-url="/s/4"', 1, true) ~= nil, all)
+    local some = get(client, "/ui/palette", { query = { q = "gpt" } }).body
+    assert(some:find("openai/gpt-5", 1, true) ~= nil and some:find("Model: sonnet", 1, true) == nil, some)
+    assert(get(client, "/ui/palette", { query = { q = "model x/y" } }).body:find("Use model x/y", 1, true) ~= nil)
+    assert(get(client, "/ui/palette", { query = { q = "zzzz" } }).body:find("nothing matches", 1, true) ~= nil)
+  end)
+end
+
+local function test_a_kept_session_has_its_own_url()
+  local fx = fixture()
+  fx.built.feed('{"type":"session","id":9}')
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local whole = get(client, "/s/4")
+    assert(whole.status == 200 and whole.body:find("<!doctype html>", 1, true) ~= nil, whole.body)
+    assert(whole.body:find('id="pastbar"', 1, true) ~= nil and whole.body:find("<!--past-->", 1, true) == nil)
+    -- Its tool's result is in the call's box.
+    assert(whole.body:find('<span class="st ok" id="st-t1">', 1, true) ~= nil, whole.body)
+    local part = get(client, "/s/4", { headers = { ["hx-request"] = "true" } })
+    assert(part.body:find("<!doctype", 1, true) == nil and part.body:find('id="pastbar"', 1, true) ~= nil, part.body)
+    assert(get(client, "/s/5").status == 404 and get(client, "/s/x").status == 404)
+    -- The live session's URL is the page itself.
+    local live = get(client, "/s/9")
+    assert(live.status == 303 or live.status == 302, tostring(live.status))
+    assert(get(client, "/ui/past/0").body == "")
+  end)
+end
+
+local function test_settings_save_from_their_form()
+  local store: mut {string: string} = {}
+  local calls = 0
+  local fx = fixture(keeping(store), nil, function() calls = calls + 1 end)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local shown = get(client, "/ui/settings").body
+    assert(shown:find("ANTHROPIC_API_KEY (not set)", 1, true) ~= nil, shown)
+    local saved = ui_post(client, "/ui/settings", { name = "ANTHROPIC_API_KEY", value = " sk-1 " })
+    assert(saved.body:find("ANTHROPIC_API_KEY is saved.", 1, true) ~= nil, saved.body)
+    assert(store["ANTHROPIC_API_KEY"] == "sk-1" and calls == 1)
+    assert(saved.body:find("sk-1", 1, true) == nil)
+    local forgot = ui_post(client, "/ui/settings", { name = "ANTHROPIC_API_KEY", forget = "1" })
+    assert(forgot.body:find("is forgotten", 1, true) ~= nil and store["ANTHROPIC_API_KEY"] == nil and calls == 2)
+    assert(ui_post(client, "/ui/settings", { name = "NOPE", value = "x" }).headers["hx-retarget"] == "#notice")
+  end)
 end
