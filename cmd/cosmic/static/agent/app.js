@@ -805,7 +805,7 @@ function turns() { return [...shownLog().querySelectorAll(":scope > .msg.user")]
 function cells() {
   const log = shownLog(), out = [];
   for (const el of log.children) {
-    if (!el.getClientRects().length) continue;
+    if (!el.getClientRects().length || el.classList.contains("day")) continue; // a day's line (times.js) is no cell
     out.push(el);
     if (el.matches("details.runs[open]")) out.push(...el.querySelectorAll(":scope > .runbody > .tool"));
   }

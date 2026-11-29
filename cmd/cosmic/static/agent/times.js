@@ -4,7 +4,14 @@
 // time and short:
 //   a prompt   "14:02 · 3m ago", and "2h later · " ahead of it after a long quiet gap;
 //   a reply    "14:05 · +2m 10s", how long after the turn's prompt it came.
-// The full date is its title. /times on (a cookie) shows every stamp; else the hovered or current cell's time is
+// The full date, with the time zone, is its title.
+// Days: where the local day changes between two stamps (and above the first, when it is not today), a quiet line
+// names the day: "Today", "Yesterday", "Friday", "Sun, Nov 22", "Sun, Nov 22, 2025". It is a <div class="day">
+// put in the log here, no cell, not selectable.
+// Time zones: the server stamps UTC; the page writes every time and day in the device's own zone, so a page in
+// another zone (travel, a second device) shows its own local times. The title names the zone the time is in
+// ("PST", or "PDT" for a summer stamp), so a DST change between two stamps shows.
+// /times on (a cookie) shows every stamp; else the hovered or current cell's time is
 // on its copy bar (app.js's "cellbar" event), and on a touch screen a tapped message shows its own.
 // To remove it: delete this file, its <script> in index.html, its FILES row in agent_serve.tl, and the "Times"
 // block of app.css.
@@ -42,7 +49,26 @@
     return Math.round(s / 86400) + "d ago";
   }
   const full = new Intl.DateTimeFormat(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric",
-    hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+  const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const dayKey = (d) => d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
+  // A day's name, from today's: "Today", "Yesterday", "Friday" this week, "Sun, Nov 22", "Sun, Nov 22, 2025".
+  function dayName(d, now) {
+    const midnight = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+    const days = Math.round((midnight(now) - midnight(d)) / 86400e3);
+    if (days === 0) return "Today";
+    if (days === 1) return "Yesterday";
+    if (days > 1 && days < 7) return WEEKDAYS[d.getDay()];
+    const md = DAYS[d.getDay()] + ", " + MONTHS[d.getMonth()] + " " + d.getDate();
+    return d.getFullYear() === now.getFullYear() ? md : md + ", " + d.getFullYear();
+  }
+  // The log's own child that holds `t`; a prompt's "Ran N actions" row above it goes with it.
+  function topOf(t, log) {
+    let top = t;
+    while (top.parentElement && top.parentElement !== log) top = top.parentElement;
+    const before = top.previousElementSibling;
+    return before && before.matches("details.calls") ? before : top;
+  }
 
   // A stamp opens a turn when it is a prompt's (not a steer's), a peer's message or a child's report.
   const opens = (t) => !!t.parentElement && (t.parentElement.matches(".msg.user:not(.steer), .msg.peer") ||
@@ -50,12 +76,28 @@
 
   function fill() {
     const now = new Date();
+    const today = dayKey(now);
     for (const log of document.querySelectorAll("#log, #past")) {
-      let start = 0, last = 0;
+      let start = 0, last = 0, day = 0;
+      const lines = new Set();
       for (const t of log.querySelectorAll("time.ts")) {
         const at = Date.parse(t.getAttribute("datetime") || "");
         if (Number.isNaN(at)) continue;
-        const d = new Date(at), s = at / 1000;
+        const d = new Date(at), s = at / 1000, key = dayKey(d);
+        if (key !== day && (day !== 0 || key !== today)) {
+          const top = topOf(t, log);
+          let line = top.previousElementSibling;
+          if (!line || !line.classList.contains("day")) {
+            line = document.createElement("div");
+            line.className = "day";
+            line.setAttribute("aria-hidden", "true");
+            top.before(line);
+          }
+          const name = dayName(d, now);
+          if (line.textContent !== name) line.textContent = name;
+          lines.add(line);
+        }
+        day = key;
         let text = clock(d, now);
         if (opens(t)) {
           const gap = last ? s - last : 0;
@@ -69,6 +111,8 @@
         const title = full.format(d);
         if (t.title !== title) t.title = title;
       }
+      // A day's line whose day went (a cleared log, a reply moved) goes too.
+      for (const line of log.querySelectorAll(":scope > .day")) if (!lines.has(line)) line.remove();
     }
     barTime();
   }

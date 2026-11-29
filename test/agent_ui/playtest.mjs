@@ -160,6 +160,15 @@ const essay = async () => {
   await p.waitForSelector('#slash .item[data-complete="/times off"]');
   await p.keyboard.press("Enter");
   await p.waitForFunction(() => !document.documentElement.classList.contains("times"));
+  // Days: a stamp from yesterday puts "Yesterday" above its turn and "Today" above the next day's first turn.
+  const days = await p.evaluate(async () => {
+    const t = document.querySelector("#log > .msg.user time.ts");
+    t.setAttribute("datetime", new Date(Date.now() - 86400e3).toISOString());
+    document.body.dispatchEvent(new Event("htmx:afterSettle"));
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)));
+    return [...document.querySelectorAll("#log > .day")].map((d) => d.textContent);
+  });
+  check(days.join(",") === "Yesterday,Today", `a day's line names each day (${days.join(",")})`);
 }
 
 // Tools: a box per call, its result in it, a failure marked.
