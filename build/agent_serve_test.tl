@@ -772,6 +772,21 @@ local function test_the_palette_searches_on_the_server()
   end)
 end
 
+local function test_the_line_lists_functions_then_their_values()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local fns = get(client, "/ui/line").body
+    assert(fns:find('data-fill="/go "', 1, true) ~= nil and fns:find("/sessions", 1, true) ~= nil, fns)
+    local go = get(client, "/ui/line", { query = { text = "go " } }).body
+    assert(go:find('hx-push-url="/s/4"', 1, true) ~= nil and go:find("Effort", 1, true) == nil, go)
+    local model = get(client, "/ui/line", { query = { text = "model " } }).body
+    assert(model:find(">Opus<", 1, true) ~= nil and model:find("Settings", 1, true) == nil, model)
+    -- A line that names no function has no rows: the page sends it as a prompt.
+    assert(get(client, "/ui/line", { query = { text = "etc/hosts is gone" } }).body == "")
+  end)
+end
+
 local function test_the_server_paints_the_theme_of_its_cookie_and_the_picker_runs_a_model()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)

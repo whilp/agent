@@ -2,7 +2,7 @@
 //   node test/agent_ui/mobile.mjs <login URL> [screenshot dir]
 // Playwright's WebKit is not always installable (the cloud's network blocks its download), so this
 // uses Chromium with each iPhone's viewport, touch and pixel ratio. It checks what that can show:
-// layout, tap sizes, text sizes, touch scrolling, the palette's touch entry, the visual viewport
+// layout, tap sizes, text sizes, touch scrolling, the line's touch entry, the visual viewport
 // shrinking (what the on-screen keyboard does), offline and back, and the installable parts. What
 // needs a real iPhone is listed in doc/agent-mobile.md.
 import { createRequire } from "node:module";
@@ -62,10 +62,9 @@ async function portrait(name) {
   console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);
 
   // Sizes of what a thumb hits, and the text sizes that keep iOS from zooming on focus.
-  await tall(p, "#open-palette", "the palette button");
-  check(await p.locator("#open-palette").isVisible() && !(await p.locator("#open-palette kbd").isVisible()), "the palette button names itself for touch, not by a key");
+  await tall(p, "#fn", "the / button");
   await tall(p, "#send", "Send");
-  for (const sel of ["#text", "#q"]) {
+  for (const sel of ["#text"]) {
     const px = await p.locator(sel).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     check(px >= 16, `${sel} text is ${px}px, so focus does not zoom`);
   }
@@ -74,17 +73,15 @@ async function portrait(name) {
   // keep the content's margin, and the composer's bar reaches the screen's bottom with no band.
   const lv = await p.evaluate(() => {
     const r = (s) => document.querySelector(s).getBoundingClientRect();
-    const h = r("header#top"), o = r("#open-palette"), t = document.getElementById("text"), s = r("#send"), f = r("#form"), sc = r("#scroller");
+    const t = document.getElementById("text"), s = r("#send"), f = r("#form");
     const cs = getComputedStyle(t);
     const line = t.getBoundingClientRect().top + parseFloat(cs.paddingTop) + parseFloat(cs.lineHeight) / 2;
     const bw = (e) => parseFloat(getComputedStyle(e).borderTopWidth);
-    return { headMid: (h.top + h.bottom - 1) / 2, btnMid: (o.top + o.bottom) / 2, sendMid: (s.top + s.bottom) / 2, line,
-      btnBorder: bw(document.getElementById("open-palette")), sendBorder: bw(document.getElementById("send")),
+    return { sendMid: (s.top + s.bottom) / 2, line,
+      btnBorder: bw(document.getElementById("fn")), sendBorder: bw(document.getElementById("send")),
       formBottom: f.bottom, vh: innerHeight, fieldBottom: document.querySelector("#form .field").getBoundingClientRect().bottom,
-      bodyPadL: parseFloat(getComputedStyle(document.body).paddingLeft), textLeft: t.getBoundingClientRect().left + parseFloat(cs.paddingLeft),
-      openRight: o.right - parseFloat(getComputedStyle(document.getElementById("open-palette")).paddingRight), vw: innerWidth };
+      vw: innerWidth };
   });
-  check(Math.abs(lv.headMid - lv.btnMid) <= 1.5, `the Commands button is centered in the header (${lv.btnMid} vs ${lv.headMid})`);
   const bar = await p.evaluate(() => {
     const r = (id) => document.getElementById(id).getBoundingClientRect();
     const mid = (x) => Math.round((x.top + x.bottom) / 2);
@@ -95,9 +92,8 @@ async function portrait(name) {
   check(bar.chipText !== "", `the bar names the model ("${bar.chipText}")`);
   await tall(p, "#attach", "the picture button");
   await tall(p, "#model-chip", "the model chip");
-  check(lv.btnBorder === 0 && lv.sendBorder === 0, "the header and composer buttons have no box");
+  check(lv.btnBorder === 0 && lv.sendBorder === 0, "the composer buttons have no box");
   check(Math.abs(lv.formBottom - lv.vh) <= 1 && lv.vh - lv.fieldBottom <= 8, `the composer sits at the bottom edge, its field ${Math.round(lv.vh - lv.fieldBottom)} px above it`);
-  check(Math.abs(lv.vw - lv.openRight - 12) <= 1, "the Commands label keeps the content's 12 px margin (its touch area reaches past it)");
 
   // A long turn with wide code: nothing makes the page wider; the block scrolls inside itself.
   await send(p, "show me markdown");
@@ -172,48 +168,37 @@ async function portrait(name) {
   await idle(p);
   check((await p.locator("#log .note").last().textContent()) === "stopped", "a tap on Stop stops the turn");
 
-  // The palette by touch: the button, a search, a tap on a row.
-  await p.tap("#open-palette");
-  await p.waitForSelector("#palette[open] #results .item");
-  await tall(p, "#results .item", "a palette row");
-  check(await p.evaluate(() => !document.getElementById("q").readOnly && document.activeElement === document.getElementById("q")), "opening the palette by touch puts the cursor in its search");
-  const room = await p.evaluate(() => { const r = document.getElementById("palette").getBoundingClientRect(); return [r.bottom, window.visualViewport.height]; });
-  check(room[0] <= room[1], `and the palette fits the visual viewport (${Math.round(room[0])} ≤ ${Math.round(room[1])})`);
+  // The line by touch: the / button lists the functions; typed words narrow them; a tap on a value runs it.
+  await p.tap("#fn");
+  await p.waitForSelector("#slash:not([hidden]) .item");
+  await tall(p, "#slash .item", "a / row");
+  check(await p.evaluate(() => document.activeElement === document.getElementById("text") && document.getElementById("text").value === "/"), "the / button puts / in the line, with the cursor after it");
+  const room = await p.evaluate(() => { const r = document.getElementById("slash").getBoundingClientRect(); return [r.top, r.bottom, window.visualViewport.height]; });
+  check(room[0] >= 0 && room[1] <= room[2], `and the rows fit the visual viewport (${Math.round(room[0])}..${Math.round(room[1])} ≤ ${Math.round(room[2])})`);
   await shot("palette");
-  const pb = await p.locator("#palette").boundingBox();
-  check(pb.x >= 0 && pb.x + pb.width <= dev.viewport.width && pb.y >= 0, "the palette fits the screen");
-  await p.tap("#q");
-  await p.keyboard.type("haiku");
-  await p.waitForFunction(() => /haiku/i.test(document.querySelector("#results .item")?.textContent || ""));
-  await p.locator("#results .item").first().tap();
+  await p.keyboard.type("model haiku");
+  await p.waitForFunction(() => /haiku/i.test(document.querySelector("#slash .item")?.textContent || ""));
+  await p.locator("#slash .item", { hasText: "Haiku" }).first().tap();
   await p.waitForFunction(() => /haiku/i.test(document.getElementById("model-chip").textContent));
-  await p.waitForFunction(() => !document.getElementById("palette").open, null, { timeout: 2000 }).catch(() => {});
-  check(!(await p.evaluate(() => document.getElementById("palette").open)), "a tap on a row runs it and closes the palette");
-  check(await p.evaluate(() => document.activeElement !== document.getElementById("text")), "after a palette row runs, the keyboard stays down");
-  // A tap outside the dialog closes it.
-  await p.tap("#open-palette");
-  await p.waitForSelector("#palette[open]");
-  await p.touchscreen.tap(dev.viewport.width / 2, dev.viewport.height - 6);
-  await p.waitForFunction(() => !document.getElementById("palette").open, null, { timeout: 2000 }).catch(() => {});
-  check(!(await p.evaluate(() => document.getElementById("palette").open)), "a tap on the backdrop closes the palette");
+  const ran = await p.waitForFunction(() => document.getElementById("slash").hidden && document.getElementById("text").value === "", null, { timeout: 2000 }).then(() => true, () => false);
+  check(ran, "a tap on a value runs it, closes the rows and empties the line");
 
-  // The model chip opens the model picker.
+  // The model chip puts /model in the line.
   await p.tap("#model-chip");
-  await p.waitForSelector('#palette[open] #results .scope[data-scope="Model"]', { timeout: 3000 }).catch(() => {});
-  check(await p.locator('#results .scope[data-scope="Model"]').count() === 1, "a tap on the model chip opens the model picker");
-  await p.evaluate(() => document.getElementById("palette").close());
+  await p.waitForFunction(() => document.getElementById("text").value === "/model " && /Opus/.test(document.getElementById("slash").textContent), null, { timeout: 3000 }).catch(() => {});
+  check(await p.inputValue("#text") === "/model " && await p.isVisible("#slash"), "a tap on the model chip lists the models in the line");
+  await p.fill("#text", "");
 
-  // The chip names the model plainly; the effort chip opens the effort picker and shows the choice;
+  // The chip names the model plainly; the effort chip lists the efforts and shows the choice;
   // the context meter shows once a request has counted it.
   check(!/claude-/.test(await p.textContent("#model-chip")), `the model chip names the model plainly ("${(await p.textContent("#model-chip")).trim()}")`);
   check(await p.locator("#ctx").isVisible(), "the context meter shows after a turn");
   await tall(p, "#ctx", "the context meter");
   await p.tap("#effort-chip");
-  await p.waitForSelector('#palette[open] #results .scope[data-scope="Effort"]');
-  await p.locator("#results .item", { hasText: "Effort: high" }).tap();
+  await p.waitForSelector("#slash:not([hidden]) .item >> text=Effort: high");
+  await p.locator("#slash .item", { hasText: "Effort: high" }).tap();
   await p.waitForFunction(() => document.getElementById("effort-chip").textContent.trim() === "effort high");
   check(true, "the effort chip picks the effort, and shows it");
-  await p.waitForFunction(() => !document.getElementById("palette").open).catch(() => {});
 
   // After a send the keyboard stays up (the text keeps its focus); a swipe down on the log puts it away.
   await p.focus("#text");
@@ -244,12 +229,10 @@ async function portrait(name) {
   check(spread <= 1 && Math.abs((await p.locator("#form").boundingBox()).y - formY) <= 1 && await p.evaluate(() => scrollY === 0), `a swipe on the composer's bar does not move it (moved ${Math.round(spread)} px)`);
 
   // Settings, by touch: text fields are 16 px, buttons 44 px.
-  await p.tap("#open-palette");
-  await p.waitForSelector("#palette[open] #results .item");
-  await p.tap("#q");
-  await p.keyboard.type("settings");
-  await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Settings"));
-  await p.locator("#results .item").first().tap();
+  await p.fill("#text", "/settings");
+  await p.dispatchEvent("#text", "input");
+  await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/settings"));
+  await p.locator("#slash .item").first().tap();
   await p.waitForSelector("#settings[open] form");
   const spx = await p.locator("#settings-body input[type=password]").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   check(spx >= 16, `a settings field's text is ${spx}px`);
@@ -259,12 +242,10 @@ async function portrait(name) {
   await p.tap("#settings .head button");
 
   // Archive / sessions: a kept session opens by tap, and Back comes home.
-  await p.tap("#open-palette");
-  await p.waitForSelector("#palette[open] #results .item");
-  await p.tap("#q");
-  await p.keyboard.type("flaky");
-  await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("#6"));
-  await p.locator("#results .item").first().tap();
+  await p.fill("#text", "/go flaky");
+  await p.dispatchEvent("#text", "input");
+  await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("#6"));
+  await p.locator("#slash .item").first().tap();
   await p.waitForSelector("#pastbar");
   const pbs = p.locator("#pastbar button").first();
   await tall(p, "#pastbar button", "a kept session's button");
@@ -281,25 +262,27 @@ async function portrait(name) {
   await p.fill("#text", "");
   await p.dispatchEvent("#text", "input");
 
-  // The slash command: "/sessions" in the composer opens the session picker, and is not sent as a prompt.
+  // Send with rows open runs the picked row: "/sessions" opens the session list, and is not sent as a prompt.
   const sent = await p.locator("#log .msg.user").count();
   await p.fill("#text", "/sessions");
   await p.dispatchEvent("#text", "input");
+  await p.waitForSelector("#slash:not([hidden]) .item");
   await p.tap("#send");
-  await p.waitForSelector('#palette[open] #results .scope[data-scope="Session"]');
-  check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions opens the session picker and is not sent as a prompt");
-  await p.evaluate(() => document.getElementById("palette").close());
+  await p.waitForSelector("#past .slist", { timeout: 5000 }).catch(async (e) => { await shot("dbg-sessions"); console.log("DBG", await p.inputValue("#text"), await p.locator("#slash").innerHTML(), await p.locator("#log .msg.user").count(), sent); throw e; });
+  check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions and Send opens the session list and is not sent as a prompt");
+  await p.goBack();
+  await p.waitForFunction(() => document.getElementById("past").childElementCount === 0);
 
-  // The Sessions link opens the same picker; its rows carry detail columns and wrap rather than cut off.
-  await tall(p, "#sessions-link", "the Sessions link");
-  await p.tap("#sessions-link");
-  await p.waitForSelector('#palette[open] #results .scope[data-scope="Session"]');
-  await p.waitForSelector("#results .item .cols");
-  check(await p.locator("#results .item .cols").count() >= 2, "session rows carry detail columns (model, messages, cost, day)");
-  const pcut = await p.evaluate(() => [...document.querySelectorAll("#results .item")].filter((e) => e.scrollWidth > e.clientWidth + 1).length);
-  check(pcut === 0, "no session row in the picker is cut off");
+  // "/go " lists the sessions in the line; their rows carry detail columns and wrap rather than cut off.
+  await p.fill("#text", "/go ");
+  await p.dispatchEvent("#text", "input");
+  await p.waitForSelector("#slash .item .cols");
+  check(await p.locator("#slash .item .cols").count() >= 2, "session rows carry detail columns (model, messages, cost, day)");
+  const pcut = await p.evaluate(() => [...document.querySelectorAll("#slash .item")].filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+  check(pcut === 0, "no session row in the line is cut off");
   await shot("session-picker");
-  await p.evaluate(() => document.getElementById("palette").close());
+  await p.fill("#text", "");
+  await p.dispatchEvent("#text", "input");
 
   // The full list page and a session's detail, by touch: whole titles, tall rows, the actions.
   await p.goto(origin + "/list");
@@ -427,7 +410,7 @@ async function landscape(name) {
   const room = await p.locator("#scroller").evaluate((el) => el.clientHeight);
   check(room >= 100, `the log keeps ${room} px of a landscape screen`);
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
-  await tall(p, "#open-palette", "the palette button");
+  await tall(p, "#fn", "the / button");
   await ctx.close();
 }
 
@@ -439,9 +422,8 @@ async function landscape(name) {
   const p = await ctx.newPage();
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
-  await tall(p, "#open-palette", "(narrow, no touch) the palette button");
+  await tall(p, "#fn", "(narrow, no touch) the / button");
   await tall(p, "#send", "(narrow, no touch) Send");
-  check(await p.locator("#open-palette .touch").isVisible(), "(narrow, no touch) the palette button says Commands");
   await ctx.close();
 }
 for (const n of ["iPhone SE", "iPhone 13", "iPhone 15 Pro Max"]) await portrait(n);

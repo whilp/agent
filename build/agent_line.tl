@@ -1,0 +1,159 @@
+--- The line: the composer's "/" calls. A line that starts with "/" names a function, then its arguments; the
+--- rows over the composer are the functions whose names fit, or once a space follows a name, that function's
+--- argument values. They are the palette's own rows ([`build.agent_palette`]), sorted under the function they
+--- belong to, so the palette and the line offer the same things.
+---
+--- [`Line.items`] is pure: the rows for a line, and the words to search them with.
+
+local Palette = require("build.agent_palette")
+local type View = require("build.agent_view")
+
+local record Line
+  --- A function the line offers.
+  record Fn
+    name: string
+    --- What it takes and does, shown beside its name.
+    about: string
+    --- Whether the empty "/" lists it (the ones used most).
+    common: boolean
+    --- Whether it takes arguments: its row puts "/name " in the line. Else its row runs it.
+    takes: boolean
+  end
+
+  --- The rows for the line `text` (what follows the "/"), and the words that rank them.
+  record Rows
+    items: {View.Item}
+    query: string
+  end
+
+  items: function(input: Palette.Input, text: string): Line.Rows
+  --- The functions there are now, the most used first.
+  fns: function(input: Palette.Input): {Line.Fn}
+end
+
+--- The palette rows of `input` (searched as `q`) for which `keep` is true.
+local function rows_of(input: Palette.Input, q: string, keep: function(item: View.Item): boolean): {View.Item}
+  local copy: Palette.Input = {
+    q = q, theme = input.theme, view = input.view, can_sleep = input.can_sleep, live = input.live,
+    working = input.working, asleep = input.asleep, sessions = input.sessions, shown = input.shown, root = input.root,
+    models = input.models, keyed = input.keyed, can_wake = input.can_wake, can_archive = input.can_archive,
+    can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events,
+  }
+  local out: mut {View.Item} = {}
+  for _, item in ipairs(Palette.items(copy)) do
+    if keep(item) then out[#out + 1] = item end
+  end
+  return out
+end
+
+local function cmd_is(...: string): function(item: View.Item): boolean
+  local want: mut {string: boolean} = {}
+  for _, c in ipairs({ ... }) do want[c] = true end
+  return function(item: View.Item): boolean
+    return item.method == "post" and want[item.cmd or ""] == true
+  end
+end
+
+--- A row that runs a palette command at once.
+local function run_row(fn: Line.Fn, cmd: string, given?: string): View.Item
+  return { group = "Functions", fn = true, label = "/" .. fn.name, hint = fn.about, words = fn.name, method = "post", cmd = cmd, arg = given or "" }
+end
+
+function Line.fns(input: Palette.Input): {Line.Fn}
+  local view = input.view
+  local out: mut {Line.Fn} = {}
+  local function add(name: string, about: string, common: boolean, takes: boolean)
+    out[#out + 1] = { name = name, about = about, common = common, takes = takes }
+  end
+  if view.busy then add("stop", "stop the turn", true, false) end
+  if view.unfinished then add("resume", "finish the interrupted turn", true, false) end
+  add("go", "session · go to another session", true, true)
+  add("model", "name · the model for the next turn", true, true)
+  add("effort", "level · how hard the next turn thinks", true, true)
+  if input.can_spawn and input.root > 0 then
+    add("new", "task · start a session under the root", true, true)
+  end
+  add("sessions", "list every session", true, false)
+  add("settings", "keys and other settings", true, false)
+  add("theme", "name · the page's colors", false, true)
+  if input.working > 0 then add("stop-children", "stop every child's turn", false, false) end
+  if input.can_sleep then add("sleep", "put this child to sleep", false, false) end
+  if input.can_rename and input.shown > 0 then
+    add("rename", "name · rename this session", false, true)
+  end
+  if input.shown ~= input.root and input.shown > 0 then
+    if input.can_wake then add("continue", "make this session live again", false, false) end
+    if input.can_archive then
+      add("archive", "hide this session from search (or bring it back)", false, false)
+    end
+  end
+  if input.events == true then add("events", "timings, use, errors", false, false) end
+  return out
+end
+
+--- The row of a function whose name is still being typed.
+local function fn_row(input: Palette.Input, fn: Line.Fn): View.Item
+  if fn.takes then
+    return { group = "Functions", fn = true, label = "/" .. fn.name, hint = fn.about, words = fn.name, method = "post", fill = "/" .. fn.name .. " " }
+  end
+  local name = fn.name
+  if name == "sessions" then
+    return { group = "Functions", fn = true, label = "/sessions", hint = fn.about, words = name, method = "get", url = "/ui/sessions", target = "#past", push = "/list" }
+  elseif name == "settings" then
+    return { group = "Functions", fn = true, label = "/settings", hint = fn.about, words = name, method = "get", url = "/ui/settings", target = "#settings-body" }
+  elseif name == "events" then
+    return { group = "Functions", fn = true, label = "/events", hint = fn.about, words = name, method = "get", url = "/events/view", target = "#past", push = "/events/view" }
+  elseif name == "continue" or name == "archive" then
+    -- The palette knows whether this session is archived: its row says which way the archive goes.
+    local found = rows_of(input, "archived", cmd_is(name, "unarchive"))
+    if #found > 0 then
+      local row = found[1]!
+      return run_row(fn, row.cmd or name, row.arg)
+    end
+    return run_row(fn, name, tostring(input.shown))
+  end
+  return run_row(fn, name)
+end
+
+function Line.items(input: Palette.Input, text: string): Line.Rows
+  local name, rest = text:match("^(%S*)%s+(.*)$")
+  if name == nil then
+    -- Still typing the name: the functions it fits; the empty "/" lists the common ones.
+    local typed = text:match("^%s*(.-)%s*$") or ""
+    local out: mut {View.Item} = {}
+    for _, fn in ipairs(Line.fns(input)) do
+      if typed ~= "" or fn.common then out[#out + 1] = fn_row(input, fn) end
+    end
+    return { items = out, query = typed }
+  end
+  local fn: Line.Fn? = nil
+  for _, one in ipairs(Line.fns(input)) do
+    if one.name == name:lower() then fn = one end
+  end
+  if fn == nil then return { items = {}, query = "" } end
+  local words = rest or ""
+  local n = fn.name
+  if not fn.takes then return { items = { fn_row(input, fn) }, query = "" } end
+  if n == "go" then
+    local items = rows_of(input, words, function(item: View.Item): boolean
+      return item.method == "get" and (item.group == "Live" or item.group == "Session")
+    end)
+    return { items = items, query = words }
+  elseif n == "model" then
+    return { items = rows_of(input, "model " .. words, function(item: View.Item): boolean
+      return item.group == "Model"
+    end), query = words }
+  elseif n == "effort" then
+    return { items = rows_of(input, words, cmd_is("effort")), query = words }
+  elseif n == "theme" then
+    return { items = rows_of(input, words, cmd_is("theme")), query = words }
+  elseif n == "new" then
+    -- The new session's task is the words as typed: one row, which fits any words.
+    return { items = rows_of(input, words, cmd_is("child")), query = "" }
+  elseif n == "rename" then
+    return { items = rows_of(input, "rename " .. words, cmd_is("rename")), query = "" }
+  end
+  return { items = {}, query = "" }
+end
+
+return Line

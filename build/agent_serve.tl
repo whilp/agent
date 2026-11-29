@@ -36,6 +36,7 @@ local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
+local Line = require("build.agent_line")
 local Palette = require("build.agent_palette")
 local Events = require("build.agent_events")
 local View = require("build.agent_view")
@@ -1083,7 +1084,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What the palette offers now ([`build.agent_palette`]), from what this request's page and the server hold.
-  local function palette_items(req: Web.Request, q: string, lane: Lane, theme: string): {View.Item}
+  local function palette_input(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
     local live_rows: mut {Palette.Live} = {}
     local working = 0
     for i, one in ipairs(lanes) do
@@ -1094,7 +1095,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
     local sessions = listed()
     local settings = settings_set()
-    return Palette.items{
+    return {
       q = q, theme = theme, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
       live = live_rows, working = working, asleep = asleep(), sessions = sessions, shown = viewing(req, lane),
       root = root.view.session, models = options.library.models,
@@ -1102,6 +1103,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       can_wake = options.wake ~= nil, can_archive = options.library.archive ~= nil,
       can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil,
     }
+  end
+  local function palette_items(req: Web.Request, q: string, lane: Lane, theme: string): {View.Item}
+    return Palette.items(palette_input(req, q, lane, theme))
   end
 
   local files = options.assets or Serve.assets()
@@ -1360,6 +1364,16 @@ function Serve.build(options: Serve.Options): Serve.Built
         return go_to(req, "/s/" .. tostring(id))
       end
       return ui_fail("not a command: " .. cmd)
+    end),
+    -- The line's rows ([`build.agent_line`]): `text` is what follows the composer's "/".
+    Web.get("/ui/line", function(req: Web.Request): Web.Response
+      local query, _ = req:query()
+      local text = if query ~= nil then Url.query_first(query, "text") or "" else "" end
+      local lane = lane_of(req) or root
+      local input = palette_input(req, "", lane, theme_of(req))
+      local rows = Line.items(input, text)
+      if #rows.items == 0 then return ui_html("") end
+      return ui_html(View.palette(rows.items, rows.query))
     end),
     Web.get("/ui/palette", function(req: Web.Request): Web.Response
       local query, _ = req:query()
