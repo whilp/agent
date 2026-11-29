@@ -476,6 +476,8 @@ local function test_a_proposal_shows_a_card_and_its_answer_replaces_it()
   assert(done:find("approved", 1, true) ~= nil and done:find("<button", 1, true) == nil, done)
   local new = View.render(state, '{"type":"propose","id":5,"kind":"new","target":0,"task":"fix it","reason":"","lines":[],"wider":[]}')[1]!.data
   assert(new:find("start a session", 1, true) ~= nil and new:find("fix it", 1, true) ~= nil and new:find("wider than", 1, true) == nil, new)
+  local project = View.render(state, '{"type":"propose","id":6,"kind":"project","target":0,"task":"docs","reason":"","lines":[],"wider":[]}')[1]!.data
+  assert(project:find('data-what="make a project: docs"', 1, true) ~= nil, project)
 end
 
 local function test_a_prompt_shows_the_calls_ran_before_it_as_quiet_lines()

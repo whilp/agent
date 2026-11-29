@@ -1245,6 +1245,45 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       emit(r, { type = "name", id = own, name = (given:gsub("%s+", " "):match("^%s*(.-)%s*$") or "") })
       return true
     end
+    if name == "project.propose" or name == "project.send" then
+      -- A meta session's: the person makes a project, and one project's meta session tells another's.
+      if root ~= nil then
+        return nil, Failure.new(name .. ": only a meta session (#" .. tostring(root) .. ") asks for a project or tells one")
+      end
+      if name == "project.propose" then
+        local given, reason = args["name"], args["reason"]
+        if not (given is string) or given:match("^%s*$") ~= nil then
+          return nil, Failure.new("project.propose: the call has no name")
+        end
+        local trimmed = given:gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+        local same, _ = Sessions.find_project(db, trimmed)
+        if same ~= nil then
+          return nil, Failure.new("project.propose: there is a project " .. trimmed .. " already (" .. tostring(same) .. ")")
+        end
+        local asked = if reason is string then reason else "" end
+        local made, made_why = Sessions.propose(db, own, "project", nil, trimmed, "{}", asked, Clock.now_ns() // Clock.seconds(1))
+        if made == nil then return nil, Failure.new("project.propose: " .. made_why) end
+        emit(r, { type = "propose", id = made, kind = "project", target = 0, task = trimmed, reason = asked,
+          lines = Json.array({}), wider = Json.array({}) })
+        return { id = made, status = "pending" }
+      end
+      local given, text = args["id"], args["text"]
+      local p = if given is number then math.tointeger(given) else nil end
+      if p == nil then return nil, Failure.new("project.send: the call names no project's id") end
+      if not (text is string) or text:match("^%s*$") ~= nil then
+        return nil, Failure.new("project.send: the call has no text")
+      end
+      local ours, _ = Sessions.project(db, own)
+      if p == ours then
+        return nil, Failure.new("project.send: that is this project: Host.session_send tells its sessions")
+      end
+      local meta, meta_why = Sessions.meta(db, s.cwd, p)
+      if meta == nil then
+        return nil, Failure.new("project.send: " .. (if meta_why ~= "" then meta_why else "project " .. tostring(p) .. " has no meta session" end))
+      end
+      emit(r, { type = "tell", id = meta, from = own, text = text })
+      return { id = meta }
+    end
     if name == "session.configure" or name == "session.propose" then
       -- Only the meta session asks: another tells it what it needs, and it asks the person.
       if root ~= nil then

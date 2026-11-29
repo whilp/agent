@@ -917,8 +917,9 @@ function View.proposal(object: {string: Json.Value}): string
   local target = Json.integer_of(object["target"]) or 0
   local task = Json.string_of(object["task"]) or ""
   local reason = Json.string_of(object["reason"]) or ""
-  local what = if Json.string_of(object["kind"]) == "change" then "change the config of #" .. tostring(target)
-    else "start a session" end
+  local kind = Json.string_of(object["kind"])
+  local what = if kind == "change" then "change the config of #" .. tostring(target)
+    elseif kind == "project" then "make a project" else "start a session" end
   local wider = list_items(object, "wider")
   local summary = what .. (if task ~= "" then ": " .. task else "" end)
   return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal" data-proposal="' .. tostring(id) .. '" data-what="' ..

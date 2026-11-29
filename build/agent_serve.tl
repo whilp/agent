@@ -1871,7 +1871,13 @@ function Serve.build(options: Serve.Options): Serve.Built
         local name, found_rest = given:match("^(%S+)%s*(.-)%s*$")
         local rest = found_rest or ""
         if name == "reset" then
-          if rest == "" then over = {} elseif Keys.find(rest) ~= nil then over[rest] = nil else return ui_fail("no action " .. rest) end
+          if rest == "" then
+            over = {}
+          elseif Keys.find(rest) ~= nil then
+            over[rest] = nil
+          else
+            return ui_fail("no action " .. rest)
+          end
         elseif name ~= nil and Keys.find(name) ~= nil then
           local keys: mut {string} = {}
           for spec in rest:gmatch("%S+") do
@@ -2758,6 +2764,18 @@ function Serve.main(setup: Serve.Setup): integer
           status, note = "failed", why
         else
           note = table.concat(lines, "; ")
+        end
+      elseif one.kind == "project" then
+        -- A project, and its meta session, which starts at once so its page is there.
+        local make = setup.library.new_project
+        local p, why: integer?, string = nil, "this server makes no project"
+        if make ~= nil then p, why = make(one.task) end
+        if p == nil then
+          status, note = "failed", why
+        else
+          local meta, meta_why = start_child("", 0, nil, { role = META_ROLE }, p)
+          note = "made project " .. tostring(p) .. " (" .. one.task .. ")" ..
+            (if meta ~= nil then ", its meta session #" .. tostring(meta) else "; its meta session did not start: " .. meta_why end)
         end
       else
         -- In the project of the meta session that asked.
