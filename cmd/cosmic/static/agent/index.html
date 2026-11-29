@@ -25,8 +25,6 @@
 <span id="meta"></span>
 <span id="status"></span>
 <span id="link" title="not connected"></span>
-<button id="sessions-link" type="button" class="touch" title="Sessions">Sessions</button>
-<button id="open-palette" type="button" aria-keyshortcuts="Meta+K Control+K" title="Commands (⌘K)"><kbd>⌘K</kbd><span class="touch">Commands</span></button>
 </header>
 <div id="notice" aria-live="assertive"></div>
 <section id="past" hx-history-elt><!--past--></section>
@@ -39,9 +37,10 @@
 <form id="form" hx-post="/ui/send" hx-swap="none" hx-sync="this:drop">
 <div class="field">
 <div id="chips"></div>
-<textarea id="text" name="text" rows="1" placeholder="Ask the agent" autofocus enterkeyhint="send"></textarea>
+<textarea id="text" name="text" rows="1" placeholder="Ask the agent, or / for functions" autofocus enterkeyhint="send"></textarea>
 <div class="bar">
 <button id="attach" type="button" aria-label="Add a picture" title="Add a picture (or paste one)">+</button>
+<button id="fn" type="button" aria-label="Functions" title="Functions (/ or ⌘K)">/</button>
 <button id="model-chip" type="button" title="Change the model"></button>
 <button id="effort-chip" type="button" class="unset" title="How hard the next turn thinks"><span>effort </span>auto</button>
 <button id="ctx" type="button" hidden aria-label="context used"><span></span></button>
@@ -50,12 +49,6 @@
 </div>
 </div>
 </form>
-<dialog id="palette" aria-label="Commands">
-<input id="q" name="q" type="text" role="combobox" aria-expanded="true" placeholder="Search commands, models, sessions" autocomplete="off" spellcheck="false"
-  aria-controls="results" hx-get="/ui/palette" hx-trigger="input changed delay:60ms, palette" hx-target="#results" hx-sync="this:replace">
-<div id="results" role="listbox"></div>
-<p class="keys"><kbd>↑↓</kbd> or <kbd>⌃N</kbd><kbd>⌃P</kbd> move · <kbd>⇥</kbd> into a group · <kbd>↵</kbd> run · <kbd>esc</kbd> close</p>
-</dialog>
 <dialog id="settings" aria-label="Settings">
 <form method="dialog" class="head"><strong>Settings</strong><button type="submit" aria-label="Close">✕</button></form>
 <div id="settings-body"></div>

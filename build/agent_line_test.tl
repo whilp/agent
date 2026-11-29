@@ -1,0 +1,66 @@
+--- The line's "/" calls ([`build.agent_line`]).
+
+local Line = require("build.agent_line")
+local type Palette = require("build.agent_palette")
+local View = require("build.agent_view")
+local type Sessions = require("cosmic.agent.sessions")
+
+local function input(busy?: boolean, sessions?: {Sessions.Summary}): Palette.Input
+  local view = View.new()
+  view.session, view.model, view.busy = 7, "claude-sonnet-5-5", busy == true
+  return { q = "", theme = "system", view = view, can_sleep = false,
+    live = { { id = 7, name = "", task = "", state = "idle" }, { id = 8, name = "lint", task = "lint", state = "working" } },
+    working = 1, asleep = {}, sessions = sessions or {}, shown = 7, root = 7, keyed = false,
+    can_wake = true, can_archive = true, can_rename = true, can_spawn = true }
+end
+
+local function labels(rows: Line.Rows): {string: View.Item}
+  local out: mut {string: View.Item} = {}
+  for _, one in ipairs(rows.items) do out[one.label] = one end
+  return out
+end
+
+local function test_the_empty_line_lists_the_common_functions_and_each_fills_or_runs()
+  local by = labels(Line.items(input(), ""))
+  assert(by["/go"]!.fill == "/go " and by["/model"]!.fill == "/model " and by["/new"]!.fill == "/new ")
+  assert(by["/sessions"]!.url == "/ui/sessions" and by["/sessions"]!.fill == nil)
+  assert(by["/stop"] == nil and by["/theme"] == nil, "a rare function waits for its name")
+  assert(labels(Line.items(input(true), ""))["/stop"]!.cmd == "stop", "a turn on offers /stop, which runs")
+end
+
+local function test_a_typed_name_finds_the_rare_functions_too()
+  local rows = Line.items(input(), "the")
+  assert(rows.query == "the" and labels(rows)["/theme"] ~= nil)
+end
+
+local function test_go_lists_the_live_tree_and_the_kept_sessions()
+  local by = labels(Line.items(input(false, {
+    { id = 3, started = "2026-11-28", model = "m", messages = 2, first = "flaky test", cost = 0, context = 0 } }), "go "))
+  assert(by["Root #7"] ~= nil and by["  Child #8 lint"] ~= nil and by["#3 flaky test"] ~= nil)
+  assert(by["/go"] == nil and by["Effort: low"] == nil)
+end
+
+local function test_model_and_effort_list_their_values()
+  local m = Line.items(input(), "model son")
+  assert(m.query == "son")
+  for _, one in ipairs(m.items) do assert(one.group == "Model") end
+  local e = labels(Line.items(input(), "effort "))
+  assert(e["Effort: high"]!.cmd == "effort" and e["Effort: high"]!.arg == "high")
+end
+
+local function test_new_starts_a_session_with_the_words_as_its_task()
+  local rows = Line.items(input(), "new fix the flaky test")
+  assert(#rows.items == 1 and rows.items[1]!.cmd == "child" and rows.items[1]!.arg == "fix the flaky test")
+end
+
+local function test_a_line_that_names_no_function_has_no_rows()
+  assert(#Line.items(input(), "etc/hosts is gone").items == 0)
+  assert(#Line.items(input(), "nope x").items == 0)
+end
+
+local function test_the_view_draws_a_fill_row_with_no_request()
+  local html = View.palette(Line.items(input(), "").items, "")
+  assert(html:find('data-fill="/go "', 1, true) ~= nil)
+  local go = html:match('<button[^>]-data%-fill="/go "[^>]*>')
+  assert(go ~= nil and go:find("hx-", 1, true) == nil)
+end

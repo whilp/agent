@@ -107,6 +107,10 @@ local record View
     cmd?: string
     arg?: string
     disabled?: boolean
+    --- A row of the line ([`build.agent_line`]) that puts this text in the composer, not a request.
+    fill?: string
+    --- A function's own row in the line (drawn in mono), not one of its values.
+    fn?: boolean
   end
 
   --- One session in the session list or its detail view.
@@ -1139,9 +1143,11 @@ function View.palette(items: {View.Item}, query: string): string
         group = item.group
         out[#out + 1] = '<div class="group" role="presentation">' .. esc(group) .. "</div>"
       end
-      local attrs: mut {string} = { 'type="button" class="item" role="option"' }
+      local attrs: mut {string} = { 'type="button" class="item' .. (if item.fn == true then " fn" else "" end) .. '" role="option"' }
       if item.disabled == true then attrs[#attrs + 1] = "disabled" end
-      if item.method == "get" then
+      if item.fill ~= nil then
+        attrs[#attrs + 1] = 'data-fill="' .. Html.raw_attr(Html.escape_attr(item.fill)) .. '"'
+      elseif item.method == "get" then
         attrs[#attrs + 1] = 'hx-get="' .. Html.raw_attr(Html.escape_attr(item.url or "")) .. '" hx-target="' ..
           Html.raw_attr(Html.escape_attr(item.target or "")) .. '" hx-swap="innerHTML"'
         if item.push ~= nil then
