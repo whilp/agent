@@ -13,4 +13,6 @@ trap 'touch "$log.done"; pkill -f "test/agent_ui/serve.tl $port" 2>/dev/null; ki
 for _ in $(seq 1 240); do grep -q "serve: open" "$log" && break; sleep 0.5; done
 url=$(grep -o 'http://[^ ]*' "$log" | head -1)
 [ -n "$url" ] || { cat "$log"; exit 1; }
-SERVE_MATCH="test/agent_ui/serve.tl $port" NODE_PATH=${NODE_PATH:-$(npm root -g)} node test/agent_ui/playtest.mjs "$url" "${1:-}"
+export NODE_PATH=${NODE_PATH:-$(npm root -g)} SERVE_MATCH="test/agent_ui/serve.tl $port"
+node test/agent_ui/playtest.mjs "$url" "${1:-}"
+node test/agent_ui/mobile.mjs "$url" "${1:-}"

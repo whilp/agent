@@ -275,7 +275,7 @@ await shot(m, "6-phone-palette");
 await m.locator("#palette").evaluate((d) => d.close());
 await m.fill("#text", "a line\nanother line");
 await m.dispatchEvent("#text", "input");
-check(await aligned(m), "on a phone the send button lines up with the text's last line");
+check(await m.evaluate(() => { const f = document.querySelector(".field").getBoundingClientRect(), b = document.getElementById("send").getBoundingClientRect(); return b.right <= f.right && b.bottom <= f.bottom + 1 && b.height >= 44; }), "on a phone the send button sits at the field's bottom right and is 44 px tall");
 check(await m.inputValue("#text") === "a line\nanother line", "on a phone Enter adds a line");
 await m.tap("#send");
 await m.waitForSelector("#log .msg.user >> text=another line");

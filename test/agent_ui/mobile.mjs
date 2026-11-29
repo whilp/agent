@@ -1,0 +1,262 @@
+// The page on iPhone-sized touch screens, over the fake rpc child:
+//   node test/agent_ui/mobile.mjs <login URL> [screenshot dir]
+// Playwright's WebKit is not always installable (the cloud's network blocks its download), so this
+// uses Chromium with each iPhone's viewport, touch and pixel ratio. It checks what that can show:
+// layout, tap sizes, text sizes, touch scrolling, the palette's touch entry, the visual viewport
+// shrinking (what the on-screen keyboard does), offline and back, and the installable parts. What
+// needs a real iPhone is listed in doc/agent-mobile.md.
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+const require = createRequire(import.meta.url + "/../" + process.cwd() + "/");
+let pw;
+try { pw = require("playwright"); } catch { pw = createRequire(process.env.NODE_PATH + "/")("playwright"); }
+const { chromium, devices } = pw;
+
+const [login, shots = ""] = process.argv.slice(2);
+const origin = new URL(login).origin;
+let failed = 0;
+const errors = [];
+const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
+
+const browser = await chromium.launch();
+// The login cookie.
+const boot = await browser.newContext();
+const bp = await boot.newPage();
+await bp.goto(login);
+const cookies = await boot.cookies();
+
+const idle = (p) => p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
+const send = async (p, text) => {
+  await p.fill("#text", text);
+  await p.dispatchEvent("#text", "input");
+  await p.tap("#send");
+  await p.waitForSelector("#stop", { timeout: 3000 }).catch(() => {});
+  await idle(p);
+};
+// A touch swipe by the browser's own gesture synthesis: the page sees real touch events.
+const swipe = async (p, x, y, dx, dy) => {
+  const cdp = await p.context().newCDPSession(p);
+  const at = (t, i) => cdp.send("Input.dispatchTouchEvent", { type: t, touchPoints: t === "touchEnd" ? [] : [{ x: x + dx * i / 12, y: y + dy * i / 12 }] });
+  await at("touchStart", 0);
+  for (let i = 1; i <= 12; i++) { await at("touchMove", i); await p.waitForTimeout(16); }
+  await at("touchEnd", 12);
+  await p.waitForTimeout(700);
+  await cdp.detach();
+};
+const size = (p, sel) => p.locator(sel).first().evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
+const tall = async (p, sel, what) => {
+  const [w, h] = await size(p, sel);
+  check(h >= 44 && w >= 44, `${what} is at least 44 px (${w}×${h})`);
+};
+
+async function portrait(name) {
+  const dev = devices[name];
+  const ctx = await browser.newContext({ ...dev });
+  await ctx.addCookies(cookies);
+  const p = await ctx.newPage();
+  p.on("pageerror", (e) => errors.push(name + ": " + e.message));
+  const tag = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const shot = async (n) => { if (shots) await p.screenshot({ path: `${shots}/m-${tag}-${n}.png` }); };
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);
+
+  // Sizes of what a thumb hits, and the text sizes that keep iOS from zooming on focus.
+  await tall(p, "#open-palette", "the palette button");
+  check(await p.locator("#open-palette").isVisible() && !(await p.locator("#open-palette kbd").isVisible()), "the palette button names itself for touch, not by a key");
+  await tall(p, "#send", "Send");
+  for (const sel of ["#text", "#q"]) {
+    const px = await p.locator(sel).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    check(px >= 16, `${sel} text is ${px}px, so focus does not zoom`);
+  }
+
+  // A long turn with wide code: nothing makes the page wider; the block scrolls inside itself.
+  await send(p, "show me markdown");
+  await send(p, "run tools");
+  await send(p, "edit the retries");
+  const over = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  check(over <= 0, "no sideways scroll of the page");
+  check(await p.evaluate(() => document.scrollingElement.scrollHeight <= innerHeight + 1), "the page itself does not scroll (the log does)");
+  await shot("log");
+
+  // Tool boxes: a tap on a fold opens it, and its target is tall enough.
+  const fold = p.locator(".tool details > summary").first();
+  if (await fold.count()) {
+    await fold.scrollIntoViewIfNeeded();
+    const h = (await fold.boundingBox()).height;
+    check(h >= 44, `a fold's head is at least 44 px (${Math.round(h)})`);
+    const was = await fold.evaluate((s) => s.parentElement.open);
+    await fold.tap();
+    check(await fold.evaluate((s) => s.parentElement.open) !== was, "a tap on a fold opens or closes it");
+  }
+
+  // Touch scrolling: a swipe moves the log; a block scrolls sideways on its own.
+  await send(p, "long output");
+  const sc = p.locator("#scroller");
+  const box = await sc.boundingBox();
+  const at = () => sc.evaluate((el) => el.scrollTop);
+  const end = await at();
+  await swipe(p, box.x + 6, box.y + box.height / 2, 0, 500);
+  const up = await at();
+  check(up < end, "a swipe down scrolls the log back");
+  check(await p.locator("#jump").isVisible() || up >= end - 48, "scrolled away from the end, the Latest button shows");
+  if (await p.locator("#jump").isVisible()) {
+    await tall(p, "#jump", "the Latest button");
+    const jb = await p.locator("#jump").boundingBox(), fb = await p.locator("#form").boundingBox();
+    check(jb.y + jb.height <= fb.y + 1, "the Latest button does not cover the composer");
+    await p.tap("#jump");
+    await p.waitForTimeout(100);
+    check(await at() >= (await sc.evaluate((el) => el.scrollHeight - el.clientHeight)) - 4, "tapping Latest goes to the end");
+  }
+  const wide = p.locator(".tool pre, .msg.md pre").filter({ has: p.locator("xpath=.") });
+  const n = await wide.count();
+  let scrolled = false, overflowing = 0;
+  for (let i = 0; i < n && !scrolled; i++) {
+    const el = wide.nth(i);
+    if (!(await el.evaluate((e) => e.scrollWidth > e.clientWidth + 8 && e.getBoundingClientRect().height > 0))) continue;
+    overflowing++;
+    await el.scrollIntoViewIfNeeded();
+    const b = await el.boundingBox();
+    await swipe(p, b.x + b.width * 0.7, b.y + Math.min(b.height / 2, 20), -b.width * 0.5, 0);
+    scrolled = (await el.evaluate((e) => e.scrollLeft)) > 0;
+  }
+  check(scrolled || overflowing === 0, "a wide code block scrolls sideways inside its block");
+  check(await p.evaluate(() => scrollX === 0 && document.scrollingElement.scrollLeft === 0), "and the page stays put");
+
+  // Steer and stop by touch.
+  await p.fill("#text", "slow please");
+  await p.dispatchEvent("#text", "input");
+  await p.tap("#send");
+  await p.waitForSelector("#stop");
+  await tall(p, "#stop", "Stop");
+  await p.tap("#stop");
+  await idle(p);
+  check((await p.locator("#log .note").last().textContent()) === "stopped", "a tap on Stop stops the turn");
+
+  // The palette by touch: the button, a search, a tap on a row.
+  await p.tap("#open-palette");
+  await p.waitForSelector("#palette[open] #results .item");
+  await tall(p, "#results .item", "a palette row");
+  await shot("palette");
+  const pb = await p.locator("#palette").boundingBox();
+  check(pb.x >= 0 && pb.x + pb.width <= dev.viewport.width && pb.y >= 0, "the palette fits the screen");
+  await p.keyboard.type("haiku");
+  await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Model: haiku"));
+  await p.locator("#results .item").first().tap();
+  await p.waitForSelector("#log .note >> text=the next turn uses haiku");
+  await p.waitForFunction(() => !document.getElementById("palette").open, null, { timeout: 2000 }).catch(() => {});
+  check(!(await p.evaluate(() => document.getElementById("palette").open)), "a tap on a row runs it and closes the palette");
+  // A tap outside the dialog closes it.
+  await p.tap("#open-palette");
+  await p.waitForSelector("#palette[open]");
+  await p.touchscreen.tap(dev.viewport.width / 2, dev.viewport.height - 6);
+  await p.waitForFunction(() => !document.getElementById("palette").open, null, { timeout: 2000 }).catch(() => {});
+  check(!(await p.evaluate(() => document.getElementById("palette").open)), "a tap on the backdrop closes the palette");
+
+  // Settings, by touch: text fields are 16 px, buttons 44 px.
+  await p.tap("#open-palette");
+  await p.waitForSelector("#palette[open] #results .item");
+  await p.keyboard.type("settings");
+  await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Settings"));
+  await p.locator("#results .item").first().tap();
+  await p.waitForSelector("#settings[open] form");
+  const spx = await p.locator("#settings-body input[type=password]").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  check(spx >= 16, `a settings field's text is ${spx}px`);
+  await tall(p, "#settings-body button[type=submit]", "a settings button");
+  await tall(p, "#settings .head button", "the settings close button");
+  await shot("settings");
+  await p.tap("#settings .head button");
+
+  // Archive / sessions: a kept session opens by tap, and Back comes home.
+  await p.tap("#open-palette");
+  await p.waitForSelector("#palette[open] #results .item");
+  await p.keyboard.type("flaky");
+  await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("#6"));
+  await p.locator("#results .item").first().tap();
+  await p.waitForSelector("#pastbar");
+  const pbs = p.locator("#pastbar button").first();
+  await tall(p, "#pastbar button", "a kept session's button");
+  check(!(await p.evaluate(() => document.scrollingElement.scrollWidth > innerWidth)), "a kept session fits the width");
+  await shot("session");
+  await p.goBack();
+  await p.waitForFunction(() => document.getElementById("past").childElementCount === 0);
+
+  // The keyboard: the visual viewport shrinks; the composer must stay on screen, the header too.
+  await p.tap("#text");
+  const full = dev.viewport.height, kb = Math.round(full * 0.42);
+  await p.setViewportSize({ width: dev.viewport.width, height: full - kb });
+  await p.waitForTimeout(150);
+  const vis = await p.evaluate(() => {
+    const f = document.getElementById("form").getBoundingClientRect(), h = document.getElementById("top").getBoundingClientRect();
+    const v = window.visualViewport;
+    return { formBottom: f.bottom, vh: v.height, headTop: h.top, scrollY: scrollY, area: document.getElementById("scroller").clientHeight };
+  });
+  check(vis.formBottom <= vis.vh + 1, `with the keyboard up the composer is above it (${Math.round(vis.formBottom)} ≤ ${Math.round(vis.vh)})`);
+  check(vis.headTop >= 0 && vis.scrollY === 0, "and the header stays in view");
+  check(vis.area >= 60, `and the log keeps room (${Math.round(vis.area)} px)`);
+  await shot("keyboard");
+  await p.setViewportSize(dev.viewport);
+
+  // Offline: the dot says so; online again, the log is whole and not doubled.
+  const users = () => p.locator("#log .msg.user").count();
+  const before = await users();
+  await ctx.setOffline(true);
+  await p.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await p.waitForSelector("#link.down", { timeout: 15000 }).catch(() => {});
+  check(await p.locator("#link.down").count() === 1, "offline shows the link as down");
+  await p.fill("#text", "kept draft");
+  await p.dispatchEvent("#text", "input");
+  await ctx.setOffline(false);
+  await p.evaluate(() => window.dispatchEvent(new Event("online")));
+  await p.waitForSelector("#link.up", { timeout: 20000 });
+  await p.waitForTimeout(400);
+  check(await users() === before, `back online, each message is there once (${before})`);
+  check(await p.inputValue("#text") === "kept draft", "and a draft in the composer survives the reconnect");
+  await p.fill("#text", "");
+  await p.dispatchEvent("#text", "input");
+
+  await ctx.close();
+}
+
+async function landscape(name) {
+  const dev = devices[name];
+  const ctx = await browser.newContext({ ...dev });
+  await ctx.addCookies(cookies);
+  const p = await ctx.newPage();
+  p.on("pageerror", (e) => errors.push(name + ": " + e.message));
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);
+  const tag = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  if (shots) await p.screenshot({ path: `${shots}/m-${tag}.png` });
+  const room = await p.locator("#scroller").evaluate((el) => el.clientHeight);
+  check(room >= 100, `the log keeps ${room} px of a landscape screen`);
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
+  await tall(p, "#open-palette", "the palette button");
+  await ctx.close();
+}
+
+for (const n of ["iPhone SE", "iPhone 13", "iPhone 15 Pro Max"]) await portrait(n);
+for (const n of ["iPhone SE landscape", "iPhone 13 landscape"]) await landscape(n);
+
+// What makes it installable and native-feeling, read from the page's own head.
+{
+  const html = await (await bp.request.get(origin + "/")).text();
+  const css = await (await bp.request.get(origin + "/app.css")).text();
+  const meta = (n) => (html.match(new RegExp(`<meta name="${n}" content="([^"]*)"`)) || [])[1];
+  check(/viewport-fit=cover/.test(meta("viewport") || ""), "the viewport covers the notch (viewport-fit=cover)");
+  check(!/maximum-scale|user-scalable/.test(meta("viewport") || ""), "and still lets people zoom");
+  check(meta("apple-mobile-web-app-capable") === "yes", "the home-screen app runs standalone");
+  check(["black-translucent", "black", "default"].includes(meta("apple-mobile-web-app-status-bar-style")), "the status bar style is set");
+  check(!!meta("theme-color"), "the theme color is set");
+  for (const side of ["top", "right", "bottom", "left"]) check(css.includes(`safe-area-inset-${side}`), `the CSS honors safe-area-inset-${side}`);
+  const icon = Buffer.from(await (await bp.request.get(origin + "/apple-touch-icon.png")).body());
+  check(icon.readUInt32BE(16) === 180 && icon.readUInt32BE(20) === 180, "the apple-touch-icon is 180×180");
+  const manifest = await (await bp.request.get(origin + "/manifest.webmanifest")).json();
+  check(manifest.display === "standalone" && manifest.start_url === "/", "the manifest is standalone from /");
+}
+
+check(errors.length === 0, "no script errors" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
+await browser.close();
+console.log(failed ? `${failed} failed` : "mobile: all passed");
+process.exit(failed ? 1 : 0);
