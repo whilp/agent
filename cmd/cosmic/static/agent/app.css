@@ -1,11 +1,39 @@
-:root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --dim: #6e6e73; --line: #d2d2d7; --me: #e8f0fe;
-  --tool: #f5f5f7; --bad: #b3261e; --ok: #1e7d32; --accent: #0a60ff; --pick: #e3ecff; --shadow: 0 12px 40px rgba(0,0,0,.18);
-  --hl-k: #a626a4; --hl-s: #50a14f; --hl-n: #986801; --hl-f: #4078f2; --hl-t: #0184bc; }
-@media (prefers-color-scheme: dark) {
-  :root { --fg: #f5f5f7; --bg: #1c1c1e; --dim: #98989d; --line: #3a3a3c; --me: #1f3350; --tool: #2c2c2e; --bad: #ff6b60;
-    --ok: #4cd964; --accent: #3d82ff; --pick: #24364f; --shadow: 0 12px 40px rgba(0,0,0,.6);
-    --hl-k: #c678dd; --hl-s: #98c379; --hl-n: #d19a66; --hl-f: #61afef; --hl-t: #56b6c2; }
+/* Themes. Every color of the page, syntax colors among them, is one of these tokens, so a theme is
+   one block that sets them all. <html data-theme="..."> picks one (the palette's Theme rows set it,
+   and the browser keeps the choice); with none the page has the main theme, and "system" follows the
+   system's light or dark. The main theme is GitHub Dark Colorblind: blue for success and additions, orange for
+   failures and deletions. */
+:root, :root[data-theme="github-dark-colorblind"] {
+  color-scheme: dark;
+  --bg: #0d1117; --bg-subtle: #161b22; --bg-inset: #010409; --fg: #e6edf3; --dim: #8d96a0;
+  --line: #30363d; --line-muted: #21262d; --accent: #4493f8; --accent-bg: #1f6feb; --on-accent: #ffffff;
+  --me: #1c2d41; --pick: #1f2a3a; --ok: #58a6ff; --bad: #f0883e; --warn: #d29922;
+  --add-bg: rgba(56, 139, 253, .15); --del-bg: rgba(219, 109, 40, .15); --add-fg: #79c0ff; --del-fg: #ffa657;
+  --bad-bg: rgba(219, 109, 40, .10); --backdrop: rgba(1, 4, 9, .6); --shadow: 0 12px 40px rgba(1, 4, 9, .8);
+  --hl-k: #ec8e2c; --hl-s: #a5d6ff; --hl-n: #79c0ff; --hl-f: #d2a8ff; --hl-t: #fdac54; --hl-p: #79c0ff; --hl-c: #8b949e;
 }
+:root[data-theme="github-light-colorblind"] {
+  color-scheme: light;
+  --bg: #ffffff; --bg-subtle: #f6f8fa; --bg-inset: #f6f8fa; --fg: #1f2328; --dim: #656d76;
+  --line: #d0d7de; --line-muted: #eaeef2; --accent: #0969da; --accent-bg: #0969da; --on-accent: #ffffff;
+  --me: #ddf4ff; --pick: #eaf3ff; --ok: #0969da; --bad: #bc4c00; --warn: #9a6700;
+  --add-bg: rgba(84, 174, 255, .2); --del-bg: rgba(255, 158, 74, .2); --add-fg: #0550ae; --del-fg: #953800;
+  --bad-bg: rgba(255, 158, 74, .12); --backdrop: rgba(31, 35, 40, .3); --shadow: 0 12px 40px rgba(31, 35, 40, .18);
+  --hl-k: #b35900; --hl-s: #0a3069; --hl-n: #0550ae; --hl-f: #8250df; --hl-t: #953800; --hl-p: #0550ae; --hl-c: #6e7781;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] {
+    color-scheme: light;
+    --bg: #ffffff; --bg-subtle: #f6f8fa; --bg-inset: #f6f8fa; --fg: #1f2328; --dim: #656d76;
+    --line: #d0d7de; --line-muted: #eaeef2; --accent: #0969da; --accent-bg: #0969da; --on-accent: #ffffff;
+    --me: #ddf4ff; --pick: #eaf3ff; --ok: #0969da; --bad: #bc4c00; --warn: #9a6700;
+    --add-bg: rgba(84, 174, 255, .2); --del-bg: rgba(255, 158, 74, .2); --add-fg: #0550ae; --del-fg: #953800;
+    --bad-bg: rgba(255, 158, 74, .12); --backdrop: rgba(31, 35, 40, .3); --shadow: 0 12px 40px rgba(31, 35, 40, .18);
+    --hl-k: #b35900; --hl-s: #0a3069; --hl-n: #0550ae; --hl-f: #8250df; --hl-t: #953800; --hl-p: #0550ae; --hl-c: #6e7781;
+  }
+}
+/* The names older rules use. */
+:root { --tool: var(--bg-subtle); }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { height: 100%; }
 body { margin: 0; font: 16px/1.5 system-ui, -apple-system, sans-serif; color: var(--fg); background: var(--bg);
@@ -13,7 +41,7 @@ body { margin: 0; font: 16px/1.5 system-ui, -apple-system, sans-serif; color: va
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--tool); color: inherit; cursor: pointer; }
-button[type=submit] { background: var(--accent); border-color: var(--accent); color: #fff; }
+button[type=submit] { background: var(--accent-bg); border-color: var(--accent-bg); color: var(--on-accent); }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
@@ -97,7 +125,7 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 .tool pre { margin: 0; padding: 8px 12px; border-top: 1px solid var(--line); max-height: 45dvh; overflow: auto;
   font: 13px/1.45 ui-monospace, monospace; white-space: pre; tab-size: 2; }
 .tool pre.out { background: var(--tool); }
-.tool pre.err { background: color-mix(in srgb, var(--bad) 8%, var(--bg)); color: var(--bad); white-space: pre-wrap; }
+.tool pre.err { background: var(--bad-bg); color: var(--bad); white-space: pre-wrap; }
 .tool .more { display: block; color: var(--dim); font-style: italic; padding-top: 4px; }
 .tool details.code > summary, .tool details.change > summary { cursor: pointer; font-size: 12px; color: var(--dim);
   padding: 4px 12px; border-top: 1px solid var(--line); list-style: none; user-select: none; }
@@ -115,14 +143,14 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 .tool div.change { padding: 4px 12px; font-size: 12px; }
 .tool .change .add { color: var(--ok); }
 .tool .change .del { color: var(--bad); }
-pre.diff span.add { display: inline-block; min-width: 100%; background: color-mix(in srgb, var(--ok) 14%, transparent); color: inherit; }
-pre.diff span.del { display: inline-block; min-width: 100%; background: color-mix(in srgb, var(--bad) 14%, transparent); color: inherit; }
+pre.diff span.add { display: inline-block; min-width: 100%; background: var(--add-bg); color: var(--add-fg); }
+pre.diff span.del { display: inline-block; min-width: 100%; background: var(--del-bg); color: var(--del-fg); }
 pre.diff span.hunk, .hl .hunk { color: var(--dim); }
 
 /* syntax colors */
 .hl .k { color: var(--hl-k); } .hl .s { color: var(--hl-s); } .hl .n { color: var(--hl-n); }
-.hl .c { color: var(--dim); font-style: italic; } .hl .f { color: var(--hl-f); } .hl .t { color: var(--hl-t); }
-.hl .p { color: var(--hl-f); } .hl .add { color: var(--ok); } .hl .del { color: var(--bad); }
+.hl .c { color: var(--hl-c); font-style: italic; } .hl .f { color: var(--hl-f); } .hl .t { color: var(--hl-t); }
+.hl .p { color: var(--hl-p); } .hl .add { color: var(--add-fg); } .hl .del { color: var(--del-fg); }
 pre { margin: 8px 0; overflow-x: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
 
 /* the composer */
@@ -137,7 +165,7 @@ pre { margin: 8px 0; overflow-x: auto; font: 13px/1.4 ui-monospace, monospace; w
 /* dialogs: the palette and the settings */
 dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: inherit; padding: 0;
   box-shadow: var(--shadow); width: min(36rem, calc(100vw - 24px)); }
-dialog::backdrop { background: rgba(0,0,0,.25); }
+dialog::backdrop { background: var(--backdrop); }
 dialog#palette { margin-top: 12dvh; max-height: 70dvh; }
 dialog#palette[open] { display: flex; flex-direction: column; }
 #q { font: inherit; font-size: 17px; width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 14px 16px;

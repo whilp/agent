@@ -8,6 +8,47 @@ const scroller = $("scroller"), box = $("text"), form = $("form"), palette = $("
 const results = $("results"), settings = $("settings"), jump = $("jump"), notice = $("notice");
 const coarse = matchMedia("(pointer: coarse)").matches;
 
+// Themes: the page's colors are tokens of app.css, one block a theme. The palette's Theme rows,
+// added here since the choice lives in this browser, set <html data-theme>; the bar's color follows.
+const THEMES = [
+  ["github-dark-colorblind", "GitHub Dark Colorblind"],
+  ["github-light-colorblind", "GitHub Light Colorblind"],
+  ["system", "Same as the system"],
+];
+function theme(name) {
+  if (name) document.documentElement.dataset.theme = name;
+  else delete document.documentElement.dataset.theme;
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) { m.removeAttribute("media"); m.content = bg; }
+}
+function savedTheme() { try { return localStorage.getItem("theme"); } catch (err) { return null; } }
+theme(savedTheme());
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => theme(savedTheme()));
+function themeRows(query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const now = savedTheme() || THEMES[0][0];
+  const rows = THEMES.filter(([, label]) => words.every((w) => ("theme " + label).toLowerCase().includes(w)));
+  if (rows.length === 0) return;
+  results.querySelector(".empty")?.remove();
+  const group = document.createElement("div");
+  group.className = "group"; group.setAttribute("role", "presentation"); group.textContent = "Theme";
+  results.append(group);
+  for (const [name, label] of rows) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "item"; b.setAttribute("role", "option"); b.dataset.pickTheme = name;
+    b.textContent = "Theme: " + label;
+    if (name === now) { const s = document.createElement("small"); s.textContent = "current"; b.append(" ", s); }
+    results.append(b);
+  }
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest && ev.target.closest("[data-pick-theme]");
+  if (!b) return;
+  try { localStorage.setItem("theme", b.dataset.pickTheme); } catch (err) { /* kept for this page only */ }
+  theme(b.dataset.pickTheme);
+  palette.close();
+});
+
 // The log stays at its end while the reader is there; if they scrolled up, a button offers the end.
 let stuck = true;
 const atEnd = () => scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 48;
@@ -110,7 +151,7 @@ function runPicked() {
   if (one) one.click();
 }
 q.addEventListener("htmx:configRequest", (ev) => { asked = ev.detail.parameters.q; });
-results.addEventListener("htmx:afterSwap", () => pick(0));
+results.addEventListener("htmx:afterSwap", () => { themeRows(asked || ""); pick(0); });
 results.addEventListener("htmx:afterSettle", () => {
   shownFor = asked;
   if (waiting && shownFor === q.value) { waiting = false; runPicked(); }

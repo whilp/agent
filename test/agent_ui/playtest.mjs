@@ -170,6 +170,24 @@ check(true, "a setting saves from its dialog");
 await shot(p, "4-desktop-settings");
 await p.keyboard.press("Escape");
 
+// Themes: the main one is GitHub Dark Colorblind; a palette row picks another, and it stays.
+const bg = () => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
+check(await bg() === "rgb(13, 17, 23)", "the main theme is GitHub Dark Colorblind");
+await p.keyboard.press("Control+k");
+await p.keyboard.type("theme light");
+await p.waitForFunction(() => { const all = document.querySelectorAll("#results .item"); return all.length === 1 && all[0].textContent.includes("Light"); });
+await p.keyboard.press("Enter");
+await p.waitForFunction(() => !document.getElementById("palette").open);
+check(await bg() === "rgb(255, 255, 255)", "a Theme row sets the theme");
+check(await p.getAttribute('meta[name="theme-color"]', "content") === "#ffffff", "the bar's color follows the theme");
+await p.reload();
+await p.waitForSelector("#link.up");
+check(await bg() === "rgb(255, 255, 255)", "the theme stays across a reload");
+await shot(p, "7-desktop-light");
+await p.evaluate(() => { localStorage.removeItem("theme"); });
+await p.reload();
+await p.waitForSelector("#link.up");
+
 // Losing the connection shows, and coming back replays nothing twice.
 await ctx.setOffline(true);
 await p.evaluate(() => fetch("/ui/palette").catch(() => {}));
