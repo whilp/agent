@@ -443,3 +443,5 @@ details.msg.report.bad > summary .state { color: var(--bad); }
 details.msg.report > summary .gist { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 details.msg.report[open] > summary .gist { display: none; }
 @media (pointer: coarse), (hover: none) { #slash .item { min-height: var(--tap); align-items: center; } #menu button { min-height: var(--tap); } }
+/* the events page (/events/view) */
+.evstats h3 { font-size: 13px; margin: 14px 0 4px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }

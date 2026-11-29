@@ -6,6 +6,7 @@ local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Serve = require("build.agent_serve")
+local Events = require("build.agent_events")
 local type Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
@@ -64,7 +65,8 @@ local OWN <const>: Tailscale.WhoIs = {
   own = true,
 }
 
-local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string, sid?: string, assets?: Assets.Source): Fixture
+local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string, sid?: string, assets?: Assets.Source,
+                       events?: Events.Store): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
@@ -76,6 +78,7 @@ local function fixture(library?: Serve.Library, origin?: string, changed?: funct
     login = login,
     sid = sid,
     assets = assets,
+    events = events,
     socket = if login ~= nil then SOCKET else nil end,
     whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
       if address == "100.64.0.1" then return OWN end
@@ -1259,5 +1262,44 @@ local function test_a_child_page_from_an_index_that_lost_its_marks_is_an_error(t
     assert(get(client, "/").status == 200)
     local res = get(client, "/s/8")
     assert(res.status == 500 and res.body:find("sse-connect", 1, true) ~= nil, tostring(res.status))
+  end)
+end
+
+local function test_the_page_sends_its_events_and_the_server_times_its_requests_and_turns()
+  local store = assert(Events.open(nil))
+  local fx = fixture(nil, nil, nil, nil, nil, nil, store)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local batch = '{"page":"p1","events":[{"k":"click","n":"button#send"}]}'
+    -- A beacon carries the cookie and the Origin, no header of the page's: that is enough, and a foreign Origin is not.
+    assert(client:post("/events/batch", { body = batch, content_type = "text/plain", headers = headers({ origin = ORIGIN }) }).status == 204)
+    assert(client:post("/events/batch", { body = batch, content_type = "text/plain",
+      headers = headers({ origin = "https://elsewhere.example" }) }).status == 403)
+    assert(client:post("/events/batch", { body = "[1]", content_type = "text/plain", headers = headers({ origin = ORIGIN }) }).status == 400)
+    assert(command(client, { type = "abort" }).status == 204)
+    assert(client:post("/ui/send", { body = "text=hi", content_type = "application/x-www-form-urlencoded",
+      headers = headers({ ["x-agent-ui"] = "1", origin = ORIGIN }) }).status == 204)
+    fx.built.feed('{"type":"session","id":5}')
+    fx.built.feed('{"type":"message","message":{"role":"user","content":"hi"}}')
+    fx.built.feed('{"type":"delta","text":"he"}')
+    fx.built.feed('{"type":"end","ok":true}')
+    local turns = Events.recent(store, 10, "turn")
+    assert(#turns == 3 and turns[1]!.name == "total" and turns[2]!.name == "first_words" and turns[1]!.session == 5)
+    local view = get(client, "/events/view", { headers = { ["hx-request"] = "true" } })
+    assert(view.status == 200 and view.body:find("button#send", 1, true) ~= nil, view.body)
+    local json = get(client, "/events/recent.json", { query = { n = "50" } })
+    assert(json.status == 200)
+    local body = json.body
+    assert(body:find('"POST /events/batch"', 1, true) == nil, "a batch is not timed")
+    assert(body:find('"POST /command"', 1, true) ~= nil and body:find('"GET /events/view"', 1, true) ~= nil, body)
+  end)
+end
+
+local function test_a_server_with_no_events_kept_takes_a_batch_and_shows_none()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(client:post("/events/batch", { body = "{}", content_type = "text/plain", headers = headers({ origin = ORIGIN }) }).status == 204)
+    assert(get(client, "/events/view").status == 404)
   end)
 end

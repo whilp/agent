@@ -36,6 +36,7 @@ local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local Palette = require("build.agent_palette")
+local Events = require("build.agent_events")
 local View = require("build.agent_view")
 local Json = require("cosmic.json")
 local plural = require("build.plural")
@@ -99,6 +100,8 @@ local record Serve
     --- Starts child session `id` again, one that is not live (a server that started again ends its children):
     --- true, or false and why. Nil where the page starts none.
     wake?: function(id: integer, parent: integer): boolean, string
+    --- Where the page's events and the server's own are kept ([`build.agent_events`]); nil for none.
+    events?: Events.Store
   end
 
   --- What the page reads of the kept sessions: the newest of this
@@ -153,6 +156,8 @@ local record Serve
     --- Opens the login URL in a browser, where no page has come back [`Serve.OPEN_WAIT_NS`]
     --- after the server is up: so a restart under a page that is open opens no other.
     open?: function(url: string)
+    --- As in [`Serve.Options`].
+    events?: Events.Store
   end
 
   --- A built page.
@@ -266,6 +271,7 @@ end
 local FILES <const>: {{string}} = {
   { "/", "index.html", "text/html; charset=utf-8" },
   { "/app.js", "app.js", "text/javascript; charset=utf-8" },
+  { "/events.js", "events.js", "text/javascript; charset=utf-8" },
   { "/app.css", "app.css", "text/css; charset=utf-8" },
   { "/sw.js", "sw.js", "text/javascript; charset=utf-8" },
   { "/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json" },
@@ -283,6 +289,8 @@ local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmani
   ["/icon-192.png"] = true, ["/icon-512.png"] = true, ["/icon-maskable.png"] = true }
 
 local TOPIC <const> = "agent"
+--- The paths whose requests are not timed: the page's polling and its event batches (its files, with a dot, neither).
+local UNTIMED <const>: {string: boolean} = { ["/version"] = true, ["/events/batch"] = true }
 local MAX_COMMAND <const> = 256 * 1024
 --- The most pictures to a message, and the bytes of pictures the server keeps for the page.
 local record Picture
@@ -576,6 +584,10 @@ function Serve.build(options: Serve.Options): Serve.Built
     --- What the session is called ([`Sessions.rename`]): "" for no name.
     mut name: string
     close?: function()
+    --- When the page last sent a prompt, when the turn began, and whether its first words came (monotonic ns; 0 for none).
+    mut sent_at: integer
+    mut turn_at: integer
+    mut first: boolean
   end
   local lanes: mut {Lane} = {}
   -- How many lanes were made: each lane's topic is its own number, never reused, as an ended child leaves `lanes`.
@@ -584,7 +596,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     made_lanes = made_lanes + 1
     local lane: Lane = { view = View.new(), kept = new_kept(), seq = 0,
       topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
-      parent = parent, task = task, name = "", close = close }
+      parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false }
     lanes[#lanes + 1] = lane
     return lane
   end
@@ -638,9 +650,42 @@ function Serve.build(options: Serve.Options): Serve.Built
   -- known (past_view's neighbors, below).
   local history_html: function(id: integer): string = function(_id: integer): string return "" end
 
+  local store = options.events
+
+  --- A turn's times, as the server sees them: from the page's send (or the turn's start) to its first words,
+  --- and to its end.
+  local function turn_times(lane: Lane, was_busy: boolean, line: string)
+    if store == nil then return end
+    local now = Clock.monotonic_ns()
+    if not was_busy and lane.view.busy then
+      lane.turn_at = if lane.sent_at > 0 then lane.sent_at else now end
+      lane.sent_at, lane.first = 0, false
+      if lane.turn_at < now then
+        Events.note(store, "turn", "start", (now - lane.turn_at) / 1e6, lane.view.session)
+      end
+    end
+    if lane.turn_at > 0 and not lane.first and line:find('"delta"', 1, true) ~= nil then
+      lane.first = true
+      Events.note(store, "turn", "first_words", (now - lane.turn_at) / 1e6, lane.view.session)
+    end
+    if was_busy and not lane.view.busy and lane.turn_at > 0 then
+      local object, _ = Json.decode_object(line)
+      local trouble = if object ~= nil then object["error"] else nil end
+      Events.note(store, "turn", "total", (now - lane.turn_at) / 1e6, lane.view.session, {
+        ok = object ~= nil and object["ok"] == true, error = if trouble is string then View.cut(trouble, 200) else Json.null end,
+        child = lane ~= root })
+      if trouble is string and trouble ~= "" then
+        Events.note(store, "error", "turn", nil, lane.view.session, { error = View.cut(trouble, 200) })
+      end
+      lane.turn_at = 0
+    end
+  end
+
   local function ui_feed(lane: Lane, line: string)
     local before = lane.view.session
+    local was_busy = lane.view.busy
     for _, out in ipairs(View.render(lane.view, line)) do ui_publish(lane, out) end
+    turn_times(lane, was_busy, line)
     if line:find('"session"', 1, true) == nil and line:find('"name"', 1, true) == nil then
       return
     end
@@ -893,6 +938,10 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
+    if store ~= nil then
+      if kind == "prompt" then lane.sent_at = Clock.monotonic_ns() end
+      Events.note(store, "cmd", kind, nil, lane.view.session, { images = if images ~= nil and #images > 0 then #images else Json.null end })
+    end
     local line = if text == nil then Json.encode({ type = kind })
       elseif images ~= nil and #images > 0 then Json.encode({ type = kind, text = text, images = Json.array(images) })
       else Json.encode({ type = kind, text = text }) end
@@ -996,7 +1045,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       root = root.view.session, models = options.library.models,
       keyed = settings ~= nil and settings["OPENROUTER_API_KEY"] == true,
       can_wake = options.wake ~= nil, can_archive = options.library.archive ~= nil,
-      can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil,
+      can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil,
     }
   end
 
@@ -1323,6 +1372,38 @@ function Serve.build(options: Serve.Options): Serve.Built
       if Htmx.partial(req) then return ui_html(html) end
       return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
     end),
+    -- The page's events, in batches: on the cookie and the Origin alone, as a beacon (sent as the page is hidden)
+    -- carries no header of the page's.
+    Web.post("/events/batch", function(req: Web.Request): Web.Response
+      local from = req:header("origin")
+      if from == nil or not (from == origin or from == origin_name or from == public) then
+        return not_from_page("an event")
+      end
+      if store == nil then return Web.empty(204) end
+      local body, _ = req:text()
+      if body == nil then return Web.text("no body\n", { status = 400 }) end
+      local _, why = Events.ingest(store, body)
+      if why ~= "" then
+        return Web.text(why .. "\n", { status = if #body > Events.MAX_BODY then 413 else 400 end })
+      end
+      return Web.empty(204)
+    end),
+    -- What the events say: the timings, what is used most, the latest trouble.
+    Web.get("/events/view", function(req: Web.Request): Web.Response
+      if store == nil then return Web.text("this server keeps no events\n", { status = 404 }) end
+      local html = Events.html(Events.summary(store))
+      if Htmx.partial(req) then return ui_html(html) end
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+    end),
+    -- The latest events as JSON (`?n=` how many, at most 1000; `?kind=` one kind), for a script.
+    Web.get("/events/recent.json", function(req: Web.Request): Web.Response
+      if store == nil then return Web.text("this server keeps no events\n", { status = 404 }) end
+      local query, _ = req:query()
+      local n = if query ~= nil then math.tointeger(tonumber(Url.query_first(query, "n") or "")) else nil end
+      local kind = if query ~= nil then Url.query_first(query, "kind") else nil end
+      return Web.text(Events.json(Events.recent(store, n or 200, kind)),
+        { headers = { ["content-type"] = "application/json", ["cache-control"] = "no-store" } })
+    end),
     Web.get("/ui/settings", function(_req: Web.Request): Web.Response
       return ui_settings("")
     end),
@@ -1352,6 +1433,25 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   local middleware: mut {Web.Middleware} = { Headers.middleware{ csp = Csp.htmx_default(), referrer_policy = "no-referrer" } }
+  if store ~= nil then
+    -- Each request's route, status and time; the page's own polling, its batches and its files are left out.
+    local kept_store = store
+    middleware[#middleware + 1] = function(inner: Web.Handler): Web.Handler
+      return function(req: Web.Request): Web.Response
+        if UNTIMED[req.path] == true or req.path:find(".", 1, true) ~= nil then
+          return inner(req)
+        end
+        local t0 = Clock.monotonic_ns()
+        local res = inner(req)
+        local name = req.method .. " " .. Events.route(req.path)
+        Events.note(kept_store, "req", name, (Clock.monotonic_ns() - t0) / 1e6, nil, { status = res.status })
+        if res.status >= 500 then
+          Events.note(kept_store, "error", "http " .. tostring(res.status), nil, nil, { route = name })
+        end
+        return res
+      end
+    end
+  end
   if options.login ~= nil then
     -- Who asked, from the daemon's headers at the socket alone; elsewhere nobody, and the token as before.
     middleware[#middleware + 1] = Web.tailnet{ socket = assert(options.socket, "a login comes with a socket"),
@@ -1483,6 +1583,8 @@ function Serve.main(setup: Serve.Setup): integer
       hand_on(line)
     end)
     over = true
+    Events.note(setup.events, if signalled ~= nil then "rpc" else "rpc_exit" end, "root", nil, nil,
+      { why = why, code = if result ~= nil and result.code ~= nil then result.code else Json.null end })
     if signalled ~= nil then return end
     built.finish(why)
     code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 1 end
@@ -1497,8 +1599,12 @@ function Serve.main(setup: Serve.Setup): integer
     local at = server
     if at == nil or not setup.ready() then return false, "" end
     local started, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
-    if started == nil then return false, tostring(why) end
+    if started == nil then
+      Events.note(setup.events, "error", "rpc start", nil, nil, { why = tostring(why) })
+      return false, tostring(why)
+    end
     child = started
+    Events.note(setup.events, "rpc", "start")
     local built = assert(made)
     Poll.spawn(function() pump(started, at, built) end)
     return true, ""
@@ -1541,6 +1647,7 @@ function Serve.main(setup: Serve.Setup): integer
         last = ""
       end
     end, function() tells[lane.session()] = nil end)
+    Events.note(setup.events, "rpc", "child_exit", nil, lane.session(), { why = why })
     lane.finish(why)
   end
 
@@ -1591,6 +1698,7 @@ function Serve.main(setup: Serve.Setup): integer
       waited = waited + DRAIN_STEP_NS
     end
     if lane.session() == 0 then return nil, "its process ended before it started" end
+    Events.note(setup.events, "rpc", "child_start", waited / 1e6, lane.session(), { woke = id ~= nil })
     tells[lane.session()] = send
     if task ~= "" then
       local ok, trouble = send(assert(Json.encode({ type = "prompt", text = task })))
@@ -1669,6 +1777,7 @@ function Serve.main(setup: Serve.Setup): integer
     socket = socket,
     sid = setup.sid,
     assets = if setup.assets ~= nil then Serve.assets(setup.assets) else nil end,
+    events = setup.events,
     started = function(): boolean return child ~= nil end,
     changed = function()
       local ok, why = begin()
@@ -1702,6 +1811,16 @@ function Serve.main(setup: Serve.Setup): integer
           at:stop()
           return
         end
+      end
+      local kept_events = setup.events
+      if kept_events ~= nil then
+        -- The server's events are written every two seconds, and the page's as each batch comes.
+        Poll.spawn(function()
+          while not over do
+            local _, _ = Clock.sleep(Clock.seconds(2))
+            local _, _ = Events.flush(kept_events)
+          end
+        end)
       end
       local ok, why = begin()
       if not ok and why ~= "" then
@@ -1758,6 +1877,8 @@ function Serve.main(setup: Serve.Setup): integer
     local _, _ = one:close()
   end
   if guard ~= nil then local _, _ = guard:release() end
+  local kept_events = setup.events
+  if kept_events ~= nil then local _, _ = Events.flush(kept_events) end
   if failed ~= "" then
     say("serve: the session did not start: " .. failed)
     return 2

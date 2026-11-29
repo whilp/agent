@@ -53,6 +53,8 @@ local record Palette
     can_archive: boolean
     can_rename: boolean
     can_spawn: boolean
+    --- Whether the server keeps events ([`build.agent_events`]): the Events row shows them.
+    events?: boolean
   end
 
   items: function(input: Palette.Input): {View.Item}
@@ -235,6 +237,10 @@ function Palette.items(input: Palette.Input): {View.Item}
   end
   add({ group = "View", label = "All sessions", hint = "list", words = "sessions list history browse all", method = "get",
     url = "/ui/sessions", target = "#past", push = "/list" })
+  if input.events == true then
+    add({ group = "View", label = "Events", hint = "timings, use, errors", words = "stats analytics metrics timings logs performance errors",
+      method = "get", url = "/events/view", target = "#past", push = "/events/view" })
+  end
   add({ group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get",
     url = "/ui/settings", target = "#settings-body" })
   for _, t in ipairs(View.theme_items(input.theme)) do add(t) end

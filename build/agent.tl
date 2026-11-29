@@ -124,6 +124,7 @@ local Prompt = require("cosmic.agent.prompt")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local type Serve = require("build.agent_serve")
+local Events = require("build.agent_events")
 local Settings = require("cosmic.agent.settings")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
@@ -1831,8 +1832,16 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       end
     end
   end
+  -- The page's events and the server's own, in a file of their own beside settings.db ([`build.agent_events`]).
+  local events: Events.Store? = nil
+  if kept_path ~= nil then
+    local opened, why = Events.open(Fs.dirname(kept_path) .. "/events.db", r.complain)
+    if opened == nil then r.complain("serve: no events are kept: " .. why) end
+    events = opened
+  end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   return Page.main{
+    events = events,
     command = command, child = child, port = port, say = r.complain, library = library, origin = origin,
     socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"], assets = got.values["--assets"],
     ready = function(): boolean

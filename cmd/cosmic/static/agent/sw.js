@@ -4,7 +4,7 @@
 // the server is up. htmx, under /_web/ at a path that names its version, is kept as it is first
 // fetched. Events, commands, fragments and sessions always go to the network.
 const CACHE = "cosmic-agent-v3";
-const SHELL = ["/", "/app.js", "/app.css", "/icon.svg", "/icon-192.png", "/manifest.webmanifest"];
+const SHELL = ["/", "/app.js", "/events.js", "/app.css", "/icon.svg", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (ev) => {
   ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

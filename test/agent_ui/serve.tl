@@ -9,6 +9,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
 local Serve = require("build.agent_serve")
+local Events = require("build.agent_events")
 local type Sessions = require("cosmic.agent.sessions")
 
 local port = math.tointeger(tonumber(arg[1] or "8099")) or 8099
@@ -120,7 +121,12 @@ local library: Serve.Library = {
   end,
 }
 
+-- FAKE_EVENTS=<path>: the page's events are kept in that file (else in memory), as /events/view shows them.
+local events_path = Env.get("FAKE_EVENTS")
+local events = assert(Events.open(if events_path ~= nil and events_path ~= "" then events_path else nil end))
+
 Proc.exit(Serve.main{
+  events = events,
   command = { "/usr/bin/env", "node", "test/agent_ui/fake_rpc.mjs" },
   child = { "/usr/bin/env", "node", "test/agent_ui/fake_rpc.mjs", "--new" },
   port = port,
