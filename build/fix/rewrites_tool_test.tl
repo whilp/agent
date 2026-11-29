@@ -24,6 +24,20 @@ local USER <const> = "local Other = require(\"other\")\n\nlocal n = Other.thing(
   "print(\"m=\" .. n) -- checked: concat_type\n"
 
 --- The run tells each rewrite and writes it; a finding a marker holds is left. `--check` writes nothing.
+local function test_a_map_field_and_a_mixed_condition_are_rewritten_in_a_file(tmp: string)
+  local root = tmp .. "/mapped"
+  assert(Fs.mkdirs(root))
+  local path = root .. "/user.tl"
+  assert(Fs.write(path, "local row: {string: string} = { name = \"Ada\" }\n" ..
+      "local function show(ok: boolean, matched: string?)\n" ..
+      "  if ok or matched then print(row.name) end\nend\nshow(false, \"yes\")\n"))
+  local out = fix(root, { "user.tl" })
+  assert(out:find("map_field", 1, true) ~= nil and out:find("or_mix", 1, true) ~= nil, out)
+  local text = assert(Fs.read(path))
+  assert(text:find("ok or matched ~= nil", 1, true) ~= nil and
+      text:find("row[\"name\"]", 1, true) ~= nil, text)
+end
+
 local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
