@@ -57,6 +57,8 @@ local record AgentGithub
     --- For tests with a `script`: the `http://` URL a push goes to in place of the origin's, which a script cannot
     --- answer over TLS.
     url?: string
+    --- Whether the token is a signed-in user's, which reaches only the repositories the App is installed on.
+    user?: boolean
     --- Each branch this session pushed, and the commit it pushed to it.
     pushed: mut {string: string}
   end
@@ -171,7 +173,7 @@ function AgentGithub.from(env: function(string): string?, read?: function(string
   if bad ~= nil then return refuse("COSMIC_AGENT_BRANCH_PREFIX " .. bad) end
   local options: Github.Options = github or { timeout_ns = TIMEOUT_NS }
   if client == nil and token == nil and user ~= nil then
-    return { prefix = prefix, github = options, timeout_ns = options.timeout_ns, pushed = {},
+    return { prefix = prefix, github = options, timeout_ns = options.timeout_ns, pushed = {}, user = true,
       token = function(_: Github.Repository): (string) | (nil, Failure) return user() end }
   end
   if client == nil then
@@ -309,7 +311,13 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   local opts: Git.PushOptions = { headers = Github.push_headers(token), timeout_ns = forge.timeout_ns,
     script = forge.script, sent = forge.sent }
   local done, push_why = repo:push(forge.url or remote.url, { { ref = "refs/heads/" .. branch, new = head, old = old } }, opts)
-  if done == nil then return nil, push_why end
+  if done == nil then
+    if forge.user == true then
+      return refuse(tostring(push_why) .. " (where the a-cosmic-agent App is not installed on " .. remote.owner .. "/" ..
+        remote.name .. ", the person installs it: /settings shows how, or " .. AgentGithub.INSTALL .. ")")
+    end
+    return nil, push_why
+  end
   forge.pushed[branch] = head
   return { branch = branch, oid = head }
 end
