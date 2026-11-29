@@ -413,6 +413,51 @@ local function test_the_provider_is_chosen_and_its_refusals_say_what_to_do()
   assert(named.err:find("needs --model vendor/name", 1, true) ~= nil, named.err)
 end
 
+local function test_ask_sends_its_images_and_refuses_a_bad_one()
+  home = scratch()
+  local dir = scratch()
+  local png = dir .. "/shot.png"
+  assert(Fs.write(png, "\137PNG\r\n\26\nrest"))
+  local text = dir .. "/notes.txt"
+  assert(Fs.write(text, "words"))
+  local r, a = cli({ "ask", "--new", "--image", png, "--image", png, "what is this?" }, KEYED, { text_reply("a shot") })
+  assert(r.code == 0 and r.out == "a shot", r.out .. r.err)
+  local body = assert(Json.encode(sent(a, 1)))
+  local _, count = body:gsub('"type":"image"', "")
+  assert(count == 2 and body:find('"media_type":"image/png"', 1, true) ~= nil, body)
+  local bad = cli({ "ask", "--new", "--image", text, "x" }, KEYED, {})
+  assert(bad.code == Flags.REFUSED and bad.err:find("not an image", 1, true) ~= nil and
+      bad.err:find(text, 1, true) ~= nil, bad.err)
+  local gone = cli({ "ask", "--new", "--image", dir .. "/none.png", "x" }, KEYED, {})
+  assert(gone.code == Flags.REFUSED and gone.err:find("none.png", 1, true) ~= nil, gone.err)
+  -- Standard input holds one image at most, and not where it is the prompt.
+  local twice = cli({ "ask", "--new", "--image", "-", "--image", "-", "x" }, KEYED, {})
+  assert(twice.code == Flags.REFUSED, twice.err)
+  local stdin = cli({ "ask", "--new", "--image", "-", "x" }, KEYED, {})
+  assert(stdin.code == Flags.REFUSED and stdin.err:find("standard input: not an image", 1, true) ~= nil, stdin.err)
+  -- Only ask takes it.
+  assert(cli({ "chat", "--image", png }, KEYED, {}).code == Flags.REFUSED)
+end
+
+local function test_ask_refuses_audio_on_the_messages_api_and_a_bad_clip()
+  home = scratch()
+  local dir = scratch()
+  local wav = dir .. "/memo.wav"
+  assert(Fs.write(wav, "RIFF\0\0\0\0WAVEfmt "))
+  local text = dir .. "/notes.txt"
+  assert(Fs.write(text, "words"))
+  local refused, a = cli({ "ask", "--new", "--audio", wav, "what is said?" }, KEYED, { text_reply("never") })
+  assert(refused.code ~= 0 and refused.err:find("takes no audio", 1, true) ~= nil, refused.err)
+  assert(#a.sent == 0)
+  local bad = cli({ "ask", "--new", "--audio", text, "x" }, KEYED, {})
+  assert(bad.code == Flags.REFUSED and bad.err:find("not audio", 1, true) ~= nil and
+      bad.err:find(text, 1, true) ~= nil, bad.err)
+  -- Standard input is shared with the images: one reader only.
+  local both = cli({ "ask", "--new", "--image", "-", "--audio", "-", "x" }, KEYED, {})
+  assert(both.code == Flags.REFUSED, both.err)
+  assert(cli({ "chat", "--audio", wav }, KEYED, {}).code == Flags.REFUSED)
+end
+
 local function test_the_command_line_is_refused_where_it_should_be()
   home = scratch()
   local none = cli({}, KEYED, {})

@@ -3,6 +3,7 @@
 
 local Agent = require("cosmic.agent")
 local agent_fixture = require("build.agent_fixture")
+local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
@@ -128,11 +129,12 @@ end
 
 local function test_a_prompt_of_a_picture_is_kept_with_it()
   local s = kept({ text_reply("ok") })
-  local picture: Json.Value = { type = "image", source = { type = "base64", media_type = "image/png", data = "QUJD" } }
-  assert(s:prompt("", { picture }))
+  local picture = assert(Image.new("\137PNG\r\n\26\nABC"))
+  assert(s:prompt("see", { picture }))
   local first = assert(Json.object_of(s.messages[1]))
   local blocks = assert(Json.array_of(first["content"]))
-  assert(#blocks == 1 and (assert(Json.object_of(blocks[1])))["type"] == "image")
+  assert(#blocks == 2 and (assert(Json.object_of(blocks[1])))["type"] == "text" and
+    (assert(Json.object_of(blocks[2])))["type"] == "image")
   local blank, why = s:prompt("  ")
   assert(not blank and why == "the prompt is blank", why)
 end
