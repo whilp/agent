@@ -53,6 +53,17 @@ local function test_what_a_change_widens()
   assert(#Config.widens({}, { sandbox = "off" }) == 1)
 end
 
+local function test_a_role_is_kept_as_json_and_flags_and_restarts()
+  local text = assert(Config.encode({ role = "tutorial" }))
+  assert(text == '{"role":"tutorial"}' and assert(Config.decode(text)).role == "tutorial", text)
+  assert(table.concat(Config.flags({ role = "tutorial" }), " ") == "--role tutorial")
+  assert(Config.of_flags({ "--role", "tutorial" }).settings.role == "tutorial")
+  assert(table.concat(Config.apply({ "rpc", "--role", "x" }, { role = "tutorial" }), " ") == "rpc --role tutorial")
+  assert(Config.restarts({}, { role = "tutorial" }) and #Config.widens({}, { role = "tutorial" }) == 0)
+  local bad, why = Config.encode({ role = "no such" })
+  assert(bad == nil and why:find("role", 1, true) ~= nil, why)
+end
+
 local function test_a_restart_is_for_a_held_field()
   assert(not Config.restarts({ sandbox = "read" }, { model = "opus", effort = "low" }))
   assert(not Config.restarts({ sandbox = "read" }, { sandbox = "read" }))

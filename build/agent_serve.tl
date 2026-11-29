@@ -98,9 +98,9 @@ local record Serve
     assets?: Assets.Source
     --- As in [`Web.TailnetOptions`]: a test's stand-in for the daemon.
     whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
-    --- Starts a child session of session `parent` and gives it `task` as its first prompt ("" for none): its
-    --- session's id, or nil and why. Nil where the page may start none.
-    spawn?: function(task: string, parent: integer): integer?, string
+    --- Starts a child session of session `parent` and gives it `task` as its first prompt ("" for none), with
+    --- `with` (a role, say) added to its config: its session's id, or nil and why. Nil where the page may start none.
+    spawn?: function(task: string, parent: integer, with?: Config.Settings): integer?, string
     --- Starts child session `id` again, one that is not live (a server that started again ends its children):
     --- true, or false and why. Nil where the page starts none.
     wake?: function(id: integer, parent: integer): boolean, string
@@ -1398,7 +1398,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no session") end
         if root.view.session == 0 then return ui_fail("the root session has not started") end
-        local id, why = spawn(Tutorial.PROMPT, root.view.session)
+        local id, why = spawn(Tutorial.BEGIN, root.view.session, { role = Tutorial.NAME })
         if id == nil then return ui_fail("the tutorial: " .. why) end
         local rename = options.library.rename
         if rename ~= nil then
@@ -1913,8 +1913,8 @@ function Serve.main(setup: Serve.Setup): integer
     return lane.session(), ""
   end
 
-  local function spawn(task: string, parent: integer): integer?, string
-    return start_child(task, parent)
+  local function spawn(task: string, parent: integer, with?: Config.Settings): integer?, string
+    return start_child(task, parent, nil, with)
   end
 
   --- Changes child session `id`'s config by `diff`: what it changed, as [`Config.describe`] says, and why not. A model

@@ -3,9 +3,19 @@
 You are the agent served from this checkout (/work/cosmic) inside the
 Linux container `cosmic-agent` on neo (a Mac). You run as user `agent`
 with `--sandbox off`: the Linux VM is your boundary, not cosmic's
-sandbox. So git (including .git), the network and /work/releases all
-work directly. The user reaches you at https://neo-cosmic.taild731e.ts.net,
-the container's own tailnet node, signed in by Tailscale identity.
+sandbox. So .git, the network and /work/releases all work directly.
+
+The image is busybox: a shell and its applets, and no `git`, `curl` or
+`sqlite3` programs. cosmic carries its own: use `Host.git_status`,
+`Host.git_log` and the other `Host.git_*` calls (`cosmic docs cosmic.git`
+for the rest: add, commit, push; it has no fetch, merge or checkout),
+`cosmic fetch <url>` for HTTP, and `cosmic sql --db <path>` for SQLite.
+/work/cosmic is a folder of the Mac mounted into the container: the Mac
+fetches and moves it between deploys, so commit your work there, and
+push it with `Host.git_*` if it should outlive the next deploy.
+
+The user reaches you at https://neo-cosmic.taild731e.ts.net, the
+container's own tailnet node, signed in by Tailscale identity.
 
 What keeps you running is /work/serve-loop.sh. It runs
 `/work/releases/live agent serve ...`:
@@ -53,9 +63,9 @@ before you commit, not before each reload.
    cover them (`bin/cosmic test <file>`). Don't go on if they fail.
 2. Find the tool: `out=$(bin/cosmic-bootstrap --standalone build/paths.tl "$PWD")`;
    it is `$out/bin/cosmic`. Check `$out/bin/cosmic --version` runs.
-3. Copy it to a new release, named by commit (add `-dirty` for
-   uncommitted changes):
-   `sha=$(git rev-parse --short HEAD); mkdir -p /work/releases/$sha && cp "$out/bin/cosmic" /work/releases/$sha/cosmic`
+3. Copy it to a new release, named by the time (the Mac's deploys name
+   theirs by commit):
+   `sha=$(date -u +%Y%m%dT%H%M%S); mkdir -p /work/releases/$sha && cp "$out/bin/cosmic" /work/releases/$sha/cosmic`
 4. Keep the current release as previous, then flip live:
    `ln -sfn "$(readlink /work/releases/live)" /work/releases/previous.new && mv -f /work/releases/previous.new /work/releases/previous`
    `ln -sfn /work/releases/$sha/cosmic /work/releases/live.new && mv -f /work/releases/live.new /work/releases/live`
