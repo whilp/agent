@@ -234,12 +234,8 @@ function View.user(text: string, pictures?: string): string
     left = after
   end
   if #calls > 0 then return table.concat(calls) .. View.user(left, pictures) end
-  -- A session's setup prompt ("[setup: tutorial]" first, as /tutorial sends it): one folded line, not a wall of text.
-  local setup, body = text:match("^%[setup: ([^\n%]]+)%]\n(.*)$")
-  if setup ~= nil and body ~= nil then
-    return '<details class="msg setup"><summary><span class="who">' .. esc(setup) .. '</span> started · its instructions</summary>' ..
-      '<div class="md">' .. Highlight.markdown(Html.raw(Markdown.html(body))) .. "</div></details>"
-  end
+  -- The page's start of a role's session ("[begin]", as /tutorial sends it): the session looks empty until it answers.
+  if text == "[begin]" then return "" end
   if pictures ~= nil and pictures ~= "" then
     return '<div class="msg user">' .. pictures .. (if text ~= "" then '<div class="said">' .. esc(text) .. "</div>" else "" end) .. "</div>"
   end

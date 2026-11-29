@@ -9,6 +9,7 @@ local Serve = require("build.agent_serve")
 local Usage = require("build.agent_usage")
 local Events = require("build.agent_events")
 local type Sessions = require("cosmic.agent.sessions")
+local type Config = require("cosmic.agent.config")
 local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
 local Net = require("cosmic.net")
@@ -866,8 +867,8 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
       root_sent[#root_sent + 1] = line
       return true, ""
     end,
-    spawn = function(task: string, parent: integer): integer?, string
-      local said = task .. "@" .. tostring(parent)
+    spawn = function(task: string, parent: integer, with?: Config.Settings): integer?, string
+      local said = task .. "@" .. tostring(parent) .. (if with ~= nil and with.role ~= nil then " as " .. with.role! else "" end)
       asked[#asked + 1] = said
       local lane = assert(built).lane(function(line: string): boolean, string
         child_sent[#child_sent + 1] = line
@@ -924,10 +925,10 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     assert(slept.headers["hx-redirect"] == "/" and closed == 1, slept.body)
     lane.finish("done")
     assert(get(client, "/ui/events", { query = { s = "8" } }).status == 404)
-    -- /tutorial starts a session under the root with the tutorial's prompt, and goes to it.
+    -- /tutorial starts a session of role tutorial under the root, begun by "[begin]", and goes to it.
     local tut = ui_post(client, "/ui/do", { cmd = "tutorial" }, { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" })
     assert(tut.headers["hx-redirect"] == "/s/8", tut.body)
-    assert(asked[#asked]!:find("^%[setup: tutorial%]\n") ~= nil and asked[#asked]!:find("@7$") ~= nil)
+    assert(asked[#asked] == "[begin]@7 as tutorial", asked[#asked])
   end)
 end
 
