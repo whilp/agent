@@ -209,6 +209,18 @@ local function test_a_change_with_long_indented_lines_keeps_each_line_whole()
   assert(rows[1]!:find('<span class="f">rewritten</span>', 1, true) ~= nil, rows[1])
 end
 
+--- A snippet that joins statements with `;` shows each on its own line, as `cosmic fix` lays it out; a `;` in a string
+--- or a comment stays; a snippet with no `;`, or one that does not parse, shows as written.
+local function test_a_snippets_semicolons_become_line_breaks()
+  assert(View.snippet('local a = 1; local b = "x;y"; print(a, b) -- c;d\nreturn a') ==
+      'local a = 1\nlocal b = "x;y"\nprint(a, b) -- c;d\nreturn a', View.snippet('local a = 1; local b = "x;y"; print(a, b) -- c;d\nreturn a'))
+  assert(View.snippet("print(  1  )") == "print(  1  )")
+  assert(View.snippet("x = ; y") == "x = ; y")
+  local drawn = View.render(View.new(), '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use",' ..
+      '"id":"r9","name":"run","input":{"code":"local n = 1; print(n)"}}]}}')[1]!.data
+  assert(drawn:find('<span class="k">local</span> n = <span class="n">1</span>\n<span class="f">print</span>(n)', 1, true) ~= nil, drawn)
+end
+
 local function test_a_kept_sessions_edit_tool_is_a_diff()
   local html = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "e", name = "edit",
     input = { path = "x.tl", old_string = "a\n", new_string = "b\n" } } } } }, { "" })
