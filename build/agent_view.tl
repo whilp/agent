@@ -208,7 +208,7 @@ local function words_of(input?: {string: Json.Value}): string
 end
 
 --- The lines of a diff as HTML, and how many it adds and takes out.
-local function diff_html(lines: {string}): string, integer, integer
+local function diff_html(lines: {string}, lang?: string): string, integer, integer
   local out: mut {string} = {}
   local added, removed = 0, 0
   for _, line in ipairs(lines) do
@@ -216,7 +216,7 @@ local function diff_html(lines: {string}): string, integer, integer
     if line:sub(1, 2) ~= "@@" then
       if first == "+" then added = added + 1 elseif first == "-" then removed = removed + 1 end
     end
-    out[#out + 1] = Highlight.diff_line(line)
+    out[#out + 1] = Highlight.diff_line(line, lang)
   end
   return table.concat(out, "\n"), added, removed
 end
@@ -233,10 +233,11 @@ local function change_html(path: string, edits: {Json.Value}): string
       end
     end
   end
-  local body, added, removed = diff_html(lines)
+  local lang = Highlight.lang_of(path)
+  local body, added, removed = diff_html(lines, lang)
   local open = if #lines <= 40 then " open" else "" end
   return '<details class="change"' .. open .. '><summary><span class="path">' .. esc(path) .. '</span> <span class="add">+' ..
-    tostring(added) .. '</span> <span class="del">−' .. tostring(removed) .. '</span></summary><pre class="diff">' ..
+    tostring(added) .. '</span> <span class="del">−' .. tostring(removed) .. '</span></summary><pre class="diff' .. (if lang ~= nil then " hl lang" else "" end) .. '">' ..
     body .. "</pre></details>"
 end
 

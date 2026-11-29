@@ -70,6 +70,7 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   assert(html:find('<span class="meta">2 lines, returned</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="path">a.md</span> <span class="add">+1</span> <span class="del">−1</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="del">-teh</span>', 1, true) ~= nil and html:find('<span class="add">+the</span>', 1, true) ~= nil, html)
+  assert(html:find('<pre class="diff">', 1, true) ~= nil, html)
   assert(html:find("written, 2 lines", 1, true) ~= nil and html:find("and 1 more change", 1, true) ~= nil, html)
   assert(next(state.changes) == nil)
 end
@@ -90,7 +91,9 @@ end
 local function test_a_kept_sessions_edit_tool_is_a_diff()
   local html = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "e", name = "edit",
     input = { path = "x.tl", old_string = "a\n", new_string = "b\n" } } } } }, { "" })
-  assert(html:find('<span class="del">-a</span>', 1, true) ~= nil and html:find('<span class="add">+b</span>', 1, true) ~= nil, html)
+  -- x.tl is Teal: the diff colors its code, the marks apart.
+  assert(html:find('<pre class="diff hl lang">', 1, true) ~= nil, html)
+  assert(html:find('<span class="del"><span class="mk">-</span>a</span>', 1, true) ~= nil and html:find('<span class="add"><span class="mk">+</span>b</span>', 1, true) ~= nil, html)
   local bash = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "s", name = "bash",
     input = { command = "ls 'a b'" } } } } }, { "" })
   assert(bash:find('<span class="c">$ </span>ls <span class="s">&#39;a b&#39;</span>', 1, true) ~= nil, bash)

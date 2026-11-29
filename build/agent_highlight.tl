@@ -13,7 +13,8 @@ local Lexer = require("lang.lexer")
 local record Highlight
   code: function(lang: string, text: string): string
   markdown: function(html: string): string
-  diff_line: function(line: string): string
+  diff_line: function(line: string, lang?: string): string
+  lang_of: function(path: string): string?
 end
 
 local function esc(text: string): string
@@ -69,9 +70,19 @@ local function teal(text: string): string
   return table.concat(out)
 end
 
-function Highlight.diff_line(line: string): string
+local LANG_OF_LINE: mut {string: function(string): string} = { teal = teal }
+
+--- A line of a diff, `+`, `-`, ` ` or `@@`. Given a language, the text after its mark is colored as that
+--- language, line by line (so a string or comment that spans lines is colored only on its first).
+function Highlight.diff_line(line: string, lang?: string): string
   local first = line:sub(1, 1)
   local class = if line:sub(1, 2) == "@@" then "hunk" elseif first == "+" then "add" elseif first == "-" then "del" else "" end
+  local by = if lang ~= nil and class ~= "hunk" then LANG_OF_LINE[lang] else nil end
+  if by ~= nil then
+    local inner = '<span class="mk">' .. esc(first) .. "</span>" .. by(line:sub(2))
+    if class == "" then return inner end
+    return '<span class="' .. class .. '">' .. inner .. "</span>"
+  end
   if class == "" then return esc(line) end
   return span(class, line)
 end
@@ -174,6 +185,20 @@ function Highlight.code(lang: string, text: string): string
   local by = LANGS[lang:lower()]
   if by == nil then return esc(text) end
   return by(text)
+end
+
+LANG_OF_LINE["json"] = json
+LANG_OF_LINE["shell"] = shell
+
+local EXTENSIONS <const>: {string: string} = {
+  tl = "teal", lua = "teal", luau = "teal", json = "json", jsonl = "json", sh = "shell", bash = "shell", zsh = "shell",
+}
+
+--- The language a file's name says, by its extension, as [`Highlight.diff_line`] takes it; nil where it is not known.
+function Highlight.lang_of(path: string): string?
+  local ext = path:match("%.([%w]+)$")
+  if ext == nil then return nil end
+  return EXTENSIONS[ext:lower()]
 end
 
 local ENTITIES <const>: {string: string} = { ["&lt;"] = "<", ["&gt;"] = ">", ["&quot;"] = '"', ["&#39;"] = "'", ["&#x27;"] = "'" }

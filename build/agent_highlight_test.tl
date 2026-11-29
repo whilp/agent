@@ -21,6 +21,16 @@ local function test_a_diff_json_and_shell_and_any_other_language()
   assert(Highlight.code("cobol", "<x>") == "&lt;x&gt;")
 end
 
+local function test_a_diff_of_a_known_language_colors_each_lines_code()
+  assert(Highlight.lang_of("src/a.TL") == "teal" and Highlight.lang_of("x.json") == "json" and Highlight.lang_of("README") == nil)
+  local added = Highlight.diff_line("+local n = 5", "teal")
+  assert(added == '<span class="add"><span class="mk">+</span><span class="k">local</span> n = <span class="n">5</span></span>', added)
+  local same = Highlight.diff_line(" end", "teal")
+  assert(same == '<span class="mk"> </span><span class="k">end</span>', same)
+  assert(Highlight.diff_line("@@", "teal") == '<span class="hunk">@@</span>')
+  assert(Highlight.diff_line("-x <y>") == '<span class="del">-x &lt;y&gt;</span>')
+end
+
 local function test_markdowns_blocks_of_a_known_language_are_colored()
   local html = Highlight.markdown('<pre><code class="language-lua">local x = &quot;&amp;&lt;&quot;\n</code></pre>' ..
       '<pre><code class="language-cobol">MOVE</code></pre>')
