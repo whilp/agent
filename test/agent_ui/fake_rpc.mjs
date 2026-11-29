@@ -1,5 +1,6 @@
 // A fake `cosmic agent rpc` child for playtesting the page with no model: it reads commands
 // (one JSON object a line) on stdin and writes scripted events on stdout, as the real child does.
+// "propose" asks the person to start a session (a propose event, which the page's line answers).
 // A prompt's words pick the turn: markdown | tools | edit | refused | diff | error | long | slow | fail | big | blocked | (else: an echo).
 // FAKE_SPEED=4 runs the scripts four times as fast; FAKE_UNFINISHED=1 starts with an unfinished turn.
 // "rename as <name>" names the session (a name event); "tell root <text>" sends the root (#7) a prompt (a tell event).
@@ -46,6 +47,12 @@ const RUN_EDIT = 'local n = Host.edit("src/http.tl", {\n  { old = "local RETRIES
 const MD = "## Plan\n\nI will **read** the file, then change `main.tl`:\n\n- parse the flags\n- run the command\n- print a summary\n\n| step | time |\n|---|---|\n| parse | 1 ms |\n| run | 40 ms |\n\n```lua\nlocal function main(args)\n  return run(parse(args))\nend\n```\n\n> A quote, and <b>raw html</b> that stays text.\n\nThat is all.";
 const SCRIPTS = {
   // The root starts two children (rpc --children's spawn events) and ends its turn; their reports start its next.
+  // The root asks the person to start a session (a propose event); the page's line asks OK?.
+  async propose() {
+    say("I'd like to start a session for that; it needs your OK.");
+    emit({ type: "propose", id: 40 + (process.pid % 50), kind: "new", target: 0, task: "say hello", reason: "to try the OK line",
+      lines: ["model: claude-haiku-4-5"], wider: [] });
+  },
   async split() {
     say("I'll split this across two children.");
     let next = 200 + (process.pid % 50) * 2;
