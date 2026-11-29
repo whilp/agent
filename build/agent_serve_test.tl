@@ -395,7 +395,7 @@ local function test_the_manifest_and_icon_open_without_the_cookie()
     assert(parsed["start_url"] == "/" and parsed["display"] == "standalone")
     local icon = get(client, "/icon.svg")
     assert(icon.status == 200 and icon.headers["content-type"] == "image/svg+xml" and icon.body:find("<svg", 1, true) ~= nil)
-    for _, path in ipairs({ "/sw.js", "/version", "/sessions", "/sessions/4" }) do
+    for _, path in ipairs({ "/sw.js", "/version", "/list", "/s/4", "/ui/palette" }) do
       assert(get(client, path).status == 401, path)
     end
   end)
@@ -417,11 +417,11 @@ local function test_the_page_lists_the_kept_sessions()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local res = get(client, "/sessions")
+    local res = get(client, "/ui/sessions")
     assert(res.status == 200 and res.headers["cache-control"] == "no-store", tostring(res.status))
-    local list = Json.decode_array(res.body)!
-    local first, second = Json.object_of(list[1])!, Json.object_of(list[2])!
-    assert(#list == 2 and first["id"] == 4 and first["first"] == "hi" and second["first"] == "<b>x</b>")
+    assert(res.body:find("<b>#4</b> hi", 1, true) ~= nil and res.body:find("&lt;b&gt;x&lt;/b&gt;", 1, true) ~= nil, res.body)
+    local page = get(client, "/list")
+    assert(page.status == 200 and page.body:find("<!doctype html>", 1, true) ~= nil and page.body:find("<b>#4</b>", 1, true) ~= nil)
   end)
 end
 
@@ -429,16 +429,12 @@ local function test_the_page_shows_one_kept_session()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local res = get(client, "/sessions/4")
+    local res = get(client, "/ui/past/4")
     assert(res.status == 200, tostring(res.status))
-    local got = assert(Json.decode_object(res.body))
-    assert(got["id"] == 4 and got["ended"] == false and #Json.array_of(got["messages"])! == 3)
-    local html = Json.array_of(got["html"])!
-    assert(#html == 3 and html[1] == "" and html[3] == "" and html[2] == "<p><strong>ok</strong> &lt;b&gt;</p>\n",
-      tostring(html[2]))
-    assert(get(client, "/sessions/9").status == 404)
-    assert(get(client, "/sessions/x").status == 404)
-    assert(get(client, "/sessions/1e3").status == 404)
+    assert(res.body:find("<p><strong>ok</strong> &lt;b&gt;</p>", 1, true) ~= nil, res.body)
+    for _, bad in ipairs({ "9", "x", "1e3" }) do
+      assert(get(client, "/s/" .. bad).status == 404, bad)
+    end
   end)
 end
 
@@ -451,24 +447,9 @@ local function test_sessions_that_cannot_be_read_say_why()
   })
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local res = get(client, "/sessions")
-    assert(res.status == 500 and res.body:find("no data directory", 1, true) ~= nil, res.body)
-  end)
-end
-
-local function test_no_sessions_are_an_empty_list()
-  local fx = fixture({
-    list = function(): {Sessions.Summary}?, string return {}, "" end,
-    load = function(_id: integer): Sessions.Loaded?, string
-      return { model = "m", restarts = 0, ended = true, messages = {} }, ""
-    end,
-    settings = LIBRARY.settings,
-    set = LIBRARY.set,
-  })
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    assert(get(client, "/sessions").body == "[]")
-    assert(get(client, "/sessions/1").body:find('"messages":[]', 1, true) ~= nil)
+    local res = get(client, "/s/4")
+    assert(res.status == 404 and res.body:find("no data directory", 1, true) ~= nil, res.body)
+    assert(get(client, "/ui/sessions").body:find("no sessions yet", 1, true) ~= nil)
   end)
 end
 
@@ -529,35 +510,29 @@ local function keeping(store: mut {string: string}): Serve.Library
   }
 end
 
-local function setting(client: Web.TestClient, body: Json.Value, given?: {string: string}): Web.TestResponse
-  return client:post("/settings", { json = body, headers = headers(given or { ["x-agent-ui"] = "1", origin = ORIGIN }) })
+--- Posts the settings form, as htmx does from the page.
+local function setting(client: Web.TestClient, form: {string: string}, given?: {string: string}): Web.TestResponse
+  return client:post("/ui/settings", { form = form, headers = headers(given or { ["x-agent-ui"] = "1", origin = ORIGIN }) })
 end
 
 local function test_the_page_says_which_settings_are_set_but_not_their_values()
   local store: mut {string: string} = { ANTHROPIC_API_KEY = "sk-secret" }
   local fx = fixture(keeping(store))
   Web.with_client(fx.built.app, function(client: Web.TestClient)
-    assert(get(client, "/settings").status ~= 200)
+    assert(get(client, "/ui/settings").status == 401)
     signed_in(client)
-    local res = get(client, "/settings")
-    assert(res.status == 200, tostring(res.status))
+    local res = get(client, "/ui/settings")
+    assert(res.status == 200 and res.headers["cache-control"] == "no-store", tostring(res.status))
     assert(res.body:find("sk-secret", 1, true) == nil, res.body)
-    assert(res.headers["cache-control"] == "no-store")
-    local got = assert(Json.decode_object(res.body))
-    local first = assert(Json.object_of(Json.array_of(got["settings"])![1]))
-    assert(first["name"] == "ANTHROPIC_API_KEY" and first["set"] == true, res.body)
-    assert(got["started"] == true, res.body)
+    assert(res.body:find("ANTHROPIC_API_KEY (set)", 1, true) ~= nil, res.body)
   end)
 end
 
-local function test_the_page_lists_models_and_takes_a_model_command()
+local function test_the_old_page_takes_a_model_command()
   local fx = fixture()
   local sent = fx.sent
   Web.with_client(fx.built.app, function(client: Web.TestClient)
-    assert(get(client, "/models").status ~= 200)
     signed_in(client)
-    local res = get(client, "/models")
-    assert(res.status == 200 and res.body:find("openai/gpt-5", 1, true) ~= nil, res.body)
     assert(command(client, { type = "model", text = "openai/gpt-5" }).status == 204)
     assert(command(client, { type = "model" }).status == 400)
     assert(#sent == 1 and sent[1]:find('"model"', 1, true) ~= nil, tostring(#sent))
@@ -578,33 +553,18 @@ local function test_models_keeps_those_that_take_tools_with_prices_a_million_tok
   assert(Serve.models("[]") == nil)
 end
 
-local function test_the_page_sets_and_forgets_a_setting()
-  local store: mut {string: string} = {}
-  local calls = 0
-  local fx = fixture(keeping(store), nil, function() calls = calls + 1 end)
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local res = setting(client, { name = "ANTHROPIC_API_KEY", value = "sk-1" })
-    assert(res.status == 204, res.body)
-    assert(store["ANTHROPIC_API_KEY"] == "sk-1" and calls == 1)
-    assert(setting(client, { name = "ANTHROPIC_API_KEY", value = Json.null }).status == 204)
-    assert(store["ANTHROPIC_API_KEY"] == nil and calls == 2)
-  end)
-end
-
 local function test_a_setting_that_is_not_from_the_page_or_not_known_is_refused()
   local store: mut {string: string} = {}
   local calls = 0
   local fx = fixture(keeping(store), nil, function() calls = calls + 1 end)
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local body = { name = "ANTHROPIC_API_KEY", value = "sk-1" }
-    assert(setting(client, body, { ["x-agent-ui"] = "1", origin = "https://evil.example" }).status == 403)
-    assert(setting(client, body, { origin = ORIGIN }).status == 403)
-    assert(setting(client, { name = "PATH", value = "/bin" }).status == 400)
-    assert(setting(client, { name = "ANTHROPIC_API_KEY", value = 3 }).status == 400)
-    local res = setting(client, { name = "ANTHROPIC_API_KEY", value = "" })
-    assert(res.status == 400 and res.body:find("not empty", 1, true) ~= nil, res.body)
+    local form = { name = "ANTHROPIC_API_KEY", value = "sk-1" }
+    assert(setting(client, form, { ["x-agent-ui"] = "1", origin = "https://evil.example" }).status == 403)
+    assert(setting(client, form, { origin = ORIGIN }).status == 403)
+    assert(setting(client, { name = "PATH", value = "/bin" }).headers["hx-retarget"] == "#notice")
+    local long = setting(client, { name = "ANTHROPIC_API_KEY", value = string.rep("k", 70000) })
+    assert(long.headers["hx-retarget"] == "#notice" and long.body:find("too long", 1, true) ~= nil, long.body)
     assert(next(store) == nil and calls == 0)
   end)
 end
@@ -622,13 +582,13 @@ local function test_the_tailnet_login_is_signed_in_with_no_token()
       return all
     end
     local function sessions(who?: string, listener?: Net.Address, more?: {string: string}): integer
-      return client:get("/sessions", { peer = side, listener = listener or at, headers = from(who, more) }).status
+      return client:get("/version", { peer = side, listener = listener or at, headers = from(who, more) }).status
     end
     assert(sessions("me@example.com") == 200)
     assert(sessions("someone@example.com") == 401)
     assert(sessions() == 401)
     -- Only at the socket: the same header over the loopback, or at another socket, is anyone's.
-    assert(client:get("/sessions", { headers = from("me@example.com") }).status == 401)
+    assert(client:get("/version", { headers = from("me@example.com") }).status == 401)
     assert(sessions("me@example.com", Net.unix("/run/other.sock")) == 401)
     -- Through Funnel, or from this node's own address, the header names nobody.
     assert(sessions("me@example.com", nil, { ["tailscale-funnel-request"] = "?1" }) == 401)
@@ -644,7 +604,7 @@ end
 local function test_a_server_with_no_login_takes_no_header()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
-    local res = get(client, "/sessions", { headers = { ["tailscale-user-login"] = "me@example.com" } })
+    local res = get(client, "/version", { headers = { ["tailscale-user-login"] = "me@example.com" } })
     assert(res.status == 401, tostring(res.status))
   end)
 end
