@@ -733,6 +733,20 @@ document.addEventListener("keydown", (ev) => {
   if (t instanceof Element && t.closest("input, textarea, select, [contenteditable], dialog")) return;
   if (!menu.hidden) return;
   const key = ev.key;
+  // Browsing (a prompt is marked: Esc on an empty line marks one) gives j, k, o and e to the log. Any other
+  // printable key, and every one when not browsing, goes to the line: typing anywhere types there.
+  const browsing = !!shownLog().querySelector(".msg.user.at");
+  if (key === " " && t instanceof Element && t.closest("button, a, summary")) return; // Space presses what has the focus
+  if (key.length === 1 && !(browsing && "jkoe".includes(key))) {
+    ev.preventDefault();
+    for (const one of shownLog().querySelectorAll(".msg.user.at")) one.classList.remove("at");
+    box.focus();
+    const at = box.value.length;
+    box.setRangeText(key, at, at, "end");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    return;
+  }
+  if (!browsing) return;
   if (key === "j" || key === "k") {
     ev.preventDefault();
     const at = turnAt(), all = turns();
@@ -747,8 +761,19 @@ document.addEventListener("keydown", (ev) => {
     for (const d of boxes) d.open = open;
   } else if (key === "e") {
     ev.preventDefault();
+    for (const one of shownLog().querySelectorAll(".msg.user.at")) one.classList.remove("at");
     box.focus();
   }
+});
+// Esc on an empty line (no rows, no OK?) leaves it to browse the log: the prompt at the top is marked, and j, k,
+// o and e work until a key types into the line again.
+box.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape" || ev.defaultPrevented || val() !== "" || !slash.hidden || asking) return;
+  const all = turns();
+  if (!all.length) return;
+  box.blur();
+  const at = turnAt();
+  goTurn(at < 0 ? all.length - 1 : at);
 });
 
 // Pictures anywhere on the page: a paste where no field has the focus, or a drop off the composer, adds them

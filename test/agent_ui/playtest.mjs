@@ -446,7 +446,14 @@ if (process.env.SERVE_MATCH) {
     await p.waitForFunction((n) => document.querySelectorAll("#log .msg.user").length > n, n, { timeout: 5000 });
     await idle();
   }
+  // Typing anywhere types in the line.
   await p.evaluate(() => document.activeElement.blur());
+  await p.keyboard.type("jh");
+  check(await p.evaluate(() => document.activeElement.id === "text") && await p.inputValue("#text") === "jh", "typing off the line types in the line, j too");
+  await p.fill("#text", "");
+  // Esc on the empty line browses the log: j, k, o and e.
+  await p.focus("#text");
+  await p.keyboard.press("Escape");
   const at = () => p.evaluate(() => [...document.querySelectorAll("#log > .msg.user")].findIndex((el) => el.classList.contains("at")));
   const count = await users();
   await p.keyboard.press("k");
@@ -473,6 +480,10 @@ if (process.env.SERVE_MATCH) {
   check((await shut())[1] === 0, "o again closes them");
   await p.keyboard.press("e");
   check(await p.evaluate(() => document.activeElement.id === "text") && await p.inputValue("#text") === "", "e goes to the composer, and types no e");
+  await p.evaluate(() => document.activeElement.blur());
+  await p.keyboard.type("k");
+  check(await p.inputValue("#text") === "k", "after e, k types in the line again");
+  await p.fill("#text", "");
 
   // The prompt menu: a right click on a prompt offers copy, edit and resend, and fork.
   const third = p.locator("#log > .msg.user", { hasText: "third question" }).last();
