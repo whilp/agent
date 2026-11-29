@@ -398,11 +398,14 @@ function openPalette(start = "") {
   if (settings.open) settings.close();
   q.value = start;
   waiting = false;
-  // On a touch screen the keyboard would cover the list: the field wakes (and the keyboard comes) on a tap.
-  q.readOnly = coarse;
+  // The plain palette is a search: its field takes the keyboard at once. iOS raises the keyboard only for a
+  // focus inside the tap's own handler, so this runs before any await or swap. A scoped list (the model, the
+  // effort, the sessions) is picked by a tap: there the keyboard would cover it, so its field wakes on a tap.
+  const quiet = coarse && start !== "";
+  q.readOnly = quiet;
   warmed(start);
   palette.showModal();
-  if (coarse) q.blur(); else q.focus();
+  if (quiet) q.blur(); else q.focus();
   htmx.trigger(q, "palette");
 }
 $("open-palette").addEventListener("click", () => openPalette());

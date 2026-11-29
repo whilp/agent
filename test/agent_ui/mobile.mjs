@@ -166,7 +166,7 @@ async function portrait(name) {
   await p.tap("#open-palette");
   await p.waitForSelector("#palette[open] #results .item");
   await tall(p, "#results .item", "a palette row");
-  check(await p.evaluate(() => document.getElementById("q").readOnly && document.activeElement !== document.getElementById("q")), "opening the palette by touch does not raise the keyboard");
+  check(await p.evaluate(() => !document.getElementById("q").readOnly && document.activeElement === document.getElementById("q")), "opening the palette by touch puts the cursor in its search");
   const room = await p.evaluate(() => { const r = document.getElementById("palette").getBoundingClientRect(); return [r.bottom, window.visualViewport.height]; });
   check(room[0] <= room[1], `and the palette fits the visual viewport (${Math.round(room[0])} ≤ ${Math.round(room[1])})`);
   await shot("palette");
