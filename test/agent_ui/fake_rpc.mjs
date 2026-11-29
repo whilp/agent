@@ -25,7 +25,7 @@ async function stream(text, ms = 25) {
   }
   return !turn.aborted;
 }
-const request = (n) => emit({ type: "request", request: { model, input_tokens: 800 * n, output_tokens: 120 * n, cost: 0.0031 * n } });
+const request = (n) => emit({ type: "request", request: { model, input_tokens: 800 * n, output_tokens: 120 * n, cache_read: 30000 + 4000 * n, cost: 0.0031 * n } });
 // A call as the rpc tells it: the message with the call, a tool event as it starts, a result event
 // (with what its snippet changed) as it ends, then the message with its result.
 async function tool(name, input, result, isError = false, ms = 700, changes = null, words = "") {
@@ -156,6 +156,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (c.type === "steer") emit({ type: "message", message: { role: "user", content: userContent(c) } });
   else if (c.type === "abort") { if (turn) turn.aborted = true; }
   else if (c.type === "model") { model = c.text; emit({ type: "model", model }); }
+  else if (c.type === "effort") { emit({ type: "effort", effort: c.text }); }
   else if (c.type === "resume") { emit({ type: "message", message: { role: "user", content: "(resume)" } }); run("resume"); }
   else emit({ type: "error", error: "unknown command " + c.type });
 });

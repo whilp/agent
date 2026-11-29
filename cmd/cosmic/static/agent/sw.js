@@ -3,7 +3,7 @@
 // server is not running. It asks the network first, so a page never runs an old script while
 // the server is up. htmx, under /_web/ at a path that names its version, is kept as it is first
 // fetched. Events, commands, fragments and sessions always go to the network.
-const CACHE = "cosmic-agent-v2";
+const CACHE = "cosmic-agent-v3";
 const SHELL = ["/", "/app.js", "/app.css", "/icon.svg", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (ev) => {
@@ -27,8 +27,20 @@ self.addEventListener("fetch", (ev) => {
     return;
   }
   if (!SHELL.includes(url.pathname)) return;
-  ev.respondWith(fetch(ev.request).then((res) => {
+  // The page's files come from the cache at once (so the app paints at launch, with no wait on the
+  // network), and are fetched again behind it for the next launch. The page itself ("/") waits for
+  // the network a moment, since the server paints its theme; past that, the cached copy.
+  const fresh = fetch(ev.request).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(ev.request, copy)); }
     return res;
-  }).catch(() => caches.match(ev.request)));
+  });
+  if (url.pathname === "/") {
+    const late = new Promise((done) => setTimeout(done, 1200)).then(() => caches.match(ev.request));
+    ev.respondWith(Promise.race([fresh.catch(() => caches.match(ev.request)), late.then((hit) => hit || fresh)]));
+    return;
+  }
+  ev.respondWith(caches.match(ev.request).then((hit) => {
+    if (hit) { ev.waitUntil(fresh.catch(() => {})); return hit; }
+    return fresh.catch(() => caches.match(ev.request));
+  }));
 });

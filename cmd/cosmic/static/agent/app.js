@@ -47,7 +47,9 @@ function fit() {
   document.documentElement.classList.toggle("kb", !!vv && innerHeight - vv.height > 120);
   if (stuck) scroller.scrollTop = scroller.scrollHeight;
 }
-if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
+// Only a resize (the keyboard) refits; iOS's own panning while a swipe settles must not be fought,
+// or the page and iOS take turns moving it and it oscillates.
+if (vv) vv.addEventListener("resize", fit);
 addEventListener("resize", fit);
 new ResizeObserver(fit).observe(form);
 
@@ -55,23 +57,58 @@ new ResizeObserver(fit).observe(form);
 // the whole page: iOS would rubber-band it, and the page would bob while the viewport settles.
 // Only the log, lists, code and a composer with more text than shows may take a swipe.
 const SCROLLS = "#scroller, #past, #results, #chips, #settings-body, pre, .returned, .msg.md table";
+// A scroller at its end must not take a swipe further either: iOS would bounce it, and the bounce
+// pulls the visual viewport (and the composer) along. So a swipe past an end is stopped, and on the
+// log, a swipe down with the keyboard up puts the keyboard away, as in Messages.
+let touchY = 0, touchX = 0;
+document.addEventListener("touchstart", (ev) => { touchY = ev.touches[0].clientY; touchX = ev.touches[0].clientX; }, { passive: true });
 document.addEventListener("touchmove", (ev) => {
   const t = ev.target;
   if (!(t instanceof Element)) return;
+  const dy = ev.touches[0].clientY - touchY, dx = ev.touches[0].clientX - touchX;
   if (t === box) { if (box.scrollHeight > box.clientHeight + 1) return; ev.preventDefault(); return; }
-  if (t.closest(SCROLLS)) return;
-  ev.preventDefault();
+  const el = t.closest(SCROLLS);
+  if (!el) { ev.preventDefault(); return; }
+  if (Math.abs(dx) > Math.abs(dy)) return;
+  if ((el === scroller || el === $("past")) && dy > 24 && document.activeElement === box) box.blur();
+  const top = el.scrollTop <= 0, end = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+  if ((dy > 0 && top) || (dy < 0 && end)) ev.preventDefault();
 }, { passive: false });
+
+// Send and Stop do not take the focus from the text, so the keyboard stays up after a send.
+// (On the form, since the server swaps #actions whole.)
+form.addEventListener("pointerdown", (ev) => {
+  if (ev.target instanceof Element && ev.target.closest("#actions button") && document.activeElement === box) ev.preventDefault();
+});
 
 // The model, beside the picture button: what the header says, and a tap opens the model picker.
 // (The server swaps #meta whole, so watch the header and read it afresh.)
-const modelChip = $("model-chip");
+const modelChip = $("model-chip"), effortChip = $("effort-chip"), meter = $("ctx");
+// "claude-sonnet-5-5" is "Sonnet 5.5"; "openai/gpt-5" is "gpt-5".
+function pretty(id) {
+  const m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?(\[1m\])?/);
+  if (m) return m[1][0].toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] ? "." + m[3] : "") + (m[4] ? " 1M" : "");
+  return id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
+}
 function showModel() {
   const meta = $("meta");
-  const name = meta ? (meta.textContent || "").split(" · ")[0].trim() : "";
+  if (!meta) return;
+  const id = (meta.textContent || "").split(" · ")[0].trim();
+  const name = pretty(id);
   if (modelChip.textContent !== name) modelChip.textContent = name;
+  modelChip.title = id ? id + " (change the model)" : "Change the model";
+  const effort = meta.dataset.effort || "";
+  effortChip.textContent = effort || "effort";
+  effortChip.classList.toggle("unset", !effort);
+  const used = Number(meta.dataset.context || 0), all = Number(meta.dataset.window || 200000);
+  const share = all > 0 ? Math.min(1, used / all) : 0;
+  meter.hidden = used <= 0;
+  meter.style.setProperty("--used", Math.round(share * 100) + "%");
+  meter.classList.toggle("full", share >= 0.8);
+  meter.title = Math.round(share * 100) + "% of the context (" + used.toLocaleString() + " of " + all.toLocaleString() + " tokens)";
+  meter.setAttribute("aria-label", meter.title);
 }
-new MutationObserver(showModel).observe($("top"), { childList: true, subtree: true, characterData: true });
+new MutationObserver(showModel).observe($("top"), { childList: true, subtree: true, characterData: true, attributes: true });
 showModel();
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
@@ -284,10 +321,13 @@ function openPalette() {
   q.readOnly = coarse;
   palette.showModal();
   if (coarse) q.blur(); else q.focus();
+  warmed("");
   htmx.trigger(q, "palette");
 }
 $("open-palette").addEventListener("click", openPalette);
 modelChip.addEventListener("click", () => { openPalette(); search("model "); });
+effortChip.addEventListener("click", () => { openPalette(); search("effort "); });
+meter.addEventListener("click", () => say(meter.title));
 // The session picker: the palette's "session " scope (its rows carry model, size, cost and day; the
 // "All sessions" row there opens the full list page).
 function openSessions() { if (palette.open) palette.close(); openPalette(); search("session "); }
@@ -303,13 +343,37 @@ function groupOf(el) {
   }
   return "";
 }
-function search(text) { q.value = text; htmx.trigger(q, "palette"); }
+function search(text) { q.value = text; warmed(text); htmx.trigger(q, "palette"); }
+
+// The pickers people open most are fetched ahead, so the palette shows rows at once; the server's
+// fresh answer replaces them a moment later.
+const warm = new Map();
+const WARM = ["", "session ", "model ", "effort "];
+function prefetch() {
+  for (const text of WARM) {
+    let base = {};
+    try { base = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { /* none */ }
+    fetch("/ui/palette?q=" + encodeURIComponent(text), { headers: { ...base, "HX-Request": "true", "HX-Current-URL": location.href } })
+      .then((r) => r.ok ? r.text() : null).then((html) => { if (html != null) warm.set(text, html); }).catch(() => {});
+  }
+}
+function warmed(text) {
+  moved = -1;
+  const html = warm.get(text);
+  // Never under a request on its way: htmx would abort it.
+  if (html == null || document.querySelector("#palette .htmx-request")) return;
+  results.innerHTML = html;
+  htmx.process(results);
+  pick(0);
+}
+setTimeout(prefetch, 800);
+palette.addEventListener("close", () => setTimeout(prefetch, 300));
 q.addEventListener("keydown", (ev) => {
   const n = items().length;
   const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
   if (ev.key === "Escape") { ev.preventDefault(); palette.close(); }
-  else if (ev.key === "ArrowDown" || (ctrl && ev.key === "n")) { ev.preventDefault(); pick((picked() + 1) % n); }
-  else if (ev.key === "ArrowUp" || (ctrl && ev.key === "p")) { ev.preventDefault(); pick((picked() - 1 + n) % n); }
+  else if (ev.key === "ArrowDown" || (ctrl && ev.key === "n")) { ev.preventDefault(); pick((picked() + 1) % n); moved = picked(); }
+  else if (ev.key === "ArrowUp" || (ctrl && ev.key === "p")) { ev.preventDefault(); pick((picked() - 1 + n) % n); moved = picked(); }
   else if (ev.key === "Tab" && !ev.shiftKey) {
     // Tab drills into the picked row's group: the search is then that group's alone.
     ev.preventDefault();
@@ -335,7 +399,11 @@ function runPicked() {
   if (one) one.click();
 }
 q.addEventListener("htmx:configRequest", (ev) => { asked = ev.detail.parameters.q; });
-results.addEventListener("htmx:afterSwap", () => pick(0));
+// A fresh answer keeps a pick the keys moved to (rows shown ahead from the prefetch may have been
+// moved through already); else the first row.
+let moved = -1;
+q.addEventListener("input", () => { moved = -1; });
+results.addEventListener("htmx:afterSwap", () => pick(moved >= 0 ? Math.min(moved, items().length - 1) : 0));
 results.addEventListener("htmx:afterSettle", () => {
   shownFor = asked;
   if (waiting && shownFor === q.value) { waiting = false; runPicked(); }
@@ -368,6 +436,13 @@ document.body.addEventListener("htmx:afterSwap", (ev) => {
       const now = res.ok ? (await res.text()).trim() : "";
       if (now === "") return;
       if (seen !== null && now !== seen) { location.reload(); return; }
+      // The app's files may have come from the cache at launch: if the server's are newer than
+      // the ones this page last ran, load again once the cache has them.
+      if (seen === null) {
+        let ran = null;
+        try { ran = localStorage.getItem("agent-version"); localStorage.setItem("agent-version", now); } catch (err) { /* no storage */ }
+        if (ran !== null && ran !== now) { setTimeout(() => location.reload(), 600); return; }
+      }
       seen = now;
     } catch (err) { /* the server is restarting: try again */ }
     await new Promise((done) => setTimeout(done, 700));

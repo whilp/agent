@@ -199,6 +199,12 @@ pre { margin: 8px 0; overflow-x: auto; font: 12.5px/1.5 var(--mono); white-space
 #attach { font-size: 18px; line-height: 1; }
 #model-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
 #model-chip:empty { display: none; }
+#effort-chip { flex: none; }
+#effort-chip.unset { opacity: .55; }
+/* the context meter: a short bar filled as far as the context is used; orange from 80% */
+#ctx { flex: none; display: inline-flex; align-items: center; padding: 4px 6px; }
+#ctx > span { display: block; width: 28px; height: 6px; background: linear-gradient(to right, var(--dim) var(--used, 0%), var(--line) var(--used, 0%)); }
+#ctx.full > span { background: linear-gradient(to right, var(--bad) var(--used, 0%), var(--line) var(--used, 0%)); }
 /* Pictures: the composer's chips, one row of same-size thumbnails that scrolls sideways, so adding one never moves the text. */
 #chips { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; }
 #chips:not(:empty) { padding: 10px 14px 0; }
@@ -286,9 +292,14 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   #form textarea { font-size: 16px; line-height: 24px; padding: 12px 12px 2px; min-height: 38px; }
   html.kb #form { padding-bottom: 0; }
   .bar { padding: 0 0 0 0; }
-  .bar button { height: var(--tap); min-width: var(--tap); padding: 0 10px; }
-  #attach { font-size: 22px; padding: 0 12px; }
-  .row button { min-width: 52px; font-size: 18px; }
+  .bar { gap: 0; }
+  .bar button { height: 52px; min-width: 44px; padding: 0 8px; }
+  #attach { font-size: 26px; min-width: 56px; padding: 0 14px; }
+  #ctx { min-width: 44px; justify-content: center; }
+  .row button { min-width: 64px; font-size: 20px; }
+  /* Send, once there is something to send, is a filled key */
+  .field:has(#text:not(:placeholder-shown)) #send, .field:has(.chip) #send { background: var(--accent-bg); color: var(--on-accent); }
+  #send { margin: 0 4px; height: 44px; min-height: 44px; padding: 0 16px; }
   .unpic { width: 26px; height: 26px; }
   .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }

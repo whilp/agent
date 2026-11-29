@@ -217,6 +217,11 @@ function Palette.items(input: Palette.Input): {View.Item}
         cols = session_cols(one), words = "open switch session read " .. one.model, method = "get", url = url, target = "#past", push = url })
     end
   end
+  -- How hard the next turn thinks.
+  for _, e in ipairs({ "low", "medium", "high", "xhigh", "max" }) do
+    add({ group = "Effort", label = "Effort: " .. e, hint = if view.effort == e then "current" else "" end,
+      words = "effort think thinking reasoning", method = "post", cmd = "effort", arg = e, disabled = view.busy })
+  end
   add({ group = "View", label = "All sessions", hint = "list", words = "sessions list history browse all", method = "get",
     url = "/ui/sessions", target = "#past", push = "/list" })
   add({ group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get",

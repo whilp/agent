@@ -1123,6 +1123,10 @@ function Serve.build(options: Serve.Options): Serve.Built
         if lane.view.busy then return ui_fail("wait for the turn to end to change the model") end
         return ui_send(lane, "model", given)
       end
+      if cmd == "effort" then
+        if lane.view.busy then return ui_fail("wait for the turn to end to change the effort") end
+        return ui_send(lane, "effort", given)
+      end
       if cmd == "continue" or cmd == "archive" or cmd == "unarchive" then
         local n = id_of(given)
         if n == nil or n == root.view.session then

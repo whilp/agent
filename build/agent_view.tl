@@ -25,6 +25,10 @@ local record View
     mut model: string
     mut cost: number
     mut tokens: integer
+    --- The input tokens of the last request (cache reads and writes too): how full the context is.
+    mut context: integer
+    --- The effort the next turn thinks at, once one is chosen here ("" for the model's own).
+    mut effort: string
     mut busy: boolean
     --- The live session's id, 0 until the child names it.
     mut session: integer
@@ -160,7 +164,7 @@ end
 View.LIMIT = 8000
 
 function View.new(): View.State
-  return { model = "", cost = 0, tokens = 0, busy = false, session = 0, unfinished = false, tools = {}, pending = {},
+  return { model = "", cost = 0, tokens = 0, context = 0, effort = "", busy = false, session = 0, unfinished = false, tools = {}, pending = {},
     changes = {}, live = "", settled = 0 }
 end
 
@@ -261,7 +265,10 @@ function View.meta(state: View.State): string
     parts[#parts + 1] = plural.count(state.tokens, "token")
     parts[#parts + 1] = string.format("$%.4f", state.cost)
   end
-  return '<span id="meta" hx-swap-oob="true">' .. esc(table.concat(parts, " · ")) .. "</span>"
+  -- The composer's model chip reads these: the context used against the model's window, and the effort.
+  local window = if state.model:find("[1m]", 1, true) ~= nil then 1000000 else 200000 end
+  return '<span id="meta" hx-swap-oob="true" data-context="' .. tostring(state.context) .. '" data-window="' .. tostring(window) ..
+    '" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) .. '">' .. esc(table.concat(parts, " · ")) .. "</span>"
 end
 
 --- The send and stop buttons and the status line, by whether a turn is on; `live` is false once
@@ -622,11 +629,19 @@ function View.render(state: View.State, line: string): {View.Out}
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
     state.model = model
+    state.effort = ""
     return log(note("the next turn uses " .. model) .. View.meta(state))
+  elseif kind == "effort" then
+    local effort = Json.string_of(object["effort"]) or ""
+    state.effort = effort
+    return log(note("the next turn thinks at " .. effort .. " effort") .. View.meta(state))
   elseif kind == "request" then
     local request = Json.object_of(object["request"]) or {}
     state.cost = state.cost + (Json.number_of(request["cost"]) or 0)
     state.tokens = state.tokens + (Json.integer_of(request["input_tokens"]) or 0) + (Json.integer_of(request["output_tokens"]) or 0)
+    local used = (Json.integer_of(request["input_tokens"]) or 0) + (Json.integer_of(request["cache_read"]) or 0) +
+      (Json.integer_of(request["cache_write_5m"]) or 0) + (Json.integer_of(request["cache_write_1h"]) or 0)
+    if used > 0 then state.context = used end
     local model = Json.string_of(request["model"])
     if model ~= nil then state.model = model end
     return log(View.meta(state))

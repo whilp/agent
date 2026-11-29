@@ -1194,10 +1194,20 @@ local function rpc(r: Run, got: Flags.Parsed): integer
           else
             emit(r, { type = "error", error = why })
           end
+        elseif kind == "effort" and text is string then
+          -- Between turns: how hard the next one thinks.
+          local wanted = text:match("^%s*(%a+)%s*$") or ""
+          local known: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
+          if known[wanted] == true then
+            s.effort = wanted
+            emit(r, { type = "effort", effort = s.effort })
+          else
+            emit(r, { type = "error", error = "not an effort: low, medium, high, xhigh or max" })
+          end
         elseif kind == "refused" then
           -- Its images were refused above.
         elseif go == nil then
-          emit(r, { type = "error", error = "not a command: prompt, steer, follow_up, model (each with text), " ..
+          emit(r, { type = "error", error = "not a command: prompt, steer, follow_up, model, effort (each with text), " ..
               "abort or resume" })
         else
           stopping = false

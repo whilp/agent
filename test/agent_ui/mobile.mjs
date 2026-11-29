@@ -193,6 +193,38 @@ async function portrait(name) {
   check(await p.locator('#results .scope[data-scope="Model"]').count() === 1, "a tap on the model chip opens the model picker");
   await p.evaluate(() => document.getElementById("palette").close());
 
+  // The chip names the model plainly; the effort chip opens the effort picker and shows the choice;
+  // the context meter shows once a request has counted it.
+  check(!/claude-/.test(await p.textContent("#model-chip")), `the model chip names the model plainly ("${(await p.textContent("#model-chip")).trim()}")`);
+  check(await p.locator("#ctx").isVisible(), "the context meter shows after a turn");
+  await tall(p, "#ctx", "the context meter");
+  await p.tap("#effort-chip");
+  await p.waitForSelector('#palette[open] #results .scope[data-scope="Effort"]');
+  await p.locator("#results .item", { hasText: "Effort: high" }).tap();
+  await p.waitForSelector("#log .note >> text=thinks at high effort");
+  await p.waitForFunction(() => document.getElementById("effort-chip").textContent === "high");
+  check(true, "the effort chip picks the effort, and shows it");
+  await p.waitForFunction(() => !document.getElementById("palette").open).catch(() => {});
+
+  // After a send the keyboard stays up (the text keeps its focus); a swipe down on the log puts it away.
+  await p.focus("#text");
+  await p.fill("#text", "keep the keys");
+  await p.dispatchEvent("#text", "input");
+  await p.tap("#send");
+  await p.waitForSelector("#log .msg.user >> text=keep the keys");
+  await idle(p);
+  check(await p.evaluate(() => document.activeElement === document.getElementById("text")), "after Send the text keeps its focus (the keyboard stays)");
+  const lb = await p.locator("#scroller").boundingBox();
+  await swipe(p, lb.x + lb.width / 2, lb.y + 60, 0, 160);
+  check(await p.evaluate(() => document.activeElement !== document.getElementById("text")), "a swipe down on the log puts the keyboard away");
+
+  // A swipe up on the log at its end moves nothing: no bounce that drags the composer.
+  await p.evaluate(() => { const s = document.getElementById("scroller"); s.scrollTop = s.scrollHeight; });
+  await p.evaluate(() => { window.__fy = []; const f = document.getElementById("form"); const tick = () => { window.__fy.push(f.getBoundingClientRect().top); if (window.__fy.length < 60) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+  await swipe(p, lb.x + lb.width / 2, lb.y + lb.height - 40, 0, -220);
+  const fy = await p.evaluate(() => window.__fy);
+  check(Math.max(...fy) - Math.min(...fy) <= 1, `a swipe up at the log's end does not move the composer (moved ${Math.round(Math.max(...fy) - Math.min(...fy))} px)`);
+
   // A swipe up on the composer's bar moves nothing: no page drag, no bobbing.
   const formY = (await p.locator("#form").boundingBox()).y;
   const bb = await p.locator(".bar").boundingBox();
