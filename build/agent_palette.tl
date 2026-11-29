@@ -29,6 +29,8 @@ local record Palette
     q: string
     --- The page's theme, which the Theme rows mark.
     theme: string
+    --- Whether replies show word by word ("on", the default) or in whole blocks ("off"), from the page's cookie.
+    reveal?: string
     --- The page's live session.
     view: View.State
     --- Whether the page's live session may be put to sleep (any but the meta session).
@@ -250,6 +252,11 @@ function Palette.items(input: Palette.Input): {View.Item}
   add({ group = "Settings", label = "Connections", hint = "/connect", words = "settings api key token openrouter anthropic github credentials connect",
     method = "post", cmd = "connect", arg = "" })
   for _, t in ipairs(View.theme_items(input.theme)) do add(t) end
+  local whole = input.reveal == "off"
+  add({ group = "Reveal", label = "Reveal: word by word", hint = if whole then nil else "current" end,
+    words = "on reveal words stream animation motion", method = "post", cmd = "reveal", arg = "on" })
+  add({ group = "Reveal", label = "Reveal: whole blocks", hint = if whole then "current" else nil end,
+    words = "off reveal blocks stream animation motion", method = "post", cmd = "reveal", arg = "off" })
   -- Last, so that Enter on a search that names something else does that: a session with the search as its task.
   local task = q:match("^%s*(.-)%s*$") or ""
   local new_name = task:match("^[Rr]ename%s+(.-)$")

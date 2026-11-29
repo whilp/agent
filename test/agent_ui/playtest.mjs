@@ -77,6 +77,54 @@ await p.mouse.click(5, 300);
 await p.waitForTimeout(100);
 check(await p.evaluate(() => getSelection().toString().length === 0), "a click clears a log selection");
 
+// Word reveal (reveal.js): each streamed block's words start hidden and show one by one, never far behind;
+// /reveal off brings whole blocks back; less motion, and a reload, show words at once.
+const essay = async () => {
+  await p.evaluate(() => {
+    const live = document.getElementById("live");
+    const r = (window.rv = { hidden: 0, partial: false, raw: false });
+    new MutationObserver(() => {
+      const w = live.querySelectorAll(".w").length, q = live.querySelectorAll(".w.rq").length;
+      if (q > r.hidden) r.hidden = q;
+      if (q > 0 && q < w) r.partial = true;
+      if (/\*\*|```|^## /m.test(live.textContent)) r.raw = true;
+    }).observe(live, { childList: true, subtree: true });
+  });
+  await p.fill("#text", "essay please");
+  await p.keyboard.press("Enter");
+  await p.waitForSelector("#stop", { state: "attached" });
+  await p.waitForSelector("#stop", { state: "detached", timeout: 30000 });
+  const done = Date.now();
+  await p.waitForFunction(() => !document.querySelector("#log .rq"), null, { timeout: 3000 }).catch(() => {});
+  return { ...(await p.evaluate(() => ({ ...window.rv, words: document.querySelectorAll("#log > .msg.md:last-child .w").length, left: document.querySelectorAll("#log .rq").length }))), lag: Date.now() - done };
+};
+{
+  check(await p.evaluate(() => document.documentElement.dataset.reveal) === "words", "word reveal is on by default");
+  const r = await essay();
+  check(r.hidden > 0 && r.partial && !r.raw, "a streamed block's words show one by one, never raw Markdown");
+  check(r.words > 50 && r.left === 0 && r.lag < 1500, `the reveal ends soon after the stream (${r.lag} ms) and every word shows`);
+  check(await p.evaluate(() => getComputedStyle(document.querySelector("#log > .msg.md:last-child pre")).opacity) === "1", "a code block shows whole");
+  await p.focus("#text");
+  await p.keyboard.type("/reveal off");
+  await p.waitForSelector('#slash .item[data-complete="/reveal off"]');
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.documentElement.dataset.reveal === "off");
+  check(/agent_reveal=off/.test(await p.evaluate(() => document.cookie)), "/reveal off keeps its choice in a cookie");
+  const off = await essay();
+  check(off.hidden === 0 && off.words === 0, "with /reveal off, blocks show whole, with no word spans");
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  check(await p.evaluate(() => document.documentElement.dataset.reveal) === "off" && await p.locator("#log .w").count() === 0, "a reload keeps /reveal off and shows the replies at once");
+  await p.fill("#text", "/reveal on");
+  await p.waitForSelector('#slash .item[data-complete="/reveal on"]');
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.documentElement.dataset.reveal === "words");
+  await p.emulateMedia({ reducedMotion: "reduce" });
+  const calm = await essay();
+  check(calm.hidden === 0 && calm.words === 0, "with less motion asked for, words show at once");
+  await p.emulateMedia({ reducedMotion: null });
+}
+
 // Tools: a box per call, its result in it, a failure marked.
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");

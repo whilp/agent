@@ -156,6 +156,14 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 @media (prefers-reduced-motion: reduce) { .msg.live > :not(.typing) { animation: none; } }
 .msg.md > .late { animation: reveal .24s ease-out backwards; }
 @media (prefers-reduced-motion: reduce) { .msg.md > .late { animation: none; } }
+/* Word reveal (reveal.js; /reveal off turns it off): a block's words start hidden and fade in one by one, so the
+   block itself does not fade. A code block, inline code or a picture fades in as one piece. */
+html[data-reveal="words"] .msg.live > :not(.typing), html[data-reveal="words"] .msg.md > .late { animation: none; }
+.rq { opacity: 0; }
+/* A list item's bullet or number waits for its first word. */
+.msg li:has(.rq):not(:has(.w:not(.rq), pre:not(.rq), code:not(.rq)))::marker { color: transparent; }
+.w, .msg pre, .msg code, .msg img { transition: opacity .16s ease-out; }
+@media (prefers-reduced-motion: reduce) { .rq { opacity: 1; } .w, .msg pre, .msg code, .msg img { transition: none; } }
 .msg.md { white-space: normal; }
 .msg.md > :first-child { margin-top: 0; }
 .msg.md > :last-child { margin-bottom: 0; }

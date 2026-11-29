@@ -5,10 +5,10 @@ local type Palette = require("build.agent_palette")
 local View = require("build.agent_view")
 local type Sessions = require("cosmic.agent.sessions")
 
-local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer): Palette.Input
+local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer, reveal?: string): Palette.Input
   local view = View.new()
   view.session, view.model, view.busy = 7, "claude-sonnet-5-5", busy == true
-  return { q = "", theme = "system", view = view, can_sleep = false,
+  return { q = "", theme = "system", reveal = reveal, view = view, can_sleep = false,
     live = { { id = 7, name = "", task = "", state = "idle" }, { id = 8, name = "lint", task = "lint", state = "working" } },
     working = 1, asleep = {}, sessions = sessions or {}, shown = shown or 7, root = 7, keyed = false,
     can_wake = true, can_archive = true, can_rename = true, can_spawn = true }
@@ -106,6 +106,15 @@ local function test_the_view_draws_a_fill_row_with_no_request()
   assert(html:find('data-fill="/go "', 1, true) ~= nil)
   local go = html:match('<button[^>]-data%-fill="/go "[^>]*>')
   assert(go ~= nil and go:find("hx-", 1, true) == nil)
+end
+
+--- /reveal turns the word-by-word reveal on or off; the current one is marked, and "off" narrows to its row.
+local function test_reveal_offers_on_and_off_and_marks_the_current_one()
+  local rows = Line.items(input(), "reveal ").items
+  assert(#rows == 2 and rows[1].complete == "/reveal on" and rows[2].complete == "/reveal off" and rows[1].hint == "current")
+  local marked: mut {string: string} = {}
+  for _, one in ipairs(Line.items(input(nil, nil, nil, "off"), "reveal ").items) do marked[one.arg or ""] = one.hint or "" end
+  assert(marked["off"] == "current" and marked["on"] == "", "the off row is the current one")
 end
 
 local function test_the_empty_line_offers_the_tutorial()

@@ -327,6 +327,7 @@ local FILES <const>: {{string}} = {
   { "/", "index.html", "text/html; charset=utf-8" },
   { "/app.js", "app.js", "text/javascript; charset=utf-8" },
   { "/events.js", "events.js", "text/javascript; charset=utf-8" },
+  { "/reveal.js", "reveal.js", "text/javascript; charset=utf-8" },
   { "/app.css", "app.css", "text/css; charset=utf-8" },
   { "/sw.js", "sw.js", "text/javascript; charset=utf-8" },
   { "/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json" },
@@ -1383,7 +1384,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local sessions = listed()
     local settings = settings_set()
     return {
-      q = q, theme = theme, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
+      q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"], view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
       live = live_rows, working = working, asleep = asleep(), sessions = sessions, shown = viewing(req, lane),
       root = root.view.session, models = options.library.models,
       keyed = settings["OPENROUTER_API_KEY"] == true,
@@ -1559,6 +1560,16 @@ function Serve.build(options: Serve.Options): Serve.Built
         if not ok then return ui_fail(tostring(trouble)) end
         -- The page sets <html data-theme> on this event; the next load has it from the cookie.
         local applied, bad = Htmx.apply(res, { trigger = { { name = "theme", detail = { name = given } } } })
+        if applied == nil then return ui_fail(tostring(bad)) end
+        return applied
+      end
+      if cmd == "reveal" then
+        -- A reply's words one by one ("on"), or whole blocks ("off"); reveal.js reads the cookie as the page loads.
+        if given ~= "on" and given ~= "off" then return ui_fail("reveal is on or off, not " .. given) end
+        local res = ui_html("")
+        local ok, trouble = Cookies.set(res, "agent_reveal", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = false })
+        if not ok then return ui_fail(tostring(trouble)) end
+        local applied, bad = Htmx.apply(res, { trigger = { { name = "reveal", detail = { mode = if given == "on" then "words" else "off" end } } } })
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end

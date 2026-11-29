@@ -1399,6 +1399,20 @@ local function test_the_theme_command_sets_a_cookie_that_paints_the_next_page()
   end)
 end
 
+--- /reveal keeps its choice in a cookie the page reads (not HttpOnly), and tells the open page at once.
+local function test_the_reveal_command_sets_a_cookie_the_page_reads()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = ui_post(client, "/ui/do", { cmd = "reveal", arg = "off" })
+    local cookie = res.headers["set-cookie"] or ""
+    assert(res.status == 200 and cookie:find("agent_reveal=off", 1, true) ~= nil and cookie:find("HttpOnly", 1, true) == nil, cookie)
+    assert((res.headers["hx-trigger"] or ""):find('"mode":"off"', 1, true) ~= nil, tostring(res.headers["hx-trigger"]))
+    assert(ui_post(client, "/ui/do", { cmd = "reveal", arg = "maybe" }).headers["hx-retarget"] == "#notice")
+    assert(get(client, "/reveal.js").status == 200)
+  end)
+end
+
 local function test_a_child_page_from_an_index_that_lost_its_marks_is_an_error(tmp: string)
   assert(Fs.write(tmp .. "/index.html", "<body><main></main></body>"))
   local fx = fixture(nil, nil, nil, nil, nil, Assets.directory(tmp))
