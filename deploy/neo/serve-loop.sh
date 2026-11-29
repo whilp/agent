@@ -105,7 +105,12 @@ while :; do
   # Behind the container's own `tailscale serve` (node neo-cosmic), at a
   # unix socket: serve trusts Tailscale-User-Login only there.
   rm -f /run/cosmic/cosmic.sock
-  COSMIC_AUTO_BOOT=0 "$prog" agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
+  # A dev tool runs with the checkout's changed .tl files laid over its own (build/overlay.tl); the
+  # overlay is compiled again at each start, so a reload always runs what the checkout holds.
+  over=""
+  dev_active && over="--overlay $run/overlay"
+  # shellcheck disable=SC2086
+  COSMIC_AUTO_BOOT=0 "$prog" $over agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
     --assets /work/cosmic/cmd/cosmic/static/agent --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net &
   child=$!
   began=$(date +%s)

@@ -33,16 +33,19 @@ Only a change to a .tl file needs the steps below.
 ## To reload with a change you made to a .tl file (the fast way)
 
 Run `/work/cosmic/deploy/neo/dev-reload.sh` as the last step of your turn.
-It rebuilds the checkout's own tool where a .tl file changed (5 to 10 s,
-serve keeps running meanwhile), then reloads serve on that tool: no `fix`,
-no tests, no release. If the checker refuses the build it prints why and
-nothing restarts: fix and run it again. If the new tool fails to start,
-the loop drops back to the release `live` and logs "failed dev tool" in
-/work/run/serve-loop.log: read it in your next turn. A change to the C
-core is refused (exit 3): make a release as below.
+It compiles only the .tl files that differ from the checkout's built tool
+(about 1 s) and reloads serve with them laid over the tool's own modules:
+no rebuild, no `fix`, no tests, no release. A syntax or type error the
+edit brings in stops it, and nothing restarts: fix and run it again. A
+change the overlay cannot carry falls back to a full rebuild of the tool
+(5 to 10 s); `dev-reload.sh --full` asks for that. If serve fails to
+start, the loop drops back to the release `live` and logs "failed dev
+tool" in /work/run/serve-loop.log: read it in your next turn. A change to
+the C core is refused (exit 3): make a release as below.
 
-Run `bin/cosmic fix <paths>` and the tests before you commit, not before
-each reload.
+The overlay checks less than a build: a module that requires the one you
+changed is not checked again. Run `bin/cosmic fix <paths>` and the tests
+before you commit, not before each reload.
 
 ## To make a release (before a risky change, or for the C core)
 

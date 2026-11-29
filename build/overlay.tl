@@ -27,6 +27,7 @@ local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Store = require("cosmic.store")
 local type Grammar = require("build.compile_grammar")
+local _ = require("build.reads.all")
 
 local record Overlay
   --- A module of the checkout that differs from what the binary carries.
@@ -54,6 +55,8 @@ local record Overlay
   --- The modules of the tree at `root` that differ from `carried`, which maps a module to its file and the SHA-256 of
   --- the text the binary has; and the modules they require that the binary has none of. In the order of their names.
   changed: function(root: string, carried: {string: {string}}, source: function(string): string?): {Changed}?, string
+  --- The text of the module `name` that the binary carries, or nil.
+  source: function(name: string): string?
   --- What the binary carries, as [`Overlay.changed`] takes it.
   carried: function(): {string: {string}}?, string
   --- Compiles `changed` into a snapshot under `base`. Nil and why where a file does not compile, where the change
@@ -82,6 +85,11 @@ local BINARY <const> = "binary"
 --- What tells this binary from another: the digest of its image.
 local function this_binary(): string
   return Store.meta("image_hash") or Store.meta("built_from") or ""
+end
+
+function Overlay.source(name: string): string?
+  local text, _ = Store.source(name)
+  return text
 end
 
 function Overlay.carried(): {string: {string}}?, string

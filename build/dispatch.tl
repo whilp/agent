@@ -1213,10 +1213,7 @@ local function overlaid(argv: {string}): integer
     log:complain("--overlay: " .. carried_why)
     return 1
   end
-  local changed, changed_why = Overlay.changed(root, carried, function(name: string): string?
-    local text, _ = require("cosmic.store").source(name)
-    return text
-  end)
+  local changed, changed_why = Overlay.changed(root, carried, Overlay.source)
   if changed == nil then
     log:complain("--overlay: " .. changed_why)
     return 1
