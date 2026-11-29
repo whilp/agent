@@ -35,6 +35,9 @@
 /* The names older rules use. */
 :root { --tool: var(--bg-subtle); }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overscroll-behavior: none; }
+button, summary, a, label { touch-action: manipulation; }
+.touch { display: none; }
 :root { --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; --radius: 3px; --col: 50rem; }
 html, body { height: 100%; }
 body { margin: 0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg);
@@ -234,3 +237,27 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   .tool pre { font-size: 12px; }
 }
 #results .item b { font-weight: 650; color: var(--accent); }
+
+/* Touch screens: every target at least 44 px, text fields 16 px (iOS zooms on focus below that),
+   nothing that shows only on hover, the composer a flex row with its buttons at the bottom right. */
+@media (pointer: coarse) {
+  :root { --tap: 44px; }
+  button { min-height: var(--tap); min-width: var(--tap); font-size: 15px; -webkit-touch-callout: none; }
+  header#top { height: calc(var(--tap) + 4px); }
+  #open-palette { padding: 0 14px; font: 600 13px var(--mono); }
+  #open-palette kbd { display: none; }
+  #open-palette .touch { display: inline; }
+  #jump { bottom: calc(var(--form-h, 96px) + 12px); }
+  #form textarea { font-size: 16px; padding-right: 14px; min-height: var(--tap); }
+  .field { display: flex; align-items: flex-end; }
+  .row { position: static; padding: 0 6px 0 0; align-self: flex-end; }
+  .row button { height: var(--tap); line-height: normal; padding: 0 14px; font-size: 15px; }
+  .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
+  .tool .head { min-height: 32px; }
+  #results .item { min-height: var(--tap); align-items: center; font-size: 15px; -webkit-user-select: none; user-select: none; }
+  #pastbar button { min-height: var(--tap); }
+  #settings-body input[type=password], #settings-body input[type=text] { font-size: 16px; min-height: var(--tap); }
+  dialog#settings .head button { min-height: var(--tap); min-width: var(--tap); }
+  a.sref { padding: 6px 8px; margin: -6px 0; }
+  .tool pre { max-height: 38dvh; }
+}

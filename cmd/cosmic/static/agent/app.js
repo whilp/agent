@@ -23,17 +23,44 @@ matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => the
 // The log stays at its end while the reader is there; if they scrolled up, a button offers the end.
 let stuck = true;
 const atEnd = () => scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 48;
-scroller.addEventListener("scroll", () => { stuck = atEnd(); if (stuck) jump.hidden = true; }, { passive: true });
+scroller.addEventListener("scroll", () => { stuck = atEnd(); jump.hidden = stuck; }, { passive: true });
 new MutationObserver(() => {
   if (stuck) scroller.scrollTop = scroller.scrollHeight;
   else jump.hidden = false;
 }).observe(scroller, { childList: true, subtree: true, characterData: true });
 jump.addEventListener("click", () => { scroller.scrollTop = scroller.scrollHeight; stuck = true; jump.hidden = true; });
 
+// The on-screen keyboard: iOS keeps the layout viewport and shrinks only the visual one, and pans
+// the page up to show the focused field. The body follows the visual viewport's height and the
+// page is pinned back to the top, so the header stays and the composer sits right above the keys.
+// The composer's height is a variable too, for what floats over the log.
+const vv = window.visualViewport;
+function fit() {
+  if (vv) document.body.style.height = Math.round(vv.height) + "px";
+  if (scrollY || (vv && vv.offsetTop)) scrollTo(0, 0);
+  document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
+  if (stuck) scroller.scrollTop = scroller.scrollHeight;
+}
+if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
+addEventListener("resize", fit);
+new ResizeObserver(fit).observe(form);
+
 // The connection: a dot in the header, and a reload when the server lost the events we had.
 const link = $("link");
 document.body.addEventListener("htmx:sseOpen", () => { link.className = "up"; link.title = "connected"; });
 document.body.addEventListener("htmx:sseError", () => { link.className = "down"; link.title = "reconnecting…"; });
+// A phone that slept or lost its network often holds a dead event stream: when the page is back
+// or the network is, and the stream is not up a moment later, reload (the draft is kept).
+let wakeTimer = 0;
+function wake() {
+  clearTimeout(wakeTimer);
+  wakeTimer = setTimeout(() => { if (link.className !== "up" && navigator.onLine !== false) location.reload(); }, 3000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+addEventListener("online", wake);
+// The browser knows the network is gone before the stream says so.
+addEventListener("offline", () => { link.className = "down"; link.title = "offline"; });
+addEventListener("pageshow", (ev) => { if (ev.persisted) wake(); });
 document.body.addEventListener("htmx:sseMessage", (ev) => { if (ev.target.id === "reset") location.reload(); });
 
 // The composer: Enter sends (Shift+Enter, or any Enter on a touch screen, adds a line); it grows
