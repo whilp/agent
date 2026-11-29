@@ -36,8 +36,17 @@ jump.addEventListener("click", () => { scroller.scrollTop = scroller.scrollHeigh
 // The composer's height is a variable too, for what floats over the log.
 const vv = window.visualViewport;
 function fit() {
-  if (vv) document.body.style.height = Math.round(vv.height) + "px";
-  if (scrollY || (vv && vv.offsetTop)) scrollTo(0, 0);
+  if (vv) {
+    const root = document.documentElement.style;
+    document.body.style.height = Math.round(vv.height) + "px";
+    // iOS pans the visual viewport over the layout one while the keyboard moves; carry the page and
+    // the dialogs with it, so nothing seems to jump.
+    const top = Math.round(vv.offsetTop);
+    document.body.style.transform = top ? "translateY(" + top + "px)" : "";
+    root.setProperty("--vvh", Math.round(vv.height) + "px");
+    root.setProperty("--vvtop", top + "px");
+  }
+  if (scrollY) scrollTo(0, 0);
   document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
   // With the keyboard up there is no home indicator under the composer.
   document.documentElement.classList.toggle("kb", !!vv && innerHeight - vv.height > 120);
@@ -138,11 +147,14 @@ function openPalette() {
   if (settings.open) settings.close();
   q.value = "";
   waiting = false;
+  // On a touch screen the keyboard would cover the list: the field wakes (and the keyboard comes) on a tap.
+  q.readOnly = coarse;
   palette.showModal();
-  q.focus();
+  if (coarse) q.blur(); else q.focus();
   htmx.trigger(q, "palette");
 }
 $("open-palette").addEventListener("click", openPalette);
+q.addEventListener("click", () => { if (q.readOnly) { q.readOnly = false; q.blur(); q.focus(); } });
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); openPalette(); }
 });
@@ -197,7 +209,7 @@ results.addEventListener("pointermove", (ev) => {
 // A row runs a request: the palette closes once its answer is in, so nothing flashes between the
 // palette and what replaces it (the settings dialog opens first, then the palette goes).
 results.addEventListener("htmx:afterRequest", () => { palette.close(); });
-palette.addEventListener("close", () => { if (!settings.open) box.focus(); });
+palette.addEventListener("close", () => { if (!settings.open && !coarse) box.focus(); });
 for (const d of [palette, settings]) {
   d.addEventListener("click", (ev) => { if (ev.target === d) d.close(); });
 }

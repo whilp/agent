@@ -274,4 +274,8 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   dialog#settings .head button { min-height: var(--tap); min-width: var(--tap); }
   a.sref { padding: 6px 8px; margin: -6px 0; }
   .tool pre { max-height: 38dvh; }
+  dialog { transform: translateY(var(--vvtop, 0px)); }
+  /* with the keyboard up, leave room for the form-accessory bar iOS draws above it */
+  html.kb dialog#palette { max-height: calc(var(--vvh, 100dvh) - 16px - 52px); }
+  dialog#palette { margin-top: 8px; max-height: min(60dvh, calc(var(--vvh, 100dvh) - 16px)); }
 }

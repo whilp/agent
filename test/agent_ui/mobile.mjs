@@ -157,15 +157,20 @@ async function portrait(name) {
   await p.tap("#open-palette");
   await p.waitForSelector("#palette[open] #results .item");
   await tall(p, "#results .item", "a palette row");
+  check(await p.evaluate(() => document.getElementById("q").readOnly && document.activeElement !== document.getElementById("q")), "opening the palette by touch does not raise the keyboard");
+  const room = await p.evaluate(() => { const r = document.getElementById("palette").getBoundingClientRect(); return [r.bottom, window.visualViewport.height]; });
+  check(room[0] <= room[1], `and the palette fits the visual viewport (${Math.round(room[0])} ≤ ${Math.round(room[1])})`);
   await shot("palette");
   const pb = await p.locator("#palette").boundingBox();
   check(pb.x >= 0 && pb.x + pb.width <= dev.viewport.width && pb.y >= 0, "the palette fits the screen");
+  await p.tap("#q");
   await p.keyboard.type("haiku");
   await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Model: haiku"));
   await p.locator("#results .item").first().tap();
   await p.waitForSelector("#log .note >> text=the next turn uses haiku");
   await p.waitForFunction(() => !document.getElementById("palette").open, null, { timeout: 2000 }).catch(() => {});
   check(!(await p.evaluate(() => document.getElementById("palette").open)), "a tap on a row runs it and closes the palette");
+  check(await p.evaluate(() => document.activeElement !== document.getElementById("text")), "after a palette row runs, the keyboard stays down");
   // A tap outside the dialog closes it.
   await p.tap("#open-palette");
   await p.waitForSelector("#palette[open]");
@@ -176,6 +181,7 @@ async function portrait(name) {
   // Settings, by touch: text fields are 16 px, buttons 44 px.
   await p.tap("#open-palette");
   await p.waitForSelector("#palette[open] #results .item");
+  await p.tap("#q");
   await p.keyboard.type("settings");
   await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Settings"));
   await p.locator("#results .item").first().tap();
@@ -190,6 +196,7 @@ async function portrait(name) {
   // Archive / sessions: a kept session opens by tap, and Back comes home.
   await p.tap("#open-palette");
   await p.waitForSelector("#palette[open] #results .item");
+  await p.tap("#q");
   await p.keyboard.type("flaky");
   await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("#6"));
   await p.locator("#results .item").first().tap();
