@@ -134,8 +134,8 @@ const essay = async () => {
   await prompt.hover();
   const when = p.locator("#cellbar .when");
   await when.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
-  check(await when.isVisible() && /^\d\d:\d\d · (now|\d+m ago)$/.test(await when.textContent()), `hovering a prompt shows its time on its copy bar (${await when.textContent()})`);
-  check(/^\d\d:\d\d · \+\d+s$/.test(await p.locator("#log > .msg.md time.ts").last().textContent()), "a reply's stamp says how long after its prompt it came");
+  check(await when.isVisible() && /^\d{1,2}:\d\d( [AP]M)? · (now|\d+m ago)$/.test(await when.textContent()), `hovering a prompt shows its time on its copy bar (${await when.textContent()})`);
+  check(/^\d{1,2}:\d\d( [AP]M)? · \+\d+s$/.test(await p.locator("#log > .msg.md time.ts").last().textContent()), "a reply's stamp says how long after its prompt it came");
   check(/\d{4}/.test(await stamp.getAttribute("title")), "a stamp's title is its full date");
   check(/agent_tz=[A-Za-z]/.test(await p.evaluate(() => document.cookie)), "the page tells the server its time zone in a cookie");
   await p.mouse.move(5, 5);
@@ -144,14 +144,14 @@ const essay = async () => {
   await p.keyboard.press("ArrowUp");
   await p.waitForSelector("#log .cur");
   await p.keyboard.press("t");
-  check(await p.evaluate(() => document.documentElement.classList.contains("times")) && await stamp.isVisible(), "T on a current cell shows every stamp");
+  check(await p.evaluate(() => document.documentElement.dataset.times === "on") && await stamp.isVisible(), "T on a current cell shows every stamp");
   await p.keyboard.press("t");
   check(!(await stamp.isVisible()) && await p.inputValue("#text") === "", "T again hides them, and types nothing");
   await p.keyboard.press("Escape");
   await p.fill("#text", "/times on");
   await p.waitForSelector('#slash .item[data-complete="/times on"]');
   await p.keyboard.press("Enter");
-  await p.waitForFunction(() => document.documentElement.classList.contains("times"));
+  await p.waitForFunction(() => document.documentElement.dataset.times === "on");
   check(await stamp.isVisible() && /agent_times=on/.test(await p.evaluate(() => document.cookie)), "/times on shows every stamp and keeps it in a cookie");
   await p.reload();
   await p.waitForSelector("#link.up");
@@ -160,7 +160,20 @@ const essay = async () => {
   await p.fill("#text", "/times off");
   await p.waitForSelector('#slash .item[data-complete="/times off"]');
   await p.keyboard.press("Enter");
-  await p.waitForFunction(() => !document.documentElement.classList.contains("times"));
+  await p.waitForFunction(() => document.documentElement.dataset.times !== "on");
+  // /hours 24 writes 24-hour times; /clock auto goes back to the language's own.
+  await p.fill("#text", "/hours 24");
+  await p.waitForSelector('#slash .item[data-complete="/hours 24"]');
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.documentElement.dataset.clock === "24");
+  check(/^\d\d:\d\d · /.test(await stamp.textContent()), `/hours 24 writes 24-hour times (${await stamp.textContent()})`);
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  check(await p.evaluate(() => document.documentElement.dataset.clock) === "24", "a reload keeps /hours 24 (the server writes it)");
+  await p.fill("#text", "/hours auto");
+  await p.waitForSelector('#slash .item[data-complete="/hours auto"]');
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.documentElement.dataset.clock === "");
   // Days: a stamp from yesterday puts "Yesterday" above its turn and "Today" above the next day's first turn.
   const days = await p.evaluate(async () => {
     const t = document.querySelector("#log > .msg.user time.ts");

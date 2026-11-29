@@ -167,11 +167,11 @@ html[data-reveal="words"] .msg.live > :not(.typing), html[data-reveal="words"] .
 .msg.md { white-space: normal; }
 .msg.md > :first-child { margin-top: 0; }
 /* Times (times.js): a prompt's or a reply's stamp, at the right of its first line, quiet. Every one shows after
-   /times on (html.times); else the hovered or current cell's shows on its copy bar, or, on a touch screen, a
+   /times on (html[data-times=on]); else the hovered or current cell's shows on its copy bar, or, on a touch screen, a
    tapped message's shows in place. */
 time.ts { display: none; float: right; margin: 0 0 0 12px; color: var(--dim); font: var(--t-small)/1.9 var(--sans);
   white-space: nowrap; user-select: none; -webkit-user-select: none; }
-html.times time.ts { display: inline; }
+html[data-times="on"] time.ts { display: inline; }
 @media (hover: none) { .msg:hover > time.ts, details.msg.report:hover > summary > time.ts { display: inline; } }
 /* A day's line (times.js): the day's name, then a rule to the edge. */
 .day { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; color: var(--dim); font: var(--t-small)/1.4 var(--sans);

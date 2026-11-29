@@ -47,7 +47,7 @@ end
 --- The palette rows of `input` (searched as `q`) for which `keep` is true.
 local function rows_of(input: Palette.Input, q: string, keep: function(item: View.Item): boolean): {View.Item}
   local copy: Palette.Input = {
-    q = q, theme = input.theme, reveal = input.reveal, times = input.times, keys = input.keys, view = input.view, can_sleep = input.can_sleep, live = input.live,
+    q = q, theme = input.theme, reveal = input.reveal, times = input.times, keys = input.keys, clock = input.clock, view = input.view, can_sleep = input.can_sleep, live = input.live,
     working = input.working, asleep = input.asleep, sessions = input.sessions, shown = input.shown, root = input.root,
     models = input.models, keyed = input.keyed, can_wake = input.can_wake, can_archive = input.can_archive,
     can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events, usage = input.usage,
@@ -103,6 +103,8 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   add("reveal", "on | off · show a reply word by word", false, true)
   add("times", "on | off · show every message's time, not only on hover", false, true)
   add("keys", "action keys · change a key binding (or reset)", false, true)
+  -- Not "clock": "/cl" Tab is "/clear".
+  add("hours", "12 | 24 | auto · the clock times are written in", false, true)
   if input.can_spawn and input.root > 0 then
     add("tutorial", "learn this page, one step at a time", true, false)
   end
@@ -215,6 +217,8 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
     return { items = completed(rows_of(input, words, cmd_is("reveal")), value_of), query = words }
   elseif n == "times" then
     return { items = completed(rows_of(input, words, cmd_is("times")), value_of), query = words }
+  elseif n == "hours" then
+    return { items = completed(rows_of(input, words, cmd_is("clock")), value_of), query = words }
   elseif n == "new" then
     -- The new session's task is the words as typed: one row, which fits any words.
     return { items = rows_of(input, words, cmd_is("child")), query = "" }

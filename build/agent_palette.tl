@@ -36,6 +36,8 @@ local record Palette
     times?: string
     --- The page's agent_keys cookie: the reader's own keys ([`build.agent_keys`]).
     keys?: string
+    --- How times are written: "12", "24", or "" (the locale's own), from the page's cookie.
+    clock?: string
     --- The page's live session.
     view: View.State
     --- Whether the page's live session may be put to sleep (any but the meta session).
@@ -267,6 +269,13 @@ function Palette.items(input: Palette.Input): {View.Item}
     words = "on times timestamps clock dates", method = "post", cmd = "times", arg = "on" })
   add({ group = "Times", label = "Times: hover to see", hint = if always then nil else "current" end,
     words = "off times timestamps dates hover hide", method = "post", cmd = "times", arg = "off" })
+  local clock = input.clock or ""
+  add({ group = "Clock", label = "Clock: 24-hour", hint = if clock == "24" then "current" else nil end,
+    words = "24 clock hours time format", method = "post", cmd = "clock", arg = "24" })
+  add({ group = "Clock", label = "Clock: 12-hour", hint = if clock == "12" then "current" else nil end,
+    words = "12 clock hours am pm time format", method = "post", cmd = "clock", arg = "12" })
+  add({ group = "Clock", label = "Clock: automatic", hint = if clock == "" then "current" else nil end,
+    words = "auto clock hours time format locale", method = "post", cmd = "clock", arg = "auto" })
   -- Last, so that Enter on a search that names something else does that: a session with the search as its task.
   local task = q:match("^%s*(.-)%s*$") or ""
   local new_name = task:match("^[Rr]ename%s+(.-)$")

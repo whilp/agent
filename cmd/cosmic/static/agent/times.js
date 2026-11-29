@@ -9,23 +9,32 @@
 // names the day: "Today", "Yesterday", "Friday", "Sun, Nov 22", "Sun, Nov 22, 2025". It is a <div class="day">
 // put in the log here, no cell, not selectable.
 // Time zones: the server stamps UTC and learns the device's zone from the agent_tz cookie (set here). The page
-// writes every time and day in the device's own zone, so a page in another zone (travel, a second device) shows its own local times. The title names the zone the time is in
+// writes every time and day in the device's own zone, so a page in another zone (travel, a second device) shows
+// its own local times. The title names the zone the time is in
 // ("PST", or "PDT" for a summer stamp), so a DST change between two stamps shows.
-// /times on (a cookie) shows every stamp; else the hovered or current cell's time is
+// The server writes the reader's choices on <html>: data-times "on" (/times on) shows every stamp, data-clock
+// "12" or "24" (/hours) writes the clock so, else the language's (lang) own way; else the hovered or current cell's time is
 // on its copy bar (app.js's "cellbar" event), and on a touch screen a tapped message shows its own.
 // To remove it: delete this file, its <script> in index.html, its FILES row in agent_serve.tl, and the "Times"
 // block of app.css.
 (() => {
   const root = document.documentElement;
-  const cookie = () => /(?:^|;\s*)agent_times=on(?:;|$)/.test(document.cookie);
-  root.classList.toggle("times", cookie());
+  const shown = (on) => { root.dataset.times = on ? "on" : "off"; };
+  const cookieSet = (name, value) => {
+    if (document.cookie.split(/;\s*/).includes(name + "=" + encodeURIComponent(value))) return;
+    document.cookie = name + "=" + encodeURIComponent(value) + "; path=/; max-age=" + (value ? 34560000 : 0) + "; SameSite=Strict" +
+      (location.protocol === "https:" ? "; Secure" : "");
+  };
+  // Less motion, for the server too: it then sends replies whole (data-reveal "off") from the first paint.
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = () => { if (calm.matches) cookieSet("agent_motion", "reduce"); else if (/(?:^|;\s*)agent_motion=/.test(document.cookie)) cookieSet("agent_motion", ""); };
+  motion();
+  calm.addEventListener("change", motion);
   // The device's zone, for the server: a cookie rides on every request, the event stream's too (which carries no
   // headers of its own), so the server can write dates in the reader's zone (the session list) and know it.
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (tz && !document.cookie.split(/;\s*/).includes("agent_tz=" + encodeURIComponent(tz))) {
-      document.cookie = "agent_tz=" + encodeURIComponent(tz) + "; path=/; max-age=34560000; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
-    }
+    if (tz) cookieSet("agent_tz", tz);
   } catch { /* no zone: the server uses UTC */ }
   // A gap this long or longer between a turn and the next prompt is named on the prompt.
   const QUIET = 15 * 60;
@@ -34,12 +43,22 @@
   const two = (n) => String(n).padStart(2, "0");
 
   // "14:02" today, "Sun 14:02" this week, "Nov 3 14:02" this year, else "Nov 3 2025".
+  // The clock: "14:02", or "2:02 PM" where the reader asked for 12 hours (or their language writes it so).
+  let hours = null;
+  function hm(d) {
+    if (hours === null) {
+      const c = root.dataset.clock;
+      hours = c === "12" ? 12 : c === "24" ? 24 : (new Intl.DateTimeFormat(root.lang || undefined, { hour: "numeric" }).resolvedOptions().hour12 ? 12 : 24);
+    }
+    if (hours === 24) return two(d.getHours()) + ":" + two(d.getMinutes());
+    return ((d.getHours() + 11) % 12 + 1) + ":" + two(d.getMinutes()) + (d.getHours() < 12 ? " AM" : " PM");
+  }
   function clock(d, now) {
-    const hm = two(d.getHours()) + ":" + two(d.getMinutes());
-    if (d.toDateString() === now.toDateString()) return hm;
-    if (now - d < 6 * 86400e3 && now >= d) return DAYS[d.getDay()] + " " + hm;
+    const hm_ = hm(d);
+    if (d.toDateString() === now.toDateString()) return hm_;
+    if (now - d < 6 * 86400e3 && now >= d) return DAYS[d.getDay()] + " " + hm_;
     const md = MONTHS[d.getMonth()] + " " + d.getDate();
-    return d.getFullYear() === now.getFullYear() ? md + " " + hm : md + " " + d.getFullYear();
+    return d.getFullYear() === now.getFullYear() ? md + " " + hm_ : md + " " + d.getFullYear();
   }
   // A span of seconds: "12s", "2m 10s", "1h 5m", "3d".
   function span(s) {
@@ -56,7 +75,7 @@
     if (s < 86400) return Math.round(s / 3600) + "h ago";
     return Math.round(s / 86400) + "d ago";
   }
-  const full = new Intl.DateTimeFormat(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric",
+  const full = new Intl.DateTimeFormat(root.lang || undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric",
     hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
   const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const dayKey = (d) => d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
@@ -135,7 +154,9 @@
   setInterval(() => { if (!document.hidden) fill(); }, 30e3);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) fill(); });
   // The /times function, from its answer's HX-Trigger: the cookie is set already.
-  document.body.addEventListener("times", (ev) => { root.classList.toggle("times", !!(ev.detail && ev.detail.on)); fill(); });
+  document.body.addEventListener("times", (ev) => { shown(!!(ev.detail && ev.detail.on)); fill(); });
+  // The /hours function: its cookie is set; the page writes its times again.
+  document.body.addEventListener("clock", (ev) => { root.dataset.clock = (ev.detail && ev.detail.clock) || ""; hours = null; fill(); });
   // The copy bar of a cell: its time first, where it has one.
   let when = null, barCell = null;
   function barTime() {
@@ -159,7 +180,7 @@
     if (!document.querySelector("#log .cur, #past .cur")) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    root.classList.toggle("times");
+    shown(root.dataset.times !== "on");
     fill();
   }, true);
   fill();

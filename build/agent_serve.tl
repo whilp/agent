@@ -420,10 +420,59 @@ function Serve.assets(dir?: string): Assets.Source
   return Assets.directory(DIRECTORY)
 end
 
+--- What a page tells the server of its reader, from its cookies and headers: each a choice the reader made, or the
+--- browser's, that the server renders with.
+local record Prefs
+  --- The theme's name ([`View.theme`]).
+  theme: string
+  --- "off" where replies show in whole blocks, else "words" (one by one).
+  reveal: string
+  --- "on" where every message shows its time, else "off".
+  times: string
+  --- "12" or "24" for the clock, "" for the locale's own.
+  clock: string
+  --- "reduce" where the device asks for less motion, else "".
+  motion: string
+  --- The reader's language, the first of Accept-Language ("en-US"), "en" where it names none.
+  lang: string
+  --- The device's time zone name ("America/Los_Angeles"), "" where it is not known.
+  tz: string
+end
+
+--- The first language of an Accept-Language header, as a tag safe to write in an attribute, "en" where none is.
+local function lang_of(header?: string): string
+  local first = (header or ""):match("^%s*([%a%d%-]+)")
+  if first == nil or #first < 2 or #first > 20 or first == "*" then return "en" end
+  return first
+end
+
+--- The reader's [`Prefs`], from the request's cookies (agent_theme, agent_reveal, agent_times, agent_clock,
+--- agent_motion, agent_tz) and its Accept-Language.
+local function prefs_of(req: Web.Request): Prefs
+  local jar = Cookies.parse(req:header("cookie"))
+  local function one(name: string, allowed: {string: boolean}): string
+    local v = jar[name]
+    return if v ~= nil and allowed[v] == true then v else "" end
+  end
+  local tz = jar["agent_tz"] or ""
+  if #tz > 64 or tz:match("^[%w_+%-/]*$") == nil then tz = "" end
+  local motion = one("agent_motion", { reduce = true })
+  return {
+    theme = View.theme(jar["agent_theme"]),
+    -- Less motion asked for: replies show whole, as reveal.js would show them.
+    reveal = if jar["agent_reveal"] == "off" or motion == "reduce" then "off" else "words" end,
+    times = if jar["agent_times"] == "on" then "on" else "off" end,
+    clock = one("agent_clock", { ["12"] = true, ["24"] = true }),
+    motion = motion,
+    lang = lang_of(req:header("accept-language")),
+    tz = tz,
+  }
+end
+
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
-local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, theme?: string, status?: integer): Web.Response
+local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, prefs?: Prefs, status?: integer): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -438,8 +487,13 @@ local function page(source: Assets.Source, name: string, content_type: string, p
     end
     local _ = put("<!--htmx-->", Html.raw(Htmx.head{ sse = true }))
     local _ = put("<!--past-->", past or "")
-    -- The theme from the page's cookie, so the first paint has its colors (View.theme names only known ones).
-    local _ = put('data-theme="github-dark-colorblind"', 'data-theme="' .. View.theme(theme) .. '"')
+    -- The reader's choices from the page's cookies, so the first paint has them: its colors (View.theme names only
+    -- known ones), its language, whether replies show word by word, whether times show, its clock, less motion.
+    local p = prefs or { theme = View.theme(nil), reveal = "words", times = "off", clock = "", motion = "", lang = "en", tz = "" }
+    local _ = put('lang="en"', 'lang="' .. Html.raw_attr(Html.escape_attr(p.lang)) .. '"')
+    local _ = put('data-theme="github-dark-colorblind"', 'data-theme="' .. p.theme .. '"')
+    local _ = put('data-reveal="words"', 'data-reveal="' .. p.reveal .. '" data-times="' .. p.times .. '" data-clock="' .. p.clock ..
+        '" data-motion="' .. p.motion .. '"')
     if live ~= nil then
       -- A child session's own page: its events and its commands name it, so they reach its child.
       local n = tostring(live)
@@ -1442,7 +1496,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local settings = settings_set()
     return {
       q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
-      times = Cookies.parse(req:header("cookie"))["agent_times"], keys = Cookies.parse(req:header("cookie"))["agent_keys"], view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
+      times = Cookies.parse(req:header("cookie"))["agent_times"], keys = Cookies.parse(req:header("cookie"))["agent_keys"], clock = prefs_of(req).clock, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
       live = live_rows, working = working, asleep = asleep(), sessions = sessions, shown = viewing(req, lane),
       root = root.view.session, models = options.library.models,
       keyed = settings["OPENROUTER_API_KEY"] == true,
@@ -1630,6 +1684,20 @@ function Serve.build(options: Serve.Options): Serve.Built
         local ok, trouble = Cookies.set(res, "agent_reveal", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = false })
         if not ok then return ui_fail(tostring(trouble)) end
         local applied, bad = Htmx.apply(res, { trigger = { { name = "reveal", detail = { mode = if given == "on" then "words" else "off" end } } } })
+        if applied == nil then return ui_fail(tostring(bad)) end
+        return applied
+      end
+      if cmd == "clock" then
+        -- How times are written: "12", "24", or "auto" (the locale's own); times.js reads <html data-clock>.
+        if given ~= "12" and given ~= "24" and given ~= "auto" then
+          return ui_fail("clock is 12, 24 or auto, not " .. given)
+        end
+        local res = ui_html("")
+        local value = if given == "auto" then "" else given end
+        local ok, trouble = Cookies.set(res, "agent_clock", value, { secure = secure, same_site = "Strict", path = "/",
+          max_age = if value == "" then 0 else 400 * 86400 end, http_only = false })
+        if not ok then return ui_fail(tostring(trouble)) end
+        local applied, bad = Htmx.apply(res, { trigger = { { name = "clock", detail = { clock = value } } } })
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end
@@ -1848,7 +1916,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
       local html = View.sessions(session_rows(archived_too, root.view.session), archived_too, Clock.now_ns() // 1000000000, zone_of(req))
       if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
     end),
     Web.get("/ui/info/:id", function(req: Web.Request): Web.Response
       local n = id_of(req.params["id"])
@@ -1863,7 +1931,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         if r.id == n then
           local html = View.info(r)
           if Htmx.partial(req) then return ui_html(html) end
-          return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+          return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
         end
       end
       return Web.text("no such session\n", { status = 404 })
@@ -1922,7 +1990,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
       end
       if n ~= nil and live(n) ~= nil and not Htmx.partial(req) then
-        return page(files, "index.html", "text/html; charset=utf-8", nil, n, theme_of(req))
+        return page(files, "index.html", "text/html; charset=utf-8", nil, n, prefs_of(req))
       end
       local html, why = past_view(given)
       if html == nil then
@@ -1931,10 +1999,10 @@ function Serve.build(options: Serve.Options): Serve.Built
         local list = View.fn_sessions(session_rows(false, root.view.session), Clock.now_ns() // 1000000000, zone_of(req))
         local shown = Serve.link_sessions(View.missing(given, why, list), known, root.view.session)
         if Htmx.partial(req) then return ui_html(shown) end
-        return page(files, "index.html", "text/html; charset=utf-8", shown, nil, theme_of(req), 404)
+        return page(files, "index.html", "text/html; charset=utf-8", shown, nil, prefs_of(req), 404)
       end
       if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
     end),
     -- The page's events, in batches: on the cookie and the Origin alone, as a beacon (sent as the page is hidden)
     -- carries no header of the page's.
@@ -1957,7 +2025,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if store == nil then return Web.text("this server keeps no events\n", { status = 404 }) end
       local html = Events.html(Events.summary(store))
       if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
     end),
     -- The latest events as JSON (`?n=` how many, at most 1000; `?kind=` one kind), for a script.
     Web.get("/events/recent.json", function(req: Web.Request): Web.Response
@@ -2066,7 +2134,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   for _, one in ipairs(FILES) do
     local path, name, kind = one[1] or "", one[2] or "", one[3] or ""
     routes[#routes + 1] = Web.get(path, function(req: Web.Request): Web.Response
-      return page(files, name, kind, nil, nil, theme_of(req))
+      return page(files, name, kind, nil, nil, prefs_of(req))
     end)
   end
 

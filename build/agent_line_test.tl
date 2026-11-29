@@ -142,3 +142,18 @@ local function test_keys_lists_the_actions_and_binds_one()
   local bad = Line.items(input(), "keys up x-y").items
   assert(bad[1]!.disabled == true)
 end
+
+--- /hours sets the clock; "/cl" Tab is still "/clear" alone.
+local function test_hours_sets_the_clock_and_cl_still_completes_to_clear()
+  local rows = Line.items(input(), "hours ").items
+  local completes: mut {string: boolean} = {}
+  for _, one in ipairs(rows) do completes[one.complete or ""] = true end
+  assert(completes["/hours 12"] == true and completes["/hours 24"] == true and completes["/hours auto"] == true, "/hours offers 12, 24 and auto")
+  local cl = Line.items(input(), "cl").items
+  local names: mut {string} = {}
+  for _, one in ipairs(cl) do
+    local label = one.label
+    if label:find("^/cl") ~= nil then names[#names + 1] = label end
+  end
+  assert(#names == 1 and names[1] == "/clear", table.concat(names, ","))
+end

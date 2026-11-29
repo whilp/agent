@@ -857,6 +857,26 @@ local function test_the_server_paints_the_theme_of_its_cookie_and_the_picker_run
   end)
 end
 
+--- The page is painted with the reader's choices: language, times, clock and less motion (which sends replies whole).
+local function test_the_server_paints_the_readers_prefs()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local plain = get(client, "/").body
+    assert(plain:find('<html lang="en" ', 1, true) ~= nil and plain:find('data-reveal="words" data-times="off" data-clock="" data-motion=""', 1, true) ~= nil, plain)
+    local mine = get(client, "/", { headers = { cookie = "agent_times=on; agent_clock=24; agent_motion=reduce; agent_tz=America/Los_Angeles",
+      ["accept-language"] = "en-GB,en;q=0.8" } }).body
+    assert(mine:find('<html lang="en-GB" ', 1, true) ~= nil, mine)
+    assert(mine:find('data-reveal="off" data-times="on" data-clock="24" data-motion="reduce"', 1, true) ~= nil, mine)
+    local odd = get(client, "/", { headers = { cookie = "agent_clock=13", ["accept-language"] = '"><script>' } }).body
+    assert(odd:find('<html lang="en" ', 1, true) ~= nil and odd:find('data-clock=""', 1, true) ~= nil, odd)
+    local res = ui_post(client, "/ui/do", { cmd = "clock", arg = "12" })
+    assert((res.headers["set-cookie"] or ""):find("agent_clock=12", 1, true) ~= nil, tostring(res.headers["set-cookie"]))
+    assert((res.headers["hx-trigger"] or ""):find('"clock":"12"', 1, true) ~= nil, tostring(res.headers["hx-trigger"]))
+    assert(ui_post(client, "/ui/do", { cmd = "clock", arg = "13" }).headers["hx-retarget"] == "#notice")
+  end)
+end
+
 local function test_a_missing_session_still_gets_the_whole_page_and_a_way_back()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
