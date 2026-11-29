@@ -63,6 +63,8 @@ const SCRIPTS = {
       { path: "src/http.tl", edits: [
         { old: "-- how many times a request is tried\nlocal RETRIES <const> = 3\nlocal TIMEOUT <const> = 30\n", new: "-- how many times a request is tried\nlocal RETRIES <const> = 5\nlocal TIMEOUT <const> = 30\n" },
         { old: "    if ok then return reply end\n  sleep(1)\nend\n", new: "    if ok then return reply end\n  sleep(backoff(attempt))\nend\n" }] },
+      { path: "README.md", edits: [
+        { old: "## Retries\n\nA request is tried **3** times.\n", new: "## Retries\n\nA request is tried **5** times, with `backoff` between ([why](doc/retry.md)).\n" }] },
       { path: "NOTES.md", lines: 3 }];
     if (!(await tool("run", { code: RUN_EDIT }, "test: PASS  src.http_test (4 tests)\ntest: 4 tests passed\nReturned: 2", false, 900, changes, "I will make the retries back off, then run the tests."))) return;
     const t = "Done: retries now back off, and the tests pass.";

@@ -10,7 +10,7 @@
   --me: #1c2d41; --pick: #1f2a3a; --ok: #58a6ff; --bad: #f0883e; --warn: #d29922;
   --add-bg: rgba(56, 139, 253, .15); --del-bg: rgba(219, 109, 40, .15); --add-fg: #79c0ff; --del-fg: #ffa657;
   --bad-bg: rgba(219, 109, 40, .10); --backdrop: rgba(1, 4, 9, .6); --shadow: 0 12px 40px rgba(1, 4, 9, .8);
-  --hl-k: #ec8e2c; --hl-s: #a5d6ff; --hl-n: #79c0ff; --hl-f: #d2a8ff; --hl-t: #fdac54; --hl-p: #79c0ff; --hl-c: #8b949e;
+  --hl-k: #ec8e2c; --hl-s: #a5d6ff; --hl-n: #79c0ff; --hl-f: #d2a8ff; --hl-t: #fdac54; --hl-p: #79c0ff; --hl-c: #8b949e; --hl-h: #58a6ff;
 }
 :root[data-theme="github-light-colorblind"] {
   color-scheme: light;
@@ -19,7 +19,7 @@
   --me: #ddf4ff; --pick: #eaf3ff; --ok: #0969da; --bad: #bc4c00; --warn: #9a6700;
   --add-bg: rgba(84, 174, 255, .2); --del-bg: rgba(255, 158, 74, .2); --add-fg: #0550ae; --del-fg: #953800;
   --bad-bg: rgba(255, 158, 74, .12); --backdrop: rgba(31, 35, 40, .3); --shadow: 0 12px 40px rgba(31, 35, 40, .18);
-  --hl-k: #b35900; --hl-s: #0a3069; --hl-n: #0550ae; --hl-f: #8250df; --hl-t: #953800; --hl-p: #0550ae; --hl-c: #6e7781;
+  --hl-k: #b35900; --hl-s: #0a3069; --hl-n: #0550ae; --hl-f: #8250df; --hl-t: #953800; --hl-p: #0550ae; --hl-c: #6e7781; --hl-h: #0550ae;
 }
 @media (prefers-color-scheme: light) {
   :root[data-theme="system"] {
@@ -29,7 +29,7 @@
     --me: #ddf4ff; --pick: #eaf3ff; --ok: #0969da; --bad: #bc4c00; --warn: #9a6700;
     --add-bg: rgba(84, 174, 255, .2); --del-bg: rgba(255, 158, 74, .2); --add-fg: #0550ae; --del-fg: #953800;
     --bad-bg: rgba(255, 158, 74, .12); --backdrop: rgba(31, 35, 40, .3); --shadow: 0 12px 40px rgba(31, 35, 40, .18);
-    --hl-k: #b35900; --hl-s: #0a3069; --hl-n: #0550ae; --hl-f: #8250df; --hl-t: #953800; --hl-p: #0550ae; --hl-c: #6e7781;
+    --hl-k: #b35900; --hl-s: #0a3069; --hl-n: #0550ae; --hl-f: #8250df; --hl-t: #953800; --hl-p: #0550ae; --hl-c: #6e7781; --hl-h: #0550ae;
   }
 }
 /* The names older rules use. */
@@ -159,17 +159,21 @@ pre.diff span.del > .mk { color: var(--del-fg); }
 /* syntax colors */
 .hl .k { color: var(--hl-k); } .hl .s { color: var(--hl-s); } .hl .n { color: var(--hl-n); }
 .hl .c { color: var(--hl-c); font-style: italic; } .hl .f { color: var(--hl-f); } .hl .t { color: var(--hl-t); }
+.hl .h { color: var(--hl-h); font-weight: 700; } .hl .b { font-weight: 700; } .hl .i { font-style: italic; }
+.hl .u { color: var(--hl-s); }
 .hl .p { color: var(--hl-p); } .hl .add { color: var(--add-fg); } .hl .del { color: var(--del-fg); }
 pre { margin: 8px 0; overflow-x: auto; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; }
 
 /* the composer: an inset strip across the column, with a rule that lights on focus */
 #form { padding: 10px max(16px, calc((100% - var(--col)) / 2)) calc(12px + env(safe-area-inset-bottom)); }
-.field { position: relative; background: var(--bg-subtle); border-top: 1px solid var(--line); }
-.field:focus-within { border-top-color: var(--accent); }
-#form textarea { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none;
-  padding: 12px 14px; padding-right: 150px; resize: none; display: block; min-height: 48px; }
+.field { position: relative; background: var(--bg-subtle); border-top: 1px solid var(--line-muted); }
+#form textarea { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none !important; caret-color: var(--accent);
+  padding: 12px 14px; padding-right: 130px; resize: none; display: block; min-height: 48px; }
 .row { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; align-items: center; }
-#stop { background: none; color: var(--bad); border-color: var(--bad); }
+#send { background: none; border-color: var(--line); color: var(--dim); font: 13px var(--mono); font-weight: 400; padding: 3px 10px; }
+#send:hover:not(:disabled), #text:not(:placeholder-shown) ~ .row #send { color: var(--fg); border-color: var(--dim); }
+#stop { background: none; color: var(--bad); border-color: var(--line); font-size: 12px; padding: 3px 10px; }
+#stop:hover { border-color: var(--bad); }
 
 /* dialogs: the palette and the settings */
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); color: inherit; padding: 0;
@@ -186,6 +190,10 @@ dialog#palette[open] { display: flex; flex-direction: column; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #results .item small { color: var(--dim); margin-left: auto; padding-left: 12px; flex: none; font: 11px var(--mono); }
 #results .item[aria-selected=true] { background: var(--pick); border-left-color: var(--accent); }
+#results .scope { margin: 6px 16px 2px; display: inline-flex; gap: 8px; align-items: baseline; font: 600 12px var(--mono);
+  color: var(--accent); }
+#results .scope small { color: var(--dim); font-weight: 400; }
+#results .scope + .group { display: none; }
 #results .empty { color: var(--dim); padding: 12px 16px; font: 12px var(--mono); }
 #palette .keys { margin: 0; padding: 6px 16px; border-top: 1px solid var(--line-muted); font: 11px var(--mono); color: var(--dim);
   display: flex; gap: 6px; align-items: center; }

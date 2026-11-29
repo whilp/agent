@@ -25,6 +25,10 @@ function savedTheme() { try { return localStorage.getItem("theme"); } catch (err
 theme(savedTheme());
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => theme(savedTheme()));
 function themeRows(query) {
+  // A scope the server found (a first word naming a group) keeps out every other group's rows.
+  const scope = results.querySelector(".scope");
+  if (scope && scope.dataset.scope !== "Theme") return;
+  if (scope) query = query.replace(/^\s*[a-z]+:?\s+/i, "");
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const now = savedTheme() || THEMES[0][0];
   const rows = THEMES.filter(([, label]) => words.every((w) => ("theme " + label).toLowerCase().includes(w)));
@@ -131,11 +135,30 @@ $("open-palette").addEventListener("click", openPalette);
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); openPalette(); }
 });
+// The group a row is under: the nearest group title before it.
+function groupOf(el) {
+  for (let at = el && el.previousElementSibling; at; at = at.previousElementSibling) {
+    if (at.classList.contains("group")) return at.textContent.trim();
+  }
+  return "";
+}
+function search(text) { q.value = text; htmx.trigger(q, "palette"); }
 q.addEventListener("keydown", (ev) => {
   const n = items().length;
+  const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
   if (ev.key === "Escape") { ev.preventDefault(); palette.close(); }
-  else if (ev.key === "ArrowDown") { ev.preventDefault(); pick((picked() + 1) % n); }
-  else if (ev.key === "ArrowUp") { ev.preventDefault(); pick((picked() - 1 + n) % n); }
+  else if (ev.key === "ArrowDown" || (ctrl && ev.key === "n")) { ev.preventDefault(); pick((picked() + 1) % n); }
+  else if (ev.key === "ArrowUp" || (ctrl && ev.key === "p")) { ev.preventDefault(); pick((picked() - 1 + n) % n); }
+  else if (ev.key === "Tab" && !ev.shiftKey) {
+    // Tab drills into the picked row's group: the search is then that group's alone.
+    ev.preventDefault();
+    const g = groupOf(items()[Math.max(0, picked())]);
+    if (g && !results.querySelector(".scope")) search(g.toLowerCase() + " ");
+  }
+  else if (ev.key === "Backspace" && results.querySelector(".scope") && /^\s*[a-z]+:?\s+$/i.test(q.value)) {
+    // Backspace on a bare scope leaves it at once.
+    ev.preventDefault(); search("");
+  }
   else if (ev.key === "Enter") {
     ev.preventDefault();
     // Rows for what was typed may still be on their way: run the pick once they are in.

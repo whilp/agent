@@ -45,6 +45,12 @@ local record View
   end
 
   --- One row of the command palette.
+  --- A palette query split: the group it names (or ""), and the words to search for.
+  record Scope
+    group: string
+    words: string
+  end
+
   record Item
     group: string
     label: string
@@ -71,6 +77,7 @@ local record View
 
   new: function(): View.State
   palette: function(items: {View.Item}, query: string): string
+  scope: function(items: {View.Item}, query: string): View.Scope
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
   settings: function(items: {View.Setting}, note: string): string
   notice: function(text: string): string
@@ -149,11 +156,13 @@ end
 --- the session has ended, and then nothing is sent.
 function View.actions(state: View.State, live: boolean): string
   local label = if state.busy then "Steer" else "Send" end
+  local shown = if state.busy then "↵ steer" else "↵" end
   local disabled = if live then "" else " disabled" end
   local stop = if state.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none">Stop</button>' else "" end
   local status = if state.busy then "working…" else "" end
   return '<div id="actions" class="row" hx-swap-oob="true">' .. stop ..
-    '<button id="send" type="submit"' .. disabled .. ">" .. label .. "</button></div>" ..
+    '<button id="send" type="submit" aria-label="' .. label .. '" title="' .. label .. ' (Enter)"' .. disabled .. ">" ..
+    shown .. "</button></div>" ..
     '<span id="status" hx-swap-oob="true"' .. (if state.busy then ' class="busy"' else "" end) .. ">" .. status .. "</span>"
 end
 
@@ -511,13 +520,56 @@ end
 
 local PALETTE_MAX <const> = 40
 
+--- Groups whose rows the page adds itself (the theme is the browser's choice), so a scope may name them.
+local PAGE_GROUPS <const>: {string} = { "Theme" }
+
+--- The group a query's first word names, and the rest of the query: "session flaky" or "ses: flaky"
+--- searches only sessions; no scope is "". The word is a group's name, its plural, or the start of one name only
+--- (two letters or more); it scopes once a space follows it, so a word still being typed searches all.
+function View.scope(items: {View.Item}, query: string): View.Scope
+  local word, rest = query:match("^%s*(%a+):?%s+(.*)$")
+  if word == nil or rest == nil then return { group = "", words = query } end
+  local w = word:lower()
+  local names: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for _, item in ipairs(items) do
+    if seen[item.group] == nil then
+      seen[item.group] = true
+      names[#names + 1] = item.group
+    end
+  end
+  for _, g in ipairs(PAGE_GROUPS) do
+    if seen[g] == nil then
+      seen[g] = true
+      names[#names + 1] = g
+    end
+  end
+  local found = ""
+  for _, g in ipairs(names) do
+    local low = g:lower()
+    if low == w or low .. "s" == w then return { group = g, words = rest } end
+    if #w >= 2 and low:sub(1, #w) == w then
+      if found ~= "" then return { group = "", words = query } end
+      found = g
+    end
+  end
+  if found == "" then return { group = "", words = query } end
+  return { group = found, words = rest }
+end
+
 function View.palette(items: {View.Item}, query: string): string
   local out: mut {string} = {}
   local group = ""
   local shown = 0
+  local split = View.scope(items, query)
+  local scope, wanted = split.group, split.words
+  if scope ~= "" then
+    out[#out + 1] = '<div class="scope" data-scope="' .. Html.raw_attr(Html.escape_attr(scope)) .. '">' .. esc(scope) ..
+      " <small>⌫ to search all</small></div>"
+  end
   for _, item in ipairs(items) do
     if shown >= PALETTE_MAX then break end
-    if matches(item.group .. " " .. item.label .. " " .. (item.words or ""), query) then
+    if (scope == "" or item.group == scope) and matches(item.group .. " " .. item.label .. " " .. (item.words or ""), wanted) then
       shown = shown + 1
       if item.group ~= group then
         group = item.group

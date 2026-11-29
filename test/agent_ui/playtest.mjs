@@ -29,7 +29,7 @@ await p.fill("#text", "show me markdown");
 await p.keyboard.press("Enter");
 await p.waitForSelector("#stop", { timeout: 3000 });
 check(await p.inputValue("#text") === "", "the composer clears once the prompt is sent");
-check((await p.textContent("#send")) === "Steer", "Send becomes Steer during a turn");
+check((await p.getAttribute("#send", "aria-label")) === "Steer", "Send becomes Steer during a turn");
 await p.waitForSelector("#live:not(:empty)");
 check(true, "deltas stream into the live message");
 await p.waitForSelector("#log .msg.md h2", { timeout: 6000 });
@@ -59,9 +59,10 @@ await shot(p, "1-desktop-tools");
 await p.fill("#text", "edit the retries");
 await p.keyboard.press("Enter");
 await p.waitForSelector(".tool.ok .changes", { timeout: 6000 });
-const change = p.locator(".tool .changes details.change").last();
+const change = p.locator(".tool .changes details.change").first();
 check((await change.locator(".path").textContent()) === "src/http.tl", "a changed file is named");
 check(await change.locator("pre.diff span.add").count() === 2 && await change.locator("pre.diff span.del").count() === 2, "its diff marks the lines added and taken out");
+check(await p.locator(".tool .changes details.change").nth(1).locator("pre.diff.lang .s").count() > 0, "a Markdown file's diff colors its marks");
 check((await p.locator(".tool .changes div.change").last().textContent()).includes("3 lines"), "a written file says how many lines");
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 await p.locator(".tool .changes").last().scrollIntoViewIfNeeded();
@@ -106,7 +107,7 @@ await p.fill("#text", "error now");
 await p.keyboard.press("Enter");
 await p.waitForSelector("#log .msg.bad >> text=429", { timeout: 4000 });
 check(true, "a failed turn shows its error");
-check((await p.textContent("#send")) === "Send", "after a failure the composer sends again");
+check((await p.getAttribute("#send", "aria-label")) === "Send", "after a failure the composer sends again");
 
 // The palette: ⌘K, server-side search, arrows, Enter.
 await p.keyboard.press("Control+k");
@@ -126,13 +127,31 @@ await p.waitForSelector("#results .item >> text=GPT-5");
 check(true, "an OpenRouter model is found by its name");
 await p.keyboard.press("Escape");
 
+// Scopes: a first word naming a group searches that group alone; Tab drills in; Backspace leaves.
+await p.keyboard.press("Control+k");
+await p.keyboard.type("session ");
+await p.waitForSelector('#results .scope[data-scope="Session"]');
+check(await p.locator("#results .item").count() === await p.locator("#results .item[hx-push-url^='/s/']").count(), "\"session \" shows only sessions");
+await shot(p, "2b-desktop-scope");
+await p.keyboard.press("Backspace");
+await p.waitForFunction(() => !document.querySelector("#results .scope") && document.getElementById("q").value === "");
+check(true, "Backspace on a bare scope searches all again");
+await p.waitForFunction(() => document.querySelectorAll("#results .item").length > 3);
+await p.keyboard.press("Control+n");
+await p.keyboard.press("Control+n");
+await p.keyboard.press("Control+p");
+check(await p.evaluate(() => [...document.querySelectorAll("#results .item")].findIndex((el) => el.getAttribute("aria-selected") === "true")) === 1, "Ctrl+N and Ctrl+P move the pick");
+await p.keyboard.press("Tab");
+await p.waitForSelector("#results .scope");
+check(/^[a-z]+ $/.test(await p.inputValue("#q")), "Tab drills into the picked row's group");
+await p.keyboard.press("Escape");
+
 // Sessions: each has its own URL; Back returns; a direct load of /s/5 shows it.
 await p.keyboard.press("Control+k");
 await p.keyboard.type("flaky");
 if (process.env.DEBUG) { await p.waitForTimeout(500); console.log(await p.locator("#results").innerHTML(), await p.evaluate(() => document.getElementById("palette").open)); }
-// The Live group's "New child: flaky" row comes first; the session is the row after it.
-await p.waitForFunction(() => [...document.querySelectorAll("#results .item")].some((el) => el.textContent.startsWith("#6")));
-await p.click("#results .item >> text=#6");
+await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("#6"));
+await p.keyboard.press("Enter");
 await p.waitForSelector("#pastbar");
 check(new URL(p.url()).pathname === "/s/6", "opening a session pushes its URL");
 check(!(await p.isVisible("#form")), "a kept session is read only");
@@ -161,7 +180,8 @@ check(await users() === before, `a reload shows each message once (${before})`);
 // Settings: open from the palette, save a value.
 await p.keyboard.press("Control+k");
 await p.keyboard.type("settings");
-await p.click("#results .item:not([hx-vals*=child]) >> text=/settings/i");
+await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Settings"));
+await p.keyboard.press("Enter");
 await p.waitForSelector("#settings[open] form");
 await p.fill("#settings-body form:nth-of-type(1) input[type=password]", "sk-test");
 await p.click("#settings-body form:nth-of-type(1) button[type=submit]");

@@ -14,11 +14,11 @@ local function test_a_turn_sets_the_buttons_and_its_end_sets_them_back()
   local state = View.new()
   local started = View.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
   assert(#started == 1 and started[1].event == "log" and started[1].keep)
-  assert(state.busy and started[1].data:find(">Steer</button>", 1, true) ~= nil, started[1].data)
+  assert(state.busy and started[1].data:find('aria-label="Steer"', 1, true) ~= nil, started[1].data)
   assert(started[1].data:find('id="stop"', 1, true) ~= nil)
   local ended = View.render(state, '{"type":"end","ok":false,"error":"aborted"}')
   assert(not state.busy and ended[1]!.data:find('<div class="note">stopped</div>', 1, true) ~= nil, ended[1]!.data)
-  assert(ended[1]!.data:find(">Send</button>", 1, true) ~= nil and ended[1]!.data:find('id="stop"', 1, true) == nil)
+  assert(ended[1]!.data:find('aria-label="Send"', 1, true) ~= nil and ended[1]!.data:find('id="stop"', 1, true) == nil)
   local failed = View.render(state, '{"type":"end","ok":false,"error":"429 <slow>"}')
   assert(failed[1]!.data:find('<div class="msg bad">429 &lt;slow&gt;</div>', 1, true) ~= nil, failed[1]!.data)
 end
@@ -69,8 +69,10 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   assert(html:find('<span class="label">returned</span>', 1, true) ~= nil and html:find('<span class="p">&quot;n&quot;</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="meta">2 lines, returned</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="path">a.md</span> <span class="add">+1</span> <span class="del">−1</span>', 1, true) ~= nil, html)
-  assert(html:find('<span class="del">-teh</span>', 1, true) ~= nil and html:find('<span class="add">+the</span>', 1, true) ~= nil, html)
-  assert(html:find('<pre class="diff">', 1, true) ~= nil, html)
+  -- a.md is Markdown, so its diff is colored as Markdown.
+  assert(html:find('<span class="del"><span class="mk">-</span>teh</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="add"><span class="mk">+</span>the</span>', 1, true) ~= nil, html)
+  assert(html:find('<pre class="diff hl lang">', 1, true) ~= nil, html)
   assert(html:find("written, 2 lines", 1, true) ~= nil and html:find("and 1 more change", 1, true) ~= nil, html)
   assert(next(state.changes) == nil)
 end
@@ -129,4 +131,21 @@ local function test_the_palette_matches_every_word_and_escapes()
   local one = View.palette(items, "OPEN 2")
   assert(one:find("opus", 1, true) == nil and one:find("#2", 1, true) ~= nil, one)
   assert(View.palette(items, "zzz"):find("nothing matches", 1, true) ~= nil)
+end
+
+local function test_a_first_word_naming_a_group_scopes_the_palette()
+  local items: {View.Item} = {
+    { group = "Model", label = "Model: opus", words = "session", method = "post", cmd = "model", arg = "opus" },
+    { group = "Session", label = "#2 fix", method = "get", url = "/s/2" },
+    { group = "Settings", label = "Settings", method = "get", url = "/ui/settings" },
+  }
+  assert(View.scope(items, "session").group == "", "a word still being typed does not scope")
+  local split = View.scope(items, "sessions fix")
+  assert(split.group == "Session" and split.words == "fix")
+  assert(View.scope(items, "se x").group == "", "se is the start of two groups")
+  assert(View.scope(items, "set: ").group == "Settings")
+  assert(View.scope(items, "th ").group == "Theme", "the page's own groups scope too")
+  local scoped = View.palette(items, "session ")
+  assert(scoped:find('<div class="scope" data-scope="Session">Session', 1, true) ~= nil, scoped)
+  assert(scoped:find("#2 fix", 1, true) ~= nil and scoped:find("opus", 1, true) == nil, scoped)
 end
