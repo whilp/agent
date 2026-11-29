@@ -1,6 +1,6 @@
 // A fake `cosmic agent rpc` child for playtesting the page with no model: it reads commands
 // (one JSON object a line) on stdin and writes scripted events on stdout, as the real child does.
-// A prompt's words pick the turn: markdown | tools | error | long | slow | drop | fail | big | (else: an echo).
+// A prompt's words pick the turn: markdown | tools | edit | refused | diff | error | long | slow | fail | big | blocked | (else: an echo).
 // FAKE_SPEED=4 runs the scripts four times as fast; FAKE_UNFINISHED=1 starts with an unfinished turn.
 import readline from "node:readline";
 
@@ -21,14 +21,22 @@ async function stream(text, ms = 25) {
   return !turn.aborted;
 }
 const request = (n) => emit({ type: "request", request: { model, input_tokens: 800 * n, output_tokens: 120 * n, cost: 0.0031 * n } });
-async function tool(name, input, result, isError = false, ms = 700) {
+// A call as the rpc tells it: the message with the call, a tool event as it starts, a result event
+// (with what its snippet changed) as it ends, then the message with its result.
+async function tool(name, input, result, isError = false, ms = 700, changes = null, words = "") {
   const id = "toolu_" + ++toolN;
-  emit({ type: "message", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+  const content = [{ type: "tool_use", id, name, input }];
+  if (words) content.unshift({ type: "text", text: words });
+  emit({ type: "message", message: { role: "assistant", content } });
+  emit({ type: "tool", name, input });
   await sleep(ms);
   if (turn.aborted) return false;
+  emit(changes ? { type: "result", name, is_error: isError, changes } : { type: "result", name, is_error: isError });
   emit({ type: "message", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: [{ type: "text", text: result }] }] } });
   return true;
 }
+const RUN_LS = 'local files = Host.find("src", ".tl")\n-- the biggest first\ntable.sort(files)\nfor i, path in ipairs(files) do\n  if i > 5 then break end\n  print(path .. " " .. tostring(#Host.read(path)))\nend\nreturn { count = #files, ok = true }';
+const RUN_EDIT = 'local n = Host.edit("src/http.tl", {\n  { old = "local RETRIES <const> = 3\\n", new = "local RETRIES <const> = 5\\n" },\n  { old = "  sleep(1)\\n", new = "  sleep(backoff(attempt))\\n" },\n})\nHost.write("NOTES.md", { "# Notes", "", "Retries back off now." })\nprint(Host.test({ "src/http_test.tl" }).output)\nreturn n';
 
 const MD = "## Plan\n\nI will **read** the file, then change `main.tl`:\n\n- parse the flags\n- run the command\n- print a summary\n\n| step | time |\n|---|---|\n| parse | 1 ms |\n| run | 40 ms |\n\n```lua\nlocal function main(args)\n  return run(parse(args))\nend\n```\n\n> A quote, and <b>raw html</b> that stays text.\n\nThat is all.";
 const SCRIPTS = {
@@ -36,15 +44,33 @@ const SCRIPTS = {
   async tools() {
     const a = "Let me look at the tree first.";
     if (!(await stream(a))) return;
-    say(a);
-    if (!(await tool("bash", { code: "ls -la\ngit status --short" }, "total 8\n-rw-r--r-- 1 u u 120 main.tl\n M main.tl"))) return;
-    if (!(await tool("read", { path: "nope.txt", lines: [1, 40] }, "nope.txt: No such file or directory", true))) return;
+    if (!(await tool("run", { code: RUN_LS }, "src/cli.tl 2210\nsrc/http.tl 5120\nsrc/http_test.tl 1904\nsrc/main.tl 388\nsrc/retry.tl 760\nReturned: {\"count\":12,\"ok\":true}", false, 700, null, a))) return;
+    if (!(await tool("run", { code: 'print(Host.read("nope.txt"))' }, "Error: run.tl:1: nope.txt: No such file or directory", true))) return;
     const b = "The file does not exist, so I made **no change**.";
     if (await stream(b)) say(b);
   },
+  async edit() {
+    const changes = [
+      { path: "src/http.tl", edits: [
+        { old: "-- how many times a request is tried\nlocal RETRIES <const> = 3\nlocal TIMEOUT <const> = 30\n", new: "-- how many times a request is tried\nlocal RETRIES <const> = 5\nlocal TIMEOUT <const> = 30\n" },
+        { old: "    if ok then return reply end\n  sleep(1)\nend\n", new: "    if ok then return reply end\n  sleep(backoff(attempt))\nend\n" }] },
+      { path: "NOTES.md", lines: 3 }];
+    if (!(await tool("run", { code: RUN_EDIT }, "test: PASS  src.http_test (4 tests)\ntest: 4 tests passed\nReturned: 2", false, 900, changes, "I will make the retries back off, then run the tests."))) return;
+    const t = "Done: retries now back off, and the tests pass.";
+    if (await stream(t)) say(t);
+  },
+  async refused() {
+    const text = "The checker refused the snippet, so it did not run:\nrun.tl:2:7: `n` is `integer`, and `..` joins strings (concat_type): write tostring(n)\nrun.tl:4:1: `x` is not declared (unknown_variable)";
+    if (!(await tool("run", { code: 'local n = #Host.find(".")\nprint("files: " .. n)\n\nx = 1' }, text, true))) return;
+    say("The checker refused it; I will fix the types.");
+  },
+  async diff() {
+    const t = "Here is the change:\n\n```diff\n--- a/src/http.tl\n+++ b/src/http.tl\n@@ -3,2 +3,2 @@\n-local RETRIES <const> = 3\n+local RETRIES <const> = 5\n```\n\nAnd the config:\n\n```json\n{\"retries\": 5, \"backoff\": true, \"base\": null}\n```\n\n```sh\n$ cosmic test src/http_test.tl  # run the tests\n```";
+    if (await stream(t)) say(t);
+  },
   async error() { await sleep(300); emit({ type: "error", error: "a tool call was not valid JSON" }); throw new Error("429 rate limited: try again in 20 s"); },
   async long() {
-    if (!(await tool("bash", { code: "seq 1 5000" }, Array.from({ length: 5000 }, (_, i) => String(i + 1)).join("\n")))) return;
+    if (!(await tool("run", { code: "for i = 1, 5000 do print(i) end" }, "[Output cut: its start and end are shown; the whole is kept in sessions.db.]\n" + Array.from({ length: 5000 }, (_, i) => String(i + 1)).join("\n")))) return;
     say("The output was long (5000 lines).");
   },
   async slow() { const t = "This is a slow answer. ".repeat(40); if (await stream(t, 150)) say(t); },

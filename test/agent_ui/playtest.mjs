@@ -41,14 +41,45 @@ check(/tokens/.test(await p.textContent("#meta")), "the totals show");
 // Tools: a box per call, its result in it, a failure marked.
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");
-await p.waitForSelector("details.tool .st.run");
+await p.waitForSelector(".tool.running");
 check(true, "a running tool shows as running");
-await p.waitForSelector("details.tool .st.bad", { timeout: 6000 });
-check(await p.locator("details.tool .st.ok").count() === 1, "a tool that went well is marked ✓");
-await p.locator("details.tool").first().locator("summary").click();
-check(await p.locator("details.tool").first().locator("[id^=out-] pre").isVisible(), "a tool's output shows when opened");
+check(await p.locator(".tool.running details.code[open] pre.hl .k").count() > 0, "a running snippet shows its code, highlighted by the lexer");
+await p.waitForSelector(".tool.bad", { timeout: 6000 });
+check(await p.locator(".tool.ok").count() === 1, "a run that went well is marked ✓");
+const ok = p.locator(".tool.ok").first();
+check(await ok.locator("pre.out").isVisible(), "what a run printed shows without a click");
+check((await ok.locator(".returned").textContent()).includes('"count":12'), "what a run returned shows apart, as JSON");
+check((await ok.locator(".meta").textContent()).includes("5 lines"), "the head says how much it printed");
+check((await ok.locator(".hint").textContent()).startsWith("local files"), "the head shows the code's first line");
+check((await p.locator(".tool.bad pre.err").textContent()).includes("No such file"), "a failed run shows its error");
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 await shot(p, "1-desktop-tools");
+
+// An edit: the files a snippet changed, as diffs.
+await p.fill("#text", "edit the retries");
+await p.keyboard.press("Enter");
+await p.waitForSelector(".tool.ok .changes", { timeout: 6000 });
+const change = p.locator(".tool .changes details.change").last();
+check((await change.locator(".path").textContent()) === "src/http.tl", "a changed file is named");
+check(await change.locator("pre.diff span.add").count() === 2 && await change.locator("pre.diff span.del").count() === 2, "its diff marks the lines added and taken out");
+check((await p.locator(".tool .changes div.change").last().textContent()).includes("3 lines"), "a written file says how many lines");
+await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+await p.locator(".tool .changes").last().scrollIntoViewIfNeeded();
+await shot(p, "1b-desktop-edit");
+
+// A refused snippet, and highlighted blocks in the words.
+await p.fill("#text", "refused");
+await p.keyboard.press("Enter");
+await p.waitForSelector(".tool.bad .refused", { timeout: 6000 });
+check((await p.locator(".tool .refused .label").last().textContent()).includes("did not run"), "a refused snippet says it did not run");
+await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+await p.fill("#text", "show a diff");
+await p.keyboard.press("Enter");
+await p.waitForSelector(".msg.md code.language-diff.hl .add", { timeout: 6000 });
+check(await p.locator(".msg.md code.language-json.hl .p").count() > 0, "a json block in the words is highlighted");
+check(await p.locator(".msg.md code.language-sh.hl .c").count() > 0, "a shell block in the words is highlighted");
+await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+await shot(p, "1c-desktop-blocks");
 
 // A long output is cut.
 await p.fill("#text", "long output");
@@ -104,7 +135,7 @@ await p.keyboard.press("Enter");
 await p.waitForSelector("#pastbar");
 check(new URL(p.url()).pathname === "/s/6", "opening a session pushes its URL");
 check(!(await p.isVisible("#form")), "a kept session is read only");
-check(await p.locator("#past details.tool .st.ok").count() === 1, "a kept session's tool shows its result");
+check(await p.locator("#past .tool.ok pre.out").count() === 1, "a kept session's tool shows its result");
 await shot(p, "3-desktop-session");
 await p.goBack();
 await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 4000 });
