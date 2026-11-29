@@ -76,6 +76,9 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   add("sessions", "list every session", true, false)
   add("settings", "keys and other settings", true, false)
   add("theme", "name · the page's colors", false, true)
+  if input.can_spawn and input.root > 0 then
+    add("tutorial", "learn this page, one step at a time", true, false)
+  end
   if input.working > 0 then add("stop-children", "stop every child's turn", false, false) end
   if input.can_sleep then add("sleep", "put this child to sleep", false, false) end
   if input.can_rename and input.shown > 0 then
