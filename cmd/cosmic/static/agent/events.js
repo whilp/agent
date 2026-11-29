@@ -183,7 +183,12 @@
   // The event stream: up and down, and how long it was down.
   let downAt = 0, firstUp = true;
   document.body.addEventListener("htmx:sseOpen", () => {
-    if (firstUp) { firstUp = false; track("perf", "sse_open", now()); }
+    if (firstUp) {
+      firstUp = false;
+      track("perf", "sse_open", now());
+      // What the replay drew: the log's entries a moment after the stream opened.
+      setTimeout(() => { if (log) track("perf", "log_entries", null, { n: log.childElementCount, users: log.querySelectorAll(":scope > .msg.user").length }); }, 1500);
+    }
     else if (downAt) track("sse", "outage", now() - downAt);
     downAt = 0;
   });

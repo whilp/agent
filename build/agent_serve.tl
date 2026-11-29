@@ -802,20 +802,14 @@ function Serve.build(options: Serve.Options): Serve.Built
   local function ui_feed(lane: Lane, line: string)
     local before = lane.view.session
     local was_busy = lane.view.busy
-    local prompts, open = lane.view.prompts, lane.view.open
+    local open = lane.view.open
     local outs = View.render(lane.view, line)
-    -- A new prompt: what a page that loads afresh is given of this lane's events starts here. What came before
-    -- it, the session's saved messages give (snapshot, below): kept events alone, past their limits, lost the parts
-    -- (messages, tool boxes) that the later ones update, and the page showed an empty log.
-    if lane.view.prompts > prompts then lane.kept, lane.cut = new_kept(), lane.saved end
     local cut = lane.cut
     for _, out in ipairs(outs) do ui_publish(lane, out) end
-    -- Kept events that started over in this line (ui_publish) may update the group that was open before it.
-    if lane.view.prompts > prompts then
-      lane.cut_open = 0
-    elseif lane.cut ~= cut then
-      lane.cut_open = open
-    end
+    -- Kept events that started over in this line (ui_publish: past their limits) may update the group that was
+    -- open before it. They start over only there, not at each prompt: the saved messages lack what only the log
+    -- shows (notes, errors, proposals, reports), so a page drawn from them showed a part of the log.
+    if lane.cut ~= cut then lane.cut_open = open end
     -- Each message the session tells of is saved before it is told (cosmic.agent's add).
     if line:find('"message"', 1, true) ~= nil then
       local object, _ = Json.decode_object(line)
@@ -1289,7 +1283,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What a page that loads afresh is given ahead of its lane's kept events: the session's saved messages up to
-  --- where those start (the lane's last prompt, or where they last went past their limits), in events of at most half [`Serve.MAX_EVENT`]
+  --- where those start (the session's start in this server, or where they last went past their limits), in events of at most half [`Serve.MAX_EVENT`]
   --- each, then the header and the totals as they are now.
   local function snapshot(lane: Lane): {Sse.Event}
     local out: mut {Sse.Event} = {}
@@ -1871,9 +1865,13 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.text("OpenRouter: " .. tostring(why) .. "\n", { status = 500 })
       end
       local text, ebad = Json.encode({ verifier = verifier, ["until"] = Clock.now_ns() // Clock.seconds(1) + 600 })
-      if text == nil then return Web.text("OpenRouter: " .. tostring(ebad) .. "\n", { status = 500 }) end
+      if text == nil then
+        return Web.text("OpenRouter: " .. tostring(ebad) .. "\n", { status = 500 })
+      end
       local ok, hold_why = openrouter_hold(text)
-      if not ok then return Web.text("OpenRouter: the sign-in is not kept: " .. hold_why .. "\n", { status = 500 }) end
+      if not ok then
+        return Web.text("OpenRouter: the sign-in is not kept: " .. hold_why .. "\n", { status = 500 })
+      end
       return Web.redirect(OpenrouterAuth.url((public or origin_name) .. "/openrouter/callback", verifier), { status = 302 })
     end),
     Web.get("/openrouter/callback", function(req: Web.Request): Web.Response

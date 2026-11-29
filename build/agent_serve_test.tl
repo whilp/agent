@@ -1630,12 +1630,15 @@ local function test_a_fresh_page_gets_the_saved_messages_then_the_events_after()
     assert(count(before, "<strong>earlier</strong>") == 1 and before:find(">hi<", 1, true) ~= nil, before)
     assert(first:close())
     -- A prompt: the history up to it comes from the saved messages, once, and the turn from its events.
+    fx.built.feed('{"type":"error","error":"only the log shows this"}')
     said({ role = "user", content = "go" })
     said({ role = "assistant", content = { { type = "text", text = "**now**" } } })
     local second = assert(get(client, "/ui/events", { stream = true }).stream)
     local after = read_until(second, "<strong>now</strong>")
     assert(count(after, "<strong>earlier</strong>") == 1 and count(after, ">go<") == 1, after)
     assert(after:find('<span class="sid">4</span>', 1, true) ~= nil, after)
+    -- What only the log shows, before the prompt, stays: the saved messages do not hold it.
+    assert(count(after, "only the log shows this") == 1, after)
     assert(after:find("<strong>earlier</strong>", 1, true)! < after:find(">go<", 1, true)!, after)
     assert(second:close())
     -- A turn whose events go past the limits: they start over, the saved messages give the rest, and its open group
