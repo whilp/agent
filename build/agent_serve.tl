@@ -294,10 +294,6 @@ local FILES <const>: {{string}} = {
   { "/events.js", "events.js", "text/javascript; charset=utf-8" },
   { "/app.css", "app.css", "text/css; charset=utf-8" },
   { "/sw.js", "sw.js", "text/javascript; charset=utf-8" },
-  -- The composer lab: the header, log and composer alone, to try the on-screen keyboard (lab.js says how).
-  { "/lab.html", "lab.html", "text/html; charset=utf-8" },
-  { "/lab.js", "lab.js", "text/javascript; charset=utf-8" },
-  { "/lab.css", "lab.css", "text/css; charset=utf-8" },
   { "/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json" },
   { "/icon.svg", "icon.svg", "image/svg+xml" },
   { "/icon-192.png", "icon-192.png", "image/png" },

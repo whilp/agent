@@ -342,7 +342,7 @@ function dropPending() { for (const p of log.querySelectorAll(".msg.sending")) p
 form.addEventListener("htmx:beforeRequest", (ev) => {
   if (ev.target !== form || ev.defaultPrevented) return;
   const text = val();
-  if (/^\s*\/(sessions|list|lab)\s*$/i.test(text)) return; // the page's own command, below
+  if (/^\s*\/(sessions|list)\s*$/i.test(text)) return; // the page's own command, below
   sent = text;
   if (text.trim() !== "") {
     const one = document.createElement("div");
@@ -384,13 +384,11 @@ form.addEventListener("htmx:afterRequest", (ev) => {
 form.addEventListener("htmx:configRequest", (ev) => { if (ev.target === form) ev.detail.parameters.text = val(); });
 
 // A slash command in the composer is the page's own, not a prompt: "/sessions" (or "/list") opens
-// the session list, whatever the keyboard; "/lab" opens the composer lab.
+// the session list, whatever the keyboard.
 form.addEventListener("htmx:beforeRequest", (ev) => {
   if (ev.target !== form) return;
-  const m = val().trim().match(/^\/(sessions|list|lab)$/i);
+  const m = val().trim().match(/^\/(sessions|list)$/i);
   if (!m) return;
-  // "/lab" opens the composer lab (lab.html), in the installed app's own window.
-  if (m[1].toLowerCase() === "lab") { ev.preventDefault(); setVal(""); location.href = "/lab.html"; return; }
   ev.preventDefault();
   setVal("");
   grow();
@@ -748,7 +746,7 @@ function slashQuery() {
 function slashClose() { slash.hidden = true; slash.replaceChildren(); }
 async function slashShow() {
   const query = slashQuery();
-  if (query === null || val() === slashShut || /^(sessions|list|lab)$/i.test(query.trim())) { slashClose(); return; }
+  if (query === null || val() === slashShut || /^(sessions|list)$/i.test(query.trim())) { slashClose(); return; }
   slashShut = "";
   const n = ++slashAsked;
   let base = {};
