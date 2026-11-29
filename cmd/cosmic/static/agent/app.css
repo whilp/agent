@@ -80,6 +80,8 @@ b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 header#top { padding: 0 16px; height: 40px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line-muted);
   white-space: nowrap; min-width: 0; font: var(--t-ui) var(--sans); }
 header#top strong { font-weight: 600; }
+/* Chrome is not text: a drag or ⌘A takes only the transcript. */
+header#top, .bar, #jump, #notice, #chips { -webkit-user-select: none; user-select: none; }
 header#top > span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 header#top #meta { flex: 0 1 auto; display: inline-flex; gap: inherit; }
 /* An empty fact takes no gap: the line is the dot, cosmic, the totals and the name, evenly spaced. */

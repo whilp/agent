@@ -768,6 +768,25 @@ function turnParts(i) {
   for (let el = all[i] ? all[i].nextElementSibling : shownLog().firstElementChild; el && !el.matches(".msg.user"); el = el.nextElementSibling) out.push(el);
   return out;
 }
+// ⌘A (Ctrl+A) selects the transcript, not the header or the line. A field with words in it keeps its own
+// select-all. The line lets go of the focus so ⌘C copies the log; the next key typed goes back to the line.
+document.addEventListener("keydown", (ev) => {
+  if (!(ev.metaKey || ev.ctrlKey) || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== "a") return;
+  const t = ev.target;
+  if (t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement) { if (t.value) return; }
+  else if (t instanceof Element && t.closest("[contenteditable], dialog")) return;
+  const log = shownLog();
+  if (!log.childElementCount) return;
+  ev.preventDefault();
+  if (t instanceof HTMLElement && t !== document.body) t.blur();
+  const range = document.createRange();
+  range.setStartBefore(log.firstChild);
+  const live = $("live");
+  if (log.id === "log" && live.childNodes.length) range.setEndAfter(live.lastChild); else range.setEndAfter(log.lastChild);
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+});
 document.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
   const t = ev.target;

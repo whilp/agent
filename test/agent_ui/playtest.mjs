@@ -46,6 +46,23 @@ check(await p.locator("#live").textContent() === "", "the message replaces the l
 check(await p.evaluate(() => window.blocksSeen && !window.rawSeen), "the live answer shows rendered blocks, never raw Markdown");
 check(/tok/.test(await p.textContent("#meta")), "the totals show");
 
+// ⌘A selects the transcript only: not the header, not the line. With words in the line, it selects those.
+await p.focus("#text");
+await p.keyboard.press("ControlOrMeta+a");
+{
+  const sel = await p.evaluate(() => {
+    const s = getSelection(), r = s.rangeCount ? s.getRangeAt(0) : null;
+    const inLog = (n) => !!n && !!(n.nodeType === 1 ? n : n.parentElement).closest("#log, #live");
+    return { text: s.toString(), start: r && inLog(r.startContainer), end: r && inLog(r.endContainer), focus: document.activeElement.id };
+  });
+  check(sel.start && sel.end && sel.text.length > 0 && !sel.text.includes("cosmic\n") && sel.focus !== "text", "⌘A on an empty line selects the transcript, not the header or the line");
+}
+await p.keyboard.press("x");
+check(await p.inputValue("#text") === "x", "after ⌘A, typing goes back to the line");
+await p.keyboard.press("ControlOrMeta+a");
+check(await p.evaluate(() => { const b = document.getElementById("text"); return document.activeElement === b && b.selectionStart === 0 && b.selectionEnd === 1; }), "⌘A in a line with words selects those words");
+await p.fill("#text", "");
+
 // Tools: a box per call, its result in it, a failure marked.
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");
