@@ -1362,7 +1362,8 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What /connect prints with no token: where each service stands, or one service's, with what connects it.
-  local function connections(only?: string, said?: string): string?, string
+  --- `saved` names the service whose secret was just saved: its row says new sessions use it.
+  local function connections(only?: string, saved?: string): string?, string
     local set, why = options.library.settings()
     if set == nil then return nil, "the settings: " .. why end
     local rows: mut {View.Connection} = {}
@@ -1389,10 +1390,13 @@ function Serve.build(options: Serve.Options): Serve.Built
           row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then run " ..
             View.cmd("/connect anthropic <key>") .. "."
         end
+        if has and saved == name then
+          row.action = "New sessions use it. " .. (row.action or "")
+        end
         rows[#rows + 1] = row
       end
     end
-    local note = said or ""
+    local note = ""
     if note == "" and options.started ~= nil and not options.started() then
       note = "The session starts once an API key is set: /connect anthropic <key>."
     end
@@ -1415,7 +1419,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if spec == nil then
       return ui_fail("/connect knows github, openrouter and anthropic, not " .. service)
     end
-    local setting, label, secret = spec[1]!, spec[2]!, spec[3]!
+    local setting, secret = spec[1]!, spec[3]!
     local changed = options.changed
     if rest == "off" then
       ran(req, "/connect " .. service .. " off")
@@ -1427,7 +1431,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         if not out_ok then return ui_fail(out_why) end
       end
       if changed ~= nil then changed() end
-      local html, hwhy = connections(service, label .. " is disconnected.")
+      local html, hwhy = connections(service)
       if html == nil then return ui_fail(hwhy) end
       return to_log(req, "connect " .. service, html)
     end
@@ -1443,7 +1447,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local ok, why = options.library.set(setting, rest)
       if not ok then return ui_fail(why) end
       if changed ~= nil then changed() end
-      local html, hwhy = connections(service, "The " .. label .. " " .. secret .. " is saved. Sessions started from now on use it.")
+      local html, hwhy = connections(service, service)
       if html == nil then return ui_fail(hwhy) end
       return to_log(req, "connect " .. service, html)
     end

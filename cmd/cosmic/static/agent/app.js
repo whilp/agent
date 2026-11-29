@@ -714,7 +714,8 @@ function slashQuery() {
   const m = val().match(/^\/([^\n]*)$/);
   return m ? m[1] : null;
 }
-function slashClose() { slash.hidden = true; slash.replaceChildren(); form.classList.remove("picking"); }
+// Closing (or running a row) also drops any rows still on their way, so a late answer does not open them again.
+function slashClose() { slashAsked++; slash.hidden = true; slash.replaceChildren(); form.classList.remove("picking"); }
 // What the line held before a call was put in it: Esc, or the call's run, gives it back.
 let stash = null;
 function line(text) {
@@ -780,7 +781,9 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
   const row = slashRows()[Math.max(0, slashPicked())];
   setTimeout(() => row.click());
 });
-slash.addEventListener("htmx:beforeRequest", () => { unstash(); if (!val()) try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
+// A row that runs hides the rows at once, so a key pressed before its answer goes to the line or the log; its
+// element stays until the answer, for htmx.
+slash.addEventListener("htmx:beforeRequest", () => { slashAsked++; slash.hidden = true; form.classList.remove("picking"); unstash(); if (!val()) try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
 slash.addEventListener("htmx:afterRequest", () => setTimeout(slashClose));
 slash.addEventListener("pointerdown", (ev) => ev.preventDefault());
 slash.addEventListener("pointermove", (ev) => {

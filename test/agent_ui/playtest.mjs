@@ -912,6 +912,7 @@ if (process.env.SERVE_MATCH) {
   const served = () => p.evaluate(async () => (await fetch("/keys.js", { cache: "no-store" })).text());
   for (let i = 0; i < 20 && !(await served()).includes('"down":["C-j","ArrowDown"]'); i++) await p.waitForTimeout(100);
   check((await served()).includes('"down":["C-j","ArrowDown"]') && !(await p.evaluate(() => document.cookie)).includes("keys"), "/keys keeps the binding on the server, not in a cookie");
+  await p.waitForFunction(() => !document.querySelector(".htmx-request") && document.getElementById("slash").childElementCount === 0, null, { timeout: 5000 }).catch(() => {});
   const ctrlJ = async () => {
     await p.fill("#text", "");
     await p.focus("#text");
@@ -929,6 +930,7 @@ if (process.env.SERVE_MATCH) {
   check(await ctrlJ(), "the reader's keys stay after a reload");
   await runLine("/keys reset", "/keys reset");
   for (let i = 0; i < 20 && (await served()).includes("C-j"); i++) await p.waitForTimeout(100);
+  await p.waitForFunction(() => !document.querySelector(".htmx-request") && document.getElementById("slash").childElementCount === 0, null, { timeout: 5000 }).catch(() => {});
   check(!(await ctrlJ()), "/keys reset gives back the defaults");
   await p.fill("#text", "");
 
