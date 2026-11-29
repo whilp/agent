@@ -411,3 +411,35 @@ header#top #session { color: var(--fg); font: 13px system-ui, -apple-system, "Se
 @media (orientation: landscape) and (max-height: 500px) {
   html.kb header#top { display: none; }
 }
+
+/* moves: the prompt menu, the "/" rows over the composer, the turn the keys went to, a child's report as one line */
+#menu { position: fixed; z-index: 20; display: flex; flex-direction: column; min-width: 11rem; padding: 4px 0;
+  background: var(--bg-subtle); border: 1px solid var(--line); box-shadow: var(--shadow); }
+#menu button { border: 0; border-radius: 0; background: none; text-align: left; padding: 7px 14px; font-size: 14px; }
+#menu button:hover, #menu button:focus-visible { background: var(--pick); outline: none; }
+#menu[hidden], #slash[hidden] { display: none; }
+.msg.user.held { background: var(--pick); }
+.msg.user { -webkit-touch-callout: none; }
+.msg.user.at::before { content: "▸"; }
+#slash { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 4; max-height: min(18rem, 45dvh); overflow-y: auto;
+  background: var(--bg-subtle); border: 1px solid var(--line); border-bottom: 0; box-shadow: var(--shadow); padding: 4px 0; }
+#slash .group { font: 11px var(--mono); color: var(--dim); padding: 8px 14px 2px; text-transform: lowercase; }
+#slash .item { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; border-radius: 0;
+  border-left: 2px solid transparent; background: none; font-size: 14px; padding: 6px 12px; white-space: nowrap; overflow: hidden; }
+#slash .item .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#slash .item b { font-weight: 650; color: var(--accent); }
+#slash .item small, #slash .item .cols { color: var(--dim); margin-left: auto; padding-left: 12px; flex: none; font: 11px var(--mono); }
+#slash .item .cols { display: flex; gap: 12px; }
+#slash .item[aria-selected=true] { background: var(--pick); border-left-color: var(--accent); }
+#slash .scope { margin: 4px 14px 2px; font: 600 12px var(--mono); color: var(--accent); }
+#slash .scope small { color: var(--dim); font-weight: 400; }
+#slash .scope + .group { display: none; }
+#slash .empty { color: var(--dim); padding: 8px 14px; font: 12px var(--mono); }
+details.msg.report > summary { display: flex; gap: 8px; align-items: baseline; min-width: 0; white-space: nowrap; }
+details.msg.report > summary .who { font: 600 12px var(--mono); flex: none; }
+details.msg.report > summary .task { color: var(--fg); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+details.msg.report > summary .state { font: 12px var(--mono); flex: none; color: var(--ok); }
+details.msg.report.bad > summary .state { color: var(--bad); }
+details.msg.report > summary .gist { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+details.msg.report[open] > summary .gist { display: none; }
+@media (pointer: coarse), (hover: none) { #slash .item { min-height: var(--tap); align-items: center; } #menu button { min-height: var(--tap); } }

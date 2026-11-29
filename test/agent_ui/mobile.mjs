@@ -377,6 +377,28 @@ async function portrait(name) {
   await p.fill("#text", "");
   await p.dispatchEvent("#text", "input");
 
+  // A long press on a prompt opens its menu (iOS sends no contextmenu); its rows are tall enough.
+  {
+    const said = p.locator("#log > .msg.user").last();
+    await said.scrollIntoViewIfNeeded();
+    const b = await said.boundingBox();
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + 30, y: b.y + b.height / 2 }] });
+    await p.waitForTimeout(700);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+    check(await p.isVisible("#menu") && await p.locator("#menu button").count() === 3, "a long press on a prompt opens its menu");
+    if (await p.isVisible("#menu")) {
+      await tall(p, "#menu button", "a menu row");
+      const mb = await p.locator("#menu").boundingBox();
+      check(mb.x >= 0 && mb.x + mb.width <= dev.viewport.width, "the menu fits the screen");
+      await shot("prompt-menu");
+      await p.tap("#menu button:has-text('Edit and resend')");
+      check(await p.inputValue("#text") === (await said.textContent()).trim(), "Edit and resend puts the prompt in the composer");
+      await p.fill("#text", "");
+      await p.dispatchEvent("#text", "input");
+    }
+  }
   await ctx.close();
 }
 

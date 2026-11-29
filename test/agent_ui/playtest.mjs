@@ -399,6 +399,122 @@ if (process.env.SERVE_MATCH) {
   check(refused === 415, "text posted as a picture is refused");
 }
 
+// Moves: keys between turns, the prompt menu, "/" in the composer, a fork, a picture pasted off the composer,
+// and a child's report as one line.
+{
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up", { timeout: 5000 });
+  const idle = () => p.waitForFunction(() => !document.querySelector("#actions #stop"), null, { timeout: 15000 }).catch(() => {});
+  await idle();
+  for (const word of ["first question", "run tools", "third question"]) {
+    const n = await users();
+    await p.fill("#text", word);
+    await p.press("#text", "Enter");
+    await p.waitForFunction((n) => document.querySelectorAll("#log .msg.user").length > n, n, { timeout: 5000 });
+    await idle();
+  }
+  await p.evaluate(() => document.activeElement.blur());
+  const at = () => p.evaluate(() => [...document.querySelectorAll("#log > .msg.user")].findIndex((el) => el.classList.contains("at")));
+  const count = await users();
+  await p.keyboard.press("k");
+  const one = await at();
+  await p.keyboard.press("k");
+  const two = await at();
+  check(one >= 0 && two === one - 1, `k goes back a turn (${one}, then ${two})`);
+  await p.keyboard.press("j");
+  check(await at() === one, "j goes on a turn");
+  // o opens the tool boxes of the turn at the top: go to the "run tools" prompt.
+  const tools = await p.evaluate(() => [...document.querySelectorAll("#log > .msg.user")].findLastIndex((el) => el.textContent.includes("run tools")));
+  for (let i = 0; i < count && await at() > tools; i++) await p.keyboard.press("k");
+  for (let i = 0; i < count && await at() < tools; i++) await p.keyboard.press("j");
+  const shut = () => p.evaluate((i) => {
+    const all = [...document.querySelectorAll("#log > .msg.user")];
+    const out = [];
+    for (let el = all[i].nextElementSibling; el && !el.matches(".msg.user"); el = el.nextElementSibling) out.push(...el.querySelectorAll(".tool details"));
+    return [out.length, out.filter((d) => d.open).length];
+  }, tools);
+  await p.keyboard.press("o");
+  const [boxes, opened] = await shut();
+  check(await at() === tools && boxes > 0 && opened === boxes, `o opens the turn's tool boxes (${opened} of ${boxes})`);
+  await p.keyboard.press("o");
+  check((await shut())[1] === 0, "o again closes them");
+  await p.keyboard.press("e");
+  check(await p.evaluate(() => document.activeElement.id === "text") && await p.inputValue("#text") === "", "e goes to the composer, and types no e");
+
+  // The prompt menu: a right click on a prompt offers copy, edit and resend, and fork.
+  const third = p.locator("#log > .msg.user", { hasText: "third question" }).last();
+  await third.click({ button: "right" });
+  check(await p.isVisible("#menu") && await p.locator("#menu button").count() === 3, "a right click on a prompt opens its menu");
+  await shot(p, "prompt-menu");
+  await p.click("#menu button:has-text('Edit and resend')");
+  check(await p.inputValue("#text") === "third question" && await p.isHidden("#menu"), "Edit and resend puts the prompt in the composer");
+  await p.fill("#text", "");
+  await third.click({ button: "right" });
+  await p.keyboard.press("Escape");
+  check(await p.isHidden("#menu"), "Esc closes the menu");
+
+  // "/" in the composer: the palette's rows over it; Esc closes them; Enter runs the picked row; a line that
+  // matches none is sent.
+  await p.focus("#text");
+  await p.keyboard.type("/mode");
+  await p.waitForSelector("#slash:not([hidden]) .item", { timeout: 3000 });
+  check(await p.locator("#slash .item").count() > 0, "\"/mode\" shows rows over the composer");
+  await shot(p, "slash");
+  await p.keyboard.press("Escape");
+  check(await p.isHidden("#slash"), "Esc closes the rows");
+  await p.fill("#text", "");
+  await p.keyboard.type("/model haiku");
+  await p.waitForFunction(() => { const s = document.getElementById("slash"); return !s.hidden && /haiku/i.test(s.textContent); }, null, { timeout: 3000 });
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => [...document.querySelectorAll("#log .note")].some((n) => /next turn uses .*haiku/i.test(n.textContent)), null, { timeout: 4000 }).then(() => true, () => false)
+    .then((ok) => check(ok, "Enter on \"/model haiku\" switches the model"));
+  check(await p.inputValue("#text") === "" && await p.isHidden("#slash"), "and the composer is empty after it");
+  const before = await users();
+  await p.keyboard.type("/etc/hosts is gone");
+  await p.waitForTimeout(300);
+  await p.keyboard.press("Enter");
+  await p.waitForFunction((n) => document.querySelectorAll("#log .msg.user").length > n, before, { timeout: 4000 }).then(() => true, () => false)
+    .then((ok) => check(ok, "a \"/\" line that matches no row is sent as a prompt"));
+  await idle();
+
+  // A picture pasted where no field has the focus joins the composer.
+  await p.evaluate(() => document.activeElement.blur());
+  await p.evaluate(async () => {
+    const c = document.createElement("canvas"); c.width = 60; c.height = 40;
+    c.getContext("2d").fillRect(0, 0, 60, 40);
+    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], "shot.png", { type: "image/png" }));
+    document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await p.waitForSelector("#chips .chip:not(.busy) img", { timeout: 5000 }).then(() => true, () => false)
+    .then((ok) => check(ok, "a picture pasted off the composer becomes a chip"));
+  await p.click("#chips .unpic").catch(() => {});
+
+  // A child's report is one line: who, its task, done, the gist; its #id opens the child.
+  await p.fill("#text", "split this");
+  await p.press("#text", "Enter");
+  await p.waitForSelector("#log details.msg.report", { timeout: 15000 }).then(() => true, () => false)
+    .then((ok) => check(ok, "a child's report comes"));
+  const report = p.locator("#log details.msg.report").first();
+  if (await report.count()) {
+    const h = await report.locator("summary").evaluate((s) => s.getBoundingClientRect().height);
+    check(h < 40 && await report.locator("summary .state").textContent() === "done", `a child's report is one line, done (${Math.round(h)} px)`);
+    check(await report.locator("summary a.sref").count() === 1, "its #id links to the child");
+    await shot(p, "child-report");
+  }
+  await idle();
+
+  // Fork from a prompt: a new session, the prompt in its composer.
+  await third.click({ button: "right" });
+  await p.click("#menu button:has-text('Fork from here')");
+  await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 }).then(() => true, () => false).then((ok) => check(ok, "Fork from here opens the new session"));
+  await p.waitForSelector("#link.up", { timeout: 5000 }).catch(() => {});
+  check(await p.inputValue("#text") === "third question", "the fork's composer holds the prompt");
+  await p.fill("#text", "");
+  await p.goto(origin + "/");
+}
+
 check(errors.length === 0, "no script errors" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

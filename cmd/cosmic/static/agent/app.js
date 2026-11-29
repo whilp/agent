@@ -481,3 +481,267 @@ function arm() {
   tick();
 }
 new MutationObserver(arm).observe(scroller, { childList: true });
+
+// ---- Moves: the prompt menu, "/" in the composer, keys between turns, pictures anywhere on the page.
+
+// A short note that is not an error (a copy done, say).
+function tell(text) {
+  const d = document.createElement("div");
+  d.className = "note";
+  d.textContent = text;
+  notice.replaceChildren(d);
+}
+function draft(text) {
+  box.value = text;
+  grow();
+  try { localStorage.setItem(DRAFT, text); } catch (err) { /* no storage */ }
+}
+// The page's own request, as a palette row would send it (its headers come from the body's hx-headers).
+function command(cmd, arg) {
+  return htmx.ajax("POST", "/ui/do", { source: document.body, values: { cmd, arg }, swap: "none" });
+}
+
+// The prompt menu: a long press on one of your prompts (or a right click, where nothing is selected) offers
+// to copy it, to edit it and send it again, and to fork a new session from just before it.
+const menu = document.createElement("div");
+menu.id = "menu";
+menu.setAttribute("role", "menu");
+menu.hidden = true;
+document.body.append(menu);
+let menuFor = null;
+const promptOf = (el) => el instanceof Element ? el.closest("#log .msg.user, #past .msg.user") : null;
+function promptText(el) {
+  const said = el.querySelector(".said");
+  return (said || el).textContent.trim();
+}
+function menuItem(label, run) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.setAttribute("role", "menuitem");
+  b.textContent = label;
+  b.addEventListener("click", () => { const at = menuFor; closeMenu(); if (at) run(at); });
+  return b;
+}
+function forkArg(el) {
+  if (el.dataset.seq) return el.dataset.session + " seq " + el.dataset.seq;
+  if (el.dataset.turn) return "turn " + el.dataset.turn;
+  return "";
+}
+function openMenu(el, x, y) {
+  menuFor = el;
+  el.classList.add("held");
+  const items = [
+    menuItem("Copy", async (at) => {
+      const text = promptText(at);
+      try { await navigator.clipboard.writeText(text); }
+      catch (err) {
+        // Not a secure page, or no permission: the old way.
+        const t = document.createElement("textarea");
+        t.value = text; document.body.append(t); t.select();
+        try { document.execCommand("copy"); } catch (e) { /* none */ }
+        t.remove();
+      }
+      tell("Copied.");
+    }),
+    menuItem("Edit and resend", (at) => { draft(promptText(at)); box.focus(); box.setSelectionRange(box.value.length, box.value.length); }),
+  ];
+  if (forkArg(el)) {
+    items.push(menuItem("Fork from here", (at) => {
+      // The fork opens with this prompt in its composer, to send as it is or changed.
+      draft(promptText(at));
+      command("fork", forkArg(at));
+    }));
+  }
+  menu.replaceChildren(...items);
+  menu.hidden = false;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(y, (vv ? vv.height : innerHeight) - h - 8)) + "px";
+  if (!coarse) items[0].focus();
+}
+function closeMenu() {
+  if (menuFor) menuFor.classList.remove("held");
+  menuFor = null;
+  menu.hidden = true;
+}
+document.addEventListener("pointerdown", (ev) => { if (!menu.hidden && !menu.contains(ev.target)) closeMenu(); }, true);
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !menu.hidden) { ev.preventDefault(); closeMenu(); } });
+for (const name of ["wheel", "touchmove"]) scroller.addEventListener(name, () => { if (!menu.hidden) closeMenu(); }, { passive: true });
+document.addEventListener("contextmenu", (ev) => {
+  const el = promptOf(ev.target);
+  if (!el || ev.target.closest("a") || String(getSelection() || "") !== "") return;
+  ev.preventDefault();
+  openMenu(el, ev.clientX, ev.clientY);
+});
+// The long press: held still for half a second. (iOS sends no contextmenu event.)
+let pressTimer = 0, pressAt = null;
+document.addEventListener("touchstart", (ev) => {
+  clearTimeout(pressTimer);
+  const el = promptOf(ev.target);
+  if (!el || ev.touches.length !== 1 || ev.target.closest("a")) return;
+  pressAt = { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+  pressTimer = setTimeout(() => {
+    pressAt = null;
+    if (navigator.vibrate) navigator.vibrate(10);
+    openMenu(el, ev.touches[0].clientX, ev.touches[0].clientY + 12);
+  }, 500);
+}, { passive: true });
+document.addEventListener("touchmove", (ev) => {
+  if (pressAt && Math.hypot(ev.touches[0].clientX - pressAt.x, ev.touches[0].clientY - pressAt.y) > 10) clearTimeout(pressTimer);
+}, { passive: true });
+for (const name of ["touchend", "touchcancel"]) document.addEventListener(name, () => clearTimeout(pressTimer), { passive: true });
+
+// "/" in the composer: a line that starts with it shows the palette's rows for the words after it, over
+// the composer. Arrows (or Ctrl+N/P) move, Tab goes into the row's group, Enter runs the row, Esc closes.
+// A line that matches no row is sent as it is.
+const slash = document.createElement("div");
+slash.id = "slash";
+slash.setAttribute("role", "listbox");
+slash.hidden = true;
+form.querySelector(".field").prepend(slash);
+let slashAsked = 0, slashShut = "";
+const slashRows = () => [...slash.querySelectorAll(".item:not([disabled])")];
+function slashPick(i) {
+  const all = slashRows();
+  all.forEach((el, j) => el.setAttribute("aria-selected", String(j === i)));
+  if (all[i]) all[i].scrollIntoView({ block: "nearest" });
+}
+const slashPicked = () => slashRows().findIndex((el) => el.getAttribute("aria-selected") === "true");
+function slashQuery() {
+  const m = box.value.match(/^\/([^\n]*)$/);
+  return m ? m[1] : null;
+}
+function slashClose() { slash.hidden = true; slash.replaceChildren(); }
+async function slashShow() {
+  const query = slashQuery();
+  if (query === null || box.value === slashShut || /^(sessions|list)$/i.test(query.trim())) { slashClose(); return; }
+  slashShut = "";
+  const n = ++slashAsked;
+  let base = {};
+  try { base = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { /* none */ }
+  let html = null;
+  try {
+    const res = await fetch("/ui/palette?q=" + encodeURIComponent(query), { headers: { ...base, "HX-Request": "true", "HX-Current-URL": location.href } });
+    html = res.ok ? await res.text() : null;
+  } catch (err) { /* the server is away */ }
+  if (n !== slashAsked || html === null || slashQuery() === null || slash.querySelector(".htmx-request")) return;
+  htmx.swap(slash, html, { swapStyle: htmx.config.defaultSwapStyle });
+  // A row that makes something of any words (a new child) fits every line: here only when asked for by name,
+  // so a line such as "/etc/hosts is gone" is sent as a prompt.
+  if (!/^\s*(new|child)\b/i.test(query)) {
+    for (const g of slash.querySelectorAll(".group")) {
+      if (g.textContent.trim() !== "New") continue;
+      for (let el = g.nextElementSibling; el && !el.matches(".group"); ) { const next = el.nextElementSibling; el.remove(); el = next; }
+      g.remove();
+    }
+  }
+  if (!slashRows().length) { slashClose(); return; }
+  slash.hidden = false;
+  slashPick(0);
+}
+box.addEventListener("input", slashShow);
+box.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== box && !slash.matches(":hover")) slashClose(); }, 150));
+box.addEventListener("keydown", (ev) => {
+  if (slash.hidden || ev.isComposing) return;
+  const n = slashRows().length;
+  const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
+  let used = true;
+  if (ev.key === "Escape") { slashShut = box.value; slashClose(); }
+  else if (n && (ev.key === "ArrowDown" || (ctrl && ev.key === "n"))) slashPick((slashPicked() + 1) % n);
+  else if (n && (ev.key === "ArrowUp" || (ctrl && ev.key === "p"))) slashPick((slashPicked() - 1 + n) % n);
+  else if (ev.key === "Tab" && !ev.shiftKey && n) {
+    const g = groupOf(slashRows()[Math.max(0, slashPicked())]);
+    if (g && !slash.querySelector(".scope")) { draft("/" + g.toLowerCase() + " "); slashShow(); }
+  }
+  else if (ev.key === "Enter" && !ev.shiftKey && n) slashRows()[Math.max(0, slashPicked())].click();
+  else used = false;
+  if (used) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+}, true);
+// A row ran: the "/" line was a command, not a prompt.
+slash.addEventListener("htmx:beforeRequest", () => { draft(""); try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
+slash.addEventListener("htmx:afterRequest", () => setTimeout(slashClose));
+slash.addEventListener("pointerdown", (ev) => ev.preventDefault());
+slash.addEventListener("pointermove", (ev) => {
+  const el = ev.target.closest(".item");
+  if (el && !el.disabled) slashPick(slashRows().indexOf(el));
+});
+
+// Keys on a desktop, where no field has the focus: j and k go to the next and the last prompt, o opens (or
+// closes) the tool boxes of the turn shown, e goes to the composer.
+const shownLog = () => ($("past").childElementCount ? $("past") : $("log"));
+const scrolls = () => ($("past").childElementCount ? $("past") : scroller);
+function turns() { return [...shownLog().querySelectorAll(":scope > .msg.user")]; }
+// The turn the keys went to while its prompt shows (near the end, a prompt cannot scroll to the top); else
+// the turn at the top of the view: the last prompt at or above it.
+function turnAt() {
+  const all = turns(), view = scrolls().getBoundingClientRect(), top = view.top + 4;
+  const marked = all.findIndex((el) => el.classList.contains("at"));
+  if (marked >= 0) {
+    const r = all[marked].getBoundingClientRect();
+    if (r.top >= view.top - 2 && r.top < view.bottom - 20) return marked;
+  }
+  let at = -1;
+  all.forEach((el, i) => { if (el.getBoundingClientRect().top <= top + 1) at = i; });
+  return at;
+}
+function goTurn(i) {
+  const all = turns();
+  if (!all.length) return;
+  const el = all[Math.max(0, Math.min(i, all.length - 1))];
+  for (const one of shownLog().querySelectorAll(".msg.user.at")) one.classList.remove("at");
+  el.classList.add("at");
+  el.scrollIntoView({ block: "start" });
+  if (scrolls() === scroller) { stuck = atEnd(); jump.hidden = stuck; }
+}
+// What a turn holds: what comes after its prompt, up to the next.
+function turnParts(i) {
+  const all = turns(), out = [];
+  for (let el = all[i] ? all[i].nextElementSibling : shownLog().firstElementChild; el && !el.matches(".msg.user"); el = el.nextElementSibling) out.push(el);
+  return out;
+}
+document.addEventListener("keydown", (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
+  const t = ev.target;
+  if (t instanceof Element && t.closest("input, textarea, select, [contenteditable], dialog")) return;
+  if (palette.open || settings.open || !menu.hidden) return;
+  const key = ev.key;
+  if (key === "j" || key === "k") {
+    ev.preventDefault();
+    const at = turnAt(), all = turns();
+    // On the last prompt's turn, j goes to the end.
+    if (key === "j" && at >= all.length - 1 && scrolls() === scroller) { scroller.scrollTop = scroller.scrollHeight; stuck = true; jump.hidden = true; return; }
+    goTurn(key === "j" ? at + 1 : (at < 0 ? 0 : (all[at] && all[at].getBoundingClientRect().top < scrolls().getBoundingClientRect().top - 2 ? at : at - 1)));
+  } else if (key === "o") {
+    ev.preventDefault();
+    const boxes = turnParts(Math.max(0, turnAt())).flatMap((el) => [...(el.matches("details") ? [el] : []), ...el.querySelectorAll("details")])
+      .filter((d) => d.closest(".tool, .msg.report"));
+    const open = boxes.some((d) => !d.open);
+    for (const d of boxes) d.open = open;
+  } else if (key === "e") {
+    ev.preventDefault();
+    box.focus();
+  }
+});
+
+// Pictures anywhere on the page: a paste where no field has the focus, or a drop off the composer, adds them
+// as the composer's own paste and drop do.
+document.addEventListener("paste", (ev) => {
+  const t = ev.target;
+  if (t === box || (t instanceof Element && t.closest("input, textarea, [contenteditable]"))) return;
+  const data = ev.clipboardData;
+  const pics = data ? [...data.files].filter((f) => f.type.startsWith("image/")) : [];
+  if (!pics.length) return;
+  ev.preventDefault();
+  addPictures(pics);
+  box.focus();
+});
+const hasFiles = (ev) => [...(ev.dataTransfer ? ev.dataTransfer.types : [])].includes("Files");
+document.addEventListener("dragover", (ev) => { if (hasFiles(ev) && !ev.defaultPrevented) { ev.preventDefault(); form.classList.add("drop"); } });
+document.addEventListener("dragleave", (ev) => { if (!ev.relatedTarget) form.classList.remove("drop"); });
+document.addEventListener("drop", (ev) => {
+  form.classList.remove("drop");
+  if (ev.defaultPrevented || !ev.dataTransfer || !ev.dataTransfer.files.length) return;
+  ev.preventDefault();
+  addPictures(ev.dataTransfer.files);
+  box.focus();
+});
