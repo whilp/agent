@@ -248,17 +248,24 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
 @media (pointer: coarse), (hover: none), (max-width: 600px) {
   :root { --tap: 44px; }
   button { min-height: var(--tap); min-width: var(--tap); font-size: 15px; -webkit-touch-callout: none; }
-  header#top { height: calc(var(--tap) + 4px); }
-  #open-palette { padding: 0 14px; font: 600 13px var(--mono); }
+  header#top { height: calc(var(--tap) + 4px); box-sizing: border-box; }
+  /* flat and quiet: no boxes on the header or composer buttons; the glyph sits on the content's
+     margin and the touch area reaches past it */
+  button { border-radius: 0; }
+  #open-palette { padding: 0 12px; margin-right: -12px; height: 100%; border: 0; background: none; color: var(--dim); font: 13px var(--mono); }
   #open-palette kbd { display: none; }
   #open-palette .touch { display: inline; }
   #jump { bottom: calc(var(--form-h, 96px) + 12px); }
-  #form textarea { font-size: 16px; padding-right: 8px; min-height: var(--tap); width: auto; flex: 1 1 0; min-width: 0; }
-  .field { min-width: 0; }
-  html.kb #form { padding-bottom: 8px; }
-  .field { display: flex; align-items: flex-end; }
-  .row { position: static; padding: 0 6px 0 0; align-self: flex-end; }
-  .row button { height: var(--tap); line-height: normal; padding: 0 14px; font-size: 15px; }
+  /* the composer is one bar down to the screen's edge; the home indicator's inset is its own padding */
+  #form { background: var(--bg-subtle); border-top: 1px solid var(--line-muted); padding: 0 0 env(safe-area-inset-bottom); }
+  .field { background: none; border: 0; display: flex; align-items: flex-end; min-width: 0; }
+  #form textarea { font-size: 16px; line-height: 24px; padding: 12px 8px 12px 12px; min-height: 48px; width: auto; flex: 1 1 0; min-width: 0; }
+  html.kb #form { padding-bottom: 0; }
+  .row { position: static; padding: 0; align-self: flex-end; }
+  .row button { height: 48px; min-width: 52px; line-height: 48px; padding: 0 12px 0 8px; border: 0; background: none; font-size: 18px; color: var(--dim); }
+  #send, #stop { border: 0; }
+  #text:not(:placeholder-shown) ~ .row #send { color: var(--accent); }
+  #stop { color: var(--bad); }
   .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }
   #results .item { min-height: var(--tap); align-items: center; font-size: 15px; -webkit-user-select: none; user-select: none; }
