@@ -112,6 +112,7 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 /* messages: the person's words sit on the composer's ground, so they read as what was typed there */
 .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user, .msg.sending { margin-top: 12px; padding: 10px 14px; background: var(--bg-subtle); border-radius: var(--radius); }
+.msg.user.steer { border-left: 3px solid var(--accent); }
 #log > .msg.user:first-child, #past > .msg.user:first-of-type { margin-top: 0; }
 .msg.bad { color: var(--bad); }
 .note { color: var(--dim); font: var(--t-small)/1.4 var(--sans); }

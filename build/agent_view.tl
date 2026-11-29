@@ -901,6 +901,13 @@ function View.render(state: View.State, line: string): {View.Out}
       end
     end
     if blocks ~= nil and #blocks > 0 and Json.object_of(blocks[1]) ~= nil and (Json.object_of(blocks[1]) or {})["type"] == "tool_result" then
+      -- What the user sent while the model worked rides after the results (a steer): shown here, where the model reads it.
+      local steered = words(message["content"])
+      if steered:match("%S") ~= nil then
+        local bubble = View.user(steered, pictures_of(message["content"], state.session))
+        bubble = bubble:gsub('<div class="msg user"', '<div class="msg user steer"', 1)
+        results[#results + 1] = bubble
+      end
       return log(table.concat(results))
     end
     state.busy = true

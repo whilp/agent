@@ -24,6 +24,17 @@ local function test_a_turn_sets_the_buttons_and_its_end_sets_them_back()
   assert(failed[1]!.data:find('<div class="msg bad">429 &lt;slow&gt;</div>', 1, true) ~= nil, failed[1]!.data)
 end
 
+local function test_a_steer_shows_after_the_results_it_rode_with()
+  local state = View.new()
+  local _ = View.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
+  local out = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"},{"type":"text","text":"use <b>tabs</b>"}]}}')
+  assert(#out == 1 and out[1]!.event == "log", "one log event")
+  assert(out[1]!.data:find('<div class="msg user steer">use &lt;b&gt;tabs&lt;/b&gt;</div>', 1, true) ~= nil, out[1]!.data)
+  assert(state.prompts == 1, "a steer is not a new prompt")
+  local plain = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}')
+  assert(plain[1]!.data:find("steer", 1, true) == nil, plain[1]!.data)
+end
+
 local function test_a_delta_is_not_kept_and_a_message_clears_it()
   local state = View.new()
   -- The first words show only that an answer is coming; raw Markdown never shows.
