@@ -80,6 +80,29 @@ local record View
     disabled?: boolean
   end
 
+  --- One session in the session list or its detail view.
+  record Row
+    id: integer
+    --- Its name, or its first prompt.
+    title: string
+    --- "live" (with `state`), "asleep", "archived", or "" for a kept session.
+    kind: string
+    --- For a live one: working, idle, ended, starting.
+    state: string
+    started: string
+    model: string
+    messages: integer
+    cost: number
+    context: integer
+    --- Its first prompt, whole.
+    first: string
+    parent?: integer
+    --- What its detail view offers: continue, archive, unarchive.
+    can_continue: boolean
+    can_archive: boolean
+    here: boolean
+  end
+
   --- A setting as the page shows it: its name, what it is for, whether it has a value.
   record Setting
     name: string
@@ -94,6 +117,8 @@ local record View
   theme: function(given?: string): string
   theme_items: function(current: string): {View.Item}
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
+  sessions: function(rows: {View.Row}, archived_too: boolean): string
+  info: function(row: View.Row): string
   settings: function(items: {View.Setting}, note: string): string
   notice: function(text: string): string
   clear: function(): string
@@ -811,6 +836,74 @@ function View.palette(items: {View.Item}, query: string): string
 end
 
 --- A kept session, read only: its messages as the live log draws them, with each tool's result in its box.
+local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Live session</button>'
+
+local function row_meta(r: View.Row): string
+  local bits: mut {string} = {}
+  if r.kind == "live" then bits[#bits + 1] = "live · " .. r.state
+  elseif r.kind == "asleep" then bits[#bits + 1] = "asleep"
+  elseif r.kind == "archived" then bits[#bits + 1] = "archived" end
+  if r.model ~= "" then bits[#bits + 1] = r.model end
+  bits[#bits + 1] = tostring(r.messages) .. " msgs"
+  if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
+  if r.started ~= "" then bits[#bits + 1] = r.started end
+  return table.concat(bits, " · ")
+end
+
+--- The sessions as a list a thumb can read: each a row of its id and title (wrapped, not cut) over a line of facts.
+function View.sessions(rows: {View.Row}, archived_too: boolean): string
+  local out: mut {string} = {}
+  table.insert(out, '<div class="note" id="pastbar">sessions ' .. BACK .. "</div>")
+  table.insert(out, '<div class="slist">')
+  for _, r in ipairs(rows) do
+    local url = "/info/" .. tostring(r.id)
+    table.insert(out, '<a class="srow ' .. r.kind .. '" href="' .. url .. '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
+      url .. '"><span class="stitle"><b>#' .. tostring(r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
+      '</span><span class="smeta">' .. esc(row_meta(r)) .. "</span></a>")
+  end
+  if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
+  table.insert(out, "</div>")
+  table.insert(out, '<div class="note"><a class="flat" href="/list' .. (if archived_too then "" else "?archived=1" end) .. '" hx-get="/ui/sessions' ..
+    (if archived_too then "" else "?archived=1" end) .. '" hx-target="#past" hx-swap="innerHTML">' ..
+    (if archived_too then "hide archived" else "show archived" end) .. "</a></div>")
+  return table.concat(out)
+end
+
+--- One session's detail: everything about it, whole, and what can be done with it.
+function View.info(r: View.Row): string
+  local out: mut {string} = {}
+  table.insert(out, '<div class="note" id="pastbar">session ' .. tostring(r.id) .. ' <a class="flat" href="/list" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</a> ' .. BACK .. "</div>")
+  table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
+  local function fact(k: string, val: string)
+    if val ~= "" then table.insert(out, "<dt>" .. k .. "</dt><dd>" .. esc(val) .. "</dd>") end
+  end
+  fact("state", if r.kind == "live" then "live · " .. r.state elseif r.kind == "" then "kept" else r.kind end)
+  fact("model", r.model)
+  fact("started", r.started)
+  fact("messages", tostring(r.messages))
+  fact("cost", if r.cost > 0 then string.format("$%.2f", r.cost) else "" end)
+  fact("context", if r.context > 0 then tostring(r.context) .. " tokens" else "" end)
+  fact("under", if r.parent ~= nil then "#" .. tostring(r.parent) else "" end)
+  table.insert(out, "</dl>")
+  if r.first ~= "" then table.insert(out, '<div class="sfirst">' .. esc(r.first) .. "</div>") end
+  table.insert(out, '<div class="sacts">')
+  if r.kind == "live" then
+    table.insert(out, '<button type="button" hx-get="/ui/go/' .. tostring(r.id) .. '" hx-target="#past" hx-swap="innerHTML">' .. (if r.here then "Back to it" else "Go to it" end) .. "</button>")
+  else
+    table.insert(out, '<button type="button" hx-get="/ui/past/' .. tostring(r.id) .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/s/' .. tostring(r.id) .. '">Read it</button>')
+  end
+  if r.can_continue then
+    table.insert(out, '<button type="button" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"continue","arg":"' .. tostring(r.id) .. '"}\'>Continue</button>')
+  end
+  if r.can_archive then
+    local cmd = if r.kind == "archived" then "unarchive" else "archive" end
+    table.insert(out, '<button type="button" class="quiet" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"' .. cmd .. '","arg":"' .. tostring(r.id) .. '"}\'>' ..
+      (if r.kind == "archived" then "Unarchive" else "Archive" end) .. "</button>")
+  end
+  table.insert(out, "</div></div>")
+  return table.concat(out)
+end
+
 function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do

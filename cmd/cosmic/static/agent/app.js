@@ -220,6 +220,19 @@ form.addEventListener("htmx:afterRequest", (ev) => {
   stuck = true;
 });
 
+// A slash command in the composer is the page's own, not a prompt: "/sessions" (or "/list") opens
+// the session list, whatever the keyboard.
+form.addEventListener("htmx:beforeRequest", (ev) => {
+  if (ev.target !== form) return;
+  const m = box.value.trim().match(/^\/(sessions|list)$/i);
+  if (!m) return;
+  ev.preventDefault();
+  box.value = "";
+  grow();
+  try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
+  $("sessions-link").click();
+});
+
 // A request that failed with no fragment of its own (the server is down, say) says so.
 document.body.addEventListener("htmx:sendError", () => say("The server did not answer. Is it running?"));
 document.body.addEventListener("htmx:responseError", (ev) => say("The server answered " + ev.detail.xhr.status + "."));

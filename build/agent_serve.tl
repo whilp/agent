@@ -862,6 +862,36 @@ function Serve.build(options: Serve.Options): Serve.Built
     return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html), known, root.view.session), ""
   end
 
+  --- Every session as the list and detail views show it: the live tree, the root's sleeping children, then the kept ones.
+  local function session_rows(archived_too: boolean, here: integer): {View.Row}
+    local out: mut {View.Row} = {}
+    local list, _ = options.library.list()
+    local by: mut {integer: Sessions.Summary} = {}
+    for _, one in ipairs(list or {}) do by[one.id] = one end
+    local seen: mut {integer: boolean} = {}
+    local can_archive = options.library.archive ~= nil
+    for _, lane in ipairs(lanes) do
+      local id = lane.view.session
+      if id > 0 then
+        local k = by[id]
+        seen[id] = true
+        out[#out + 1] = { id = id, title = called(lane.name, if k ~= nil then k.first else "" end), kind = "live", state = state_of(lane),
+          started = if k ~= nil then k.started else "" end, model = lane.view.model, messages = if k ~= nil then k.messages else 0 end,
+          cost = if k ~= nil then k.cost else 0 end, context = if k ~= nil then k.context else 0 end, first = if k ~= nil then k.first else "" end,
+          parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here }
+      end
+    end
+    for _, one in ipairs(list or {}) do
+      if seen[one.id] == nil and (archived_too or one.archived ~= true) then
+        local kind = if one.archived == true then "archived" elseif one.parent ~= nil and one.parent == root.view.session then "asleep" else "" end
+        out[#out + 1] = { id = one.id, title = called(one.name, one.first), kind = kind, state = "", started = one.started, model = one.model,
+          messages = one.messages, cost = one.cost, context = one.context, first = one.first, parent = one.parent,
+          can_continue = options.wake ~= nil, can_archive = can_archive, here = false }
+      end
+    end
+    return out
+  end
+
   --- What the palette offers now, in the order it shows it; the search is View.palette's.
   --- The session a request's page shows: the id of its URL (`/s/<id>`, as htmx's HX-Current-URL names it), else
   --- its live session's.
@@ -970,6 +1000,8 @@ function Serve.build(options: Serve.Options): Serve.Built
           hint = one.started, words = "open switch session read " .. one.model, method = "get", url = "/s/" .. tostring(one.id), target = "#past", push = "/s/" .. tostring(one.id) }
       end
     end
+    items[#items + 1] = { group = "View", label = "All sessions", hint = "list", words = "sessions list history browse all", method = "get",
+      url = "/ui/sessions", target = "#past", push = "/list" }
     items[#items + 1] = { group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get", url = "/ui/settings", target = "#settings-body" }
     for _, t in ipairs(View.theme_items(theme)) do items[#items + 1] = t end
     -- Last, so that Enter on a search that names something else does that: a child with the search as its task.
@@ -1323,6 +1355,37 @@ function Serve.build(options: Serve.Options): Serve.Built
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
       return ui_html(View.palette(palette_items(req, q, lane_of(req) or root, theme_of(req)), q))
+    end),
+    -- The session list, and one session's detail: as fragments for htmx, as whole pages for a load.
+    Web.get("/ui/sessions", function(req: Web.Request): Web.Response
+      local query, _ = req:query()
+      local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
+      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session), archived_too))
+    end),
+    Web.get("/list", function(req: Web.Request): Web.Response
+      local query, _ = req:query()
+      local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
+      local html = View.sessions(session_rows(archived_too, root.view.session), archived_too)
+      if Htmx.partial(req) then return ui_html(html) end
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+    end),
+    Web.get("/ui/info/:id", function(req: Web.Request): Web.Response
+      local n = math.tointeger(tonumber(req.params["id"] or ""))
+      for _, r in ipairs(session_rows(true, (lane_of(req) or root).view.session)) do
+        if r.id == n then return ui_html(View.info(r)) end
+      end
+      return ui_fail("no such session")
+    end),
+    Web.get("/info/:id", function(req: Web.Request): Web.Response
+      local n = math.tointeger(tonumber(req.params["id"] or ""))
+      for _, r in ipairs(session_rows(true, root.view.session)) do
+        if r.id == n then
+          local html = View.info(r)
+          if Htmx.partial(req) then return ui_html(html) end
+          return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+        end
+      end
+      return Web.text("no such session\n", { status = 404 })
     end),
     Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""

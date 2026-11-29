@@ -216,6 +216,43 @@ async function portrait(name) {
   await p.fill("#text", "");
   await p.dispatchEvent("#text", "input");
 
+  // The slash command: "/sessions" in the composer opens the list, and is not sent as a prompt.
+  const sent = await p.locator("#log .msg.user").count();
+  await p.fill("#text", "/sessions");
+  await p.dispatchEvent("#text", "input");
+  await p.tap("#send");
+  await p.waitForSelector("#past .srow");
+  check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions opens the list and is not sent as a prompt");
+  await p.goBack();
+  await p.waitForFunction(() => document.getElementById("past").childElementCount === 0).catch(() => {});
+
+  // The session list and a session's detail, by touch: whole titles, tall rows, the actions.
+  await tall(p, "#sessions-link", "the Sessions link");
+  await p.tap("#sessions-link");
+  await p.waitForSelector("#past .srow");
+  check(await p.locator("#past .srow").count() >= 3, "the session list shows the sessions");
+  check(new URL(p.url()).pathname === "/list", "the list has its own URL");
+  const cut = await p.evaluate(() => [...document.querySelectorAll(".srow .stitle, .srow .smeta")].filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+  check(cut === 0, "no title or line of facts is cut off");
+  check(await p.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), "the list fits the width");
+  const rh = (await p.locator("#past .srow").first().boundingBox()).height;
+  check(rh >= 44, `a row is at least 44 px (${Math.round(rh)})`);
+  await shot("sessions");
+  const pick = p.locator("#past .srow:not(.live)").first();
+  const want = (await pick.locator(".stitle").textContent()).replace(/^#\d+\s*/, "").trim();
+  await pick.tap();
+  await p.waitForSelector("#past .sinfo");
+  check(await p.locator(".sinfo dd").count() >= 3, "a session's detail lists its facts");
+  await p.waitForFunction(() => !!document.querySelector(".sinfo h2"));
+  check((await p.locator(".sinfo h2").textContent()).includes(want), `its whole title shows ("${want.slice(0, 30)}")`);
+  check(await p.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth && [...document.querySelectorAll(".sinfo dd, .sinfo h2, .sinfo .sfirst")].every((e) => e.scrollWidth <= e.clientWidth + 1)), "nothing in it is cut off");
+  await tall(p, ".sinfo .sacts button", "a detail action");
+  await shot("detail");
+  await p.locator(".sinfo .sacts button", { hasText: "Read it" }).tap();
+  await p.waitForSelector("#pastbar >> text=read only");
+  for (let i = 0; i < 3; i++) { await p.goBack(); await p.waitForTimeout(150); }
+  await p.waitForFunction(() => document.getElementById("past").childElementCount === 0);
+
   // The keyboard: the visual viewport shrinks; the composer must stay on screen, the header too.
   await p.tap("#text");
   const full = dev.viewport.height, kb = Math.round(full * 0.42);
