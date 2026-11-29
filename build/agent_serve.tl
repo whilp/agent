@@ -41,6 +41,7 @@ local Palette = require("build.agent_palette")
 local Tutorial = require("build.agent_tutorial")
 local Usage = require("build.agent_usage")
 local Events = require("build.agent_events")
+local OpenrouterAuth = require("cosmic.openrouter_auth")
 local View = require("build.agent_view")
 local Json = require("cosmic.json")
 local plural = require("build.plural")
@@ -618,6 +619,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     hosts[#hosts + 1] = parts.host
     secure = parts.scheme == "https"
   end
+  -- An OpenRouter sign-in that waits for the browser to come back: its PKCE verifier, never sent to the page.
+  local openrouter_verifier: string? = nil
+  local openrouter_until = 0
   -- The JSON page's events (cosmic's /events), kept for a page that loads late.
   local kept = new_kept()
   local seq = 0
@@ -1615,6 +1619,31 @@ function Serve.build(options: Serve.Options): Serve.Built
       -- Nothing but data: the page's script writes the indicators from it and from the header's meta.
       return ui_html('<i id="bal" data-target="' .. tostring(target) .. '" data-budget="' .. (if budget ~= nil then tostring(budget) else "" end) ..
           '" data-left="' .. View.escape(left) .. '"></i>')
+    end),
+    Web.get("/ui/openrouter/start", function(_req: Web.Request): Web.Response
+      -- A sign-in: the browser goes to OpenRouter, which sends it back to /openrouter/callback with a code.
+      local verifier, why = OpenrouterAuth.verifier()
+      if verifier == nil then return Web.text("OpenRouter: " .. tostring(why) .. "\n", { status = 500 }) end
+      openrouter_verifier, openrouter_until = verifier, Clock.monotonic_ns() + Clock.minutes(10)
+      return Web.redirect(OpenrouterAuth.url((public or origin_name) .. "/openrouter/callback", verifier), { status = 302 })
+    end),
+    Web.get("/openrouter/callback", function(req: Web.Request): Web.Response
+      local query, _ = req:query()
+      local code = if query ~= nil then Url.query_first(query, "code") else nil end
+      local verifier = openrouter_verifier
+      openrouter_verifier = nil
+      -- A code this server did not ask for (or one that came late) is not traded: the verifier is what proves it.
+      if verifier == nil or Clock.monotonic_ns() > openrouter_until then
+        return Web.text("no OpenRouter sign-in waits here: start one again from /settings\n", { status = 400 })
+      end
+      if code == nil or code == "" then return Web.text("OpenRouter sent no code\n", { status = 400 }) end
+      local key, why = OpenrouterAuth.exchange(code, verifier, { timeout_ns = Clock.seconds(30) })
+      if key == nil then return Web.text(tostring(why) .. "\n", { status = 502 }) end
+      local ok, set_why = options.library.set("OPENROUTER_API_KEY", key)
+      if not ok then return Web.text("the key is not kept: " .. set_why .. "\n", { status = 500 }) end
+      local changed = options.changed
+      if changed ~= nil then changed() end
+      return Web.redirect("/")
     end),
     Web.post("/ui/github/start", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a GitHub sign-in") end

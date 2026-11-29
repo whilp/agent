@@ -1410,3 +1410,30 @@ local function test_usage_shows_in_the_log_and_the_balance_is_data_for_the_foote
     assert(get(client, "/ui/fn/usage").headers["hx-retarget"] == "#notice")
   end)
 end
+
+local function test_openrouter_sign_in_sends_the_browser_with_a_challenge()
+  local store: mut {string: string} = {}
+  local fx = fixture(keeping(store))
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local shown = get(client, "/ui/settings").body
+    assert(shown:find('href="/ui/openrouter/start"', 1, true) ~= nil, shown)
+    local went = get(client, "/ui/openrouter/start")
+    assert(went.status == 302, tostring(went.status))
+    local location = went.headers["location"] or ""
+    assert(location:find("^https://openrouter%.ai/auth%?") ~= nil, location)
+    assert(location:find("code_challenge_method=S256", 1, true) ~= nil and location:find("callback_url=", 1, true) ~= nil, location)
+    assert(location:find("%%2Fopenrouter%%2Fcallback") ~= nil, location)
+  end)
+end
+
+local function test_openrouter_callback_takes_no_code_it_did_not_ask_for()
+  local store: mut {string: string} = {}
+  local fx = fixture(keeping(store))
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local back = get(client, "/openrouter/callback?code=theirs")
+    assert(back.status == 400 and back.body:find("no OpenRouter sign-in waits", 1, true) ~= nil, back.body)
+    assert(store["OPENROUTER_API_KEY"] == nil)
+  end)
+end

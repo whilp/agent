@@ -1443,6 +1443,7 @@ function View.settings(items: {View.Setting}, text: string, at?: string, github?
           else '<input type="text" name="value" autocomplete="off">' end) ..
         '<button type="submit">Save</button>' ..
         (if one.set then '<button type="submit" name="forget" value="1" formnovalidate>Forget</button>' else "" end) ..
+        (if one.name == "OPENROUTER_API_KEY" then '<a class="signin" href="/ui/openrouter/start">Sign in with OpenRouter</a>' else "" end) ..
         "</form>")
   end
   out[#out + 1] = "</div>"
