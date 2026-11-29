@@ -853,6 +853,25 @@ local function test_the_server_paints_the_theme_of_its_cookie_and_the_picker_run
   end)
 end
 
+local function test_a_missing_session_still_gets_the_whole_page_and_a_way_back()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = get(client, "/s/5")
+    -- A 404, but the page's chrome: the line, the keys' script and the root's events.
+    assert(res.status == 404, tostring(res.status))
+    assert((res.headers["content-type"] or ""):find("text/html", 1, true) ~= nil)
+    for _, want in ipairs({ "<!doctype html>", 'id="text"', "app.js", 'sse-connect="/ui/events"', "No session", "is not here",
+        'hx-get="/ui/past/0"', 'hx-push-url="/"', "⌘1", 'href="/s/4"' }) do
+      assert(res.body:find(want, 1, true) ~= nil, want .. "\n" .. res.body)
+    end
+    assert(res.body:find("<!--past-->", 1, true) == nil, res.body)
+    -- htmx asks for the part alone.
+    local part = get(client, "/s/x", { headers = { ["hx-request"] = "true" } })
+    assert(part.body:find("<!doctype", 1, true) == nil and part.body:find("is not here", 1, true) ~= nil, part.body)
+  end)
+end
+
 local function test_a_kept_session_has_its_own_url()
   local fx = fixture()
   fx.built.feed('{"type":"session","id":9}')

@@ -1432,6 +1432,18 @@ function View.clear(): string
     '<span id="meta" hx-swap-oob="true"></span><span id="session" hx-swap-oob="true"></span>'
 end
 
+--- A session's page whose session is not there (an old link, a store made afresh): the bar with the way back, why,
+--- and the sessions there are now (`list`, [`View.fn_sessions`]'s), so the page keeps its line and its keys.
+function View.missing(given: string, why: string, list: string): string
+  local bar = '<div class="note" id="pastbar"><span class="where">No session <span class="sid">' .. esc(given) .. "</span></span> " ..
+    BACK .. "</div>"
+  -- The store's own "no session N" says nothing more; another why (a store that cannot be read) is shown.
+  local more = why ~= "" and why ~= "no session " .. given
+  local said = "Session " .. given .. " is not here" .. (if more then ": " .. why else "" end) ..
+    ". Go back to live, press ⌘1 for session 1, or open one of these."
+  return bar .. View.notice(said) .. list
+end
+
 function View.notice(text: string): string
   return '<div class="note bad" role="alert">' .. esc(text) .. "</div>"
 end

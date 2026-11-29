@@ -415,7 +415,7 @@ end
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
-local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, theme?: string): Web.Response
+local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, theme?: string, status?: integer): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -445,7 +445,7 @@ local function page(source: Assets.Source, name: string, content_type: string, p
       end
     end
   end
-  return Web.text(data, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
+  return Web.text(data, { status = status, headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
 end
 
 --- What the page's files are now, as one text, so a page open in a browser knows an edit was
@@ -1805,7 +1805,14 @@ function Serve.build(options: Serve.Options): Serve.Built
         return page(files, "index.html", "text/html; charset=utf-8", nil, n, theme_of(req))
       end
       local html, why = past_view(given)
-      if html == nil then return Web.text(why .. "\n", { status = 404 }) end
+      if html == nil then
+        -- No such session (an old link, a store made afresh): the whole page still, its line and its keys, with
+        -- why and the way back; a 404, so a script still sees it is not there.
+        local list = View.fn_sessions(session_rows(false, root.view.session), Clock.now_ns() // 1000000000)
+        local shown = Serve.link_sessions(View.missing(given, why, list), known, root.view.session)
+        if Htmx.partial(req) then return ui_html(shown) end
+        return page(files, "index.html", "text/html; charset=utf-8", shown, nil, theme_of(req), 404)
+      end
       if Htmx.partial(req) then return ui_html(html) end
       return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
     end),
