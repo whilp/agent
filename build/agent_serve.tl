@@ -1047,38 +1047,141 @@ function Serve.build(options: Serve.Options): Serve.Built
     return Web.empty(204)
   end
 
-  local function settings_html(text: string, at?: string): string?, string
+  --- What a function prints, added to the end of the log.
+  local function to_log(name: string, body: string): Web.Response
+    local res = ui_html(View.fn(name, body))
+    local ok, _ = Htmx.apply(res, { retarget = "#log", reswap = "beforeend" })
+    if not ok then return ui_fail("the log") end
+    return res
+  end
+
+  --- /connect's settings: the secret each service keeps, and what it is called.
+  local CONNECT: {string: {string}} = {
+    github = { "GITHUB_TOKEN", "GitHub", "token" },
+    openrouter = { "OPENROUTER_API_KEY", "OpenRouter", "key" },
+    anthropic = { "ANTHROPIC_API_KEY", "Anthropic", "key" },
+  }
+
+  --- What /connect prints with no token: where each service stands, or one service's, with what connects it.
+  local function connections(only?: string, said?: string): string?, string
     local set, why = options.library.settings()
     if set == nil then return nil, "the settings: " .. why end
-    local names: mut {string} = {}
-    for name in pairs(Settings.NAMES) do names[#names + 1] = name end
-    table.sort(names)
-    local items: mut {View.Setting} = {}
-    for _, name in ipairs(names) do
-      items[#items + 1] = { name = name, about = Settings.NAMES[name] or "", set = set[name] == true }
+    local rows: mut {View.Connection} = {}
+    for _, name in ipairs({ "github", "openrouter", "anthropic" }) do
+      if only == nil or only == name then
+        local spec = CONNECT[name]!
+        local setting, label = spec[1]!, spec[2]!
+        local has = set[setting] == true
+        local row: View.Connection = { name = label, connected = has,
+          state = if has then "a " .. spec[3]! .. " is set (/connect " .. name .. " off forgets it)" else "not connected" end }
+        if name == "github" then
+          local sign_in = options.library.github
+          local st = if sign_in ~= nil then sign_in.state() else nil end
+          if st ~= nil and st.state == "in" then
+            row.connected, row.state = true, "signed in as " .. (st.login or "?") .. (if has then ", and a token is set, which is used first" else "" end)
+          elseif not has then
+            row.state = "not connected: /connect github signs in, or /connect github <token> saves a token"
+          end
+        elseif name == "openrouter" and not has then
+          row.action = '<a href="/ui/openrouter/start">Sign in with OpenRouter</a>, or /connect openrouter &lt;key&gt;'
+        elseif name == "anthropic" and not has then
+          row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then /connect anthropic &lt;key&gt;"
+        end
+        rows[#rows + 1] = row
+      end
     end
-    local note = text
+    local note = said or ""
     if note == "" and options.started ~= nil and not options.started() then
-      note = "The session starts once the API key is set."
+      note = "The session starts once an API key is set: /connect anthropic <key>."
     end
-    local sign_in = options.library.github
-    local github: string? = nil
-    if sign_in ~= nil then
-      local st = sign_in.state()
-      github = View.github(st)
-    end
-    return View.settings(items, note, at, github), ""
+    return View.connections(rows, note), ""
   end
+
+  --- /connect [service [token | off]]. A token is kept, never printed, and never told to the model: the log and
+  --- the next prompt say only that one was saved.
+  local function connect(req: Web.Request, given: string): Web.Response
+    local service, tail = given:match("^%s*(%S+)%s*(.-)%s*$")
+    local rest = tail or ""
+    if service == nil or service == "" then
+      ran(req, "/connect")
+      local html, why = connections()
+      if html == nil then return ui_fail(why) end
+      return to_log("connect", html)
+    end
+    service = service:lower()
+    local spec = CONNECT[service]
+    if spec == nil then return ui_fail("/connect knows github, openrouter and anthropic, not " .. service) end
+    local setting, label, secret = spec[1]!, spec[2]!, spec[3]!
+    local changed = options.changed
+    if rest == "off" then
+      ran(req, "/connect " .. service .. " off")
+      local ok, why = options.library.set(setting, nil)
+      if not ok then return ui_fail(why) end
+      local sign_in = options.library.github
+      if service == "github" and sign_in ~= nil then
+        local out_ok, out_why = sign_in.logout()
+        if not out_ok then return ui_fail(out_why) end
+      end
+      if changed ~= nil then changed() end
+      local html, hwhy = connections(service, label .. " is disconnected.")
+      if html == nil then return ui_fail(hwhy) end
+      return to_log("connect " .. service, html)
+    end
+    if rest ~= "" then
+      if #rest > Settings.MAX_VALUE or rest:find("%s") ~= nil then
+        return ui_fail("a " .. secret .. " is one word, with a limit in bytes of " .. tostring(Settings.MAX_VALUE))
+      end
+      ran(req, "/connect " .. service .. " (a " .. secret .. " was saved)")
+      local ok, why = options.library.set(setting, rest)
+      if not ok then return ui_fail(why) end
+      if changed ~= nil then changed() end
+      local html, hwhy = connections(service, "The " .. label .. " " .. secret .. " is saved. Sessions started from now on use it.")
+      if html == nil then return ui_fail(hwhy) end
+      return to_log("connect " .. service, html)
+    end
+    ran(req, "/connect " .. service)
+    if service == "github" then
+      local sign_in = options.library.github
+      local set, _ = options.library.settings()
+      if sign_in ~= nil and (set == nil or set[setting] ~= true) then
+        local st = sign_in.state()
+        -- Not signed in: start the sign-in at once, so the code is in the log.
+        if st.state == "out" then
+          local started, why = sign_in.start()
+          if started == nil then return ui_fail(why) end
+          st = started
+        end
+        return to_log("connect github", View.github(st))
+      end
+    end
+    local html, why = connections(service)
+    if html == nil then return ui_fail(why) end
+    return to_log("connect " .. service, html)
+  end
+
+  --- /context [tokens]: the session length to aim for, shown or set.
+  local function context_target(req: Web.Request, given: string): Web.Response
+    local value = options.library.value
+    if given == "" then
+      ran(req, "/context")
+      local now = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
+      return to_log("context", '<p>The session length to aim for is ' .. tostring(now) .. ' tokens. /context &lt;tokens&gt; sets it.</p>')
+    end
+    local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
+    if n == nil or n <= 0 then return ui_fail("/context takes a number of tokens: /context 250000") end
+    ran(req, "/context " .. tostring(n))
+    local ok, why = options.library.set("CONTEXT_TARGET", tostring(n))
+    if not ok then return ui_fail(why) end
+    local changed = options.changed
+    if changed ~= nil then changed() end
+    return to_log("context", "<p>The session length to aim for is now " .. tostring(n) .. " tokens.</p>")
+  end
+
   local function ui_github(st: Serve.GithubState?, why?: string): Web.Response
     local sign_in = options.library.github
     if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
     local shown = st or sign_in.state()
     return ui_html(View.github(shown, if st == nil then why else nil end))
-  end
-  local function ui_settings(text: string, at?: string): Web.Response
-    local html, why = settings_html(text, at)
-    if html == nil then return ui_fail(why) end
-    return ui_html(html)
   end
 
   --- A kept session as the page shows it, read only, by its id as the URL gives it.
@@ -1446,6 +1549,8 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
         return go_to(req, "/s/" .. tostring(id))
       end
+      if cmd == "connect" then return connect(req, given) end
+      if cmd == "context" then return context_target(req, given) end
       if cmd == "child" then
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no child session") end
@@ -1461,13 +1566,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     -- A function's result, for the page to add to its log: `/sessions`, `/settings`, `/events`.
     Web.get("/ui/fn/:name", function(req: Web.Request): Web.Response
       local name = req.params["name"] or ""
-      if name == "sessions" or name == "settings" or name == "events" then ran(req, "/" .. name) end
+      if name == "sessions" or name == "events" then ran(req, "/" .. name) end
       if name == "sessions" then
         return ui_html(View.fn(name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000)))
-      elseif name == "settings" then
-        local html, why = settings_html("")
-        if html == nil then return ui_fail(why) end
-        return ui_html(View.fn(name, html))
       elseif name == "usage" then
         local read = options.library.usage
         if read == nil then return ui_fail("this page shows no usage") end
@@ -1599,11 +1700,6 @@ function Serve.build(options: Serve.Options): Serve.Built
       return Web.text(Events.json(Events.recent(store, n or 200, kind)),
         { headers = { ["content-type"] = "application/json", ["cache-control"] = "no-store" } })
     end),
-    Web.get("/ui/settings", function(req: Web.Request): Web.Response
-      -- ?at=NAME marks one setting for the page to scroll to: the palette's row for it.
-      local query, _ = req:query()
-      return ui_settings("", if query ~= nil then Url.query_first(query, "at") else nil end)
-    end),
     Web.get("/ui/balance", function(_req: Web.Request): Web.Response
       -- The composer bar's short form: empty where it is not known (no key, no network), so the bar shows nothing.
       local read = options.library.usage
@@ -1675,23 +1771,6 @@ function Serve.build(options: Serve.Options): Serve.Built
       if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
       local ok, why = sign_in.logout()
       return ui_github(nil, if ok then "Signed out." else why end)
-    end),
-    Web.post("/ui/settings", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a setting") end
-      forget_list()
-      local form = ui_form(req)
-      if form == nil then return Web.text("not a form\n", { status = 400 }) end
-      local name = Url.query_first(form, "name") or ""
-      local value = Url.query_first(form, "value") or ""
-      local forget = Url.query_first(form, "forget") == "1"
-      if Settings.NAMES[name] == nil then return ui_fail("not a setting: " .. name) end
-      if #value > Settings.MAX_VALUE then return ui_fail("that setting is too long") end
-      if not forget and value:match("^%s*$") ~= nil then return ui_settings("") end
-      local ok, trouble = options.library.set(name, if forget then nil else (value:match("^%s*(.-)%s*$") or value) end)
-      if not ok then return ui_fail(trouble) end
-      local changed = options.changed
-      if changed ~= nil then changed() end
-      return ui_settings(if forget then name .. " is forgotten." else name .. " is saved." end)
     end),
   }
 
@@ -2056,7 +2135,7 @@ function Serve.main(setup: Serve.Setup): integer
   --- Passes one line to the root's child.
   local function send_root(line: string): boolean, string
     local running = child
-    if running == nil then return false, "it has not started: set the API key under Settings" end
+    if running == nil then return false, "it has not started: set the API key with /connect anthropic <key>" end
     if over then return false, "its process ended" end
     local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
     if ok == nil then return false, tostring(trouble) end
@@ -2228,7 +2307,7 @@ function Serve.main(setup: Serve.Setup): integer
       if ok then
         say("serve: open " .. url)
       else
-        say("serve: open " .. url .. " and set the API key under Settings: the session starts then")
+        say("serve: open " .. url .. " and set the API key with /connect anthropic <key>: the session starts then")
       end
       local opener = setup.open
       if opener ~= nil and setup.login == nil then

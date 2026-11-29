@@ -228,16 +228,16 @@ async function portrait(name) {
   const spread = Math.max(...ys) - Math.min(...ys);
   check(spread <= 1 && Math.abs((await p.locator("#form").boundingBox()).y - formY) <= 1 && await p.evaluate(() => scrollY === 0), `a swipe on the composer's bar does not move it (moved ${Math.round(spread)} px)`);
 
-  // Settings, by touch: text fields are 16 px, buttons 44 px.
-  await p.fill("#text", "/settings");
+  // Connections, by touch: /connect prints into the log.
+  await p.fill("#text", "/connect");
   await p.dispatchEvent("#text", "input");
-  await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/settings"));
+  await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/connect"));
   await p.locator("#slash .item").first().tap();
-  await p.waitForSelector("#log .msg.fn .settings-box form");
-  const spx = await p.locator("#log .settings-box input[type=password]").last().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-  check(spx >= 16, `a settings field's text is ${spx}px`);
-  await tall(p, "#log .settings-box button[type=submit]", "a settings button");
-  await shot("settings");
+  await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/connect"));
+  await p.locator("#slash .item").first().tap();
+  await p.waitForSelector("#log .msg.fn .connections");
+  check(true, "/connect prints the connections into the log by touch");
+  await shot("connect");
 
   // Archive / sessions: a kept session opens by tap, and Back comes home.
   await p.fill("#text", "/go flaky");

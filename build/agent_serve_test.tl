@@ -517,21 +517,22 @@ local function keeping(store: mut {string: string}): Serve.Library
   }
 end
 
---- Posts the settings form, as htmx does from the page.
-local function setting(client: Web.TestClient, form: {string: string}, given?: {string: string}): Web.TestResponse
-  return client:post("/ui/settings", { form = form, headers = headers(given or { ["x-agent-ui"] = "1", origin = ORIGIN }) })
+--- Runs /connect with `arg`, as the line does from the page.
+local function connecting(client: Web.TestClient, what: string, given?: {string: string}): Web.TestResponse
+  return client:post("/ui/do", { form = { cmd = "connect", arg = what }, headers = headers(given or { ["x-agent-ui"] = "1", origin = ORIGIN }) })
 end
 
-local function test_the_page_says_which_settings_are_set_but_not_their_values()
+local function test_connect_says_what_is_connected_but_never_a_value()
   local store: mut {string: string} = { ANTHROPIC_API_KEY = "sk-secret" }
   local fx = fixture(keeping(store))
   Web.with_client(fx.built.app, function(client: Web.TestClient)
-    assert(get(client, "/ui/settings").status == 401)
+    assert(connecting(client, "", { ["x-agent-ui"] = "1", origin = ORIGIN }).status == 401)
     signed_in(client)
-    local res = get(client, "/ui/settings")
-    assert(res.status == 200 and res.headers["cache-control"] == "no-store", tostring(res.status))
+    local res = connecting(client, "")
+    assert(res.status == 200 and res.headers["hx-retarget"] == "#log" and res.headers["hx-reswap"] == "beforeend", tostring(res.status))
     assert(res.body:find("sk-secret", 1, true) == nil, res.body)
-    assert(res.body:find('<span class="tag set">set</span>', 1, true) ~= nil, res.body)
+    assert(res.body:find('<p class="on"><strong>Anthropic</strong>: a key is set', 1, true) ~= nil, res.body)
+    assert(res.body:find('<p class="off"><strong>OpenRouter</strong>: not connected', 1, true) ~= nil and res.body:find('href="/ui/openrouter/start"', 1, true) ~= nil, res.body)
   end)
 end
 
@@ -560,18 +561,17 @@ local function test_models_keeps_those_that_take_tools_with_prices_a_million_tok
   assert(Serve.models("[]") == nil)
 end
 
-local function test_a_setting_that_is_not_from_the_page_or_not_known_is_refused()
+local function test_a_connect_that_is_not_from_the_page_or_not_known_is_refused()
   local store: mut {string: string} = {}
   local calls = 0
   local fx = fixture(keeping(store), nil, function() calls = calls + 1 end)
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local form = { name = "ANTHROPIC_API_KEY", value = "sk-1" }
-    assert(setting(client, form, { ["x-agent-ui"] = "1", origin = "https://evil.example" }).status == 403)
-    assert(setting(client, form, { origin = ORIGIN }).status == 403)
-    assert(setting(client, { name = "PATH", value = "/bin" }).headers["hx-retarget"] == "#notice")
-    local long = setting(client, { name = "ANTHROPIC_API_KEY", value = string.rep("k", 70000) })
-    assert(long.headers["hx-retarget"] == "#notice" and long.body:find("too long", 1, true) ~= nil, long.body)
+    assert(connecting(client, "anthropic sk-1", { ["x-agent-ui"] = "1", origin = "https://evil.example" }).status == 403)
+    assert(connecting(client, "anthropic sk-1", { origin = ORIGIN }).status == 403)
+    assert(connecting(client, "path /bin").headers["hx-retarget"] == "#notice")
+    local long = connecting(client, "anthropic " .. string.rep("k", 70000))
+    assert(long.headers["hx-retarget"] == "#notice" and long.body:find("one word", 1, true) ~= nil, long.body)
     assert(next(store) == nil and calls == 0)
   end)
 end
@@ -784,16 +784,16 @@ local function test_the_line_lists_functions_then_their_values()
     assert(go:find('hx-push-url="/s/4"', 1, true) ~= nil and go:find("Effort", 1, true) == nil, go)
     local model = get(client, "/ui/line", { query = { text = "model " } }).body
     assert(model:find(">Opus<", 1, true) ~= nil and model:find("Settings", 1, true) == nil, model)
-    -- /sessions and /settings print into the log: a row of yours, then their rows.
+    -- /sessions and /connect print into the log: a row of yours, then their rows.
     local listed = get(client, "/ui/fn/sessions").body
     assert(listed:find('class="msg fn runs by-user"', 1, true) ~= nil and listed:find('href="/s/4"', 1, true) ~= nil, listed)
-    local set = get(client, "/ui/fn/settings").body
-    assert(set:find('class="settings-box"', 1, true) ~= nil and set:find('hx-target="closest .settings-box"', 1, true) ~= nil, set)
+    local set = ui_post(client, "/ui/do", { cmd = "connect", arg = "" }).body
+    assert(set:find('class="connections"', 1, true) ~= nil and set:find('class="msg fn runs by-user"', 1, true) ~= nil, set)
     -- The calls ran since the last prompt open the next one.
     assert(ui_post(client, "/ui/do", { cmd = "effort", arg = "high" }).status == 204)
     assert(ui_post(client, "/ui/send", { text = "hi" }).status == 204)
     local said = fx.sent[#fx.sent]!
-    assert(said:find("[you ran /sessions]\\n[you ran /settings]\\n[you ran /effort high]\\nhi", 1, true) ~= nil, said)
+    assert(said:find("[you ran /sessions]\\n[you ran /connect]\\n[you ran /effort high]\\nhi", 1, true) ~= nil, said)
     -- A line that names no function has no rows: the page sends it as a prompt.
     assert(get(client, "/ui/line", { query = { text = "etc/hosts is gone" } }).body == "")
   end)
@@ -832,21 +832,29 @@ local function test_a_kept_session_has_its_own_url()
   end)
 end
 
-local function test_settings_save_from_their_form()
+local function test_connect_saves_a_key_and_tells_no_one_it()
   local store: mut {string: string} = {}
   local calls = 0
   local fx = fixture(keeping(store), nil, function() calls = calls + 1 end)
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local shown = get(client, "/ui/settings").body
-    assert(shown:find('Anthropic API key <span class="tag">not set</span>', 1, true) ~= nil, shown)
-    local saved = ui_post(client, "/ui/settings", { name = "ANTHROPIC_API_KEY", value = " sk-1 " })
-    assert(saved.body:find("ANTHROPIC_API_KEY is saved.", 1, true) ~= nil, saved.body)
-    assert(store["ANTHROPIC_API_KEY"] == "sk-1" and calls == 1)
-    assert(saved.body:find("sk-1", 1, true) == nil)
-    local forgot = ui_post(client, "/ui/settings", { name = "ANTHROPIC_API_KEY", forget = "1" })
-    assert(forgot.body:find("is forgotten", 1, true) ~= nil and store["ANTHROPIC_API_KEY"] == nil and calls == 2)
-    assert(ui_post(client, "/ui/settings", { name = "NOPE", value = "x" }).headers["hx-retarget"] == "#notice")
+    local saved = connecting(client, "anthropic sk-ant-1")
+    assert(saved.body:find("The Anthropic key is saved.", 1, true) ~= nil, saved.body)
+    assert(store["ANTHROPIC_API_KEY"] == "sk-ant-1" and calls == 1)
+    assert(saved.body:find("sk-ant-1", 1, true) == nil, saved.body)
+    local token = connecting(client, "GitHub ghp_abc")
+    assert(store["GITHUB_TOKEN"] == "ghp_abc" and token.body:find("ghp_abc", 1, true) == nil, token.body)
+    -- The next prompt says a key was saved, and never which.
+    assert(ui_post(client, "/ui/send", { text = "hi" }).status == 204)
+    local said = fx.sent[#fx.sent]!
+    assert(said:find("/connect anthropic (a key was saved)", 1, true) ~= nil and said:find("sk-ant-1", 1, true) == nil, said)
+    assert(said:find("ghp_abc", 1, true) == nil, said)
+    local forgot = connecting(client, "anthropic off")
+    assert(forgot.body:find("Anthropic is disconnected.", 1, true) ~= nil and store["ANTHROPIC_API_KEY"] == nil and calls == 3)
+    -- /context shows and sets the target.
+    local target = ui_post(client, "/ui/do", { cmd = "context", arg = "300,000" })
+    assert(target.body:find("now 300000 tokens", 1, true) ~= nil and store["CONTEXT_TARGET"] == "300000", target.body)
+    assert(ui_post(client, "/ui/do", { cmd = "context", arg = "lots" }).headers["hx-retarget"] == "#notice")
   end)
 end
 
@@ -1281,15 +1289,6 @@ local function test_the_theme_command_sets_a_cookie_that_paints_the_next_page()
   end)
 end
 
-local function test_settings_open_at_one()
-  local fx = fixture()
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local shown = get(client, "/ui/settings", { query = { at = "ANTHROPIC_API_KEY" } }).body
-    assert(shown:find('<form id="set-ANTHROPIC_API_KEY" class="at"', 1, true) ~= nil, shown)
-    assert(ui_post(client, "/ui/do", { cmd = "input", arg = "plaintext" }).headers["hx-retarget"] == "#notice")
-  end)
-end
 
 local function test_a_child_page_from_an_index_that_lost_its_marks_is_an_error(tmp: string)
   assert(Fs.write(tmp .. "/index.html", "<body><main></main></body>"))
@@ -1416,7 +1415,7 @@ local function test_openrouter_sign_in_sends_the_browser_with_a_challenge()
   local fx = fixture(keeping(store))
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local shown = get(client, "/ui/settings").body
+    local shown = connecting(client, "openrouter").body
     assert(shown:find('href="/ui/openrouter/start"', 1, true) ~= nil, shown)
     local went = get(client, "/ui/openrouter/start")
     assert(went.status == 302, tostring(went.status))
@@ -1435,5 +1434,21 @@ local function test_openrouter_callback_takes_no_code_it_did_not_ask_for()
     local back = get(client, "/openrouter/callback?code=theirs")
     assert(back.status == 400 and back.body:find("no OpenRouter sign-in waits", 1, true) ~= nil, back.body)
     assert(store["OPENROUTER_API_KEY"] == nil)
+  end)
+end
+
+local function test_the_line_completes_connect_and_never_shows_a_token()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local all = get(client, "/ui/line", { query = { text = "connect " } }).body
+    assert(all:find("/connect github", 1, true) ~= nil and all:find("/connect openrouter", 1, true) ~= nil and
+      all:find("/connect anthropic", 1, true) ~= nil, all)
+    local some = get(client, "/ui/line", { query = { text = "connect git" } }).body
+    assert(some:find("/connect github", 1, true) ~= nil and some:find("/connect anthropic", 1, true) == nil, some)
+    local token = get(client, "/ui/line", { query = { text = "connect github ghp_secret" } }).body
+    assert(token:find("save this token", 1, true) ~= nil, token)
+    -- The token is only in the row's values, which post it: never in what the row shows.
+    assert(not token:find(">[^<]*ghp_secret"), token)
   end)
 end

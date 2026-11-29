@@ -147,7 +147,7 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
   end
   if locked > 0 then
     add({ group = "Model", label = plural.count(locked, "more model"), hint = "add an OpenRouter key",
-      words = "openrouter key luna sol neon unlock", method = "get", url = "/ui/fn/settings", target = "#log", swap = "beforeend" })
+      words = "openrouter key luna sol neon unlock connect", method = "post", cmd = "connect", arg = "openrouter" })
   end
   if picking and searching then
     local ids: mut {string} = {}
@@ -244,14 +244,8 @@ function Palette.items(input: Palette.Input): {View.Item}
     add({ group = "View", label = "Events", hint = "timings, use, errors", words = "stats analytics metrics timings logs performance errors",
       method = "get", url = "/events/view", target = "#past", push = "/events/view" })
   end
-  add({ group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get",
-    url = "/ui/settings", target = "#settings-body" })
-  -- Each setting is a row of its own: it opens the settings at it.
-  for _, s in ipairs({ { at = "ANTHROPIC_API_KEY", label = "Anthropic API key", words = "anthropic api key" },
-      { at = "OPENROUTER_API_KEY", label = "OpenRouter API key", words = "openrouter api key" } }) do
-    add({ group = "Settings", label = "Settings: " .. s.label, words = "setting " .. s.words, method = "get",
-      url = "/ui/settings?at=" .. s.at, target = "#settings-body" })
-  end
+  add({ group = "Settings", label = "Connections", hint = "/connect", words = "settings api key token openrouter anthropic github credentials connect",
+    method = "post", cmd = "connect", arg = "" })
   for _, t in ipairs(View.theme_items(input.theme)) do add(t) end
   -- Last, so that Enter on a search that names something else does that: a child with the search as its task.
   local task = q:match("^%s*(.-)%s*$") or ""

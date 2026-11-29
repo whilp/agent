@@ -26,6 +26,15 @@ local record Line
     query: string
   end
 
+  --- A service /connect connects.
+  record Service
+    name: string
+    about: string
+    --- What its secret is called: "token" or "key".
+    secret: string
+  end
+  SERVICES: {Line.Service}
+
   items: function(input: Palette.Input, text: string): Line.Rows
   --- The functions there are now, the most used first.
   fns: function(input: Palette.Input): {Line.Fn}
@@ -59,6 +68,13 @@ local function run_row(fn: Line.Fn, cmd: string, given?: string): View.Item
   return { group = "Functions", fn = true, label = "/" .. fn.name, hint = fn.about, words = fn.name, method = "post", cmd = cmd, arg = given or "" }
 end
 
+--- The services /connect knows: each one's name, what it gives, and what its secret is called.
+Line.SERVICES = {
+  { name = "github", about = "push and open pull requests as you", secret = "token" },
+  { name = "openrouter", about = "OpenRouter's models", secret = "key" },
+  { name = "anthropic", about = "Claude models", secret = "key" },
+}
+
 function Line.fns(input: Palette.Input): {Line.Fn}
   local view = input.view
   local out: mut {Line.Fn} = {}
@@ -74,7 +90,8 @@ function Line.fns(input: Palette.Input): {Line.Fn}
     add("new", "task · start a session under the root", true, true)
   end
   add("sessions", "list every session", true, false)
-  add("settings", "keys and other settings", true, false)
+  add("connect", "service [token] · GitHub, OpenRouter, Anthropic", true, true)
+  add("context", "tokens · the session length to aim for", false, true)
   if input.usage == true then add("usage", "OpenRouter budget and credits", false, false) end
   add("theme", "name · the page's colors", false, true)
   if input.can_spawn and input.root > 0 then
@@ -108,8 +125,6 @@ local function fn_row(input: Palette.Input, fn: Line.Fn): View.Item
   local name = fn.name
   if name == "sessions" then
     return { group = "Functions", fn = true, label = "/sessions", hint = fn.about, words = name, method = "get", url = "/ui/fn/sessions", target = "#log", swap = "beforeend" }
-  elseif name == "settings" then
-    return { group = "Functions", fn = true, label = "/settings", hint = fn.about, words = name, method = "get", url = "/ui/fn/settings", target = "#log", swap = "beforeend" }
   elseif name == "usage" then
     return { group = "Functions", fn = true, label = "/usage", hint = fn.about, words = name, method = "get", url = "/ui/fn/usage", target = "#log", swap = "beforeend" }
   elseif name == "events" then
@@ -174,6 +189,34 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
     return { items = rows_of(input, words, cmd_is("child")), query = "" }
   elseif n == "rename" then
     return { items = rows_of(input, "rename " .. words, cmd_is("rename")), query = "" }
+  elseif n == "connect" then
+    local service, given = words:match("^(%S+)%s+(.-)%s*$")
+    if service == nil then service, given = (words:match("^%s*(%S*)%s*$") or ""), nil end
+    local out: mut {View.Item} = {}
+    for _, one in ipairs(Line.SERVICES) do
+      local fits = one.name:sub(1, #service) == service:lower()
+      if given == nil and fits then
+        -- The service alone: its state, and the way to connect it.
+        out[#out + 1] = { group = "Functions", fn = true, label = "/connect " .. one.name, hint = one.about, words = "connect " .. one.name,
+          method = "post", cmd = "connect", arg = one.name, complete = "/connect " .. one.name .. " " }
+      elseif given ~= nil and one.name == service:lower() then
+        -- A token typed after it: the row saves it. Its label never shows the token.
+        local off = given == "off"
+        out[#out + 1] = { group = "Functions", fn = true, label = "/connect " .. one.name .. (if off then " off" else "" end),
+          hint = if off then "forget it" elseif given == "" then one.about else "save this " .. one.secret .. " (not shown or sent to the model)" end,
+          words = "connect " .. one.name, method = "post", cmd = "connect", arg = one.name .. " " .. given }
+      end
+    end
+    if service == "" then
+      table.insert(out, 1, { group = "Functions", fn = true, label = "/connect", hint = "what is connected", words = "connect",
+        method = "post", cmd = "connect", arg = "" })
+    end
+    return { items = out, query = "" }
+  elseif n == "context" then
+    local tokens = words:match("^%s*(.-)%s*$") or ""
+    return { items = { { group = "Functions", fn = true, label = "/context" .. (if tokens ~= "" then " " .. tokens else "" end),
+      hint = if tokens == "" then "show the target" else "aim for " .. tokens .. " tokens" end, words = "context",
+      method = "post", cmd = "context", arg = tokens } }, query = "" }
   end
   return { items = {}, query = "" }
 end

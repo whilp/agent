@@ -340,23 +340,13 @@ local function test_a_sessions_detail_offers_what_may_be_done_with_it()
   assert(shown:find("live · idle", 1, true) ~= nil and shown:find("<dt>cost</dt>", 1, true) == nil, shown)
 end
 
-local function test_settings_mark_the_one_asked_for()
-  local html = View.settings({ { name = "ANTHROPIC_API_KEY", about = "", set = false } }, "", "ANTHROPIC_API_KEY")
-  assert(html:find('<form id="set-ANTHROPIC_API_KEY" class="at"', 1, true) ~= nil, html)
-  assert(html:find("Composer input", 1, true) == nil, html)
-end
-
-local function test_settings_say_whether_each_is_set_and_never_a_value()
-  local html = View.settings({ { name = "ANTHROPIC_API_KEY", about = "the <key>", set = true },
-    { name = "OPENROUTER_API_KEY", about = "", set = false } }, "")
-  assert(html:find('Anthropic API key <span class="tag set">set</span><code class="env">ANTHROPIC_API_KEY</code>', 1, true) ~= nil, html)
-  assert(html:find('OpenRouter API key <span class="tag">not set</span>', 1, true) ~= nil, html)
-  assert(html:find("the &lt;key&gt;", 1, true) ~= nil and html:find('type="password"', 1, true) ~= nil, html)
-  -- Only a setting with a value can be forgotten.
-  local _, forgets = html:gsub('name="forget"', "")
-  assert(forgets == 1, tostring(forgets))
-  assert(html:find("A new value is used by the next session.", 1, true) ~= nil)
-  assert(View.settings({}, "saved <x>"):find("saved &lt;x&gt;", 1, true) ~= nil)
+local function test_connections_say_what_is_connected_and_never_a_value()
+  local html = View.connections({ { name = "GitHub", state = "signed in as <w>", connected = true },
+    { name = "Anthropic", state = "not connected", connected = false, action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") } },
+    "saved <x>")
+  assert(html:find('<p class="on"><strong>GitHub</strong>: signed in as &lt;w&gt;', 1, true) ~= nil, html)
+  assert(html:find('<p class="off"><strong>Anthropic</strong>: not connected <a href="https://console.anthropic.com/settings/keys" target="_blank"', 1, true) ~= nil, html)
+  assert(html:find("saved &lt;x&gt;", 1, true) ~= nil, html)
 end
 
 local function test_the_header_shows_big_counts_short_and_exact_on_hover()
@@ -455,8 +445,7 @@ local function test_github_sign_in_shows_each_state()
   assert(signed:find("&lt;whilp&gt;", 1, true) ~= nil and signed:find("/ui/github/logout", 1, true) ~= nil, signed)
   assert(View.github({ state = "none" }):find("GITHUB_CLIENT_ID", 1, true) ~= nil)
   assert(View.github({ state = "out" }, "the code expired"):find("the code expired", 1, true) ~= nil)
-  local settings = View.settings({ { name = "GITHUB_TOKEN", about = "", set = false } }, "", nil, out)
-  assert(settings:find('id="github"', 1, true) ~= nil and settings:find('type="password"', 1, true) ~= nil, settings)
+  assert(out:find('hx-target="closest .github"', 1, true) ~= nil, out)
 end
 
 local function test_github_says_whether_the_app_reaches_the_repository()

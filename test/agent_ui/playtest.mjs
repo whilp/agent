@@ -208,18 +208,15 @@ await p.waitForTimeout(500);
 check(await once() === 1, "and once after a reload");
 
 
-// Settings: /settings opens them; save a value.
+// Connections: /connect anthropic <key> saves the key, and the log never shows it.
 await p.focus("#text");
-await p.keyboard.type("/settings");
-await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/settings"));
+await p.keyboard.type("/connect anthropic sk-test-secret");
+await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.includes("save this key"));
 await p.keyboard.press("Enter");
-await p.waitForSelector("#log .msg.fn .settings-box form");
-check(await p.inputValue("#text") === "", "/settings prints the settings into the log, and the line is empty after it");
-await p.fill("#log .settings-box form:nth-of-type(1) input[type=password]", "sk-test");
-await p.click("#log .settings-box form:nth-of-type(1) button[type=submit]");
-await p.waitForSelector("#log .settings-box >> text=is saved");
-check(true, "a setting saves from the log");
-await shot(p, "4-desktop-settings");
+await p.waitForSelector("#log .msg.fn .connections >> text=is saved");
+check(await p.inputValue("#text") === "", "/connect prints into the log, and the line is empty after it");
+check(!(await p.textContent("#log")).includes("sk-test-secret"), "the log never shows the key");
+await shot(p, "4-desktop-connect");
 
 
 // The composer's bar sits under the text, inside its box: the picture button and the model on the

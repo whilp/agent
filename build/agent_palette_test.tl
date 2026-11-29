@@ -42,17 +42,17 @@ local function test_a_turn_offers_stop_and_an_idle_root_does_not()
   assert(busy["Haiku"] ~= nil and busy["Haiku"]!.disabled == true)
 end
 
-local function test_each_setting_is_a_row()
+local function test_connections_are_a_row_that_runs_connect()
   local rows = labels(Palette.items(input()))
-  assert(rows["Settings: Anthropic API key"] ~= nil and rows["Settings: Anthropic API key"]!.url == "/ui/settings?at=ANTHROPIC_API_KEY")
-  assert(rows["Settings: OpenRouter API key"]!.url == "/ui/settings?at=OPENROUTER_API_KEY")
+  assert(rows["Connections"] ~= nil and rows["Connections"]!.cmd == "connect" and rows["Connections"]!.arg == "")
+  assert(rows["Settings: Anthropic API key"] == nil)
 end
 
 local function test_the_model_rows_say_which_is_current_and_what_needs_a_key()
   local rows = labels(Palette.items(input({ q = "model " })))
   assert(rows["Sonnet"]!.hint == "current", tostring(rows["Sonnet"]!.hint))
-  -- Models that need a key not set are one row that prints the settings into the log.
-  assert(rows["3 more models"] ~= nil and rows["3 more models"]!.url == "/ui/fn/settings" and rows["Luna"] == nil)
+  -- Models that need a key not set are one row that runs /connect openrouter.
+  assert(rows["3 more models"] ~= nil and rows["3 more models"]!.cmd == "connect" and rows["3 more models"]!.arg == "openrouter" and rows["Luna"] == nil)
   assert((rows["Sonnet"]!.cols or {})[1] == "Anthropic mid")
   assert(rows["More: type to search every OpenRouter model, or a vendor/name id"] ~= nil)
   -- The whole list is asked for only by a search in the scope, and lists what the short list has not.
