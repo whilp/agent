@@ -358,9 +358,9 @@ dialog::backdrop { background: var(--backdrop); }
   #attach { font-size: 26px; min-width: 44px; padding: 0 10px; }
   #fn { font-size: 20px; min-width: 44px; padding: 0 8px; }
   #actions #stop { width: 44px; }
-  /* while a turn runs the bar has Stop and Steer, so the indicators wait: nothing overlaps */
-  .bar:has(#stop) #stats { display: none; }
-  #stats { overflow: hidden; }
+  /* the indicators in the header (app.js moves them there): to the right, before the dot */
+  header#top #stats { margin-left: auto; min-height: 0; height: 100%; padding: 0 4px; gap: 12px; background: none; border: 0; box-shadow: none; border-radius: 0; }
+  header#top #stats:not([hidden]) + #link { margin-left: 0; }
   #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 16px; }
   #actions { gap: 6px; padding-right: 6px; }
   .unpic { width: 26px; height: 26px; }

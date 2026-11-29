@@ -171,22 +171,35 @@ function showStats() {
   const target = Number(bal && bal.dataset.target || 250000);
   const hit = meta && meta.dataset.cache !== undefined && meta.dataset.cache !== "" ? Number(meta.dataset.cache) : null;
   const budget = bal && bal.dataset.budget !== undefined && bal.dataset.budget !== "" ? Number(bal.dataset.budget) : null;
+  // Each write only where it changes: the header is watched (showModel), and on a phone #stats lives in it.
   const put = (id, text, title, warn) => {
     const el = $(id);
-    el.hidden = text === "";
+    if (el.hidden !== (text === "")) el.hidden = text === "";
     if (el.lastElementChild.textContent !== text) el.lastElementChild.textContent = text;
-    el.title = title;
-    el.classList.toggle("warn", !!warn);
+    if (el.title !== title) el.title = title;
+    if (el.classList.contains("warn") !== !!warn) el.classList.toggle("warn", !!warn);
   };
   const pct = used > 0 ? Math.round(100 * used / target) : null;
-  $("ring").style.strokeDasharray = Math.min(100, pct || 0) + " 100";
+  const dash = Math.min(100, pct || 0) + " 100";
+  const ring = $("ring");
+  if (ring.dataset.dash !== dash) { ring.dataset.dash = dash; ring.style.strokeDasharray = dash; }
   put("st-ctx", pct === null ? "" : pct + "%",
     "context: " + used.toLocaleString() + " tokens; the target is " + target.toLocaleString() + " (setting CONTEXT_TARGET)", pct !== null && pct >= 100);
   put("st-cache", hit === null ? "" : hit + "%", "cache: share of input tokens read from the cache", false);
   put("st-budget", budget === null ? "" : budget + "%", "budget: " + (bal ? bal.dataset.left || "" : ""), budget !== null && budget >= 80);
-  stats.hidden = $("st-ctx").hidden && $("st-cache").hidden && $("st-budget").hidden;
+  const none = $("st-ctx").hidden && $("st-cache").hidden && $("st-budget").hidden;
+  if (stats.hidden !== none) stats.hidden = none;
 }
 document.body.addEventListener("htmx:afterSwap", (ev) => { if (ev.target && ev.target.id === "st-load") showStats(); });
+// A phone's composer bar has no room for them: there the indicators sit in the header, before the connection dot.
+const phone = matchMedia("(pointer: coarse), (hover: none), (max-width: 600px)");
+function placeStats() {
+  const home = phone.matches ? $("top") : document.querySelector("#form .bar");
+  const before = phone.matches ? $("link") : $("file");
+  if (stats.parentElement !== home || stats.nextElementSibling !== before) home.insertBefore(stats, before);
+}
+phone.addEventListener("change", placeStats);
+placeStats();
 new MutationObserver(showModel).observe($("top"), { childList: true, subtree: true, characterData: true, attributes: true });
 new MutationObserver(showModel).observe($("past"), { childList: true });
 showModel();
