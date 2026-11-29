@@ -4,11 +4,15 @@
 --- [`Host.git_push`] and [`Host.github_pr`]; the repository is the worktree's `origin`, which a snippet cannot
 --- change, since it holds `.git` to read alone.
 ---
---- One credential is set, of two kinds:
+--- One credential is used, the first of:
 ---
----     GITHUB_TOKEN           a fine-grained token: Contents and Pull requests to write
+---     GITHUB_TOKEN           a token the person set: fine-grained, Contents and Pull requests to write
 ---     GITHUB_APP_CLIENT_ID   a GitHub App's client ID, with
 ---     GITHUB_APP_KEY_FILE    the App's private key (the PEM GitHub gives)
+---     a signed-in user       the person's own token, from the device flow ([`AgentGithub.user`]), kept in settings.db
+---
+--- `cosmic agent` is single-tenant: the person who runs it is the one it acts for, so a signed-in user's token is
+--- the usual one. It is made again from its refresh token before it ends.
 ---
 --- An App's installation token is narrowed to the origin repository, with Contents and Pull requests to write, and
 --- made again before its hour ends. Every branch pushed starts with COSMIC_AGENT_BRANCH_PREFIX (`agent/` where it
@@ -23,6 +27,7 @@
 ---     end
 
 local Clock = require("cosmic.clock")
+local GithubDevice = require("cosmic.github_device")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local type Git = require("cosmic.git")
@@ -51,6 +56,21 @@ local record AgentGithub
     pushed: mut {string: string}
   end
 
+  --- What gives a token, made again where it ended.
+  type Source = function(): (string) | (nil, Failure)
+
+  --- Where a signed-in user's token is kept, as [`GithubDevice.encode`] writes it.
+  record Saved
+    --- The kept text: nil where none is.
+    read: function(): string?
+    --- Keeps `text` in place of what was there, or lets it go where nil: true, or false and why.
+    write: function(text?: string): boolean, string
+  end
+
+  --- The client ID of the public GitHub App that `cosmic agent` signs in with: "" until one is registered. The
+  --- setting GITHUB_CLIENT_ID takes its place.
+  CLIENT_ID: string
+
   --- A branch [`AgentGithub.push`] pushed.
   record Pushed
     --- The branch: `agent/trim`.
@@ -73,6 +93,8 @@ local record AgentGithub
     draft?: boolean
   end
 end
+
+AgentGithub.CLIENT_ID = ""
 
 --- How long a request to GitHub may take.
 local TIMEOUT_NS <const> = Clock.seconds(30)
@@ -102,11 +124,13 @@ local function bad_branch(name: string): string?
   return nil
 end
 
---- The forge `env` sets up, false where it sets no GitHub credential, or why it is refused: both kinds set, an App
---- with no key file, a key that is not RSA, or a prefix that is no branch name. `read` reads the key file
---- ([`Fs.read`] where nil); `github` reaches GitHub (a test's fake `request`).
+--- The forge `env` sets up, false where it sets no GitHub credential and `user` is nil, or why it is refused: both
+--- kinds set, an App with no key file, a key that is not RSA, or a prefix that is no branch name. `read` reads the
+--- key file ([`Fs.read`] where nil); `github` reaches GitHub (a test's fake `request`); `user` gives a signed-in
+--- user's token ([`AgentGithub.user`]), used where `env` sets neither kind.
 function AgentGithub.from(env: function(string): string?, read?: function(string): (string) | (nil, Failure),
-                          github?: Github.Options): (AgentGithub.Forge | false) | (nil, Failure)
+                          github?: Github.Options, user?: AgentGithub.Source):
+    (AgentGithub.Forge | false) | (nil, Failure)
   local token, client = env("GITHUB_TOKEN"), env("GITHUB_APP_CLIENT_ID")
   local key_file = env("GITHUB_APP_KEY_FILE")
   if token == "" then token = nil end
@@ -119,7 +143,7 @@ function AgentGithub.from(env: function(string): string?, read?: function(string
     if token == nil and key_file ~= nil then
       return refuse("GITHUB_APP_KEY_FILE is set with no GITHUB_APP_CLIENT_ID")
     end
-    if token == nil then return false end
+    if token == nil and user == nil then return false end
   end
   local prefix = env("COSMIC_AGENT_BRANCH_PREFIX") or "agent/"
   local bad = bad_branch(prefix .. "x")
@@ -128,6 +152,10 @@ function AgentGithub.from(env: function(string): string?, read?: function(string
   end
   if bad ~= nil then return refuse("COSMIC_AGENT_BRANCH_PREFIX " .. bad) end
   local options: Github.Options = github or { timeout_ns = TIMEOUT_NS }
+  if client == nil and token == nil and user ~= nil then
+    return { prefix = prefix, github = options, timeout_ns = options.timeout_ns, pushed = {},
+      token = function(_: Github.Repository): (string) | (nil, Failure) return user() end }
+  end
   if client == nil then
     local fixed = token
     return { prefix = prefix, github = options, timeout_ns = options.timeout_ns, pushed = {},
@@ -163,12 +191,46 @@ function AgentGithub.from(env: function(string): string?, read?: function(string
 end
 
 --- What the agent's own process connects to for a push and a pull request where `env` sets a GitHub credential
---- (as [`AgentGithub.from`] reads it), for its sandbox to let it: none where it sets none.
-function AgentGithub.reaches(env: function(string): string?): {string}
-  if (env("GITHUB_TOKEN") or "") == "" and (env("GITHUB_APP_CLIENT_ID") or "") == "" then
+--- (as [`AgentGithub.from`] reads it) or a user is `signed_in`, for its sandbox to let it: none where neither.
+function AgentGithub.reaches(env: function(string): string?, signed_in?: boolean): {string}
+  if (env("GITHUB_TOKEN") or "") == "" and (env("GITHUB_APP_CLIENT_ID") or "") == "" and signed_in ~= true then
     return {}
   end
   return { "github.com:443", "api.github.com:443" }
+end
+
+--- The client ID to sign in with: the setting GITHUB_CLIENT_ID, else [`AgentGithub.CLIENT_ID`]; nil where neither is.
+function AgentGithub.client_id(env: function(string): string?): string?
+  local set = env("GITHUB_CLIENT_ID")
+  if set ~= nil and set ~= "" then return set end
+  if AgentGithub.CLIENT_ID ~= "" then return AgentGithub.CLIENT_ID end
+  return nil
+end
+
+--- What gives the token of the user signed in to `saved`, made again by its refresh token when it ends within five
+--- minutes, and the new one kept. A refresh token is used once, so where two processes refresh at once the one that
+--- loses reads back what the other kept. Nil where no user is signed in.
+function AgentGithub.user(saved: AgentGithub.Saved, client_id: string, opts: GithubDevice.Options):
+    AgentGithub.Source?
+  local first = saved.read()
+  if first == nil or GithubDevice.decode(first) == nil then return nil end
+  return function(): (string) | (nil, Failure)
+    local text = saved.read()
+    local held = if text ~= nil then GithubDevice.decode(text) else nil end
+    if held == nil then return refuse("no GitHub user is signed in: sign in again in /settings") end
+    if not GithubDevice.stale(held) then return held.token end
+    if held.refresh == nil then return refuse("the GitHub token ended and has no refresh token: sign in again") end
+    local made, why = GithubDevice.refresh(client_id, held.refresh, opts)
+    if made == nil then
+      local again = saved.read()
+      local other = if again ~= nil and again ~= text then GithubDevice.decode(again) else nil end
+      if other ~= nil and not GithubDevice.stale(other) then return other.token end
+      return refuse("the GitHub token ended and its refresh failed (" .. tostring(why) .. "): sign in again")
+    end
+    local kept, kept_why = saved.write(GithubDevice.encode(made))
+    if not kept then return refuse("the new GitHub token is not kept: " .. kept_why) end
+    return made.token
+  end
 end
 
 --- Why `forge` refuses the branch `name`, or nil where it takes it.

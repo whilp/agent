@@ -27,11 +27,15 @@ local record Settings
   set: function(db: Sqlite.Handle, name: string, value?: string): boolean, string
   env: function(path: string, env: function(name: string): string?): function(name: string): string?
   secret: function(db: Sqlite.Handle, name: string, make: function(): string): string?, string
+  kept: function(db: Sqlite.Handle, name: string): string?, string
+  keep: function(db: Sqlite.Handle, name: string, value?: string): boolean, string
 end
 
 Settings.NAMES = {
   ANTHROPIC_API_KEY = "the Anthropic API key the agent signs its requests with",
   OPENROUTER_API_KEY = "the OpenRouter API key, for the models OpenRouter names (openai/gpt-5, say)",
+  GITHUB_TOKEN = "a GitHub token the agent pushes and opens pull requests with, in place of signing in",
+  GITHUB_CLIENT_ID = "the client ID of the GitHub App to sign in with, in place of the one cosmic ships",
   CONTEXT_TARGET = "the session length to aim for, in tokens (250000 where unset): the page shows the context as a share of it",
 }
 Settings.MAX_VALUE = 4096
@@ -130,6 +134,29 @@ function Settings.secret(db: Sqlite.Handle, name: string, make: function(): stri
   if now ~= nil then return now, "" end
   if now_why ~= "" then return nil, now_why end
   return nil, "settings: the secret " .. name .. " is not kept"
+end
+
+--- The secret `name` as [`Settings.keep`] kept it: nil where none is (why is "" then).
+function Settings.kept(db: Sqlite.Handle, name: string): string?, string
+  local rows, why = db:rows("SELECT value FROM secrets WHERE name = ?1", { { text = name } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then return nil, "" end
+  return row:text(1), ""
+end
+
+--- Keeps the secret `name` as `value`, in place of what was there, or lets it go where nil: a token the program
+--- was given (a signed-in GitHub user's, say), which no page lists. True, or false and why.
+function Settings.keep(db: Sqlite.Handle, name: string, value?: string): boolean, string
+  if value == nil then
+    local gone, gone_why = db:run("DELETE FROM secrets WHERE name = ?1", { { text = name } })
+    if not gone then return false, tostring(gone_why) end
+    return true, ""
+  end
+  local put, put_why = db:run("INSERT INTO secrets (name, value) VALUES (?1, ?2) " ..
+      "ON CONFLICT (name) DO UPDATE SET value = excluded.value", { { text = name }, { text = value } })
+  if not put then return false, tostring(put_why) end
+  return true, ""
 end
 
 return Settings

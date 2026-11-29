@@ -7,7 +7,9 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Github = require("cosmic.github")
+local GithubDevice = require("cosmic.github_device")
 local GithubFixture = require("build.github_fixture")
+local Http = require("cosmic.http")
 local Key = require("cosmic.key")
 local Test = require("cosmic.test")
 
@@ -218,4 +220,56 @@ local function test_reaches_github_only_with_a_credential()
   assert(#AgentGithub.reaches(env({})) == 0 and #AgentGithub.reaches(env({ GITHUB_TOKEN = "" })) == 0)
   local targets = AgentGithub.reaches(env({ GITHUB_APP_CLIENT_ID = "Iv1" }))
   assert(targets[1] == "github.com:443" and targets[2] == "api.github.com:443", table.concat(targets, " "))
+end
+
+--- A [`AgentGithub.Saved`] over one value in memory, and how many times it was written.
+local function memory(text?: string): AgentGithub.Saved, function(): integer
+  local held, writes = text, 0
+  return {
+    read = function(): string? return held end,
+    write = function(given?: string): boolean, string
+      held, writes = given, writes + 1
+      return true, ""
+    end,
+  }, function(): integer return writes end
+end
+
+local function test_a_signed_in_user_is_the_last_credential()
+  local repo = assert(Github.repository(ORIGIN))
+  local user = function(): (string) | (nil, Failure) return "ghu_user" end
+  local forge, why = AgentGithub.from(env({}), nil, nil, user)
+  assert(forge ~= nil and forge ~= false, tostring(why))
+  assert(forge.token(repo) == "ghu_user" and forge.prefix == "agent/")
+  -- A token the person set comes first.
+  local set, set_why = AgentGithub.from(env({ GITHUB_TOKEN = "t" }), nil, nil, user)
+  assert(set ~= nil and set ~= false, tostring(set_why))
+  assert(set.token(repo) == "t")
+  assert(#AgentGithub.reaches(env({}), true) == 2 and #AgentGithub.reaches(env({})) == 0)
+end
+
+local function test_user_refreshes_an_ending_token_and_keeps_the_new_one()
+  local opts: GithubDevice.Options = { timeout_ns = 1, request = fake({
+    { status = 200, body = '{"access_token":"ghu_new","expires_in":28800,"refresh_token":"ghr_new","refresh_token_expires_in":15897600}' },
+  }, {}).request }
+  assert(AgentGithub.user(memory(), "Iv1", opts) == nil, "no user is signed in")
+  local saved, writes = memory(GithubDevice.encode({ token = "ghu_old", refresh = "ghr_old", expires_at = 10 }))
+  local source = assert(AgentGithub.user(saved, "Iv1", opts))
+  assert(source() == "ghu_new" and writes() == 1)
+  assert(source() == "ghu_new" and writes() == 1, "the new token is used until it ends")
+  local back = assert(GithubDevice.decode(assert(saved.read())))
+  assert(back.refresh == "ghr_new")
+end
+
+local function test_user_takes_what_another_process_refreshed()
+  local saved, _ = memory(GithubDevice.encode({ token = "ghu_old", refresh = "ghr_old", expires_at = 10 }))
+  local fresh = GithubDevice.encode({ token = "ghu_theirs", refresh = "ghr_theirs", expires_at = 1 << 40 })
+  -- The refresh fails, as GitHub refuses a refresh token used once already; the other process kept its token.
+  local opts: GithubDevice.Options = { timeout_ns = 1, request = function(_: string, _: string, _: Http.RequestOptions):
+      (Http.Body) | (nil, Failure)
+    assert(saved.write(fresh))
+    local headers: {string: string} = {}
+    return { status = 200, body = '{"error":"bad_refresh_token"}', headers = headers }
+  end }
+  local source = assert(AgentGithub.user(saved, "Iv1", opts))
+  assert(source() == "ghu_theirs")
 end
