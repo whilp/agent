@@ -38,6 +38,7 @@ local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local Line = require("build.agent_line")
 local Palette = require("build.agent_palette")
+local Tutorial = require("build.agent_tutorial")
 local Events = require("build.agent_events")
 local View = require("build.agent_view")
 local Json = require("cosmic.json")
@@ -1354,6 +1355,23 @@ function Serve.build(options: Serve.Options): Serve.Built
         if lane.view.busy then return ui_fail("stop its turn first") end
         close()
         return go_to(req, "/")
+      end
+      if cmd == "tutorial" then
+        local spawn = options.spawn
+        if spawn == nil then return ui_fail("this page starts no session") end
+        if root.view.session == 0 then return ui_fail("the root session has not started") end
+        local id, why = spawn(Tutorial.PROMPT, root.view.session)
+        if id == nil then return ui_fail("the tutorial: " .. why) end
+        local rename = options.library.rename
+        if rename ~= nil then
+          local _, _ = rename(id, Tutorial.NAME)
+          local open = live(id)
+          if open ~= nil then
+            open.name = Tutorial.NAME
+            header(open)
+          end
+        end
+        return go_to(req, "/s/" .. tostring(id))
       end
       if cmd == "child" then
         local spawn = options.spawn

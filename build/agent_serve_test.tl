@@ -913,6 +913,10 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     assert(slept.headers["hx-redirect"] == "/" and closed == 1, slept.body)
     lane.finish("done")
     assert(get(client, "/ui/events", { query = { s = "8" } }).status == 404)
+    -- /tutorial starts a session under the root with the tutorial's prompt, and goes to it.
+    local tut = ui_post(client, "/ui/do", { cmd = "tutorial" }, { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" })
+    assert(tut.headers["hx-redirect"] == "/s/8", tut.body)
+    assert(asked[#asked]!:find("^Tutorial: teach me this page") ~= nil and asked[#asked]!:find("@7$") ~= nil)
   end)
 end
 

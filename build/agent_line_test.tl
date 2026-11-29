@@ -64,3 +64,8 @@ local function test_the_view_draws_a_fill_row_with_no_request()
   local go = html:match('<button[^>]-data%-fill="/go "[^>]*>')
   assert(go ~= nil and go:find("hx-", 1, true) == nil)
 end
+
+local function test_the_empty_line_offers_the_tutorial()
+  local by = labels(Line.items(input(), ""))
+  assert(by["/tutorial"]!.cmd == "tutorial" and by["/tutorial"]!.fill == nil)
+end
