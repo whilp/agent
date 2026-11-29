@@ -32,18 +32,68 @@ local function test_a_delta_is_not_kept_and_a_message_clears_it()
   assert(m[1]!.data:find('<div id="live" hx-swap-oob="innerHTML"></div>', 1, true) ~= nil)
 end
 
-local function test_a_tools_result_goes_to_its_box_and_a_long_one_is_cut()
+local function test_a_tools_result_draws_its_box_again_and_a_long_one_is_cut()
   local state = View.new()
   local call = View.render(state, '{"type":"message","message":{"role":"assistant","content":[' ..
-      '{"type":"tool_use","id":"a b","name":"read","input":{"path":"x.txt","lines":[1,2]}}]}}')
-  -- An id is made safe for an attribute; the summary shows the input's fields.
-  assert(call[1]!.data:find('id="t-a_b"', 1, true) ~= nil and call[1]!.data:find("lines=[1,2] path=x.txt", 1, true) ~= nil, call[1]!.data)
+      '{"type":"tool_use","id":"a b","name":"other","input":{"x":"y","lines":[1,2]}}]}}')
+  -- An id is made safe for an attribute; a tool of no view of its own shows its input's fields.
+  local drawn = call[1]!.data
+  assert(drawn:find('<div class="tool running" id="t-a_b">', 1, true) ~= nil and drawn:find("lines=[1,2] x=y", 1, true) ~= nil, drawn)
   local long = string.rep("y", View.LIMIT + 10)
   local result = View.render(state, '{"type":"message","message":{"role":"user","content":[' ..
       '{"type":"tool_result","tool_use_id":"a b","is_error":true,"content":[{"type":"text","text":"' .. long .. '"}]}]}}')
   local html = result[1]!.data
-  assert(html:find('<span class="st bad" id="st-a_b" hx-swap-oob="outerHTML">', 1, true) ~= nil, html:sub(1, 200))
+  assert(html:find('<div class="tool bad" id="t-a_b" hx-swap-oob="outerHTML">', 1, true) ~= nil, html:sub(1, 200))
   assert(html:find("and 10 bytes more", 1, true) ~= nil and not state.busy)
+  assert(state.tools["a b"] == nil and #state.pending == 0)
+end
+
+local RUN_CALL <const> = '{"type":"message","message":{"role":"assistant","content":[' ..
+  '{"type":"tool_use","id":"r1","name":"run","input":{"code":"-- list\\nlocal n = 1\\nreturn n"}}]}}'
+
+local function test_a_run_shows_its_code_output_value_and_changes()
+  local state = View.new()
+  local drawn = View.render(state, RUN_CALL)[1]!.data
+  -- The head shows the first line that is code; the code is Teal, colored by the lexer.
+  assert(drawn:find('<code class="hint">local n = 1</code>', 1, true) ~= nil, drawn)
+  assert(drawn:find('<span class="c">-- list</span>', 1, true) ~= nil and drawn:find('<span class="k">local</span>', 1, true) ~= nil, drawn)
+  View.render(state, '{"type":"tool","name":"run","input":{}}')
+  View.render(state, '{"type":"result","name":"run","is_error":false,"changes":[' ..
+      '{"path":"a.md","edits":[{"old":"teh\\n","new":"the\\n"}]},{"path":"b.md","lines":2},{"more":1}]}')
+  local done = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result",' ..
+      '"tool_use_id":"r1","is_error":false,"content":[{"type":"text","text":"[Output cut: a note]\\nhello\\n<b>\\nReturned: {\\"n\\":1}"}]}]}}')
+  local html = done[1]!.data
+  assert(html:find('<div class="tool ok" id="t-r1" hx-swap-oob="outerHTML">', 1, true) ~= nil, html)
+  assert(html:find('<div class="note runnote">Output cut: a note</div>', 1, true) ~= nil, html)
+  assert(html:find('<pre class="out">hello\n&lt;b&gt;</pre>', 1, true) ~= nil, html)
+  assert(html:find('<span class="label">returned</span>', 1, true) ~= nil and html:find('<span class="p">&quot;n&quot;</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="meta">2 lines, returned</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="path">a.md</span> <span class="add">+1</span> <span class="del">−1</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="del">-teh</span>', 1, true) ~= nil and html:find('<span class="add">+the</span>', 1, true) ~= nil, html)
+  assert(html:find("written, 2 lines", 1, true) ~= nil and html:find("and 1 more change", 1, true) ~= nil, html)
+  assert(next(state.changes) == nil)
+end
+
+local function test_a_refused_or_failed_run_says_so()
+  local state = View.new()
+  View.render(state, RUN_CALL)
+  local refused = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result",' ..
+      '"tool_use_id":"r1","is_error":true,"content":"The checker refused the snippet, so it did not run:\\nrun.tl:1:1: bad"}]}}')[1]!.data
+  assert(refused:find('<div class="label">The checker refused the snippet, so it did not run:</div><pre class="err">run.tl:1:1: bad</pre>', 1, true) ~= nil, refused)
+  assert(refused:find('<span class="meta">not run</span>', 1, true) ~= nil, refused)
+  View.render(state, RUN_CALL)
+  local failed = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result",' ..
+      '"tool_use_id":"r1","is_error":true,"content":"half\\nError: run.tl:3: boom"}]}}')[1]!.data
+  assert(failed:find('<pre class="out">half</pre>', 1, true) ~= nil and failed:find('<pre class="err">run.tl:3: boom</pre>', 1, true) ~= nil, failed)
+end
+
+local function test_a_kept_sessions_edit_tool_is_a_diff()
+  local html = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "e", name = "edit",
+    input = { path = "x.tl", old_string = "a\n", new_string = "b\n" } } } } }, { "" })
+  assert(html:find('<span class="del">-a</span>', 1, true) ~= nil and html:find('<span class="add">+b</span>', 1, true) ~= nil, html)
+  local bash = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "s", name = "bash",
+    input = { command = "ls 'a b'" } } } } }, { "" })
+  assert(bash:find('<span class="c">$ </span>ls <span class="s">&#39;a b&#39;</span>', 1, true) ~= nil, bash)
 end
 
 local function test_the_totals_add_up()

@@ -13,6 +13,8 @@
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
+local Highlight = require("build.agent_highlight")
+local Show = require("cosmic.agent.show")
 local plural = require("build.plural")
 
 local record View
@@ -26,6 +28,12 @@ local record View
     mut session: integer
     --- Whether the session's last turn did not finish, until a turn starts.
     mut unfinished: boolean
+    --- The tool calls not yet answered, by id: a result draws its call's box again, with its output.
+    tools: mut {string: {string: Json.Value}}
+    --- Their ids in the order they run: the rpc's result event names no id, so it is the first here.
+    pending: mut {string}
+    --- What a call's snippet changed, by id, from its result event, until its result comes.
+    changes: mut {string: {Json.Value}}
   end
 
   --- One SSE event for the page.
@@ -79,7 +87,8 @@ end
 View.LIMIT = 8000
 
 function View.new(): View.State
-  return { model = "", cost = 0, tokens = 0, busy = false, session = 0, unfinished = false }
+  return { model = "", cost = 0, tokens = 0, busy = false, session = 0, unfinished = false, tools = {}, pending = {},
+    changes = {} }
 end
 
 function View.escape(text: string): string
@@ -156,88 +165,220 @@ local function clear_resume(): string
   return '<div id="resume" hx-swap-oob="true"></div>'
 end
 
---- The first line of a tool's input, to read in its summary.
-local function preview(input?: Json.Value): string
-  local object = Json.object_of(input)
-  local text = ""
-  local code = if object ~= nil then Json.string_of(object["code"]) else nil end
-  if code ~= nil then
-    text = code
-  elseif object ~= nil then
-    local keys: mut {string} = {}
-    for k in pairs(object) do keys[#keys + 1] = k end
-    table.sort(keys)
-    local parts: mut {string} = {}
-    for _, k in ipairs(keys) do
-      local v = object[k]
-      local shown = ""
-      if v is string then shown = v elseif v ~= nil then shown = Json.encode(v) or "" end
-      parts[#parts + 1] = k .. "=" .. shown
+local function count_lines(text: string): integer
+  if text == "" then return 0 end
+  local _, n = text:gsub("\n", "")
+  return n + (if text:sub(-1) == "\n" then 0 else 1 end)
+end
+
+local function cut_note(text: string, limit: integer): string, string
+  local shown = View.cut(text, limit)
+  local left = #text - #shown
+  return shown, (if left > 0 then '<span class="more">… and ' .. plural.count(left, "byte") .. " more</span>" else "" end)
+end
+
+--- The first line of code worth reading in a summary: not blank, not a comment.
+local function first_line(code: string): string
+  for line in (code .. "\n"):gmatch("(.-)\n") do
+    local trimmed = line:match("^%s*(.-)%s*$") or ""
+    if trimmed ~= "" and trimmed:sub(1, 2) ~= "--" then
+      local short = View.cut(trimmed, 90)
+      return short .. (if #short < #trimmed then "…" else "" end)
     end
-    text = table.concat(parts, " ")
-  elseif input ~= nil then
-    local encoded, _ = Json.encode(input)
-    text = encoded or ""
   end
-  text = text:match("^%s*([^\n]*)") or ""
-  local short = View.cut(text, 80)
+  return ""
+end
+
+--- The input of a tool with no view of its own, as `key=value` words.
+local function words_of(input?: {string: Json.Value}): string
+  if input == nil then return "" end
+  local keys: mut {string} = {}
+  for k in pairs(input) do keys[#keys + 1] = k end
+  table.sort(keys)
+  local parts: mut {string} = {}
+  for _, k in ipairs(keys) do
+    local v = input[k]
+    local shown = ""
+    if v is string then shown = v elseif v ~= nil then shown = Json.encode(v) or "" end
+    parts[#parts + 1] = k .. "=" .. shown
+  end
+  local text = (table.concat(parts, " "):match("^([^\n]*)")) or ""
+  local short = View.cut(text, 90)
   return short .. (if #short < #text then "…" else "" end)
 end
 
-local function result_parts(id: string, block: {string: Json.Value}, oob: boolean): string, string
-  local failed = block["is_error"] == true
-  local out = words(block["content"])
-  local shown = View.cut(out, View.LIMIT)
-  local left = #out - #shown
-  local swap = if oob then ' hx-swap-oob="outerHTML"' else "" end
-  local status = '<span class="st ' .. (if failed then "bad" else "ok" end) .. '" id="st-' .. id .. '"' .. swap .. ">" ..
-    (if failed then "✗" else "✓" end) .. "</span>"
-  local body = ""
-  if out ~= "" then
-    body = "<pre>" .. esc(shown) .. (if left > 0 then "\n… and " .. plural.count(left, "byte") .. " more" else "" end) .. "</pre>"
+--- The lines of a diff as HTML, and how many it adds and takes out.
+local function diff_html(lines: {string}): string, integer, integer
+  local out: mut {string} = {}
+  local added, removed = 0, 0
+  for _, line in ipairs(lines) do
+    local first = line:sub(1, 1)
+    if line:sub(1, 2) ~= "@@" then
+      if first == "+" then added = added + 1 elseif first == "-" then removed = removed + 1 end
+    end
+    out[#out + 1] = Highlight.diff_line(line)
   end
-  return status, body
+  return table.concat(out, "\n"), added, removed
 end
 
---- A tool call's box; `result` is its result where it is known (a kept session), else the box waits
---- for an out-of-band one.
-local function tool_box(block: {string: Json.Value}, result?: {string: Json.Value}): string
-  local id = safe_id(Json.string_of(block["id"]) or "")
+--- One file's change: its replacements as a diff, open where it is short.
+local function change_html(path: string, edits: {Json.Value}): string
+  local lines: mut {string} = {}
+  for n, e in ipairs(edits) do
+    local r = Json.object_of(e)
+    if r ~= nil then
+      if n > 1 then lines[#lines + 1] = "@@" end
+      for _, l in ipairs(Show.diff(Json.string_of(r["old"]) or "", Json.string_of(r["new"]) or "")) do
+        lines[#lines + 1] = l
+      end
+    end
+  end
+  local body, added, removed = diff_html(lines)
+  local open = if #lines <= 40 then " open" else "" end
+  return '<details class="change"' .. open .. '><summary><span class="path">' .. esc(path) .. '</span> <span class="add">+' ..
+    tostring(added) .. '</span> <span class="del">−' .. tostring(removed) .. '</span></summary><pre class="diff">' ..
+    body .. "</pre></details>"
+end
+
+--- What a snippet changed (the rpc's result event), as a list of files.
+local function changes_html(changes?: {Json.Value}): string
+  if changes == nil or #changes == 0 then return "" end
+  local out: mut {string} = {}
+  for _, one in ipairs(changes) do
+    local c = Json.object_of(one)
+    if c ~= nil then
+      local path = Json.string_of(c["path"]) or ""
+      local edits = Json.array_of(c["edits"])
+      local more = Json.integer_of(c["more"])
+      if more ~= nil then
+        out[#out + 1] = '<div class="change note">… and ' .. plural.count(more, "more change") .. "</div>"
+      elseif edits ~= nil then
+        out[#out + 1] = change_html(path, edits)
+      else
+        out[#out + 1] = '<div class="change"><span class="path">' .. esc(path) .. '</span> <span class="note">written, ' ..
+          plural.count(Json.integer_of(c["lines"]) or 0, "line") .. "</span></div>"
+      end
+    end
+  end
+  return '<div class="changes">' .. table.concat(out) .. "</div>"
+end
+
+--- What run answered, in its parts: the notes in brackets before it, what it printed, what it returned, its error.
+local function run_output(text: string, failed: boolean): string, string
+  local parts: mut {string} = {}
+  local meta = ""
+  local rest = text
+  if rest:find("^The checker refused the snippet") ~= nil then
+    local head, body = rest:match("^([^\n]*)\n?(.*)$")
+    local shown, more = cut_note(body or "", View.LIMIT)
+    return '<div class="refused"><div class="label">' .. esc(head or "") .. '</div><pre class="err">' .. esc(shown) .. more ..
+      "</pre></div>", "not run"
+  end
+  while rest:sub(1, 1) == "[" do
+    local stop = rest:find("%]\n") or rest:find("%]$")
+    if stop == nil then break end
+    parts[#parts + 1] = '<div class="note runnote">' .. esc(rest:sub(2, stop - 1)) .. "</div>"
+    rest = rest:sub(stop + 2)
+  end
+  local error_text = ""
+  if failed then
+    local at = rest:find("\nError: [^\n]*$") or rest:find("\nError: ")
+    if rest:sub(1, 7) == "Error: " then
+      error_text, rest = rest:sub(8), ""
+    elseif at ~= nil then
+      error_text, rest = rest:sub(at + 8), rest:sub(1, at - 1)
+    end
+  end
+  local returned = ""
+  local ret_at = rest:find("\nReturned: [^\n]*$")
+  if rest:sub(1, 10) == "Returned: " and rest:find("\n") == nil then
+    returned, rest = rest:sub(11), ""
+  elseif ret_at ~= nil then
+    returned, rest = rest:sub(ret_at + 11), rest:sub(1, ret_at - 1)
+  end
+  if rest == "(no output)" then rest = "" end
+  if rest ~= "" then
+    local shown, more = cut_note(rest, View.LIMIT)
+    parts[#parts + 1] = '<pre class="out">' .. esc(shown) .. more .. "</pre>"
+    meta = plural.count(count_lines(rest), "line")
+  end
+  if returned ~= "" then
+    local shown, more = cut_note(returned, 2000)
+    parts[#parts + 1] = '<div class="returned"><span class="label">returned</span> <code class="hl">' ..
+      Highlight.code("json", shown) .. more .. "</code></div>"
+    meta = (if meta ~= "" then meta .. ", " else "" end) .. "returned"
+  end
+  if error_text ~= "" then
+    local shown, more = cut_note(error_text, View.LIMIT)
+    parts[#parts + 1] = '<pre class="err">' .. esc(shown) .. more .. "</pre>"
+  end
+  return table.concat(parts), meta
+end
+
+--- A tool call's box, by the tool: run's code (Teal, highlighted, folded), bash's command, an edit's diff;
+--- under it, where the result is known, what it printed, returned and changed. `oob` swaps it in for the
+--- box drawn while it ran.
+local function tool_box(block: {string: Json.Value}, result?: {string: Json.Value}, changes?: {Json.Value}, oob?: boolean): string
+  local raw_id = Json.string_of(block["id"]) or ""
+  local id = safe_id(raw_id)
   local name = Json.string_of(block["name"]) or "tool"
   local input = Json.object_of(block["input"])
-  local body = ""
+  local failed = result ~= nil and result["is_error"] == true
+  local state = if result == nil then "running" elseif failed then "bad" else "ok" end
+  local hint, body = "", ""
   local code = if input ~= nil then Json.string_of(input["code"]) else nil end
-  local raw = block["input"]
+  local command = if input ~= nil then Json.string_of(input["command"]) else nil end
+  local path = if input ~= nil then Json.string_of(input["path"]) else nil end
   if code ~= nil then
-    body = code
-  elseif raw ~= nil then
-    body = Json.encode(raw, { layout = "expanded" }) or ""
+    hint = first_line(code)
+    local shown, more = cut_note(code, View.LIMIT)
+    local n = count_lines(code)
+    body = '<details class="code"' .. (if result == nil and n <= 12 then " open" else "" end) .. '><summary>code · ' ..
+      plural.count(n, "line") .. '</summary><pre class="hl">' .. Highlight.code("teal", shown) .. more .. "</pre></details>"
+  elseif command ~= nil then
+    hint = first_line(command)
+    body = '<pre class="cmd hl">' .. Highlight.code("console", "$ " .. command) .. "</pre>"
+  elseif name == "edit" and path ~= nil and input ~= nil then
+    hint = path
+    local edits = Json.array_of(input["edits"])
+    if edits == nil then
+      local old = Json.string_of(input["old_string"]) or Json.string_of(input["old"]) or ""
+      local new = Json.string_of(input["new_string"]) or Json.string_of(input["new"]) or ""
+      edits = { { old = old, new = new } }
+    end
+    body = changes_html({ { path = path, edits = Json.array(edits) } })
+  elseif path ~= nil then
+    hint = path
+  else
+    hint = words_of(input)
   end
-  local shown = View.cut(body, View.LIMIT)
-  local left = #body - #shown
-  local status = '<span class="st run" id="st-' .. id .. '">…</span>'
-  local out = ""
-  if result ~= nil then status, out = result_parts(id, result, false) end
-  return '<details class="tool" id="t-' .. id .. '"><summary>' .. status .. " " ..
-    esc(name) .. " <small>" .. esc(preview(block["input"])) .. "</small></summary><pre>" .. esc(shown) ..
-    (if left > 0 then "\n… and " .. plural.count(left, "byte") .. " more" else "" end) ..
-    '</pre><div id="out-' .. id .. '">' .. out .. "</div></details>"
-end
-
-local function tool_result(block: {string: Json.Value}): string
-  local id = safe_id(Json.string_of(block["tool_use_id"]) or "")
-  local status, body = result_parts(id, block, true)
-  if body == "" then return status end
-  return status .. '<div id="out-' .. id .. '" hx-swap-oob="innerHTML">' .. body .. "</div>"
+  local out, meta = "", ""
+  if result ~= nil then
+    local text = words(result["content"])
+    if name == "run" then
+      out, meta = run_output(text, failed)
+    elseif text ~= "" then
+      local shown, more = cut_note(text, View.LIMIT)
+      out = '<pre class="' .. (if failed then "err" else "out" end) .. '">' .. esc(shown) .. more .. "</pre>"
+      meta = plural.count(count_lines(text), "line")
+    end
+  end
+  local status = if result == nil then "…" elseif failed then "✗" else "✓" end
+  return '<div class="tool ' .. state .. '" id="t-' .. id .. '"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. ">" ..
+    '<div class="head"><span class="st">' .. status .. '</span><span class="name">' .. esc(name) .. "</span>" ..
+    (if hint ~= "" then '<code class="hint">' .. esc(hint) .. "</code>" else "" end) ..
+    (if meta ~= "" then '<span class="meta">' .. esc(meta) .. "</span>" else "" end) .. "</div>" ..
+    body .. out .. changes_html(changes) .. "</div>"
 end
 
 --- The assistant's message: its words as markdown, then a box for each tool call.
-local function assistant(object: {string: Json.Value}, message: {string: Json.Value}, results?: {string: {string: Json.Value}}): string
+local function assistant(object: {string: Json.Value}, message: {string: Json.Value}, results?: {string: {string: Json.Value}},
+                         state?: View.State): string
   local parts: mut {string} = {}
   local text = words(message["content"])
   if text ~= "" then
     local html = Json.string_of(object["html"])
-    parts[#parts + 1] = '<div class="msg assistant md">' .. (html or Html.raw(Markdown.html(text))) .. "</div>"
+    parts[#parts + 1] = '<div class="msg assistant md">' .. Highlight.markdown(html or Html.raw(Markdown.html(text))) .. "</div>"
   end
   local blocks = Json.array_of(message["content"])
   if blocks ~= nil then
@@ -246,6 +387,10 @@ local function assistant(object: {string: Json.Value}, message: {string: Json.Va
       if block ~= nil and block["type"] == "tool_use" then
         local id = Json.string_of(block["id"]) or ""
         parts[#parts + 1] = tool_box(block, if results ~= nil then results[id] else nil end)
+        if state ~= nil then
+          state.tools[id] = block
+          state.pending[#state.pending + 1] = id
+        end
       end
     end
   end
@@ -286,18 +431,32 @@ function View.render(state: View.State, line: string): {View.Out}
     local message = Json.object_of(object["message"])
     if message == nil then return {} end
     local role = Json.string_of(message["role"])
-    if role == "assistant" then return log(assistant(object, message)) end
+    if role == "assistant" then return log(assistant(object, message, nil, state)) end
     local blocks = Json.array_of(message["content"])
     local results: mut {string} = {}
     if blocks ~= nil then
       for _, one in ipairs(blocks) do
         local block = Json.object_of(one)
         if block ~= nil and block["type"] == "tool_result" then
-          results[#results + 1] = tool_result(block)
+          local id = Json.string_of(block["tool_use_id"]) or ""
+          local call = state.tools[id]
+          if call ~= nil then
+            results[#results + 1] = tool_box(call, block, state.changes[id], true)
+          end
+          state.tools[id] = nil
+          state.changes[id] = nil
+          for i, one_id in ipairs(state.pending) do
+            if one_id == id then
+              table.remove(state.pending, i)
+              break
+            end
+          end
         end
       end
     end
-    if #results > 0 then return log(table.concat(results)) end
+    if blocks ~= nil and #blocks > 0 and Json.object_of(blocks[1]) ~= nil and (Json.object_of(blocks[1]) or {})["type"] == "tool_result" then
+      return log(table.concat(results))
+    end
     state.busy = true
     state.unfinished = false
     return log('<div class="msg user">' .. esc(words(message["content"])) .. "</div>" .. clear_resume() .. View.actions(state, true))
@@ -312,6 +471,12 @@ function View.render(state: View.State, line: string): {View.Out}
     local model = Json.string_of(request["model"])
     if model ~= nil then state.model = model end
     return log(View.meta(state))
+  elseif kind == "result" then
+    -- A call ended: its changes wait for its result, which draws them in its box.
+    local id = table.remove(state.pending, 1)
+    local changes = Json.array_of(object["changes"])
+    if id ~= nil and changes ~= nil then state.changes[id] = changes end
+    return {}
   elseif kind == "blocked" then
     return log(note("blocked: " .. (Json.string_of(object["name"]) or "") .. ": " .. (Json.string_of(object["reason"]) or "")))
   elseif kind == "end" then
