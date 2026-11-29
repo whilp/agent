@@ -178,7 +178,8 @@ local record View
   info: function(row: View.Row): string
   --- The settings dialog's forms, with `note` over them. The one named `at` (a key's name) is marked for the page
   --- to scroll to.
-  settings: function(items: {View.Setting}, note: string, at?: string): string
+  settings: function(items: {View.Setting}, note: string, at?: string, github?: string): string
+  github: function(state: string, login?: string, code?: string, uri?: string, interval?: integer, said?: string): string
   --- An error for the page's #notice.
   notice: function(text: string): string
   --- What a page that connects afresh is sent first: an empty log and status.
@@ -1402,23 +1403,52 @@ local function setting_label(name: string): string
   return (VENDORS[vendor] or (vendor:sub(1, 1) .. vendor:sub(2):lower())) .. " API key"
 end
 
-function View.settings(items: {View.Setting}, text: string, at?: string): string
+function View.settings(items: {View.Setting}, text: string, at?: string, github?: string): string
   local out: mut {string} = {}
   local function anchor(name: string): string
     return ' id="set-' .. Html.raw_attr(Html.escape_attr(name)) .. '"' .. (if name == at then ' class="at"' else "" end)
   end
   out[#out + 1] = '<div class="settings-box"><p class="note">' .. esc(if text ~= "" then text else "A new value is used by the next session." end) .. "</p>"
+  if github ~= nil then out[#out + 1] = github end
   for _, one in ipairs(items) do
     table.insert(out, "<form" .. anchor(one.name) .. ' hx-post="/ui/settings" hx-target="closest .settings-box" hx-swap="outerHTML"><label>' ..
         esc(setting_label(one.name)) ..
         ' <span class="tag' .. (if one.set then " set" else "" end) .. '">' .. (if one.set then "set" else "not set" end) .. "</span>" ..
         '<code class="env">' .. esc(one.name) .. "</code></label><small>" .. esc(one.about) .. "</small>" ..
         '<input type="hidden" name="name" value="' .. Html.raw_attr(Html.escape_attr(one.name)) .. '">' ..
-        (if one.name:find("_KEY$") ~= nil then '<input type="password" name="value" autocomplete="off" placeholder="paste a key">'
-          else '<input type="text" name="value" autocomplete="off" inputmode="numeric" placeholder="a number">' end) ..
+        (if one.name:find("_KEY$") ~= nil or one.name:find("_TOKEN$") ~= nil then
+            '<input type="password" name="value" autocomplete="off" placeholder="paste a key">'
+          elseif one.name == "CONTEXT_TARGET" then
+            '<input type="text" name="value" autocomplete="off" inputmode="numeric" placeholder="a number">'
+          else '<input type="text" name="value" autocomplete="off">' end) ..
         '<button type="submit">Save</button>' ..
         (if one.set then '<button type="submit" name="forget" value="1" formnovalidate>Forget</button>' else "" end) ..
         "</form>")
+  end
+  out[#out + 1] = "</div>"
+  return table.concat(out)
+end
+
+--- The GitHub sign-in at the top of the settings: who is signed in, the code to enter while a sign-in waits, or a
+--- button to start one. `state` is "none" (no App to sign in with), "out", "waiting" or "in".
+function View.github(state: string, login?: string, code?: string, uri?: string, interval?: integer, said?: string): string
+  local out: mut {string} = { '<div class="github" id="github">' }
+  out[#out + 1] = "<label>GitHub</label>"
+  if said ~= nil and said ~= "" then out[#out + 1] = '<p class="note">' .. esc(said) .. "</p>" end
+  if state == "in" then
+    out[#out + 1] = "<p>Signed in as <code>" .. esc(login or "?") .. "</code>. The agent pushes and opens pull requests as you.</p>" ..
+      '<button type="button" hx-post="/ui/github/logout" hx-target="#github" hx-swap="outerHTML">Sign out</button>'
+  elseif state == "waiting" then
+    local link = uri or "https://github.com/login/device"
+    out[#out + 1] = "<p>Enter <code>" .. esc(code or "") .. '</code> at <a href="' .. Html.raw_attr(Html.escape_attr(link)) ..
+      '" target="_blank" rel="noopener">' .. esc((link:gsub("^https://", ""))) .. "</a>.</p>" ..
+      '<span hx-post="/ui/github/poll" hx-trigger="every ' .. tostring(interval or 5) .. 's" hx-target="#github" hx-swap="outerHTML"></span>' ..
+      '<button type="button" hx-post="/ui/github/logout" hx-target="#github" hx-swap="outerHTML">Cancel</button>'
+  elseif state == "out" then
+    out[#out + 1] = "<small>Sign in so the agent can push and open pull requests as you.</small>" ..
+      '<button type="button" hx-post="/ui/github/start" hx-target="#github" hx-swap="outerHTML">Sign in to GitHub</button>'
+  else
+    out[#out + 1] = "<small>Set GITHUB_CLIENT_ID (a GitHub App with device flow on) to sign in, or set GITHUB_TOKEN.</small>"
   end
   out[#out + 1] = "</div>"
   return table.concat(out)

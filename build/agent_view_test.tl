@@ -442,3 +442,17 @@ local function test_a_turn_with_calls_before_it_marks_the_prompt()
   local html = View.turn(View.user("[you ran /go 7]\nhello"), 'data-seq="3"')
   assert(html:find('<div class="msg user" data-seq="3">hello</div>', 1, true) ~= nil, html)
 end
+
+local function test_github_sign_in_shows_each_state()
+  local out = View.github("out")
+  assert(out:find('hx-post="/ui/github/start"', 1, true) ~= nil, out)
+  local waiting = View.github("waiting", nil, "WDJB-MJHT", "https://github.com/login/device", 7)
+  assert(waiting:find("WDJB-MJHT", 1, true) ~= nil and waiting:find('hx-trigger="every 7s"', 1, true) ~= nil, waiting)
+  assert(waiting:find(">github.com/login/device</a>", 1, true) ~= nil, waiting)
+  local signed = View.github("in", "<whilp>")
+  assert(signed:find("&lt;whilp&gt;", 1, true) ~= nil and signed:find("/ui/github/logout", 1, true) ~= nil, signed)
+  assert(View.github("none"):find("GITHUB_CLIENT_ID", 1, true) ~= nil)
+  assert(View.github("out", nil, nil, nil, nil, "the code expired"):find("the code expired", 1, true) ~= nil)
+  local settings = View.settings({ { name = "GITHUB_TOKEN", about = "", set = false } }, "", nil, out)
+  assert(settings:find('id="github"', 1, true) ~= nil and settings:find('type="password"', 1, true) ~= nil, settings)
+end

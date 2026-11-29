@@ -117,6 +117,31 @@ local record Serve
     events?: Events.Store
   end
 
+  --- Where the GitHub sign-in stands, as the settings show it ([`View.github`]).
+  record GithubState
+    --- "none" (no App to sign in with), "out", "waiting" (a code is shown) or "in".
+    state: string
+    --- Who is signed in, where "in".
+    login?: string
+    --- The code to enter and where, and how often to ask, where "waiting".
+    code?: string
+    uri?: string
+    interval?: integer
+  end
+
+  --- The GitHub sign-in by the device flow ([`cosmic.github_device`]): the token is kept in settings.db and never
+  --- reaches the page.
+  record GithubSignIn
+    state: function(): Serve.GithubState
+    --- Starts a sign-in: a code to show, or nil and why.
+    start: function(): Serve.GithubState?, string
+    --- Asks GitHub once whether the code was entered (no more often than it allows): where things stand, or nil
+    --- and why (the code expired, say).
+    poll: function(): Serve.GithubState?, string
+    --- Signs out, or ends a sign-in that waits: true, or false and why.
+    logout: function(): boolean, string
+  end
+
   --- What the page reads of the kept sessions: the newest of this
   --- directory, and one by its id. Each is nil and why where it cannot.
   record Library
@@ -126,6 +151,8 @@ local record Serve
     settings: function(): {string: boolean}?, string
     --- Sets a setting, or lets it go with no value: true, or false and why.
     set: function(name: string, value?: string): boolean, string
+    --- The GitHub sign-in; nil where the page offers none.
+    github?: Serve.GithubSignIn
     --- The OpenRouter models a session may use, as [`Serve.models`] gives them; nil where none are offered.
     models?: function(): {Json.Value}?, string
     --- What OpenRouter says of the key's budget and the account's credits ([`build.agent_usage`]), or nil and why;
@@ -1038,7 +1065,20 @@ function Serve.build(options: Serve.Options): Serve.Built
     if note == "" and options.started ~= nil and not options.started() then
       note = "The session starts once the API key is set."
     end
-    return View.settings(items, note, at), ""
+    local sign_in = options.library.github
+    local github: string? = nil
+    if sign_in ~= nil then
+      local st = sign_in.state()
+      github = View.github(st.state, st.login, st.code, st.uri, st.interval)
+    end
+    return View.settings(items, note, at, github), ""
+  end
+  local function ui_github(st: Serve.GithubState?, why?: string): Web.Response
+    local sign_in = options.library.github
+    if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
+    local shown = st or sign_in.state()
+    return ui_html(View.github(shown.state, shown.login, shown.code, shown.uri, shown.interval,
+      if st == nil then why else nil end))
   end
   local function ui_settings(text: string, at?: string): Web.Response
     local html, why = settings_html(text, at)
@@ -1584,6 +1624,31 @@ function Serve.build(options: Serve.Options): Serve.Built
       -- Nothing but data: the page's script writes the indicators from it and from the header's meta.
       return ui_html('<i id="bal" data-target="' .. tostring(target) .. '" data-budget="' .. (if budget ~= nil then tostring(budget) else "" end) ..
           '" data-left="' .. View.escape(left) .. '"></i>')
+    end),
+    Web.post("/ui/github/start", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("a GitHub sign-in") end
+      local sign_in = options.library.github
+      if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
+      local st, why = sign_in.start()
+      return ui_github(st, why)
+    end),
+    Web.post("/ui/github/poll", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("a GitHub sign-in") end
+      local sign_in = options.library.github
+      if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
+      local st, why = sign_in.poll()
+      if st ~= nil and st.state == "in" then
+        local changed = options.changed
+        if changed ~= nil then changed() end
+      end
+      return ui_github(st, why)
+    end),
+    Web.post("/ui/github/logout", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("a GitHub sign-out") end
+      local sign_in = options.library.github
+      if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
+      local ok, why = sign_in.logout()
+      return ui_github(nil, if ok then "Signed out." else why end)
     end),
     Web.post("/ui/settings", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a setting") end

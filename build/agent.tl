@@ -105,6 +105,7 @@ local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
 local Verb = require("cosmic.cli.agent")
 local Clock = require("cosmic.clock")
+local GithubDevice = require("cosmic.github_device")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Config = require("cosmic.agent.config")
@@ -324,6 +325,41 @@ local function env_of(r: Run): function(name: string): string?
   local path, _ = settings_path(r)
   if path == nil then return r.io.env end
   return Settings.env(path, r.io.env)
+end
+
+--- Where the signed-in GitHub user's token is kept: the secret of settings.db that [`AgentGithub.user`] reads and
+--- writes. Nil where there is no data directory.
+local SIGNED_IN_TOKEN <const> = "github-user"
+local SIGNED_IN_LOGIN <const> = "github-login"
+
+local function github_saved(r: Run): AgentGithub.Saved?
+  local path, _ = settings_path(r)
+  if path == nil then return nil end
+  return {
+    read = function(): string?
+      if Fs.status(path) == nil then return nil end
+      local db, _ = Settings.open(path)
+      if db == nil then return nil end
+      local text, _ = Settings.kept(db, SIGNED_IN_TOKEN)
+      local _, _ = db:close()
+      return text
+    end,
+    write = function(text?: string): boolean, string
+      local db, why = Settings.open(path)
+      if db == nil then return false, why end
+      local ok, put_why = Settings.keep(db, SIGNED_IN_TOKEN, text)
+      local _, _ = db:close()
+      if not ok then return false, put_why end
+      return true, ""
+    end,
+  }
+end
+
+--- The signed-in GitHub user's token, for [`AgentGithub.from`]: nil where none is signed in.
+local function github_user(r: Run, env: function(string): string?): AgentGithub.Source?
+  local saved = github_saved(r)
+  if saved == nil then return nil end
+  return AgentGithub.user(saved, AgentGithub.client_id(env) or "", { timeout_ns = Clock.seconds(30) })
 end
 
 --- What `--modules` lets snippets load code from ([`Worker.Options`] `modules`): nil where it is not given, {} for
@@ -607,7 +643,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if b == nil then return nil, budget_why end
     budget = b
   end
-  local forge, forge_why = AgentGithub.from(r.io.env)
+  local genv = env_of(r)
+  local forge, forge_why = AgentGithub.from(genv, nil, nil, github_user(r, genv))
   if forge == nil then return nil, tostring(forge_why) end
   local github = if forge ~= false then forge else nil end
   local here = cwd(r)
@@ -1556,7 +1593,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   -- A session may be pointed at an OpenRouter model between turns ([`switch`]).
   local via = target_of(OpenRouter.base_url(env_of(r)))
   if via ~= nil then connect[#connect + 1] = via end
-  for _, target in ipairs(AgentGithub.reaches(r.io.env)) do connect[#connect + 1] = target end
+  local genv = env_of(r)
+  for _, target in ipairs(AgentGithub.reaches(genv, github_user(r, genv) ~= nil)) do connect[#connect + 1] = target end
   local held_servers: mut {Sandbox.Policy} = {}
   for _, server in ipairs(servers) do
     local url, server_policy = server.url, server.policy
@@ -1869,7 +1907,90 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   local models_at = 0
   local usage_kept: Usage.Info? = nil
   local usage_at = 0
+  -- A GitHub sign-in that waits for its code to be entered: the device code stays here, never on the page.
+  local gh_pending: GithubDevice.Code? = nil
+  local pending_until, polled_at = 0, 0
+  local function kept_login(): string?
+    local path, _ = settings_path(r)
+    if path == nil or Fs.status(path) == nil then return nil end
+    local db, _ = Settings.open(path)
+    if db == nil then return nil end
+    local name, _ = Settings.kept(db, SIGNED_IN_LOGIN)
+    local user, _ = Settings.kept(db, SIGNED_IN_TOKEN)
+    local _, _ = db:close()
+    if user == nil then return nil end
+    return name or "?"
+  end
+  local function github_state(): Serve.GithubState
+    local who = kept_login()
+    if who ~= nil then return { state = "in", login = who } end
+    local code = gh_pending
+    if code ~= nil and Clock.monotonic_ns() < pending_until then
+      return { state = "waiting", code = code.user_code, uri = code.verification_uri, interval = code.interval }
+    end
+    gh_pending = nil
+    if AgentGithub.client_id(env_of(r)) == nil then return { state = "none" } end
+    return { state = "out" }
+  end
+  local device_opts: GithubDevice.Options = { timeout_ns = Clock.seconds(30) }
+  local github: Serve.GithubSignIn = {
+    state = github_state,
+    start = function(): Serve.GithubState?, string
+      local client = AgentGithub.client_id(env_of(r))
+      if client == nil then return nil, "no GitHub App to sign in with: set GITHUB_CLIENT_ID" end
+      local code, why = GithubDevice.start(client, device_opts)
+      if code == nil then return nil, tostring(why) end
+      gh_pending, pending_until, polled_at = code, Clock.monotonic_ns() + Clock.seconds(code.expires_in), 0
+      return github_state(), ""
+    end,
+    poll = function(): Serve.GithubState?, string
+      local code = gh_pending
+      local client = AgentGithub.client_id(env_of(r))
+      if code == nil or client == nil then return github_state(), "" end
+      local now = Clock.monotonic_ns()
+      if now >= pending_until then
+        gh_pending = nil
+        return nil, "the code expired: sign in again"
+      end
+      -- The page asks every `interval` seconds; a second page open at once must not make GitHub slow us down.
+      if now - polled_at < Clock.seconds(code.interval) then return github_state(), "" end
+      polled_at = now
+      local polled, why = GithubDevice.poll(client, code.device_code, device_opts)
+      if polled == nil then
+        gh_pending = nil
+        return nil, tostring(why)
+      end
+      if polled.interval ~= nil then code.interval = polled.interval end
+      local token = polled.token
+      if token == nil then return github_state(), "" end
+      gh_pending = nil
+      local who, who_why = GithubDevice.login(token.token, device_opts)
+      if who == nil then return nil, tostring(who_why) end
+      local path, path_why = settings_path(r)
+      if path == nil then return nil, path_why end
+      local db, open_why = Settings.open(path)
+      if db == nil then return nil, open_why end
+      local ok, put_why = Settings.keep(db, SIGNED_IN_TOKEN, GithubDevice.encode(token))
+      if ok then ok, put_why = Settings.keep(db, SIGNED_IN_LOGIN, who) end
+      local _, _ = db:close()
+      if not ok then return nil, put_why end
+      return github_state(), ""
+    end,
+    logout = function(): boolean, string
+      gh_pending = nil
+      local path, why = settings_path(r)
+      if path == nil then return false, why end
+      local db, open_why = Settings.open(path)
+      if db == nil then return false, open_why end
+      local ok, gone_why = Settings.keep(db, SIGNED_IN_TOKEN, nil)
+      if ok then ok, gone_why = Settings.keep(db, SIGNED_IN_LOGIN, nil) end
+      local _, _ = db:close()
+      if not ok then return false, gone_why end
+      return true, ""
+    end,
+  }
   local library: Serve.Library = {
+    github = github,
     list = function(): {Sessions.Summary}?, string
       local db, why = store(r)
       if db == nil then return nil, why end
