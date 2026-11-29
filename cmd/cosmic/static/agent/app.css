@@ -269,8 +269,10 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 .bar { display: flex; align-items: center; gap: 4px; padding: 0 6px 6px; min-width: 0; }
 .bar button { background: none; border: 0; color: var(--dim); font: var(--t-ui) var(--sans); padding: 4px 8px; min-width: 0; }
 .bar button:hover:not(:disabled) { color: var(--fg); }
-#attach { font-size: 18px; line-height: 1; }
-#fn { font: 600 16px var(--mono); line-height: 1; }
+/* + and / are icons in light boxes, the same as Stop and Steer: one height, one corner, one hairline */
+#attach, #fn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+#attach .ico, #fn .ico { width: 16px; height: 16px; }
 #model-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
 #model-chip[hidden] { display: none; }
 #model-chip > span { overflow: hidden; text-overflow: ellipsis; }
@@ -308,15 +310,16 @@ table.usage td:last-child { color: var(--dim); }
 .pic img { max-width: min(100%, 360px); max-height: 240px; object-fit: contain; border: 1px solid var(--line); }
 .row { display: flex; gap: 4px; align-items: center; margin-left: auto; flex: none; }
 /* Send, Steer and Stop: one height and padding; Send and Steer are the same key (its word changes, its width does not) */
-#actions button { height: 30px; min-width: 64px; padding: 0 14px; font: 600 var(--t-ui) var(--sans); border: 0; background: var(--bg-inset); }
+#actions button { height: 30px; min-width: 64px; padding: 0 12px; font: 600 var(--t-ui) var(--sans); border: 0; border-radius: 8px; background: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 #send { color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
 .field.typed #send, .field:has(.chip) #send { color: var(--on-accent); background: var(--accent-bg); }
 #send:disabled { opacity: .5; }
-/* Stop is an icon alone: a red square, as tall as Send; Steer (Send while a turn runs) keeps its word, outlined in the accent */
-#actions #stop { min-width: 0; width: 30px; padding: 0; color: var(--bad); background: none; box-shadow: inset 0 0 0 1px var(--bad); display: inline-flex; align-items: center; justify-content: center; }
+/* Stop is an icon alone, as tall as Send; Stop and Steer (Send while a turn runs) are muted: grey on the inset ground, red only under the pointer */
+#actions #stop { min-width: 0; width: 30px; padding: 0; color: var(--dim); background: none; box-shadow: inset 0 0 0 1px var(--line); display: inline-flex; align-items: center; justify-content: center; }
 #stop .ico { width: 14px; height: 14px; }
-#actions #stop:hover:not(:disabled) { background: var(--bg-inset); }
-#actions:has(#stop) #send { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: none; }
+#actions #stop:hover:not(:disabled) { color: var(--bad); }
+#actions:has(#stop) #send { color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); background: none; }
+#actions:has(#stop) #send .ico { color: var(--dim); }
 
 /* dialogs: the settings */
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); color: inherit; padding: 0;
@@ -352,17 +355,20 @@ dialog::backdrop { background: var(--backdrop); }
   .field { background: none; border: 0; }
   #form #text { font-size: 16px; line-height: 24px; padding: 12px 12px 2px; min-height: 38px; }
   html.kb #form { padding-bottom: 0; }
-  .bar { padding: 0 0 0 0; }
-  .bar { gap: 0; }
-  .bar button { height: 52px; min-width: 44px; padding: 0 8px; }
-  #attach { font-size: 26px; min-width: 44px; padding: 0 10px; }
-  #fn { font-size: 20px; min-width: 44px; padding: 0 8px; }
-  #actions #stop { width: 44px; }
+  /* the bar's boxes: 44 px, the touch size; the icons 18 px */
+  .bar { gap: 6px; padding: 0 6px 6px; }
+  .bar #attach, .bar #fn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border-radius: 10px; }
+  #attach .ico, #fn .ico { width: 18px; height: 18px; }
+  #actions #stop { width: 44px; min-width: 44px; }
+  /* on a phone Steer is its arrow alone, a box like Stop, so the model keeps its name */
+  #actions:has(#stop) #send { min-width: 44px; width: 44px; padding: 0; }
+  #actions:has(#stop) #send .word { display: none; }
+  #actions:has(#stop) #send .ico { width: 18px; height: 18px; color: var(--fg); }
   /* the indicators in the header (app.js moves them there): to the right, before the dot */
   header#top #stats { margin-left: auto; min-height: 0; height: 100%; padding: 0 4px; gap: 12px; background: none; border: 0; box-shadow: none; border-radius: 0; }
   header#top #stats:not([hidden]) + #link { margin-left: 0; }
-  #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 16px; }
-  #actions { gap: 6px; padding-right: 6px; }
+  #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 14px; border-radius: 10px; }
+  #actions { gap: 6px; padding-right: 0; }
   .unpic { width: 26px; height: 26px; }
   .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }
@@ -449,7 +455,8 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   #form { background: var(--bg); border-top: 0; padding: 4px 8px calc(6px + env(safe-area-inset-bottom)); }
   html.kb #form { padding-bottom: 6px; }
   .field { background: var(--bg-subtle); border: 1px solid var(--line-muted); border-radius: 18px; }
-  #send, #stop { border-radius: 999px; }
+  #send, #stop { border-radius: 10px; }
+  .bar #model-chip, .bar #effort-chip { height: 44px; min-height: 44px; padding: 0 6px; }
   .tool pre.diff { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
   #pastbar button.flat { min-width: var(--tap); min-height: var(--tap); }

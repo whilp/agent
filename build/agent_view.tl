@@ -426,7 +426,9 @@ end
 --- the session has ended, and then nothing is sent.
 function View.actions(state: View.State, live: boolean): string
   local label = if state.busy then "Steer" else "Send" end
-  local shown = label
+  -- Steer leads with an arrow that turns into the running turn; Send is its word alone.
+  local shown = if state.busy then '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v4.5a2.5 2.5 0 0 0 2.5 2.5H12M9.5 7.5 12 10l-2.5 2.5"/></svg><span class="word">' .. label .. "</span>"
+    else label end
   local disabled = if live then "" else " disabled" end
   local stop = if state.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none" aria-label="Stop" title="Stop the turn"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="3.5" y="3.5" width="9" height="9" rx="1.6"/></svg></button>' else "" end
   local status = if state.busy then "working" else "" end
