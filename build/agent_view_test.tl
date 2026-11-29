@@ -65,6 +65,8 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   local drawn = View.render(state, RUN_CALL)[1]!.data
   -- The head shows the first line that is code; the code is Teal, colored by the lexer.
   assert(drawn:find('<code class="hint">local n = 1</code>', 1, true) ~= nil, drawn)
+  -- A short snippet that has not run yet shows its code open.
+  assert(drawn:find('<details class="code" open>', 1, true) ~= nil, drawn)
   assert(drawn:find('<span class="c">-- list</span>', 1, true) ~= nil and drawn:find('<span class="k">local</span>', 1, true) ~= nil, drawn)
   View.render(state, '{"type":"tool","name":"run","input":{}}')
   View.render(state, '{"type":"result","name":"run","is_error":false,"changes":[' ..
