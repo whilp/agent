@@ -127,8 +127,8 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   return out
 end
 
---- The row of a function whose name is still being typed.
-local function fn_row(input: Palette.Input, fn: Line.Fn): View.Item
+--- The row of a function, as the palette would run it.
+local function named_row(input: Palette.Input, fn: Line.Fn): View.Item
   if fn.takes then
     return { group = "Functions", fn = true, label = "/" .. fn.name, hint = fn.about, words = fn.name, method = "post", fill = "/" .. fn.name .. " " }
   end
@@ -149,6 +149,14 @@ local function fn_row(input: Palette.Input, fn: Line.Fn): View.Item
     return run_row(fn, name, tostring(input.shown))
   end
   return run_row(fn, name)
+end
+
+--- The row of a function whose name is still being typed. Tab on it puts the whole name in the line: "/name " for
+--- one that takes arguments (its `fill`), "/name" for one that runs as it is (its `complete`).
+local function fn_row(input: Palette.Input, fn: Line.Fn): View.Item
+  local row = named_row(input, fn)
+  if not fn.takes then row.complete = "/" .. fn.name end
+  return row
 end
 
 function Line.items(input: Palette.Input, text: string): Line.Rows

@@ -45,6 +45,22 @@ local function test_value_rows_say_what_tab_puts_in_the_line()
   end
 end
 
+--- Tab completes every function's name, from the one list of functions: "/name " for one that takes arguments,
+--- "/name" for one that runs as it is.
+local function test_tab_completes_every_function_name()
+  for _, page in ipairs({ input(), input(true), input(false, nil, 8), input(false, nil, 3) }) do
+    local fns = Line.fns(page)
+    assert(#fns > 0)
+    for _, fn in ipairs(fns) do
+      local row = labels(Line.items(page, fn.name))["/" .. fn.name]
+      assert(row ~= nil, "a typed name lists its function: " .. fn.name)
+      local tab = row!.fill or row!.complete
+      local want = "/" .. fn.name .. (if fn.takes then " " else "" end)
+      assert(tab == want, fn.name .. ": Tab puts " .. tostring(tab) .. ", not " .. want)
+    end
+  end
+end
+
 --- /clear empties the context of a live session the page shows, between turns: never a kept session's, never
 --- during a turn.
 local function test_clear_is_offered_for_a_live_session_between_turns()

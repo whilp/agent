@@ -169,6 +169,14 @@ await p.waitForSelector("#slash .item >> text=GPT-5");
 check(true, "an OpenRouter model is found by its name");
 await p.keyboard.press("Escape");
 await p.fill("#text", "");
+// Tab completes a function that takes no arguments too: "/cl" Tab is "/clear", and the rows stay open on it.
+await p.keyboard.type("/cl");
+await p.waitForSelector("#slash:not([hidden]) .item[data-complete='/clear']");
+await p.keyboard.press("Tab");
+await p.waitForFunction(() => document.getElementById("text").value === "/clear");
+check(await p.isVisible("#slash .item >> text=/clear"), "Tab completes \"/cl\" to \"/clear\"");
+await p.keyboard.press("Escape");
+await p.fill("#text", "");
 
 // ⌘K puts "/go " in the line: the sessions; Esc gives back what the line held.
 await p.fill("#text", "half a thought");
