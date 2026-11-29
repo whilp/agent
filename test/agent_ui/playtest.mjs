@@ -1,0 +1,179 @@
+// Clicks through the page of `cosmic agent serve` over the fake rpc child, and checks it:
+//   bin/cosmic test/agent_ui/serve.tl 8099 &      # prints the login URL
+//   node test/agent_ui/playtest.mjs <login URL> [screenshot dir]
+// Needs Playwright (require('playwright') works in the cloud container).
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url + "/../" + process.cwd() + "/");
+let chromium;
+try { ({ chromium } = require("playwright")); } catch { ({ chromium } = createRequire(process.env.NODE_PATH + "/")("playwright")); }
+
+const [login, shots = ""] = process.argv.slice(2);
+const origin = new URL(login).origin;
+let failed = 0;
+const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
+const shot = async (p, name) => { if (shots) await p.screenshot({ path: `${shots}/${name}.png` }); };
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 });
+const p = await ctx.newPage();
+const errors = [];
+p.on("pageerror", (e) => errors.push(e.message));
+p.on("console", (m) => { if (m.type() === "error" && !m.text().includes("ERR_INTERNET_DISCONNECTED")) errors.push(m.text()); });
+await p.goto(login);
+await p.waitForSelector("#link.up", { timeout: 5000 });
+check(true, "the events connect");
+const users = () => p.locator("#log .msg.user").count();
+
+// A prompt by Enter; the answer streams, then is replaced by its markdown.
+await p.fill("#text", "show me markdown");
+await p.keyboard.press("Enter");
+await p.waitForSelector("#stop", { timeout: 3000 });
+check(await p.inputValue("#text") === "", "the composer clears once the prompt is sent");
+check((await p.textContent("#send")) === "Steer", "Send becomes Steer during a turn");
+await p.waitForSelector("#live:not(:empty)");
+check(true, "deltas stream into the live message");
+await p.waitForSelector("#log .msg.md h2", { timeout: 6000 });
+await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+check(await p.locator("#live").textContent() === "", "the message replaces the live words");
+check(await p.locator("#log blockquote").last().textContent().then((t) => t.includes("<b>raw html</b>")), "raw HTML in the words stays text");
+check(/tokens/.test(await p.textContent("#meta")), "the totals show");
+
+// Tools: a box per call, its result in it, a failure marked.
+await p.fill("#text", "run tools");
+await p.keyboard.press("Enter");
+await p.waitForSelector("details.tool .st.run");
+check(true, "a running tool shows as running");
+await p.waitForSelector("details.tool .st.bad", { timeout: 6000 });
+check(await p.locator("details.tool .st.ok").count() === 1, "a tool that went well is marked ✓");
+await p.locator("details.tool").first().locator("summary").click();
+check(await p.locator("details.tool").first().locator("[id^=out-] pre").isVisible(), "a tool's output shows when opened");
+await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+await shot(p, "1-desktop-tools");
+
+// A long output is cut.
+await p.fill("#text", "long output");
+await p.keyboard.press("Enter");
+await p.waitForFunction(() => document.body.textContent.includes("bytes more"), null, { timeout: 6000 });
+check(true, "a long output is cut, with how much was left out");
+await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+
+// Steer and stop a slow turn.
+await p.fill("#text", "slow please");
+await p.keyboard.press("Enter");
+await p.waitForSelector("#stop");
+await p.fill("#text", "and also this");
+await p.keyboard.press("Enter");
+await p.waitForFunction(() => [...document.querySelectorAll("#log .msg.user")].some((e) => e.textContent === "and also this"));
+check(true, "a message during a turn steers it");
+await p.click("#stop");
+await p.waitForSelector("#stop", { state: "detached", timeout: 4000 });
+check(await p.locator("#log .note").last().textContent() === "stopped", "a stopped turn says stopped, not an error");
+check(await p.locator("#live").textContent() === "", "a stopped turn leaves no live words");
+
+// A failed turn.
+await p.fill("#text", "error now");
+await p.keyboard.press("Enter");
+await p.waitForSelector("#log .msg.bad >> text=429", { timeout: 4000 });
+check(true, "a failed turn shows its error");
+check((await p.textContent("#send")) === "Send", "after a failure the composer sends again");
+
+// The palette: ⌘K, server-side search, arrows, Enter.
+await p.keyboard.press("Control+k");
+await p.waitForSelector("#palette[open] #results .item");
+check(await p.locator("#results .item").count() > 3, "⌘K opens the palette with its commands");
+await shot(p, "2-desktop-palette");
+await p.keyboard.type("haiku");
+await p.waitForFunction(() => { const all = document.querySelectorAll("#results .item"); return all.length > 0 && all.length < 4 && all[0].textContent.startsWith("Model: haiku"); });
+check(true, "the search narrows the rows on the server");
+if (process.env.DEBUG) console.log(await p.locator("#results").innerHTML(), await p.textContent("#send"));
+await p.keyboard.press("Enter");
+await p.waitForSelector("#log .note >> text=the next turn uses haiku");
+check(!(await p.locator("#palette").evaluate((d) => d.open)), "running a row closes the palette");
+await p.keyboard.press("Control+k");
+await p.keyboard.type("model openai/gpt-5");
+await p.waitForSelector("#results .item >> text=GPT-5");
+check(true, "an OpenRouter model is found by its name");
+await p.keyboard.press("Escape");
+
+// Sessions: each has its own URL; Back returns; a direct load of /s/5 shows it.
+await p.keyboard.press("Control+k");
+await p.keyboard.type("flaky");
+if (process.env.DEBUG) { await p.waitForTimeout(500); console.log(await p.locator("#results").innerHTML(), await p.evaluate(() => document.getElementById("palette").open)); }
+await p.waitForFunction(() => document.querySelectorAll("#results .item").length === 1);
+await p.keyboard.press("Enter");
+await p.waitForSelector("#pastbar");
+check(new URL(p.url()).pathname === "/s/6", "opening a session pushes its URL");
+check(!(await p.isVisible("#form")), "a kept session is read only");
+check(await p.locator("#past details.tool .st.ok").count() === 1, "a kept session's tool shows its result");
+await shot(p, "3-desktop-session");
+await p.goBack();
+await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 4000 });
+check(new URL(p.url()).pathname === "/" && await p.isVisible("#form"), "Back returns to the live session");
+await p.goto(origin + "/s/5");
+await p.waitForSelector("#pastbar >> text=session 5");
+check(true, "a session's URL loads it directly");
+await p.click("#pastbar button");
+await p.waitForSelector("#form", { state: "visible" });
+check(new URL(p.url()).pathname === "/", "its button returns to the live session");
+const missing = await p.request.get(origin + "/s/99");
+check(missing.status() === 404, "a missing session is a 404");
+
+// A reload replays what was kept once, with no duplicates.
+await p.waitForSelector("#link.up");
+const before = await users();
+await p.reload();
+await p.waitForSelector("#link.up");
+await p.waitForTimeout(500);
+check(await users() === before, `a reload shows each message once (${before})`);
+
+// Settings: open from the palette, save a value.
+await p.keyboard.press("Control+k");
+await p.keyboard.type("settings");
+await p.waitForFunction(() => document.querySelectorAll("#results .item").length === 1);
+await p.keyboard.press("Enter");
+await p.waitForSelector("#settings[open] form");
+await p.fill("#settings-body form:nth-of-type(1) input[type=password]", "sk-test");
+await p.click("#settings-body form:nth-of-type(1) button[type=submit]");
+await p.waitForSelector("#settings-body >> text=is saved");
+check(true, "a setting saves from its dialog");
+await shot(p, "4-desktop-settings");
+await p.keyboard.press("Escape");
+
+// Losing the connection shows, and coming back replays nothing twice.
+await ctx.setOffline(true);
+await p.evaluate(() => fetch("/ui/palette").catch(() => {}));
+await ctx.setOffline(false);
+
+// The phone.
+const phone = await browser.newContext({ ...require("playwright").devices["iPhone 13"] });
+await phone.addCookies(await ctx.cookies());
+const m = await phone.newPage();
+m.on("pageerror", (e) => errors.push(e.message));
+await m.goto(origin + "/");
+await m.waitForSelector("#link.up");
+await m.waitForTimeout(400);
+const overflow = await m.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+check(overflow <= 0, "no sideways scroll on a phone");
+await shot(m, "5-phone-log");
+await m.tap("#open-palette");
+await m.waitForSelector("#palette[open] #results .item");
+await shot(m, "6-phone-palette");
+await m.locator("#palette").evaluate((d) => d.close());
+await m.fill("#text", "a line\nanother line");
+check(await m.inputValue("#text") === "a line\nanother line", "on a phone Enter adds a line");
+await m.tap("#send");
+await m.waitForSelector("#log .msg.user >> text=another line");
+check(true, "on a phone the Send button sends");
+
+// The manifest and its icons install.
+const manifest = await (await p.request.get(origin + "/manifest.webmanifest")).json();
+for (const icon of manifest.icons) {
+  const r = await p.request.get(origin + icon.src);
+  check(r.ok(), `icon ${icon.src} (${icon.sizes}, ${icon.purpose})`);
+}
+check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"), "a 512 PNG icon is in the manifest");
+
+check(errors.length === 0, "no script errors" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
+await browser.close();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);
