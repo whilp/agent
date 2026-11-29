@@ -50,12 +50,12 @@ check(/tokens/.test(await p.textContent("#meta")), "the totals show");
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");
 await p.waitForSelector("#log details.runs .gs.running");
-check((await p.locator("#log details.runs .gs.running .name").last().textContent()).startsWith("Running "), "a running snippet shows as a shut Running group row");
+check(/snippet/.test(await p.locator("#log details.runs .gs.running .name").last().textContent()), "a running snippet shows as a shut group row, pulsing");
 await p.waitForSelector(".tool.bad", { state: "attached", timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
-// Two consecutive run calls are one shut group row, "Ran 2 snippets", its boxes inside.
+// Two consecutive run calls are one shut group row, "2 snippets", its boxes inside.
 const group = p.locator("#log details.runs").last();
-check((await group.locator("summary .name").textContent()) === "Ran 2 snippets", "consecutive runs are one group: Ran 2 snippets");
+check((await group.locator("summary .name").textContent()) === "2 snippets", "consecutive runs are one group: 2 snippets");
 check(await group.locator("summary .meta").textContent() === "1 failed", "the group row counts the failures");
 check(!(await group.evaluate((d) => d.open)) && !(await p.locator(".tool.ok").first().isVisible()), "a group is shut by default, its boxes hidden");
 await shot(p, "run-group-shut");

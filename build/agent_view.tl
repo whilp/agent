@@ -253,13 +253,15 @@ function View.user(text: string, pictures?: string): string
   while true do
     local call, after = left:match("^%[you ran ([^\n]-)%]\n(.*)$")
     if call == nil or after == nil then break end
-    calls[#calls + 1] = '<p class="call ran"><span class="who">you</span> ran ' .. esc(call) .. "</p>"
+    calls[#calls + 1] = call
     left = after
   end
-  -- Shut, as a group of snippets is: one row that says how many, and opens to name them.
+  -- The same shut row as the agent's snippets; that you ran them shows in its look (the row of your prompts' color).
   if #calls > 0 then
-    return '<details class="runs calls"><summary><span class="gs ok"><span class="st">✓</span><span class="name">Ran ' ..
-      esc(plural.count(#calls, "function")) .. '</span></span></summary><div class="runbody">' .. table.concat(calls) ..
+    local lines: mut {string} = {}
+    for i, call in ipairs(calls) do lines[i] = '<p class="call ran">' .. esc(call) .. "</p>" end
+    return '<details class="runs calls by-user"><summary><span class="gs user"><span class="st">›</span><span class="name">' ..
+      esc(table.concat(calls, " · ")) .. '</span></span></summary><div class="runbody">' .. table.concat(lines) ..
       "</div></details>" .. View.user(left, pictures)
   end
   -- The page's start of a role's session ("[begin]", as /tutorial sends it): the session looks empty until it answers.
@@ -717,7 +719,7 @@ local record Item
   hint: string
 end
 
---- A group's summary line: "Running 3 snippets" until every one has answered, then "Ran 3 snippets".
+--- A group's summary line: "3 snippets", with a pulse until every one has answered, then ✓ (or ✗).
 --- It is the span `g-N-sum`, swapped in place as results come, so the group's open or shut state stays.
 local function group_head(id: integer, g: View.Group, oob?: boolean): string
   local live = g.done < g.n
@@ -728,7 +730,7 @@ local function group_head(id: integer, g: View.Group, oob?: boolean): string
   if g.bad > 0 then bits[#bits + 1] = tostring(g.bad) .. " failed" end
   if live and g.done > 0 then bits[#bits + 1] = tostring(g.done) .. " done" end
   return '<span class="gs ' .. state .. '" id="g-' .. tostring(id) .. '-sum"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. '><span class="st">' .. status .. '</span>' ..
-    '<span class="name">' .. (if live then "Running " else "Ran " end) .. esc(meta) .. "</span>" ..
+    '<span class="name">' .. esc(meta) .. "</span>" ..
     (if live and g.hint ~= "" then '<code class="hint">' .. esc(g.hint) .. "</code>" else '<span class="hint"></span>' end) ..
     (if #bits > 0 then '<span class="meta">' .. esc(table.concat(bits, " · ")) .. "</span>" else "" end) .. "</span>"
 end
@@ -1437,9 +1439,9 @@ function View.settings(items: {View.Setting}, text: string, at?: string, github?
         '<code class="env">' .. esc(one.name) .. "</code></label><small>" .. esc(one.about) .. "</small>" ..
         '<input type="hidden" name="name" value="' .. Html.raw_attr(Html.escape_attr(one.name)) .. '">' ..
         (if one.name:find("_KEY$") ~= nil or one.name:find("_TOKEN$") ~= nil then
-            '<input type="password" name="value" autocomplete="off" placeholder="paste a key">'
+          '<input type="password" name="value" autocomplete="off" placeholder="paste a key">'
           elseif one.name == "CONTEXT_TARGET" then
-            '<input type="text" name="value" autocomplete="off" inputmode="numeric" placeholder="a number">'
+          '<input type="text" name="value" autocomplete="off" inputmode="numeric" placeholder="a number">'
           else '<input type="text" name="value" autocomplete="off">' end) ..
         '<button type="submit">Save</button>' ..
         (if one.set then '<button type="submit" name="forget" value="1" formnovalidate>Forget</button>' else "" end) ..
@@ -1496,9 +1498,9 @@ end
 
 --- A function's result as the log shows it: "you ran /name", then what it gave.
 function View.fn(name: string, body: string): string
-  -- A row like a group of snippets', open: what was asked for shows, and the row shuts it.
-  return '<details class="msg fn runs" open><summary><span class="gs ok"><span class="st">✓</span><span class="name"><span class="who">you</span> ran ' ..
-    '<span class="fname">/' .. esc(name) .. '</span></span></span></summary><div class="fnbody">' .. body .. "</div></details>"
+  -- A row like a group of snippets', open: what was asked for shows, and the row shuts it. Yours: by-user.
+  return '<details class="msg fn runs by-user" open><summary><span class="gs user"><span class="st">›</span><span class="name fname">/' ..
+    esc(name) .. '</span></span></summary><div class="fnbody">' .. body .. "</div></details>"
 end
 
 --- The sessions as `/sessions` prints them into the log: one line each, the live first, a link to its page.

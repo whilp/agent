@@ -521,8 +521,12 @@ details.msg.report[open] > summary .gist { display: none; }
 
 /* a function's result in the log: "you ran /sessions", then its rows; the calls ran before a prompt */
 .call.ran { margin: 0; padding: 2px 12px; font: var(--t-small) var(--mono); color: var(--dim); }
-.call.ran .who { color: var(--ok); }
-.msg.fn > summary .fname { font-family: var(--mono); }
+/* Who ran a row shows in its look, not in words: yours have your prompts' tint and a › in the accent; the
+   agent's are plain with ✓. Otherwise the rows are the same. */
+.runs.by-user > summary { background: var(--bg-subtle); border-radius: var(--radius); }
+.runs.by-user[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.runs .gs.user .st { color: var(--accent); }
+.runs.by-user .gs .name { font-family: var(--mono); font-size: var(--t-small); font-weight: 400; }
 .msg.fn .fnbody { border-left: 2px solid var(--line-muted); padding-left: 12px; margin: 6px 0 0 12px; }
 .flist { display: flex; flex-direction: column; }
 .frow { display: flex; gap: 10px; align-items: baseline; padding: 3px 6px; border-radius: var(--radius); color: var(--fg); text-decoration: none; min-width: 0; font-size: var(--t-ui); }
