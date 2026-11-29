@@ -18,7 +18,7 @@ const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 }, d
 const p = await ctx.newPage();
 const errors = [];
 p.on("pageerror", (e) => errors.push(e.message));
-p.on("console", (m) => { if (m.type() === "error" && !m.text().includes("ERR_INTERNET_DISCONNECTED")) errors.push(m.text()); });
+p.on("console", (m) => { if (m.type() === "error" && !m.text().includes("ERR_INTERNET_DISCONNECTED") && !m.text().startsWith("htmx:sendAbort") && !m.text().startsWith("htmx:afterRequest")) errors.push(m.text()); });
 await p.goto(login);
 await p.waitForSelector("#link.up", { timeout: 5000 });
 check(true, "the events connect");

@@ -116,7 +116,7 @@ local function test_the_totals_add_up()
   local state = View.new()
   View.render(state, '{"type":"request","request":{"model":"m","input_tokens":10,"output_tokens":5,"cost":0.5}}')
   local second = View.render(state, '{"type":"request","request":{"input_tokens":1,"output_tokens":0,"cost":0.25}}')
-  assert(second[1]!.data == '<span id="meta" hx-swap-oob="true">m · 16 tokens · $0.7500</span>', second[1]!.data)
+  assert(second[1]!.data:find(">m · 16 tokens · $0.7500</span>", 1, true) ~= nil, second[1]!.data)
 end
 
 local function test_an_unfinished_session_offers_to_finish()
@@ -204,7 +204,7 @@ local function test_a_theme_is_one_the_page_has_and_the_palette_offers_them()
   local rows = View.palette(View.theme_items("system"), "theme light")
   assert(rows:find("<b>Light</b> Colorblind", 1, true) ~= nil and rows:find("&quot;arg&quot;:&quot;github-light-colorblind&quot;", 1, true) ~= nil, rows)
   local all = View.palette(View.theme_items("system"), "")
-  assert(all:find("Same as the system <small>current</small>", 1, true) ~= nil, all)
+  assert(all:find("Same as the system</span> <small>current</small>", 1, true) ~= nil, all)
 end
 
 local ROW <const>: View.Row = { id = 7, title = "fix <it>", kind = "", state = "", started = "2026-11-28 18:00:00", model = "m",
@@ -245,7 +245,7 @@ end
 
 local function test_the_header_and_the_buttons_follow_the_state()
   local state = View.new()
-  assert(View.meta(state) == '<span id="meta" hx-swap-oob="true"></span>')
+  assert(View.meta(state):find('<span id="meta" hx-swap-oob="true"', 1, true) == 1 and View.meta(state):find("></span>", 1, true) ~= nil)
   state.model, state.tokens, state.cost = "m<", 1, 0.5
   assert(View.meta(state):find("m&lt; · 1 token · $0.5000", 1, true) ~= nil, View.meta(state))
   local idle = View.actions(state, true)

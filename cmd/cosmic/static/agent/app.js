@@ -372,9 +372,9 @@ function warmed(text) {
   const html = warm.get(text);
   // Never under a request on its way: htmx would abort it.
   if (html == null || document.querySelector("#palette .htmx-request")) return;
-  results.innerHTML = html;
   shownHtml = html;
-  htmx.process(results);
+  // htmx makes the nodes (and wires their attributes): the script writes no markup itself.
+  htmx.swap(results, html, { swapStyle: htmx.config.defaultSwapStyle });
   pick(0);
 }
 setTimeout(prefetch, 800);
