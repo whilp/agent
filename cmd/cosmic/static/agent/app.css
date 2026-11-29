@@ -246,6 +246,20 @@ a.sref:hover { border-color: var(--accent-muted); }
 .runs:has(.gs.running) > summary::before { content: ""; position: absolute; left: calc(12px + .5em - 4px); top: 50%; width: 8px; height: 8px; margin-top: -4px;
   border-radius: 50%; background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 .runs .gs .name { font-weight: 600; flex: none; }
+/* An action that joins a group whose others have answered: for 300 ms the row still says "Ran 2 actions" with its ✓,
+   then "Running 3 actions" with the dot; a fast one has answered by then, so the row goes from Ran 2 to Ran 3. */
+.runs .gs[class*="was-"] .name { display: inline-grid; }
+.runs .gs[class*="was-"] .name > span { grid-area: 1 / 1; }
+.runs .gs[class*="was-"] .name > .was { animation: late-hide .3s steps(1) forwards; }
+.runs .gs[class*="was-"] .name > .now { visibility: hidden; animation: late-show .3s steps(1) forwards; }
+.runs .gs.was-ok .st { animation: late-ok .3s steps(1) forwards; }
+.runs .gs.was-bad .st { animation: late-bad .3s steps(1) forwards; }
+.runs:has(.gs[class*="was-"]) > summary::before { animation: late-hold .3s steps(1), pulse 1s ease-in-out .3s infinite; }
+@keyframes late-hide { from { visibility: visible; } to { visibility: hidden; } }
+@keyframes late-show { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes late-ok { from { color: var(--ok); } to { color: transparent; } }
+@keyframes late-bad { from { color: var(--bad); } to { color: transparent; } }
+@keyframes late-hold { from { opacity: 0; } to { opacity: 0; } }
 .runs .gs .hint { min-height: 1.4em; color: var(--dim); font: var(--t-ui) var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .runs .gs .meta { color: var(--dim); flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 .runs > summary { display: flex; align-items: center; }

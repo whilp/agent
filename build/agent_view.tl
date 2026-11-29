@@ -785,7 +785,16 @@ local function group_head(id: integer, g: View.Group, oob?: boolean): string
   local live = g.done < g.n
   local state = if live then "running" elseif g.bad > 0 then "bad" else "ok" end
   local status = if live then "…" elseif g.bad > 0 then "✗" else "✓" end
-  return '<span class="gs ' .. state .. '" id="g-' .. tostring(id) .. '-sum"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. '><span class="st">' .. status .. '</span>' ..
+  local attrs = 'id="g-' .. tostring(id) .. '-sum"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end)
+  -- An action joins a group whose others have all answered: the row keeps saying what it said ("Ran 2 actions",
+  -- ✓) for a moment before it says Running (app.css, .was), so a fast one goes from Ran 2 to Ran 3 with no blip.
+  if live and g.n > 1 and g.done == g.n - 1 then
+    local was = if g.bad > 0 then "bad" else "ok" end
+    return '<span class="gs running was-' .. was .. '" ' .. attrs .. '><span class="st">' .. (if g.bad > 0 then "✗" else "✓" end) ..
+      '</span><span class="name"><span class="was">' .. esc(View.actions_name(g.n - 1, true, g.bad)) .. '</span><span class="now">' ..
+      esc(View.actions_name(g.n, false)) .. "</span></span></span>"
+  end
+  return '<span class="gs ' .. state .. '" ' .. attrs .. '><span class="st">' .. status .. '</span>' ..
     '<span class="name">' .. esc(View.actions_name(g.n, not live, g.bad)) .. "</span></span>"
 end
 

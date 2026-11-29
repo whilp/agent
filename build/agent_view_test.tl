@@ -150,6 +150,19 @@ local function test_consecutive_runs_are_one_group_live()
   assert(later:find('<details class="runs" id="g-2">', 1, true) ~= nil, later)
 end
 
+--- An action that joins a group whose others have answered keeps the row's "Ran 1 action" for a moment (the
+--- page's CSS shows Running after it), so a fast one goes from Ran 1 to Ran 2 with no blip.
+local function test_an_action_joining_an_answered_group_keeps_its_ran_line()
+  local state = View.new()
+  View.render(state, run_call("a", "return 1"))
+  View.render(state, run_result("a", false))
+  local joined = View.render(state, run_call("b", "return 2"))[1]!.data
+  assert(joined:find('<span class="gs running was-ok" id="g-1-sum" hx-swap-oob="outerHTML"><span class="st">✓</span><span class="name">' ..
+      '<span class="was">Ran 1 action</span><span class="now">Running 2 actions</span></span></span>', 1, true) ~= nil, joined)
+  local done = View.render(state, run_result("b", true))[1]!.data
+  assert(done:find('<span class="gs bad" id="g-1-sum" hx-swap-oob="outerHTML"><span class="st">✗</span><span class="name">Ran 2 actions (1 failed)</span>', 1, true) ~= nil, done)
+end
+
 --- A kept session shows the same groups; another tool or a prompt between runs splits them.
 local function test_consecutive_runs_are_one_group_in_a_kept_session()
   local function call(id: string, name: string): Json.Value
