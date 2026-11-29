@@ -6,7 +6,7 @@
 const $ = (id) => document.getElementById(id);
 const scroller = $("scroller"), box = $("text"), form = $("form"), palette = $("palette"), q = $("q");
 const results = $("results"), settings = $("settings"), jump = $("jump"), notice = $("notice");
-const coarse = matchMedia("(pointer: coarse)").matches;
+const coarse = matchMedia("(pointer: coarse), (hover: none)").matches || navigator.maxTouchPoints > 0;
 
 // Themes: the page's colors are tokens of app.css, one block a theme. The server sets
 // <html data-theme> from a cookie, and a palette Theme row sets the cookie and sends a "theme"
@@ -39,6 +39,8 @@ function fit() {
   if (vv) document.body.style.height = Math.round(vv.height) + "px";
   if (scrollY || (vv && vv.offsetTop)) scrollTo(0, 0);
   document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
+  // With the keyboard up there is no home indicator under the composer.
+  document.documentElement.classList.toggle("kb", !!vv && innerHeight - vv.height > 120);
   if (stuck) scroller.scrollTop = scroller.scrollHeight;
 }
 if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
