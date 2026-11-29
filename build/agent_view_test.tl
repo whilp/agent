@@ -408,6 +408,13 @@ local function test_a_prompt_names_its_turn_for_a_fork()
   assert(kept:find('id="pastbar" data-kept="4"', 1, true) ~= nil and kept:find(">Continue<", 1, true) == nil, kept)
 end
 
+--- A setup prompt (the tutorial's) folds to one line that opens to show it.
+local function test_a_setup_prompt_folds_to_one_line()
+  local html = View.user("[setup: tutorial]\nYou teach **me**.")
+  assert(html:find('<details class="msg setup">', 1, true) == 1 and html:find(">tutorial</span> started", 1, true) ~= nil, html)
+  assert(html:find("<strong>me</strong>", 1, true) ~= nil and html:find('class="msg user"', 1, true) == nil, html)
+end
+
 --- A proposal's card names what it changes and why, and tells the page's line what to ask; the answer replaces it in place.
 local function test_a_proposal_shows_a_card_and_its_answer_replaces_it()
   local state = View.new()

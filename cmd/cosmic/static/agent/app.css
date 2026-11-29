@@ -505,6 +505,13 @@ details.msg.report[open] > summary .gist { display: none; }
 /* a function's result in the log: "you ran /sessions", then its rows; the calls ran before a prompt */
 .call.ran { margin: 0 0 2px; font: var(--t-small) var(--mono); color: var(--dim); }
 .call.ran .who { color: var(--ok); }
+/* A setup prompt (the tutorial's): one quiet line that opens to show it. */
+.msg.setup > summary { cursor: pointer; font: var(--t-small) var(--sans); color: var(--dim); list-style: none; }
+.msg.setup > summary::-webkit-details-marker { display: none; }
+.msg.setup > summary::before { content: "▸ "; }
+.msg.setup[open] > summary::before { content: "▾ "; }
+.msg.setup > summary .who { color: var(--ok); }
+.msg.setup > .md { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--line-muted); border-radius: 8px; color: var(--dim); }
 .msg.fn .call { margin: 0 0 4px; font: var(--t-small) var(--mono); color: var(--dim); }
 .msg.fn .call .who { color: var(--ok); }
 .msg.fn .call .fname { color: var(--fg); }

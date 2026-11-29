@@ -120,11 +120,40 @@ of a Mac folder (`-v $PWD/seed:/seed`) is the simplest.
 
 Build in a throwaway container with more memory than the long-running
 one. `bin/zig build boot` runs a 3 GB VM out of memory, so give the
-builder 4 GB and 4 CPUs:
+builder 4 GB and 4 CPUs.
+
+First make an image with what the build needs, so that no build waits on
+`apt-get`. Put this in a `Containerfile`:
 
 ```text
-container run --rm -c 4 -m 4G -v cosmic-work:/work ubuntu:24.04 sh -c '
-  apt-get update -qq && apt-get install -y -qq git curl ca-certificates xz-utils
+FROM ubuntu:24.04
+RUN DEBIAN_FRONTEND=noninteractive apt-get update -qq \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+      git curl ca-certificates xz-utils \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory /src
+WORKDIR /src
+```
+
+and build it once, in the folder that holds it:
+
+```text
+container build -t cosmic-build:24.04 -f Containerfile .
+```
+
+Then make a volume for the builder's caches. It keeps zig's cache and
+cosmic's build directory from one build to the next, so a build after
+the first compiles only what changed. A cold boot takes about 5 minutes;
+a warm one with nothing changed, seconds:
+
+```text
+container volume create -s 20G cosmic-build-cache
+```
+
+Build the first release into the volume (nothing else has it mounted yet):
+
+```text
+container run --rm -c 4 -m 4G -v cosmic-work:/work cosmic-build:24.04 sh -c '
   setpriv --reuid=1001 --regid=1001 --clear-groups \
     env HOME=/work/home PATH=/usr/bin:/bin sh -c "
       umask 077
@@ -329,11 +358,45 @@ sqlite3 /work/home/.local/share/cosmic/agent/sessions.db \
   "VACUUM INTO '/work/home/sessions-backup.db'"
 ```
 
+Ubuntu's base image has no `sqlite3`; the release itself can run the
+same statement through [`cosmic.sqlite`]:
+
+```text
+/work/releases/live -e 'local Sqlite = require("cosmic.sqlite")
+  local db = assert(Sqlite.open("/work/home/.local/share/cosmic/agent/sessions.db"))
+  assert(db:exec("VACUUM INTO '"'"'/work/home/sessions-backup.db'"'"'"))'
+```
+
 Do not build in the long-running container. `bin/zig build boot` runs
-the 3 GB VM out of memory. Build in a throwaway
-`container run --rm -c 4 -m 4G` container as in step 3, and let the
-running container reload the finished tool from the volume. Only one
-build or test run should use a checkout at a time.
+the 3 GB VM out of memory. And do not mount `cosmic-work` in a second
+container while `cosmic-agent` runs: two VMs writing one ext4 volume
+corrupt it. Instead, build a release from a clone on the Mac, in the
+builder with its cache:
+
+```text
+git -C ~/agent-build pull --ff-only
+container run --rm -c 4 -m 4G -v ~/agent-build:/src \
+  -v cosmic-build-cache:/root/.cache cosmic-build:24.04 sh -c '
+    bin/zig build boot
+    out=$(bin/cosmic-bootstrap --standalone build/paths.tl "$PWD")
+    cp "$out/bin/cosmic" /src/.cosmic-linux'
+```
+
+Then move the container's checkout to the same commit, so that the
+page's files match the tool (`git status` first: the agent may have left
+work there), and pipe the tool in as `agent`:
+
+```text
+id=$(git -C ~/agent-build rev-parse --short HEAD)
+container exec -i cosmic-agent setpriv --reuid=agent --regid=agent --init-groups \
+  env -i HOME=/work/home PATH=/usr/bin:/bin sh -c "
+    umask 077; mkdir -p /work/releases/$id
+    cat > /work/releases/$id/cosmic; chmod 700 /work/releases/$id/cosmic" \
+  < ~/agent-build/.cosmic-linux
+```
+
+and flip the links and touch `/work/run/reload` as above. Only one build
+or test run should use a checkout at a time.
 
 ## replacing the container
 
@@ -357,3 +420,5 @@ volume, so a broken loop does not strand the agent.
 - [the agent guide](agent.md): the key, the sandbox, sessions.
 - `cosmic help agent`: the options of `serve`.
 - `cosmic docs cosmic.agent.sessions`: what `sessions.db` keeps.
+
+[`cosmic.sqlite`]: ../../cosmic/sqlite.tl

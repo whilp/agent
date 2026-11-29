@@ -234,6 +234,12 @@ function View.user(text: string, pictures?: string): string
     left = after
   end
   if #calls > 0 then return table.concat(calls) .. View.user(left, pictures) end
+  -- A session's setup prompt ("[setup: tutorial]" first, as /tutorial sends it): one folded line, not a wall of text.
+  local setup, body = text:match("^%[setup: ([^\n%]]+)%]\n(.*)$")
+  if setup ~= nil and body ~= nil then
+    return '<details class="msg setup"><summary><span class="who">' .. esc(setup) .. '</span> started · its instructions</summary>' ..
+      '<div class="md">' .. Highlight.markdown(Html.raw(Markdown.html(body))) .. "</div></details>"
+  end
   if pictures ~= nil and pictures ~= "" then
     return '<div class="msg user">' .. pictures .. (if text ~= "" then '<div class="said">' .. esc(text) .. "</div>" else "" end) .. "</div>"
   end
@@ -1260,7 +1266,9 @@ function View.info(r: View.Row): string
   table.insert(out, '<div class="note" id="pastbar"><span class="where"><span class="sid">' .. tostring(r.id) .. '</span></span> <button type="button" class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>')
   table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
   local function fact(k: string, val: string, exact?: string)
-    if val ~= "" then table.insert(out, "<dt>" .. k .. "</dt><dd" .. (if exact ~= nil then ' title="' .. esc(exact) .. '"' else "" end) .. ">" .. esc(val) .. "</dd>") end
+    if val ~= "" then
+      table.insert(out, "<dt>" .. k .. "</dt><dd" .. (if exact ~= nil then ' title="' .. esc(exact) .. '"' else "" end) .. ">" .. esc(val) .. "</dd>")
+    end
   end
   fact("state", if r.kind == "live" then "live · " .. r.state elseif r.kind == "" then "saved" else r.kind end)
   fact("model", if r.model ~= "" and model_name(r.model) ~= r.model then model_name(r.model) .. " (" .. r.model .. ")" else r.model end)

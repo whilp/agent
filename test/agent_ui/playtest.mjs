@@ -358,6 +358,15 @@ if (process.env.SERVE_MATCH) {
   const switched = await note("opus");
   const notice = (await p.textContent("#notice")) || "";
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
+  // /tutorial: a child whose long teaching prompt folds to one line in its log.
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  await run("/tutorial", "/tutorial");
+  await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 }).catch(() => {});
+  const folded = await p.waitForSelector("#log details.msg.setup:not([open])", { timeout: 8000 }).then(() => true, () => false);
+  check(folded && !(await p.locator("#log .msg.user", { hasText: "What is true about the page" }).count()), "the tutorial's prompt folds to one line");
+  await p.waitForTimeout(600);
+  await shot(p, "t-tutorial");
 }
 
 // Pictures: a paste, a file chosen (shrunk before it goes), a chip's remove button, and a message of a picture alone.
