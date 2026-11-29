@@ -161,6 +161,49 @@ local record History
     next?: string
   end
 
+  --- One recorded API request. Token usage comes from the provider, not inferred cache keys.
+  record Request
+    --- The request row id.
+    id: integer
+    --- The session it belongs to.
+    session: integer
+    --- The reply message sequence, where there is one.
+    seq?: integer
+    --- Unix milliseconds when the request began.
+    started: integer
+    --- The model requested.
+    model: string
+    --- The HTTP status, or zero where none came.
+    status: integer
+    --- Input tokens not read or written in the cache, where reported.
+    input_tokens?: integer
+    --- Output tokens, where reported.
+    output_tokens?: integer
+    --- Input tokens read from cache, where reported.
+    cache_read?: integer
+    --- Input tokens written to the five-minute cache, where reported.
+    cache_write_5m?: integer
+    --- Input tokens written to the one-hour cache, where reported.
+    cache_write_1h?: integer
+    --- Input tokens in total (uncached plus reads and writes), where reported.
+    context?: integer
+    --- The request cost in USD, where known.
+    cost?: number
+    --- The provider diagnostic reason for a cache miss, where reported.
+    cache_miss?: string
+    --- The stored system text's id.
+    system: integer
+    --- The body apart from messages, system and diagnostics; not the raw HTTP request.
+    shape?: integer
+  end
+
+  record Requests
+    --- This page of requests.
+    items: {History.Request}
+    --- The cursor to the next page; nil at the end.
+    next?: string
+  end
+
   --- A place a search found.
   record Hit
     --- The session it is of.
@@ -484,6 +527,39 @@ function History.calls(run: History.Run, q?: History.Query): History.Calls
       call = maybe_text(row, "call"), tool = text(row, "tool"), code = cut(code, #code),
       is_error = int(row, "is_error") ~= 0, bytes = int(row, "bytes"), head = cut(head, #head),
       at = maybe_int(row, "at"),
+    }
+  end
+  return { items = items, next = following }
+end
+
+--- Recorded API requests, newest first: `session` (0: this one), `tree`, `limit`, `after`. The
+--- first request may read a shared prefix from another session. The provider's exact cache boundary is not stored.
+function History.requests(run: History.Run, q?: History.Query): History.Requests
+  local query: History.Query = q or {}
+  local where: mut {string} = {}
+  if query.session ~= nil then where[#where + 1] = "r.session = " .. sid(query.session) end
+  if query.tree ~= nil then where[#where + 1] = "r.session IN " .. tree_of(query.tree) end
+  local at = cursor(query.after)
+  if at[1] ~= nil then where[#where + 1] = "r.id < " .. tostring(at[1]) end
+  local n = limit_of(query)
+  local sql = "SELECT r.id, r.session, r.seq, r.started, r.model, r.status, r.input_tokens, r.output_tokens, " ..
+    "r.cache_read, r.cache_write_5m, r.cache_write_1h, r.context, r.cost, r.cache_miss, r.system, r.shape " ..
+    "FROM requests r WHERE " .. all_of(where) .. " ORDER BY r.id DESC LIMIT " .. tostring(n + 1)
+  local items: mut {History.Request} = {}
+  local following: string? = nil
+  for i, row in ipairs(rows_of(run, sql)) do
+    if i > n then
+      following = tostring((items[#items]!).id)
+      break
+    end
+    items[#items + 1] = {
+      id = int(row, "id"), session = int(row, "session"), seq = maybe_int(row, "seq"),
+      started = int(row, "started"), model = text(row, "model"), status = int(row, "status"),
+      input_tokens = maybe_int(row, "input_tokens"), output_tokens = maybe_int(row, "output_tokens"),
+      cache_read = maybe_int(row, "cache_read"), cache_write_5m = maybe_int(row, "cache_write_5m"),
+      cache_write_1h = maybe_int(row, "cache_write_1h"), context = maybe_int(row, "context"),
+      cost = Json.number_of(row["cost"]), cache_miss = maybe_text(row, "cache_miss"),
+      system = int(row, "system"), shape = maybe_int(row, "shape"),
     }
   end
   return { items = items, next = following }
