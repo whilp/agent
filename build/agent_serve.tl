@@ -1807,16 +1807,22 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     -- To a live session's own page, as a whole page: its events are another stream.
     -- ⌘1 to ⌘9 on the page: slot 1 is the meta session, and slot n the (n-1)th lowest-numbered of the other sessions
-    -- not archived. A slot with no session is a 204, so the page stays where it is.
+    -- not archived. A slot with no session is a 204, so the page stays where it is; so is the slot of the session
+    -- the page already shows (its path in `at`), so ⌘1 on the meta session neither reloads nor scrolls.
     Web.get("/slot/:n", function(req: Web.Request): Web.Response
       local n = id_of(req.params["n"])
       if n == nil or n < 1 then return Web.empty(204) end
+      local query, _ = req:query()
+      local at = if query ~= nil then Url.query_first(query, "at") else nil end
       local meta = root.view.session
-      if n == 1 then return Web.redirect("/") end
+      if n == 1 then
+        if at == "/" or at == "/s/" .. tostring(meta) then return Web.empty(204) end
+        return Web.redirect("/")
+      end
       local ids: mut {integer} = {}
       for _, id in ipairs(Serve.slots(meta, session_rows(false, meta))) do ids[#ids + 1] = id end
       local id = ids[n - 1]
-      if id == nil then return Web.empty(204) end
+      if id == nil or at == "/s/" .. tostring(id) then return Web.empty(204) end
       ran(req, "/go " .. tostring(id))
       return Web.redirect("/s/" .. tostring(id))
     end),

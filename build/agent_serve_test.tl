@@ -1096,6 +1096,14 @@ local function test_a_slot_goes_to_the_meta_session_then_the_lowest_numbered()
     end
     assert(slot(1) == "/" and slot(2) == "/s/3" and slot(3) == "/s/11" and slot(4) == "/s/15", slot(2) .. slot(3))
     assert(slot(5) == "stay" and slot(0) == "stay")
+    -- The slot of the page the keys were pressed on stays.
+    local function from(n: integer, at: string): string
+      local res = get(client, "/slot/" .. tostring(n) .. "?at=" .. at)
+      if res.status == 204 then return "stay" end
+      return res.headers["location"] or tostring(res.status)
+    end
+    assert(from(1, "/") == "stay" and from(1, "/s/7") == "stay" and from(2, "/s/3") == "stay", from(1, "/"))
+    assert(from(1, "/s/3") == "/" and from(2, "/") == "/s/3" and from(3, "/s/3") == "/s/11")
   end)
 end
 

@@ -574,6 +574,12 @@ if (process.env.SERVE_MATCH) {
   const one = await p.waitForURL(origin + "/", { timeout: 8000 }).then(() => true, () => false);
   check(one, "Ctrl+1 goes back to the meta session");
   await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(300);
+  const topBefore = await p.evaluate(() => { window.stayed = true; return document.getElementById("scroller").scrollTop; });
+  await p.keyboard.press("Control+1");
+  await p.waitForTimeout(500);
+  const stay = await p.evaluate(() => ({ stayed: window.stayed === true, top: document.getElementById("scroller").scrollTop }));
+  check(stay.stayed && stay.top >= topBefore, "Ctrl+1 on the meta session stays: no reload, no scroll " + JSON.stringify({ ...stay, topBefore }));
   await p.keyboard.press("Control+9");
   await p.waitForTimeout(500);
   check(new URL(p.url()).pathname === "/", "a slot with no session leaves the page where it is");
