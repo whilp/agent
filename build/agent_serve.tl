@@ -159,6 +159,8 @@ local record Serve
     lane: function(send: function(line: string): boolean, string, parent: integer, task: string): Serve.Feed
     --- Whether a turn is on in any live session.
     busy: function(): boolean
+    --- The root session's id, 0 until its child names it.
+    root: function(): integer
   end
 
   --- What takes the lines of one live child session.
@@ -197,6 +199,11 @@ local record Serve
   build: function(options: Serve.Options): Serve.Built
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
   words: function(content?: Json.Value): string
+  --- What the root is told when a turn of child session `id` ends: a prompt that names the child and its task,
+  --- says how the turn ended, and holds the child's last words (cut to [`Serve.REPORT`] bytes).
+  report: function(id: integer, task: string, ok: boolean, trouble: string, words: string): string
+  --- The most bytes of a child's last words a report holds.
+  REPORT: integer
   --- `line` with an `html` member where it is an assistant's message with words, else as it is.
   with_html: function(line: string): string
   --- The models of OpenRouter's /v1/models reply `body` that take tools, each as {id, name, context, prompt,
@@ -379,6 +386,22 @@ function Serve.models(body: string): {Json.Value}?, string
     return (xid or "") < (yid or "")
   end)
   return Json.array(out), ""
+end
+
+Serve.REPORT = 8000
+
+function Serve.report(id: integer, task: string, ok: boolean, trouble: string, words: string): string
+  local name = task:gsub("%s+", " ")
+  if #name > 80 then name = View.cut(name, 77) .. "..." end
+  local head = "[child #" .. tostring(id) .. (if name ~= "" then " · " .. name else "" end) .. "] "
+  local why = if trouble ~= "" then trouble else "it failed" end
+  local how = if ok then "finished its turn." else "ended its turn early: " .. why .. "." end
+  if words == "" then return head .. how .. " It said nothing." end
+  local said = words
+  if #said > Serve.REPORT then
+    said = View.cut(said, Serve.REPORT) .. "\n\n(cut; Host.history reads the rest)"
+  end
+  return head .. how .. " Its last words:\n\n" .. said
 end
 
 function Serve.words(content?: Json.Value): string
@@ -1012,6 +1035,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         session = function(): integer return lane.view.session end,
       }
     end,
+    root = function(): integer return root.view.session end,
     busy = function(): boolean
       for _, lane in ipairs(lanes) do
         if lane.view.busy and not lane.ended then return true end
@@ -1041,12 +1065,19 @@ function Serve.main(setup: Serve.Setup): integer
     return if kind is string then kind else "" end
   end
 
+  -- What the root's `spawn` and `tell` events go to: set below, once the children's code is made.
+  local on_asked: function(line: string) = function(_line: string) end
+
   --- The pump of the child's lines to `built`, until it ends; then the server goes too.
   local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
     local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
     for line in lines:each() do
       built.feed(line)
       if line:find('"end"', 1, true) ~= nil and kind_of(line) == "end" then busy = false end
+      if (line:find('"spawn"', 1, true) ~= nil or line:find('"tell"', 1, true) ~= nil) then
+        local kind = kind_of(line)
+        if kind == "spawn" or kind == "tell" then Poll.spawn(function() on_asked(line) end) end
+      end
     end
     over = true
     -- A line past the most `lines` holds ends the read with the rest unread, and a
@@ -1079,10 +1110,36 @@ function Serve.main(setup: Serve.Setup): integer
   -- The child sessions the page started, each its own rpc child: they end with the server.
   local children: mut {Child.Handle} = {}
 
-  --- The pump of a child session's lines to its lane, until it ends; the server stays.
-  local function child_pump(running: Child.Handle, lane: Serve.Feed)
+  --- The send of each live child session, by its id: where a `tell` of the root goes.
+  local tells: mut {integer: function(line: string): boolean, string} = {}
+  -- Set once the root's send is made, below: where a child's report goes.
+  local report: function(text: string) = function(_text: string) end
+
+  --- The pump of a child session's lines to its lane, until it ends; the server stays. Each of its turns that
+  --- ends is told to the root, with the child's last words.
+  local function child_pump(running: Child.Handle, lane: Serve.Feed, task: string)
     local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
-    for line in lines:each() do lane.feed(line) end
+    local last = ""
+    for line in lines:each() do
+      lane.feed(line)
+      if line:find('"assistant"', 1, true) ~= nil or line:find('"end"', 1, true) ~= nil then
+        local object, _ = Json.decode_object(line)
+        local kind = if object ~= nil then object["type"] else nil end
+        if object ~= nil and kind == "message" then
+          local m = Json.object_of(object["message"])
+          if m ~= nil and m["role"] == "assistant" then
+            local words = Serve.words(m["content"])
+            if words ~= "" then last = words end
+          end
+        elseif object ~= nil and kind == "end" then
+          local trouble = object["error"]
+          local said = if trouble is string then trouble else "" end
+          report(Serve.report(lane.session(), task, object["ok"] == true, said, last))
+          last = ""
+        end
+      end
+    end
+    tells[lane.session()] = nil
     local cut = lines:failure()
     if cut ~= "" then local _, _ = running:stop() end
     local result = running:wait()
@@ -1090,30 +1147,35 @@ function Serve.main(setup: Serve.Setup): integer
     lane.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
   end
 
-  -- TODO: a server that starts again (deploy/neo/dev-reload.sh) leaves its children ended; start the root's
-  -- children again with --session, as the root goes on with its own.
-  local function spawn(task: string, parent: integer): integer?, string
+  -- TODO: a server that starts again (deploy/neo/dev-reload.sh) leaves its children ended until the root tells
+  -- one again; start the root's children again with --session, as the root goes on with its own.
+  --- Starts a child session of `parent` with `task` as its first prompt ("" for none): a new one, or session `id`
+  --- where given (one the root made, or one that ended). Its id, or nil and why.
+  local function start_child(task: string, parent: integer, id?: integer): integer?, string
     local built = made
     local child_command = setup.child
     if built == nil or over then return nil, "the server is stopping" end
     if child_command == nil then return nil, "this server starts no child session" end
     local argv: mut {string} = {}
-    for i, word in ipairs(child_command) do argv[i] = word end
-    argv[#argv + 1] = "--parent"
-    argv[#argv + 1] = tostring(parent)
+    for _, word in ipairs(child_command) do
+      if id == nil or word ~= "--new" then argv[#argv + 1] = word end
+    end
+    argv[#argv + 1] = if id ~= nil then "--session" else "--parent" end
+    argv[#argv + 1] = tostring(id or parent)
     local started, why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
     if started == nil then return nil, tostring(why) end
     local running = started
     children[#children + 1] = running
     local gone = false
-    local lane = built.lane(function(line: string): boolean, string
+    local function send(line: string): boolean, string
       if gone then return false, "its process ended" end
       local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
       if ok == nil then return false, tostring(trouble) end
       return true, ""
-    end, parent, task)
+    end
+    local lane = built.lane(send, parent, task)
     Poll.spawn(function()
-      child_pump(running, lane)
+      child_pump(running, lane, task)
       gone = true
     end)
     -- Its first event names its session, which is the page's address of it.
@@ -1124,12 +1186,56 @@ function Serve.main(setup: Serve.Setup): integer
       waited = waited + DRAIN_STEP_NS
     end
     if lane.session() == 0 then return nil, "its process ended before it started" end
+    tells[lane.session()] = send
     if task ~= "" then
-      local line = assert(Json.encode({ type = "prompt", text = task }))
-      local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
-      if ok == nil then return nil, "its first prompt: " .. tostring(trouble) end
+      local ok, trouble = send(assert(Json.encode({ type = "prompt", text = task })))
+      if not ok then return nil, "its first prompt: " .. trouble end
     end
     return lane.session(), ""
+  end
+
+  local function spawn(task: string, parent: integer): integer?, string
+    return start_child(task, parent)
+  end
+
+  --- What the root's `spawn` and `tell` events ask: a child started, or a prompt sent to one.
+  local function asked(line: string)
+    local object, _ = Json.decode_object(line)
+    if object == nil then return end
+    local kind, given = object["type"], object["id"]
+    local text = if object["task"] ~= nil then object["task"] else object["text"] end
+    local id = if given is number then math.tointeger(given) else nil end
+    if id == nil or not (text is string) then return end
+    local b = made
+    if b == nil then return end
+    local parent = b.root()
+    if kind == "spawn" then
+      local _, why = start_child(text, parent, id)
+      if why ~= "" then report("[child #" .. tostring(id) .. "] did not start: " .. why) end
+      return
+    end
+    local send = tells[id]
+    if send == nil then
+      -- A child that ended (or a server that started again) is started again, and the prompt is its first.
+      local _, why = start_child(text, parent, id)
+      if why ~= "" then report("[child #" .. tostring(id) .. "] did not start again: " .. why) end
+      return
+    end
+    local ok, trouble = send(assert(Json.encode({ type = "prompt", text = text })))
+    if not ok then report("[child #" .. tostring(id) .. "] was not told: " .. trouble) end
+  end
+
+  on_asked = asked
+
+  --- Passes one line to the root's child.
+  local function send_root(line: string): boolean, string
+    local running = child
+    if running == nil then return false, "it has not started: set the API key under Settings" end
+    if over then return false, "its process ended" end
+    local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
+    if ok == nil then return false, tostring(trouble) end
+    if kind_of(line) ~= "abort" then busy = true end
+    return true, ""
   end
 
   local built = Serve.build{
@@ -1147,17 +1253,13 @@ function Serve.main(setup: Serve.Setup): integer
       local ok, why = begin()
       if not ok and why ~= "" then say("serve: the session did not start: " .. why) end
     end,
-    send = function(line: string): boolean, string
-      local running = child
-      if running == nil then return false, "it has not started: set the API key under Settings" end
-      if over then return false, "its process ended" end
-      local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
-      if ok == nil then return false, tostring(trouble) end
-      if kind_of(line) ~= "abort" then busy = true end
-      return true, ""
-    end,
+    send = send_root,
   }
   made = built
+  report = function(text: string)
+    local ok, trouble = send_root(assert(Json.encode({ type = "prompt", text = text })))
+    if not ok then say("serve: a child's report did not reach the root: " .. trouble) end
+  end
   local failed = ""
   local listener = Net.tcp(setup.bind or "127.0.0.1", port)
   if socket ~= nil then

@@ -40,6 +40,15 @@ const RUN_EDIT = 'local n = Host.edit("src/http.tl", {\n  { old = "local RETRIES
 
 const MD = "## Plan\n\nI will **read** the file, then change `main.tl`:\n\n- parse the flags\n- run the command\n- print a summary\n\n| step | time |\n|---|---|\n| parse | 1 ms |\n| run | 40 ms |\n\n```lua\nlocal function main(args)\n  return run(parse(args))\nend\n```\n\n> A quote, and <b>raw html</b> that stays text.\n\nThat is all.";
 const SCRIPTS = {
+  // The root starts two children (rpc --children's spawn events) and ends its turn; their reports start its next.
+  async split() {
+    say("I'll split this across two children.");
+    let next = 200 + (process.pid % 50) * 2;
+    emit({ type: "spawn", id: next, task: "count the files under src" });
+    emit({ type: "spawn", id: next + 1, task: "list the TODOs under src" });
+    await sleep(300);
+    say("Started children #" + next + " and #" + (next + 1) + "; their reports will come when they finish.");
+  },
   async markdown() { if (await stream(MD)) say(MD); },
   async tools() {
     const a = "Let me look at the tree first.";
@@ -89,7 +98,10 @@ async function run(text) {
   if (turn !== mine) return;
   emit(mine.aborted ? { type: "end", ok: false, error: "aborted" } : { type: "end", ok: true });
   turn = null;
+  const next = waiting.shift();
+  if (next !== undefined) { emit({ type: "message", message: { role: "user", content: next } }); run(next); }
 }
+const waiting = [];
 
 // A child session (serve's --new --parent <id>, or --session <id>) names an id of its own.
 const argAfter = (name) => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
@@ -99,7 +111,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   let c;
   try { c = JSON.parse(line); } catch { emit({ type: "error", error: "not JSON: " + line }); return; }
   if (c.type === "prompt" || c.type === "follow_up") {
-    if (turn) { emit({ type: "error", error: "a turn is in progress" }); return; }
+    // As the real rpc does, a prompt that comes during a turn waits for it to end.
+    if (turn) { waiting.push(c.text); return; }
     emit({ type: "message", message: { role: "user", content: c.text } });
     run(c.text);
   } else if (c.type === "steer") emit({ type: "message", message: { role: "user", content: c.text } });

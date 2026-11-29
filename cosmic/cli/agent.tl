@@ -219,6 +219,11 @@ local function serve_spec(): mut {string: Flags.Option}
   return spec
 end
 
+--- rpc's: a waiting session's, and whether it is the root of a tree of sessions, as serve runs it.
+local rpc_spec = waiting_spec()
+rpc_spec["--children"] = { about = "let snippets start and message child sessions (Host.session_start, " ..
+    "Host.session_send), which the program that reads the events runs, as serve does" }
+
 local ask_spec = session_spec()
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
@@ -236,7 +241,7 @@ local command: Flags.Command = {
       usage = "[options] [prompt...]", spec = ask_spec },
     chat = { about = "a conversation, a prompt a line, until /exit", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
-    rpc = { about = "one session for another program, as JSON lines", spec = waiting_spec() },
+    rpc = { about = "one session for another program, as JSON lines", spec = rpc_spec },
     serve = { about = "one session as a web page on this machine", spec = serve_spec() },
     sessions = { about = "the newest sessions in this directory" },
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",

@@ -112,6 +112,10 @@ local record Tools
     --- What pushes the working directory's branches to its origin on GitHub and opens pull requests of them
     --- (cosmic.agent.github), for git.push and github.pr; nil for no GitHub credential.
     github?: AgentGithub.Forge
+    --- What serves session.start (`{task}`: a child session, its id) and session.send (`{id, text}`: a prompt to a
+    --- child), which the program that runs the agent does (rpc under serve, [`Agent.Options`] `sessions`); nil for
+    --- none, and a snippet's call fails.
+    sessions?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
     --- Whether the user stopped the turn: a tool that waits asks it, and
     --- ends its wait when it says so.
     stopped?: function(): boolean
@@ -561,9 +565,17 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       return served_git(context, name, given)
     end
     if name == "git.push" or name == "github.pr" then return served_github(context, name, given) end
+    if name == "session.start" or name == "session.send" then
+      local sessions = context.sessions
+      if sessions == nil then
+        return nil, Failure.new(name .. ": this session starts no child session: only the root session of serve does")
+      end
+      return sessions(name, given)
+    end
     if name ~= "mcp.servers" and name ~= "mcp.tools" and name ~= "mcp.call" then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
           ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.push, github.pr, " ..
+          "session.start, session.send, " ..
           "mcp.servers, mcp.tools, mcp.call and use")
     end
     local set = context.mcp
@@ -608,6 +620,7 @@ end
 local SERVED <const>: {string: boolean} = {
   ["history"] = true, ["store.get"] = true, ["store.put"] = true, ["cosmic"] = true,
   ["git.add"] = true, ["git.commit"] = true, ["git.branch"] = true, ["git.push"] = true, ["github.pr"] = true,
+  ["session.start"] = true, ["session.send"] = true,
   ["mcp.servers"] = true, ["mcp.tools"] = true, ["mcp.call"] = true,
 }
 
@@ -719,6 +732,7 @@ local function served(context: Tools.Context): Worker.Serve
     if SERVED[name] ~= true then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
           ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.push, github.pr, " ..
+          "session.start, session.send, " ..
           "mcp.servers, mcp.tools, mcp.call, use " ..
           "and answer")
     end

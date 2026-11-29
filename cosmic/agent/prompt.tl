@@ -43,6 +43,9 @@ local record Prompt
     --- The branch prefix of the agent's GitHub forge (cosmic.agent.github), where a credential is set:
     --- the prompt then says how a snippet pushes and opens a pull request. Nil for no GitHub credential.
     github?: string
+    --- Whether this is the root of a tree of sessions, whose snippets start and message child sessions
+    --- ([`Host.session_start`]): the prompt then says how. False where nil.
+    children?: boolean
   end
 end
 
@@ -148,6 +151,7 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
     instructions = if #instructions > 0 then instructions else nil end,
     modules = modules,
     github = if run and options ~= nil then options.github else nil end,
+    children = run and options ~= nil and options.children == true,
   })
 end
 

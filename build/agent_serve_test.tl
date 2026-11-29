@@ -896,3 +896,14 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     assert(get(client, "/ui/palette").body:find("ended", 1, true) ~= nil)
   end)
 end
+
+--- A child's report names it and its task, says how its turn ended, and holds its last words, cut where long.
+local function test_a_childs_report_names_it_and_holds_its_last_words()
+  local done = Serve.report(9, "count  the\nfiles", true, "", "There are **3**.")
+  assert(done == "[child #9 · count the files] finished its turn. Its last words:\n\nThere are **3**.", done)
+  local failed = Serve.report(9, "", false, "HTTP 500", "")
+  assert(failed == "[child #9] ended its turn early: HTTP 500. It said nothing.", failed)
+  local long = Serve.report(9, string.rep("t", 200), true, "", string.rep("w", Serve.REPORT + 10))
+  assert(long:find(string.rep("t", 77) .. "...]", 1, true) ~= nil and long:find("(cut; Host.history reads the rest)", 1, true) ~= nil)
+  assert(#long < Serve.REPORT + 200, tostring(#long))
+end

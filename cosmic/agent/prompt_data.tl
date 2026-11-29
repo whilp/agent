@@ -48,6 +48,8 @@ local record PromptData
     run: boolean
     --- The branch prefix a snippet pushes under (Host.git_push), where run is offered and a GitHub credential is set.
     github?: string
+    --- Whether this is the root of a tree of sessions, which starts and messages child sessions, where run is offered.
+    children: boolean
     --- The project's instructions.
     instructions?: {Instructions}
     --- The cosmic.* modules a snippet may require, a line each ([`Host.modules`]); nil where run is not offered.

@@ -62,6 +62,11 @@
 ---     {"type":"end","ok":true}             the turn ended; when ok is
 ---                                          false, "error" says why
 ---     {"type":"error","error":"..."}       a command was refused
+---     {"type":"spawn","id":9,"task":"..."} rpc --children: a snippet made
+---                                          child session 9 (Host.session_start);
+---                                          the reader runs it (serve does)
+---     {"type":"tell","id":9,"text":"..."}  rpc --children: a prompt for
+---                                          child session 9 (Host.session_send)
 ---
 --- rpc reads commands, one JSON object a line, until standard input ends:
 ---
@@ -102,6 +107,7 @@ local Hash = require("cosmic.hash")
 local Worker = require("cosmic.agent.worker")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Failure = require("cosmic.failure")
 local Number = require("cosmic.number")
 local String = require("cosmic.string")
 local Poll = require("cosmic.poll")
@@ -622,7 +628,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base, cwd = here,
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
-      { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end }),
+      { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
+        children = got.set["--children"] == true }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
     mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
@@ -932,6 +939,42 @@ local function switch(r: Run, s: Agent.Session, name: string): boolean, string
   return true, ""
 end
 
+--- What serves session `s`'s session.start and session.send under `rpc --children`: a child session is made here,
+--- in sessions.db, and the program that reads the events (serve) runs it, told by a `spawn` event
+--- (`{"type":"spawn","id":9,"task":"..."}`); a prompt to a child is a `tell` event (`{"type":"tell","id":9,"text":"..."}`).
+local function children(r: Run, s: Agent.Session): function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+  return function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+    local db, parent = s.db, s.id
+    if db == nil or parent == nil then
+      return nil, Failure.new(name .. ": this session is kept nowhere")
+    end
+    if name == "session.start" then
+      local task = args["task"]
+      if not (task is string) or task:match("^%s*$") ~= nil then
+        return nil, Failure.new("session.start: the call has no task")
+      end
+      local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1), parent)
+      if id == nil then return nil, Failure.new("session.start: " .. why) end
+      emit(r, { type = "spawn", id = id, task = task })
+      return { id = id }
+    end
+    local given, text = args["id"], args["text"]
+    local id = if given is number then math.tointeger(given) else nil end
+    if id == nil then return nil, Failure.new("session.send: the call names no session's id") end
+    if not (text is string) or text:match("^%s*$") ~= nil then
+      return nil, Failure.new("session.send: the call has no text")
+    end
+    local rows, why = db:rows("SELECT parent FROM sessions WHERE id = ?1", { { integer = id } })
+    if rows == nil then return nil, Failure.new("session.send: " .. tostring(why)) end
+    local row = rows[1]
+    if row == nil or row:is_null(1) or row:integer(1) ~= parent then
+      return nil, Failure.new("session.send: session " .. tostring(id) .. " is no child of this session")
+    end
+    emit(r, { type = "tell", id = id, text = text })
+    return true
+  end
+end
+
 local function rpc(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("rpc: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "rpc" }))
@@ -971,6 +1014,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         end
       end
     end
+    if got.set["--children"] == true then s.sessions = children(r, s) end
     emit(r, { type = "session", id = s.id or 0, unfinished = s:unfinished(), model = s.model })
     while true do
       local c = table.remove(queue, 1)
@@ -1501,6 +1545,8 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end
   end
   child[#child + 1] = "--new"
+  -- The root's snippets start and message children; a child's start none, so the tree is one deep.
+  command[#command + 1] = "--children"
   -- Each read opens the store and closes it again, so the page holds no handle while the child writes.
   local here = cwd(r)
   local Page = require("build.agent_serve")

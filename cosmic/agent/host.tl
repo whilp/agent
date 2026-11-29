@@ -835,6 +835,28 @@ function Host.git_push(branch: string): Host.Pushed
   return { branch = name, oid = oid }
 end
 
+--- Starts a child session with `task` as its first prompt: its session's id. The child is a session of its own,
+--- which the person may open and talk to; when each of its turns ends, its last words come to this session as a
+--- prompt that begins "[child #id". Only the root session of `cosmic agent serve` starts children; elsewhere it
+--- raises.
+function Host.session_start(task: string): integer
+  local got, why = Host.call("session.start", { task = task })
+  local fields, _ = Json.to_object(got)
+  local given = if fields ~= nil then fields["id"] else nil end
+  local id = if given is number then math.tointeger(given) else nil end
+  if id == nil then
+    error("host: session_start: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
+  end
+  return id
+end
+
+--- Sends `text` to child session `id` as its next prompt: at once where it is idle, after its turn where it is
+--- working, started again where it ended. Raises where `id` is no child of this session.
+function Host.session_send(id: integer, text: string)
+  local _, why = Host.call("session.send", { id = id, text = text })
+  if why ~= nil then error("host: session_send: " .. tostring(why), 2) end
+end
+
 --- Opens the pull request `pull` on the origin on GitHub, a draft unless `draft` is false. Raises where it refuses,
 --- or where no GitHub credential is set.
 function Host.github_pr(pull: Host.NewPull): Host.Pull

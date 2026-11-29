@@ -427,3 +427,26 @@ local function test_the_command_line_is_refused_where_it_should_be()
   assert(cli({ "sessions" }, KEYED, {}).code == 0)
   assert(assert(Fs.stat(home .. "/.local/share/cosmic/agent/sessions.db")).mode & 0x1ff == 0x180)
 end
+
+--- rpc --children: a snippet starts a child session, made here as a child of this one and told to the program
+--- that reads the events, and sends it a prompt; the prompt says how. Without it, or to a session that is no
+--- child, the call fails.
+local function test_rpc_children_start_and_tell_child_sessions()
+  home = scratch()
+  local code = 'local id = Host.session_start("count the files")\nHost.session_send(id, "and the lines")\n' ..
+    'local ok, why = pcall(Host.session_send, 1, "x")\nprint(id, ok, why)'
+  local r, a = cli({ "rpc", "--children" }, KEYED, { { content = { run_call("t1", code) }, stop_reason = "tool_use" },
+    text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(r.code == 0, r.out .. r.err)
+  local spawned = r.out:match('{"id":(%d+),"task":"count the files","type":"spawn"}')
+  assert(spawned ~= nil, r.out)
+  assert(r.out:find('{"id":' .. spawned .. ',"text":"and the lines","type":"tell"}', 1, true) ~= nil, r.out)
+  assert(said(a, 2):find("is no child of this session", 1, true) ~= nil, said(a, 2))
+  assert(agent_fixture.said_whole(a, 1):find("root of a tree of sessions", 1, true) ~= nil)
+  local plain: Api
+  r, plain = cli({ "rpc" }, KEYED, { { content = { run_call("t1", 'local ok, why = pcall(Host.session_start, "x")\nprint(ok, why)') },
+    stop_reason = "tool_use" }, text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(r.out:find('"type":"spawn"', 1, true) == nil, r.out)
+  assert(said(plain, 2):find("starts no child session", 1, true) ~= nil, said(plain, 2))
+  assert(agent_fixture.said_whole(plain, 1):find("root of a tree of sessions", 1, true) == nil)
+end
