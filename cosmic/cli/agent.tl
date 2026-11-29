@@ -60,8 +60,12 @@
 ---
 --- Model and session:
 ---
---- - `--model opus|sonnet|haiku` picks the latest of each (default sonnet). A name with a slash
----   (`openai/gpt-5`) is an OpenRouter model, called with OPENROUTER_API_KEY.
+--- - `--model opus|sonnet|haiku` picks the latest of each (default sonnet). A name with a
+---   slash (`openai/gpt-5`) is an OpenRouter model, called with OPENROUTER_API_KEY
+---   (`cosmic docs cosmic.agent.openrouter`).
+--- - `--provider anthropic|openrouter` says where the conversation goes where no
+---   `--model` names it (default anthropic, or `COSMIC_AGENT_PROVIDER`). With
+---   openrouter, `--model` names any OpenRouter model that takes tools.
 --- - `--effort low|medium|high|xhigh|max` sets how hard it thinks
 ---   (default low for haiku, medium for the rest).
 --- - `--budget tokens=N,cost=USD,turns=N,time=N[s|m|h]` caps what each
@@ -162,6 +166,9 @@ local Flags = require("cosmic.flags")
 
 local model: Flags.Option = { value = "name", about = "the latest of opus, sonnet or haiku, or an OpenRouter model such as openai/gpt-5 (needs OPENROUTER_API_KEY; default sonnet, or the session's own)",
   choices = { "opus", "sonnet", "haiku" } }
+local provider: Flags.Option = { value = "name", about = "where the conversation goes: anthropic (the default) or " ..
+    "openrouter, which needs OPENROUTER_API_KEY (default COSMIC_AGENT_PROVIDER)",
+  choices = { "anthropic", "openrouter" } }
 local effort: Flags.Option = { value = "level", about = "how hard it thinks (default low for haiku, medium for the rest, as cosmic.agent sets it)",
   choices = { "low", "medium", "high", "xhigh", "max" } }
 local continue_: Flags.Option = { about = "go on with the newest session in this directory " ..
@@ -173,7 +180,7 @@ local session: Flags.Option = { value = "id", about = "go on with the session of
 local parent: Flags.Option = { value = "id", about = "with --new: start the session as a child of the session of this id" }
 local sandbox: Flags.Option = { value = "mode", about = "what the tools may change",
   choices = { "write", "read", "off" }, default = "write" }
-local network: Flags.Option = { about = "let snippets (Host.fetch, cosmic.http) and their programs reach the network" }
+local network: Flags.Option = { about = "let snippets (cosmic.fetch, cosmic.http) and their programs reach the network" }
 local connect: Flags.Option = { value = "host:port", about = "let the tools reach this target too: an address " ..
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local grant: Flags.Option = { value = "path[:rwxc]",
@@ -191,7 +198,7 @@ local mcp: Flags.Option = { value = "file",
 --- The options of a command that runs a session.
 local function session_spec(): mut {string: Flags.Option}
   return {
-    ["--model"] = model, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
+    ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork, ["--parent"] = parent,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,

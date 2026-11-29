@@ -96,7 +96,10 @@
 local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
+local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
+local OpenRouter = require("cosmic.agent.openrouter")
+local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
 local Verb = require("cosmic.cli.agent")
 local Clock = require("cosmic.clock")
@@ -491,14 +494,72 @@ end
 --- A session and the descriptor of its lock ([`hold_session`]), or nil where none was held.
 local type Opened = {session: Agent.Session, lock: integer?}
 
---- The model `name` names: opus, sonnet or haiku is the latest of each ([`Agent.MODELS`]), and a name with a
---- slash is OpenRouter's (openai/gpt-5) as it is, as is a Claude API name (claude-opus-5-5). Nil for any other.
-local function model_of(name: string): string?
-  if Auth.routed(name) or name:match("^claude%-") ~= nil then
-    return if name:match("^[%w._:/-]+$") then name else nil end
+--- Where a run sends its conversation, and how it signs.
+local record Backend
+  provider: Provider
+  --- The model, as the provider names it.
+  model: string
+  sign: Auth.Sign
+  --- The API's root.
+  base: string
+end
+
+--- The backend the model `name` names: opus, sonnet or haiku is the latest of each ([`Agent.MODELS`]), a name with a
+--- slash is OpenRouter's (openai/gpt-5) as it is, and a Claude API name (claude-opus-5-5) is as it is. Nil and why
+--- where the name is no model, or the credential it needs is unset.
+local function backend_for(r: Run, name: string): Backend?, string
+  local env = env_of(r)
+  if Auth.routed(name) then
+    if name:match("^[%w._:/-]+$") == nil then
+      return nil, "--model " .. name .. " is not an OpenRouter model: name it maker/model, such as anthropic/claude-haiku-4.5"
+    end
+    local sign, why = OpenRouter.sign(env)
+    if sign == nil then return nil, why end
+    return { provider = OpenRouter.provider, model = name, sign = sign, base = OpenRouter.base_url(env) }, ""
   end
-  return if name == "opus" then Agent.MODELS.opus elseif name == "sonnet" then Agent.MODELS.sonnet
-    elseif name == "haiku" then Agent.MODELS.haiku else nil end
+  local model: string? = nil
+  if name:match("^claude%-") ~= nil and name:match("^[%w._:-]+$") ~= nil then
+    model = name
+  else
+    model = if name == "opus" then Agent.MODELS.opus elseif name == "sonnet" then Agent.MODELS.sonnet
+      elseif name == "haiku" then Agent.MODELS.haiku else nil
+  end
+  if model == nil then
+    return nil, "a model is opus, sonnet, haiku, claude-..., or an OpenRouter model (maker/model)"
+  end
+  local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
+  local sign, why = Auth.from(env, base)
+  if sign == nil then return nil, why end
+  return { provider = Anthropic.provider, model = model, sign = sign, base = base }, ""
+end
+
+--- The backend `got` names: --model, else `kept` (the model a session used last), else the default. A model named
+--- maker/model goes to OpenRouter by itself; --provider (or COSMIC_AGENT_PROVIDER) says it where no model is named.
+--- With only an OpenRouter key, a run that names no model goes to OpenRouter. Nil and why where it cannot be had.
+local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, string
+  local asked = got.values["--model"]
+  local name = asked or kept
+  local named = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER")
+  if named == "" then named = nil end
+  if named ~= nil and named ~= "anthropic" and named ~= "openrouter" then
+    return nil, "--provider is anthropic or openrouter"
+  end
+  if named == "openrouter" and name == nil then
+    return nil, "--provider openrouter needs --model maker/model, such as anthropic/claude-haiku-4.5 " ..
+      "(the models are listed at https://openrouter.ai/models)"
+  end
+  if name ~= nil and named ~= nil and Auth.routed(name) ~= (named == "openrouter") then
+    return nil, "--model " .. name .. " does not go with --provider " .. named .. ": OpenRouter's models are named maker/model"
+  end
+  if name == nil then
+    name = Agent.MODEL
+    local own, _ = Auth.from(env_of(r), r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
+    local other, _ = OpenRouter.sign(env_of(r))
+    if named == "openrouter" or (named == nil and own == nil and other ~= nil) then name = Auth.OPENROUTER_MODEL end
+  end
+  return backend_for(r, name)
+end
+
 end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.
@@ -512,18 +573,6 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     local b, budget_why = budget_of(limits)
     if b == nil then return nil, budget_why end
     budget = b
-  end
-  local model = model_of(got.values["--model"] or Agent.MODEL)
-  if model == nil then
-    return nil, "--model is opus, sonnet, haiku or an OpenRouter model (maker/model)"
-  end
-  local env = env_of(r)
-  local anthropic = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
-  -- With only an OpenRouter key, a session the command line names no model for goes to OpenRouter.
-  if got.values["--model"] == nil then
-    local own, _ = Auth.from(env, anthropic)
-    local other, _ = Auth.openrouter(env)
-    if own == nil and other ~= nil then model = Auth.OPENROUTER_MODEL end
   end
   local forge, forge_why = AgentGithub.from(r.io.env)
   if forge == nil then return nil, tostring(forge_why) end
@@ -574,6 +623,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     return nil, why
   end
   local held: {Json.Value} = {}
+  local kept_model: string? = nil
   local restarts, ended = 0, true
   local forked: integer? = nil
   if id ~= nil then
@@ -581,9 +631,12 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if loaded == nil then return refused(why) end
     held, restarts, ended = loaded.messages, loaded.restarts, loaded.ended
     -- A session goes on with the model it used last, unless one is named.
-    if got.values["--model"] == nil then model = loaded.model end
+    kept_model = loaded.model
     if fork then forked, id, restarts = id, nil, 0 end
   end
+  local chosen, chosen_why = backend(r, got, kept_model)
+  if chosen == nil then return refused(chosen_why) end
+  local model, sign, base = chosen.model, chosen.sign, chosen.base
   -- The policy and the MCP servers before a new session's row, so a refused one leaves none.
   local policy, policy_why = policy_of(r, got, here)
   if policy == nil and policy_why ~= "" then return refused(policy_why) end
@@ -592,9 +645,6 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local commands = got.set["--commands"] == true
   local modules, modules_why = modules_of(got)
   if modules == nil and modules_why ~= "" then return refused(modules_why) end
-  local routed, sign_why = Auth.route(env, anthropic, model)
-  if routed == nil then return refused(sign_why) end
-  local sign, base = routed.sign, routed.base
   local now = Clock.now_ns() // Clock.seconds(1)
   if id == nil then
     -- A fork copies all the other session kept; this run goes on in the copy, and the other is left as it was.
@@ -634,14 +684,14 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if root_arg ~= nil then
     root_id = Number.integer(root_arg)
   end
-  local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base, cwd = here,
-    send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
+  local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
+    provider = chosen.provider, cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
         children = got.set["--children"] == true or root_arg ~= nil, root = root_id }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
     mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
-  if budget ~= nil and budget.cost ~= nil and Agent.cost(model, {}) == nil then
+  if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
   end
@@ -932,16 +982,13 @@ local function resume(r: Run, got: Flags.Parsed): integer
   end, true)
 end
 
---- Points `s` at the model `name` names ([`model_of`]) from its next request, at the API and with the credential
+--- Points `s` at the model `name` names ([`backend_for`]) from its next request, at the API and with the credential
 --- that model takes: true, or false and why, with `s` as it was.
 local function switch(r: Run, s: Agent.Session, name: string): boolean, string
-  local model = model_of(name)
-  if model == nil then
-    return false, "a model is opus, sonnet, haiku, claude-..., or an OpenRouter model (maker/model)"
-  end
-  local routed, why = Auth.route(env_of(r), r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com", model)
-  if routed == nil then return false, why end
-  s.model, s.sign, s.base_url, s.effort = model, routed.sign, routed.base, Agent.effort(model)
+  local chosen, why = backend_for(r, name)
+  if chosen == nil then return false, why end
+  s.model, s.sign, s.base_url, s.provider = chosen.model, chosen.sign, chosen.base, chosen.provider
+  s.effort = Agent.effort(chosen.model)
   -- The last reply is the old API's: the next asks for no diagnosis against it.
   s.last_reply = ""
   return true, ""
@@ -1311,7 +1358,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
   if api ~= nil then connect[#connect + 1] = api end
   -- A session may be pointed at an OpenRouter model between turns ([`switch`]).
-  connect[#connect + 1] = assert(target_of(Auth.OPENROUTER))
+  local via = target_of(OpenRouter.base_url(env_of(r)))
+  if via ~= nil then connect[#connect + 1] = via end
   for _, target in ipairs(AgentGithub.reaches(r.io.env)) do connect[#connect + 1] = target end
   local held_servers: mut {Sandbox.Policy} = {}
   for _, server in ipairs(servers) do
