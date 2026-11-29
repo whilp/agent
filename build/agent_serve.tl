@@ -63,6 +63,11 @@ local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local type Tailscale = require("cosmic.tailscale")
 local type Sessions = require("cosmic.agent.sessions")
+
+--- The first project's id ([`Sessions.HOME`]): the one a session the store names no project of is in.
+local HOME <const> = 1
+--- The role of a project's meta session ([`Sessions.META`]).
+local META_ROLE <const> = "meta"
 local Settings = require("cosmic.agent.settings")
 
 local record Serve
@@ -101,10 +106,13 @@ local record Serve
     assets?: Assets.Source
     --- As in [`Web.TailnetOptions`]: a test's stand-in for the daemon.
     whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
-    --- Starts a session, a sibling of the meta session (`parent` is not used: sessions are no one's children), and
+    --- Starts a session, a sibling of the meta session `parent` (0: the first one), in its project, and
     --- gives it `task` as its first prompt ("" for none), with `with` (a role, say) added to its config: its session's
     --- id, or nil and why. Nil where the page may start none.
     spawn?: function(task: string, parent: integer, with?: Config.Settings): integer?, string
+    --- Starts a new meta session for project `project` ([`Sessions.projects`]), which manages that project's
+    --- sessions: its id, or nil and why. Nil where the page may start none.
+    found?: function(project: integer): integer?, string
     --- Starts session `id` again, one that is not live (a server that started again leaves its sessions asleep);
     --- `parent` is not used: true, or false and why. Nil where the page starts none.
     wake?: function(id: integer, parent: integer): boolean, string
@@ -163,6 +171,10 @@ local record Serve
     value?: function(name: string): string?
     --- Archives session `id`, or unarchives it where `on` is false: true, or false and why. Nil where none may be.
     archive?: function(id: integer, on: boolean): boolean, string
+    --- The projects not archived, the first first ([`Sessions.projects`]). Nil where the page has none.
+    projects?: function(): {Sessions.Project}?, string
+    --- Makes a project named `name` ([`Sessions.new_project`]): its id, or nil and why. Nil where none may be made.
+    new_project?: function(name: string): integer?, string
     --- Names session `id` `name` ("" lets its name go): true, or false and why. Nil where none may be.
     rename?: function(id: integer, name: string): boolean, string
     --- A new session (a child of `parent` where it is not 0), that holds the first `keep` messages of session `id` and goes on with
@@ -237,6 +249,10 @@ local record Serve
     busy_of: function(id: integer): boolean
     --- The root session's id, 0 until its child names it.
     root: function(): integer
+    --- The meta session of session `id`'s project ([`Sessions.projects`]), 0 for none.
+    meta_of: function(id: integer): integer
+    --- Takes one line of live session `id`'s (the root's where it is not live).
+    feed_of: function(id: integer, line: string)
   end
 
   --- What takes the lines of one live child session.
@@ -779,6 +795,67 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
   local function forget_list() listed_at, keyed_at = -1, -1 end
 
+  -- The projects, read again at most once in 1.5 s, as the sessions are.
+  local projects_rows: {Sessions.Project} = {}
+  local projects_at = -1
+  local function projects(): {Sessions.Project}
+    local read = options.library.projects
+    if read == nil then return {} end
+    local now = Clock.monotonic_ns()
+    if projects_at < 0 or now - projects_at > 1500 * 1000 * 1000 then
+      local list, _ = read()
+      projects_rows, projects_at = list or {}, now
+    end
+    return projects_rows
+  end
+
+  --- The kept summary of session `id`; nil where none is kept. A session made a moment ago is read afresh.
+  local function summary(id: integer): Sessions.Summary?
+    if id <= 0 then return nil end
+    for _, one in ipairs(listed()) do
+      if one.id == id then return one end
+    end
+    listed_at = -1
+    for _, one in ipairs(listed()) do
+      if one.id == id then return one end
+    end
+    return nil
+  end
+
+  --- The project session `id` is in: the first where none is known.
+  local function project_of(id: integer): integer
+    local one = summary(id)
+    return if one ~= nil then one.project or HOME else HOME end
+  end
+
+  --- The meta session of project `p`: the server's first (the root lane) for its own project, else the newest kept
+  --- one its config marks; 0 for none.
+  local function meta_of(p: integer): integer
+    local first = root.view.session
+    if first > 0 and project_of(first) == p then return first end
+    local found = 0
+    for _, one in ipairs(listed()) do
+      if one.meta == true and one.archived ~= true and (one.project or HOME) == p and one.id > found then
+        found = one.id
+      end
+    end
+    return found
+  end
+
+  --- The page's address of session `id`: `/` for the server's first meta session.
+  local function url_of(id: integer): string
+    if id == root.view.session then return "/" end
+    return "/s/" .. tostring(id)
+  end
+
+  --- The name of project `p`: "" where it is not known.
+  local function project_name(p: integer): string
+    for _, one in ipairs(projects()) do
+      if one.id == p then return one.name end
+    end
+    return ""
+  end
+
   -- The ids of the sessions a page may link to: the live ones and the kept ones of this directory, read again at
   -- most once a second.
   local known_ids: {integer: boolean} = {}
@@ -823,7 +900,10 @@ function Serve.build(options: Serve.Options): Serve.Built
     -- The header names the session; the model, size and cost are the composer's and the meter's.
     -- The id's "#" is the stylesheet's, so it is not linked to the page it is on.
     local text = if lane.name ~= "" then " " .. View.escape(lane.name) else "" end
-    return '<span id="session" hx-swap-oob="true"><span class="sid">' .. tostring(id) .. "</span>" .. text .. "</span>"
+    -- A session of another project than the first says which, ahead of its number.
+    local p = project_of(id)
+    local where = if p ~= HOME and project_name(p) ~= "" then '<span class="proj">' .. View.escape(project_name(p)) .. "</span>" else "" end
+    return '<span id="session" hx-swap-oob="true">' .. where .. '<span class="sid">' .. tostring(id) .. "</span>" .. text .. "</span>"
   end
   local function header(lane: Lane)
     if lane.view.session <= 0 then return end
@@ -924,7 +1004,8 @@ function Serve.build(options: Serve.Options): Serve.Built
           if one.id == lane.view.session and one.name ~= nil then lane.name = assert(one.name) end
         end
       end
-      if lane.name ~= "" then header(lane) end
+      -- A session of another project names it in the header, as a named one its name.
+      if lane.name ~= "" or project_of(lane.view.session) ~= HOME then header(lane) end
     end
   end
 
@@ -980,12 +1061,15 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   --- The sessions that are kept, not archived and not live, newest first, by id, with their first prompt: siblings of
   --- the meta session (the root lane), each of which wakes as its page opens.
-  local function asleep(): {Sessions.Summary}
+  --- Those of project `p` alone (less its meta session), where it is given.
+  local function asleep(p?: integer): {Sessions.Summary}
     local out: mut {Sessions.Summary} = {}
     local id = root.view.session
     if id == 0 then return out end
+    local meta = if p ~= nil then meta_of(p) else id end
     for _, one in ipairs(listed()) do
-      if one.id ~= id and live(one.id) == nil and one.archived ~= true then
+      if one.id ~= id and one.id ~= meta and live(one.id) == nil and one.archived ~= true and
+          (p == nil or (one.project or HOME) == p) then
         out[#out + 1] = one
       end
     end
@@ -1085,6 +1169,41 @@ function Serve.build(options: Serve.Options): Serve.Built
     local res, bad = Htmx.redirect_to(req, url)
     if res == nil then return ui_fail(tostring(bad)) end
     return res
+  end
+
+  --- To the page of the project `given` names (its id, or its name in any case): its meta session's, which starts
+  --- where it has none. A name no project has makes one, unless `found_only` (a link, not a command).
+  local function to_project(req: Web.Request, given: string, found_only?: boolean): Web.Response
+    local wanted = given:match("^%s*(.-)%s*$") or ""
+    if wanted == "" then return ui_fail("name a project: /projects lists them") end
+    local p = 0
+    for _, one in ipairs(projects()) do
+      if p == 0 and (tostring(one.id) == wanted or one.name:lower() == wanted:lower()) then
+        p = one.id
+      end
+    end
+    if p == 0 then
+      local make = options.library.new_project
+      if found_only == true or make == nil then
+        if Htmx.partial(req) then return ui_fail("no project " .. wanted) end
+        return Web.text("no project " .. wanted .. "\n", { status = 404 })
+      end
+      local made, why = make(wanted)
+      if made == nil then return ui_fail("the project: " .. why) end
+      p = made
+      projects_at = -1
+      ran(req, "/project " .. wanted .. " (made project " .. tostring(made) .. ")")
+    end
+    local meta = meta_of(p)
+    if meta == 0 then
+      local found = options.found
+      if found == nil then return ui_fail("this page starts no meta session") end
+      local id, why = found(p)
+      if id == nil then return ui_fail("the project's meta session: " .. why) end
+      meta = id
+      forget_list()
+    end
+    return go_to(req, url_of(meta))
   end
 
   --- A fork from a prompt: a new session that holds what came before the prompt, opened live. `given`
@@ -1444,25 +1563,31 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- Every session as the list and detail views show it: the live ones, then the asleep ones, then the archived ones.
-  local function session_rows(archived_too: boolean, here: integer): {View.Row}
+  --- Those of project `p` alone, where it is given.
+  local function session_rows(archived_too: boolean, here: integer, p?: integer): {View.Row}
     local out: mut {View.Row} = {}
-    local list, _ = options.library.list()
+    local all, _ = options.library.list()
+    local list: mut {Sessions.Summary} = {}
+    for _, one in ipairs(all or {}) do
+      if p == nil or (one.project or HOME) == p then list[#list + 1] = one end
+    end
     local by: mut {integer: Sessions.Summary} = {}
-    for _, one in ipairs(list or {}) do by[one.id] = one end
+    for _, one in ipairs(all or {}) do by[one.id] = one end
     local seen: mut {integer: boolean} = {}
     local can_archive = options.library.archive ~= nil
     for _, lane in ipairs(lanes) do
       local id = lane.view.session
-      if id > 0 then
-        local k = by[id]
+      local k = by[id]
+      if id > 0 and (p == nil or (if k ~= nil then k.project or HOME else project_of(id) end) == p) then
         seen[id] = true
         out[#out + 1] = { id = id, title = called(lane.name, if k ~= nil then k.first else "" end), kind = "live", state = state_of(lane),
           started = if k ~= nil then k.started else "" end, model = lane.view.model, messages = if k ~= nil then k.messages else 0 end,
           cost = if k ~= nil then k.cost else 0 end, context = if k ~= nil then k.context else 0 end, first = if k ~= nil then k.first else "" end,
-          parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here }
+          parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here,
+          url = url_of(id) }
       end
     end
-    for _, one in ipairs(list or {}) do
+    for _, one in ipairs(list) do
       if seen[one.id] == nil and (archived_too or one.archived ~= true) then
         local kind = if one.archived == true then "archived" elseif one.id ~= root.view.session then "asleep" else "" end
         out[#out + 1] = { id = one.id, title = called(one.name, one.first), kind = kind, state = "", started = one.started, model = one.model,
@@ -1483,22 +1608,39 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What the palette offers now ([`build.agent_palette`]), from what this request's page and the server hold.
+  --- The project of the session a request's page shows.
+  local function request_project(req: Web.Request): integer
+    return project_of(viewing(req, lane_of(req) or root))
+  end
+
   local function palette_input(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
+    -- The page's project alone: its meta session first, then its other live sessions.
+    local p = project_of(viewing(req, lane))
+    local meta = meta_of(p)
     local live_rows: mut {Palette.Live} = {}
     local working = 0
-    for i, one in ipairs(lanes) do
-      if one.view.session > 0 then
-        live_rows[#live_rows + 1] = { id = one.view.session, name = one.name, task = one.task, state = state_of(one) }
+    for _, one in ipairs(lanes) do
+      local id = one.view.session
+      if id > 0 and project_of(id) == p then
+        local row: Palette.Live = { id = id, name = one.name, task = one.task, state = state_of(one) }
+        if id == meta then table.insert(live_rows, 1, row) else live_rows[#live_rows + 1] = row end
+        if id ~= meta and one.view.busy and not one.ended then working = working + 1 end
       end
-      if i > 1 and one.view.busy and not one.ended then working = working + 1 end
     end
-    local sessions = listed()
+    local sessions: mut {Sessions.Summary} = {}
+    for _, one in ipairs(listed()) do
+      if (one.project or HOME) == p then sessions[#sessions + 1] = one end
+    end
+    local shown_projects: mut {Palette.Project} = {}
+    for _, one in ipairs(projects()) do
+      shown_projects[#shown_projects + 1] = { id = one.id, name = one.name, sessions = one.sessions, here = one.id == p }
+    end
     local settings = settings_set()
     return {
       q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
       times = Cookies.parse(req:header("cookie"))["agent_times"], keys = Cookies.parse(req:header("cookie"))["agent_keys"], clock = prefs_of(req).clock, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
-      live = live_rows, working = working, asleep = asleep(), sessions = sessions, shown = viewing(req, lane),
-      root = root.view.session, models = options.library.models,
+      live = live_rows, working = working, asleep = asleep(p), sessions = sessions, shown = viewing(req, lane),
+      root = meta, models = options.library.models, projects = shown_projects, can_project = options.library.new_project ~= nil,
       keyed = settings["OPENROUTER_API_KEY"] == true,
       can_wake = options.wake ~= nil, can_archive = options.library.archive ~= nil,
       can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil, usage = options.library.usage ~= nil,
@@ -1794,8 +1936,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if cmd == "continue" or cmd == "archive" or cmd == "unarchive" then
         local n = id_of(given)
-        if n == nil or n == root.view.session then
-          return ui_fail("the meta session is always live: name another session")
+        if n == nil or n == root.view.session or n == meta_of(project_of(n)) then
+          return ui_fail("a project's meta session is always there: name another session")
         end
         local found: Sessions.Summary? = nil
         local list, _ = options.library.list()
@@ -1813,8 +1955,8 @@ function Serve.build(options: Serve.Options): Serve.Built
             local close = assert(open.close)
             close()
           end
-          -- The page goes to the meta session, which an archived session's page is no longer worth showing over.
-          return go_to(req, if cmd == "archive" then "/" else "/s/" .. given end)
+          -- The page goes to its project's meta session, which an archived session's page is no longer worth showing over.
+          return go_to(req, if cmd == "archive" then url_of(meta_of(project_of(n))) else "/s/" .. given end)
         end
         -- Continue: an archived session comes back, and its process starts.
         if found.archived == true and archive ~= nil then local _, _ = archive(n, false) end
@@ -1827,8 +1969,12 @@ function Serve.build(options: Serve.Options): Serve.Built
         return go_to(req, "/s/" .. given)
       end
       if cmd == "stop-children" then
-        for i, one in ipairs(lanes) do
-          if i > 1 and one.view.busy and not one.ended then
+        -- The other sessions of the page's project.
+        local p = request_project(req)
+        local meta = meta_of(p)
+        for _, one in ipairs(lanes) do
+          local id = one.view.session
+          if id ~= meta and project_of(id) == p and one.view.busy and not one.ended then
             local _, _ = one.send('{"type":"abort"}')
           end
         end
@@ -1838,14 +1984,16 @@ function Serve.build(options: Serve.Options): Serve.Built
         local close = lane.close
         if lane == root or close == nil then return ui_fail("the meta session never sleeps") end
         if lane.view.busy then return ui_fail("stop its turn first") end
+        local meta = meta_of(project_of(lane.view.session))
         close()
-        return go_to(req, "/")
+        return go_to(req, if meta > 0 and meta ~= lane.view.session then url_of(meta) else "/" end)
       end
       if cmd == "tutorial" then
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no session") end
-        if root.view.session == 0 then return ui_fail("the meta session has not started") end
-        local id, why = spawn(Tutorial.BEGIN, 0, { role = Tutorial.NAME })
+        local meta = meta_of(request_project(req))
+        if meta == 0 then return ui_fail("the meta session has not started") end
+        local id, why = spawn(Tutorial.BEGIN, meta, { role = Tutorial.NAME })
         if id == nil then return ui_fail("the tutorial: " .. why) end
         local rename = options.library.rename
         if rename ~= nil then
@@ -1859,13 +2007,15 @@ function Serve.build(options: Serve.Options): Serve.Built
         return go_to(req, "/s/" .. tostring(id))
       end
       if cmd == "connect" then return connect(req, given) end
+      if cmd == "project" then return to_project(req, given) end
       if cmd == "context" then return context_target(req, given) end
       if cmd == "child" then
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no session") end
-        if root.view.session == 0 then return ui_fail("the meta session has not started") end
+        local meta = meta_of(request_project(req))
+        if meta == 0 then return ui_fail("the meta session has not started") end
         local task = given:match("^%s*(.-)%s*$") or ""
-        local id, why = spawn(task, 0)
+        local id, why = spawn(task, meta)
         if id == nil then return ui_fail("the new session: " .. why) end
         ran(req, "/new " .. task .. " (started #" .. tostring(id) .. ")")
         return go_to(req, "/s/" .. tostring(id))
@@ -1875,9 +2025,22 @@ function Serve.build(options: Serve.Options): Serve.Built
     -- A function's result, for the page to add to its log: `/sessions`, `/settings`, `/events`.
     Web.get("/ui/fn/:name", function(req: Web.Request): Web.Response
       local name = req.params["name"] or ""
-      if name == "sessions" or name == "events" then ran(req, "/" .. name) end
+      if name == "sessions" or name == "events" or name == "projects" then ran(req, "/" .. name) end
       if name == "sessions" then
-        return ui_html(fn_html(req, name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000, zone_of(req))))
+        -- The page's project's sessions; /projects lists the others.
+        local p = request_project(req)
+        local list = View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session, p), Clock.now_ns() // 1000000000, zone_of(req))
+        if #projects() > 1 then
+          list = '<div class="dim">' .. View.escape(project_name(p)) .. " · /projects for the others</div>" .. list
+        end
+        return ui_html(fn_html(req, name, list))
+      elseif name == "projects" then
+        local p = request_project(req)
+        local shown: mut {View.Project} = {}
+        for _, one in ipairs(projects()) do
+          shown[#shown + 1] = { id = one.id, name = one.name, sessions = one.sessions, here = one.id == p }
+        end
+        return ui_html(fn_html(req, name, View.fn_projects(shown)))
       elseif name == "usage" then
         local read = options.library.usage
         if read == nil then return ui_fail("this page shows no usage") end
@@ -1909,7 +2072,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/sessions", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session), archived_too, Clock.now_ns() // 1000000000, zone_of(req)))
+      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session, request_project(req)), archived_too,
+        Clock.now_ns() // 1000000000, zone_of(req)))
     end),
     Web.get("/list", function(req: Web.Request): Web.Response
       local query, _ = req:query()
@@ -1944,21 +2108,26 @@ function Serve.build(options: Serve.Options): Serve.Built
       return ui_html(html)
     end),
     -- To a live session's own page, as a whole page: its events are another stream.
-    -- Ctrl+1 to Ctrl+9 on the page: slot 1 is the meta session, and slot n the (n-1)th lowest-numbered of the other sessions
-    -- not archived. A slot with no session is a 204, so the page stays where it is; so is the slot of the session
-    -- the page already shows (its path in `at`), so Ctrl+1 on the meta session neither reloads nor scrolls.
+    -- Ctrl+1 to Ctrl+9 on the page, within the project of the session it shows (its path in `at`): slot 1 is the
+    -- project's meta session, and slot n the (n-1)th lowest-numbered of its other sessions not archived. A slot with
+    -- no session is a 204, so the page stays where it is; so is the slot of the session the page already shows, so
+    -- Ctrl+1 on the meta session neither reloads nor scrolls.
     Web.get("/slot/:n", function(req: Web.Request): Web.Response
       local n = id_of(req.params["n"])
       if n == nil or n < 1 then return Web.empty(204) end
       local query, _ = req:query()
       local at = if query ~= nil then Url.query_first(query, "at") else nil end
-      local meta = root.view.session
+      local shown = id_of((at or ""):match("^/s/(%d+)$")) or root.view.session
+      local p = project_of(shown)
+      local meta = meta_of(p)
       if n == 1 then
-        if at == "/" or at == "/s/" .. tostring(meta) then return Web.empty(204) end
-        return Web.redirect("/")
+        if meta == 0 or at == url_of(meta) or at == "/s/" .. tostring(meta) then
+          return Web.empty(204)
+        end
+        return Web.redirect(url_of(meta))
       end
       local ids: mut {integer} = {}
-      for _, id in ipairs(Serve.slots(meta, session_rows(false, meta))) do ids[#ids + 1] = id end
+      for _, id in ipairs(Serve.slots(meta, session_rows(false, meta, p))) do ids[#ids + 1] = id end
       local id = ids[n - 1]
       if id == nil or at == "/s/" .. tostring(id) then return Web.empty(204) end
       ran(req, "/go " .. tostring(id))
@@ -1969,6 +2138,10 @@ function Serve.build(options: Serve.Options): Serve.Built
       local target = if given == tostring(root.view.session) then "/" else "/s/" .. given end
       ran(req, "/go " .. given)
       return go_to(req, target)
+    end),
+    -- A project's page: its meta session's, started where it has none yet. `id` is the project's id or its name.
+    Web.get("/p/:id", function(req: Web.Request): Web.Response
+      return to_project(req, req.params["id"] or "", true)
     end),
     -- A session's own URL: a live child's page, or a kept session's, the whole page with it shown, or for htmx the
     -- kept view alone.
@@ -2227,6 +2400,11 @@ function Serve.build(options: Serve.Options): Serve.Built
       }
     end,
     root = function(): integer return root.view.session end,
+    meta_of = function(id: integer): integer return meta_of(project_of(id)) end,
+    feed_of = function(id: integer, line: string)
+      local lane = if id == root.view.session then root else live(id) end
+      ui_feed(lane or root, line)
+    end,
     busy_of = function(id: integer): boolean
       local lane = live(id)
       return lane ~= nil and lane.view.busy and not lane.ended
@@ -2342,9 +2520,11 @@ function Serve.main(setup: Serve.Setup): integer
 
   -- A server that starts again (deploy/neo/dev-reload.sh) leaves its sessions asleep: each starts again when a
   -- session tells it something or its page opens, so no idle session holds memory.
-  --- Starts a sibling of the meta session with `task` as its first prompt ("" for none): a new one, or session `id`
-  --- where given (one a session made, or one that ended). `parent` is not used. Its id, or nil and why.
-  local function start_child(task: string, parent: integer, id?: integer, with?: Config.Settings): integer?, string
+  --- Starts a sibling of meta session `parent` (0: the first) with `task` as its first prompt ("" for none): a new one,
+  --- in that meta session's project, or session `id` where given (one a session made, or one that ended), under its
+  --- own project's meta session. A session whose config's role is the meta session's is one: a new one is made in
+  --- `project`. Its id, or nil and why.
+  local function start_child(task: string, parent: integer, id?: integer, with?: Config.Settings, project?: integer): integer?, string
     local built = made
     local child_command = setup.child
     if built == nil or over then return nil, "the server is stopping" end
@@ -2368,11 +2548,22 @@ function Serve.main(setup: Serve.Setup): integer
       argv[#argv + 1] = "--session"
       argv[#argv + 1] = tostring(id)
     end
-    -- A sibling of the meta session: it may start sessions, tell them things, and name itself, and asks the meta
-    -- session for a config.
-    if built.root() ~= 0 then
-      argv[#argv + 1] = "--root"
-      argv[#argv + 1] = tostring(built.root())
+    if config.role == META_ROLE then
+      -- A project's meta session: it starts, tells and configures its project's sessions.
+      argv[#argv + 1] = "--children"
+      if id == nil and project ~= nil then
+        argv[#argv + 1] = "--project"
+        argv[#argv + 1] = tostring(project)
+      end
+    else
+      -- A sibling of its project's meta session: it may start sessions, tell them things, and name itself, and asks
+      -- the meta session for a config.
+      local under = if id ~= nil then built.meta_of(id) else parent end
+      if under == 0 then under = built.root() end
+      if under ~= 0 then
+        argv[#argv + 1] = "--root"
+        argv[#argv + 1] = tostring(under)
+      end
     end
     local started, why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
     if started == nil then return nil, tostring(why) end
@@ -2561,7 +2752,8 @@ function Serve.main(setup: Serve.Setup): integer
           note = table.concat(lines, "; ")
         end
       else
-        local started, why = start_child(one.task, owner.root(), nil, diff)
+        -- In the project of the meta session that asked.
+        local started, why = start_child(one.task, one.session, nil, diff)
         if started == nil then
           status, note = "failed", why
         else
@@ -2571,14 +2763,25 @@ function Serve.main(setup: Serve.Setup): integer
     end
     local done, done_why = resolve(id, status, note)
     if not done then return false, done_why end
+    -- The meta session that asked is told, and the card in its log answers: the root's, or another project's.
     local line = Json.encode({ type = "proposal", id = id, status = status, note = note })
-    if line ~= nil then owner.feed(line) end
-    report("[proposal #" .. tostring(id) .. "] " .. status .. (if note ~= "" then ": " .. note else "" end))
+    local answer = "[proposal #" .. tostring(id) .. "] " .. status .. (if note ~= "" then ": " .. note else "" end)
+    local asker = tells[one.session]
+    if one.session ~= owner.root() and asker ~= nil then
+      if line ~= nil then owner.feed_of(one.session, line) end
+      local _, _ = asker(assert(Json.encode({ type = "prompt", text = answer })))
+    else
+      if line ~= nil then owner.feed(line) end
+      report(answer)
+    end
     return true, ""
   end
 
   local built = Serve.build{
     spawn = if setup.child ~= nil then spawn else nil end,
+    found = if setup.child ~= nil then function(project: integer): integer?, string
+      return start_child("", 0, nil, { role = META_ROLE }, project)
+    end else nil end,
     wake = if setup.child ~= nil then function(id: integer, parent: integer): boolean, string
       local _, why = start_child("", parent, id)
       if why ~= "" then return false, why end

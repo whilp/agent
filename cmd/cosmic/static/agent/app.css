@@ -479,6 +479,9 @@ header#top #session { color: var(--fg); font: var(--t-ui) var(--sans); flex: 0 1
 .sid { color: var(--dim); font-variant-numeric: tabular-nums; }
 header#top #meta { font-variant-numeric: tabular-nums; }
 .sid::before { content: "#"; }
+/* A session of a project other than the first: the project's name, quiet, ahead of its number. */
+#session .proj { color: var(--dim); margin-right: 6px; }
+#session .proj::after { content: " /"; }
 #link::before { width: 8px; height: 8px; }
 
 /* Notes that come one after another read as one block. */

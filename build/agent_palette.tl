@@ -23,7 +23,17 @@ local record Palette
     state: string
   end
 
-  --- What [`Palette.items`] reads.
+  --- A project, as the palette lists it.
+  record Project
+    id: integer
+    name: string
+    --- How many sessions it holds, not archived.
+    sessions: integer
+    --- Whether the page is in it.
+    here: boolean
+  end
+
+  --- What [`Palette.items`] reads. The sessions are the page's project's alone.
   record Input
     --- The search as typed.
     q: string
@@ -67,6 +77,10 @@ local record Palette
     events?: boolean
     --- Whether the server can read OpenRouter's usage ([`build.agent_usage`]): the Usage function is offered.
     usage?: boolean
+    --- The projects, the page's marked `here`; nil or empty where the server keeps none.
+    projects?: {Palette.Project}
+    --- Whether the server may make a project.
+    can_project?: boolean
   end
 
   items: function(input: Palette.Input): {View.Item}
@@ -243,6 +257,26 @@ function Palette.items(input: Palette.Input): {View.Item}
       add({ group = "Session", label = "#" .. tostring(one.id) .. " " ..
           called(one.name, if one.first ~= "" then one.first else "(no prompt)" end) .. (if one.archived == true then " (archived)" else "" end),
         cols = session_cols(one), words = "open switch session read " .. one.model, method = "get", url = url, target = "#past", push = url })
+    end
+  end
+  -- The other projects: each opens its meta session's page.
+  for _, one in ipairs(input.projects or {}) do
+    if not one.here then
+      add({ group = "Project", label = one.name, hint = plural.count(one.sessions, "session"),
+        words = "project switch go open", method = "get", url = "/p/" .. tostring(one.id), target = "#past" })
+    end
+  end
+  local project_name = (q:match("^%s*[Pp]roject%s+(.-)%s*$") or "")
+  if input.can_project == true and project_name ~= "" then
+    local known = false
+    for _, one in ipairs(input.projects or {}) do
+      if one.name:lower() == project_name:lower() or tostring(one.id) == project_name then
+        known = true
+      end
+    end
+    if not known then
+      add({ group = "Project", label = "New project: " .. project_name, hint = "with its own meta session",
+        words = "project new make create", method = "post", cmd = "project", arg = project_name })
     end
   end
   -- How hard the next turn thinks.

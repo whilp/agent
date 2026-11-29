@@ -980,7 +980,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     local made = ui_post(client, "/ui/do", { cmd = "child", arg = " fix the bug " }, { ["x-agent-ui"] = "1", origin = ORIGIN,
       ["hx-request"] = "true" })
     assert(made.headers["hx-redirect"] == "/s/8", made.body)
-    assert(asked[1] == "fix the bug@0", tostring(asked[1]))
+    assert(asked[1] == "fix the bug@7", tostring(asked[1]))
     local lane = assert(feed)
     lane.feed('{"type":"message","message":{"role":"user","content":"child words"}}')
     -- Its page names it in its events and its commands.
@@ -1020,7 +1020,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     -- /tutorial starts a session of role tutorial, begun by "[begin]", and goes to it.
     local tut = ui_post(client, "/ui/do", { cmd = "tutorial" }, { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" })
     assert(tut.headers["hx-redirect"] == "/s/8", tut.body)
-    assert(asked[#asked] == "[begin]@0 as tutorial", asked[#asked])
+    assert(asked[#asked] == "[begin]@7 as tutorial", asked[#asked])
   end)
 end
 
@@ -1128,6 +1128,89 @@ local function test_a_slot_goes_to_the_meta_session_then_the_lowest_numbered()
     end
     assert(from(1, "/") == "stay" and from(1, "/s/7") == "stay" and from(2, "/s/3") == "stay", from(1, "/"))
     assert(from(1, "/s/3") == "/" and from(2, "/") == "/s/3" and from(3, "/s/3") == "/s/11")
+  end)
+end
+
+--- A project scopes the page: Ctrl+1 is its meta session and Ctrl+2 on its other sessions, /sessions and the picker
+--- list its sessions alone, /p/<id> and /project go to a project's meta session, and /project makes one where none
+--- is named so.
+local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
+  local made: mut {string} = {}
+  local founded: mut {integer} = {}
+  local spawned: mut {string} = {}
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return {
+        { id = 25, started = "s", model = "m", messages = 1, first = "old web", cost = 0, context = 0, project = 2, archived = true },
+        { id = 23, started = "s", model = "m", messages = 1, first = "web late", cost = 0, context = 0, project = 2 },
+        { id = 21, started = "s", model = "m", messages = 1, first = "web early", cost = 0, context = 0, project = 2 },
+        { id = 20, started = "s", model = "m", messages = 1, first = "web meta", cost = 0, context = 0, project = 2, meta = true },
+        { id = 7, started = "s", model = "m", messages = 1, first = "meta", cost = 0, context = 0, project = 1, meta = true },
+        { id = 3, started = "s", model = "m", messages = 1, first = "home early", cost = 0, context = 0, project = 1 },
+      }, ""
+    end,
+    projects = function(): {Sessions.Project}?, string
+      return { { id = 1, name = "home", started = 0, archived = false, sessions = 2 },
+        { id = 2, name = "web", started = 0, archived = false, sessions = 3 } }, ""
+    end,
+    new_project = function(name: string): integer?, string
+      made[#made + 1] = name
+      return 3, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+  }
+  local fx = Serve.build{ token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end,
+    spawn = function(task: string, parent: integer, _with?: Config.Settings): integer?, string
+      local said = task .. "@" .. tostring(parent)
+      spawned[#spawned + 1] = said
+      return 40, ""
+    end,
+    found = function(project: integer): integer?, string
+      founded[#founded + 1] = project
+      return 30, ""
+    end }
+  fx.feed('{"type":"session","id":7}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local function from(n: integer, at: string): string
+      local res = get(client, "/slot/" .. tostring(n) .. "?at=" .. at)
+      if res.status == 204 then return "stay" end
+      return res.headers["location"] or tostring(res.status)
+    end
+    assert(from(1, "/s/21") == "/s/20" and from(2, "/s/23") == "/s/21" and from(3, "/s/21") == "/s/23", from(1, "/s/21"))
+    assert(from(4, "/s/21") == "stay" and from(1, "/s/20") == "stay" and from(2, "/s/21") == "stay")
+    assert(from(2, "/") == "/s/3" and from(3, "/") == "stay" and from(1, "/s/3") == "/")
+    -- A project's page is its meta session's.
+    assert(get(client, "/p/2").headers["location"] == "/s/20")
+    assert(get(client, "/p/web").headers["location"] == "/s/20")
+    assert(get(client, "/p/1").headers["location"] == "/")
+    assert(get(client, "/p/nope").status == 404 and #made == 0)
+    local page: {string: string} = { ["x-agent-ui"] = "1", ["origin"] = ORIGIN, ["hx-request"] = "true",
+      ["hx-current-url"] = "http://127.0.0.1:8765/s/21" }
+    local went = ui_post(client, "/ui/do", { cmd = "project", arg = "WEB" }, page)
+    assert(went.headers["hx-redirect"] == "/s/20" and #made == 0, went.body)
+    local fresh = ui_post(client, "/ui/do", { cmd = "project", arg = " docs " }, page)
+    assert(fresh.headers["hx-redirect"] == "/s/30" and made[1] == "docs" and founded[1] == 3, fresh.body)
+    -- A new session of the page's project is a sibling of its meta session.
+    local child = ui_post(client, "/ui/do", { cmd = "child", arg = "fix it" }, page)
+    assert(child.headers["hx-redirect"] == "/s/40" and spawned[1] == "fix it@20", tostring(spawned[1]))
+    -- The lists and the picker are of the page's project.
+    local on21 = { headers = { ["hx-request"] = "true", ["hx-current-url"] = "http://127.0.0.1:8765/s/21" } }
+    local listed = get(client, "/ui/fn/sessions", on21).body
+    assert(listed:find('href="/s/23"', 1, true) ~= nil and listed:find('href="/s/3"', 1, true) == nil, listed)
+    assert(listed:find("/projects for the others", 1, true) ~= nil, listed)
+    -- The page's own project's: the earlier list is folded in ahead of it.
+    local whole = get(client, "/ui/fn/sessions").body
+    local home = whole:sub(whole:find('id="fn-2"', 1, true) or 1)
+    assert(home:find('href="/s/3"', 1, true) ~= nil and home:find('href="/s/23"', 1, true) == nil, home)
+    local projects = get(client, "/ui/fn/projects", on21).body
+    assert(projects:find('href="/p/2"', 1, true) ~= nil and projects:find("here", 1, true) ~= nil, projects)
+    local picked = get(client, "/ui/palette", on21).body:gsub("</?b>", "")
+    assert(picked:find("web late", 1, true) ~= nil and picked:find("home early", 1, true) == nil, picked)
+    assert(picked:find("/p/1", 1, true) ~= nil and picked:find("/p/2", 1, true) == nil, picked)
+    local line = get(client, "/ui/line", { query = { text = "project do" }, headers = on21.headers }).body
+    assert(line:find("New project: do", 1, true) ~= nil, line)
   end)
 end
 

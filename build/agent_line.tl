@@ -51,6 +51,7 @@ local function rows_of(input: Palette.Input, q: string, keep: function(item: Vie
     working = input.working, asleep = input.asleep, sessions = input.sessions, shown = input.shown, root = input.root,
     models = input.models, keyed = input.keyed, can_wake = input.can_wake, can_archive = input.can_archive,
     can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events, usage = input.usage,
+    projects = input.projects, can_project = input.can_project,
   }
   local out: mut {View.Item} = {}
   for _, item in ipairs(Palette.items(copy)) do
@@ -95,7 +96,11 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   if input.can_spawn and input.root > 0 then
     add("new", "task · start a session", true, true)
   end
-  add("sessions", "list every session", true, false)
+  add("sessions", "list this project's sessions", true, false)
+  if #(input.projects or {}) > 0 then
+    add("project", "name · go to a project, or make one", true, true)
+    add("projects", "list the projects", false, false)
+  end
   add("connect", "service [token] · GitHub, OpenRouter, Anthropic", true, true)
   add("context", "tokens · the session length to aim for", false, true)
   if input.usage == true then add("usage", "OpenRouter budget and credits", false, false) end
@@ -144,8 +149,8 @@ local function named_row(input: Palette.Input, fn: Line.Fn): View.Item
     return { group = "Functions", fn = true, label = "/" .. fn.name, hint = fn.about, words = fn.name, method = "post", fill = "/" .. fn.name .. " " }
   end
   local name = fn.name
-  if name == "sessions" then
-    return { group = "Functions", fn = true, label = "/sessions", hint = fn.about, words = name, method = "get", url = "/ui/fn/sessions", target = "#log", swap = "beforeend" }
+  if name == "sessions" or name == "projects" then
+    return { group = "Functions", fn = true, label = "/" .. name, hint = fn.about, words = name, method = "get", url = "/ui/fn/" .. name, target = "#log", swap = "beforeend" }
   elseif name == "usage" then
     return { group = "Functions", fn = true, label = "/usage", hint = fn.about, words = name, method = "get", url = "/ui/fn/usage", target = "#log", swap = "beforeend" }
   elseif name == "events" then
@@ -222,6 +227,24 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
   elseif n == "new" then
     -- The new session's task is the words as typed: one row, which fits any words.
     return { items = rows_of(input, words, cmd_is("child")), query = "" }
+  elseif n == "project" then
+    -- The projects whose names fit, each a link; a name no project has, a row that makes it.
+    local typed = words:match("^%s*(.-)%s*$") or ""
+    local out: mut {View.Item} = {}
+    local exact = false
+    for _, one in ipairs(input.projects or {}) do
+      local fits = typed == "" or one.name:lower():find(typed:lower(), 1, true) ~= nil or tostring(one.id) == typed
+      if one.name:lower() == typed:lower() or tostring(one.id) == typed then exact = true end
+      if fits then
+        out[#out + 1] = { group = "Project", label = one.name, hint = if one.here then "here" else "" end,
+          words = "project " .. one.name, method = "get", url = "/p/" .. tostring(one.id), target = "#past", complete = "/project " .. one.name }
+      end
+    end
+    if typed ~= "" and not exact and input.can_project == true then
+      out[#out + 1] = { group = "Project", label = "New project: " .. typed, hint = "with its own meta session",
+        words = "project new", method = "post", cmd = "project", arg = typed }
+    end
+    return { items = out, query = "" }
   elseif n == "rename" then
     return { items = rows_of(input, "rename " .. words, cmd_is("rename")), query = "" }
   elseif n == "connect" then

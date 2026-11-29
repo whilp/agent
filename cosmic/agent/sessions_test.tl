@@ -325,7 +325,9 @@ local function test_a_project_scopes_its_sessions_and_its_meta_session()
   assert(#listed == 2 and listed[1].id == Sessions.HOME and listed[1].name == "home" and listed[1].sessions == 1)
   assert(listed[2].name == "web ui" and listed[2].sessions == 2, tostring(listed[2].sessions))
   local rows = assert(Sessions.list(db, "/a", 10))
-  for _, r in ipairs(rows) do assert(r.project == (if r.id == home then Sessions.HOME else p end)) end
+  for _, r in ipairs(rows) do
+    assert(r.project == (if r.id == home then Sessions.HOME else p end))
+  end
   assert(Sessions.rename_project(db, p, "web"))
   assert(Sessions.find_project(db, "web") == p)
   local _, stays = Sessions.archive_project(db, Sessions.HOME, true)

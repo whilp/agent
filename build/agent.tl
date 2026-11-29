@@ -668,6 +668,24 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if n == nil then return nil, "--parent takes a session's id" end
     parent = n
   end
+  -- A new session's project: the one named, else the meta session's under --root, else the first.
+  local project: integer? = nil
+  local named_project = got.values["--project"]
+  if named_project ~= nil then
+    if not fresh then return nil, "--project names the project of a new session: it takes --new" end
+    local found, find_why = Sessions.find_project(db, named_project)
+    if found == nil then
+      return nil, if find_why ~= "" then find_why else "no project " .. named_project end
+    end
+    project = found
+  else
+    local under = got.values["--root"]
+    local n = if under ~= nil then Number.integer(under) else nil end
+    if fresh and n ~= nil then
+      local of, _ = Sessions.project(db, n)
+      project = of
+    end
+  end
   -- Only the default goes past a session another run holds; a session asked for by name or flag is refused.
   local asked = got.values["--session"] ~= nil or got.set["--continue"] == true or newest or fork
   local id: integer? = nil
@@ -731,7 +749,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if forked ~= nil then
       started, why = Sessions.fork(db, forked, here, model, now)
     else
-      started, why = Sessions.start(db, here, model, now, parent)
+      started, why = Sessions.start(db, here, model, now, parent, project)
     end
     if started == nil then return refused(why) end
     id = started
@@ -1252,6 +1270,11 @@ local function children(r: Run, s: Agent.Session, root?: integer):
           return nil, Failure.new("session.configure: the call names no session's id")
         end
         if target == own then return nil, Failure.new("session.configure: that is this session") end
+        local theirs, _ = Sessions.project(db, target)
+        local ours, _ = Sessions.project(db, own)
+        if theirs ~= nil and theirs ~= ours then
+          return nil, Failure.new("session.configure: #" .. tostring(target) .. " is in another project")
+        end
         local kept, kept_why = Sessions.config(db, target)
         if kept == nil then return nil, Failure.new("session.configure: " .. kept_why) end
         was = kept
@@ -1279,8 +1302,9 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       if not (task is string) or task:match("^%s*$") ~= nil then
         return nil, Failure.new("session.start: the call has no task")
       end
-      -- A sibling: no session is another's child.
-      local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1))
+      -- A sibling, in this session's project: no session is another's child.
+      local own_project, _ = Sessions.project(db, own)
+      local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1), nil, own_project)
       if id == nil then return nil, Failure.new("session.start: " .. why) end
       emit(r, { type = "spawn", id = id, task = task })
       return { id = id }
@@ -1292,10 +1316,12 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       return nil, Failure.new("session.send: the call has no text")
     end
     if id == own then return nil, Failure.new("session.send: that is this session") end
-    local rows, why = db:rows("SELECT 1 FROM sessions WHERE id = ?1 AND cwd = ?2", { { integer = id }, { text = s.cwd } })
+    -- A project's sessions talk among themselves alone.
+    local rows, why = db:rows([[SELECT 1 FROM sessions WHERE id = ?1 AND cwd = ?2
+      AND project = (SELECT project FROM sessions WHERE id = ?3)]], { { integer = id }, { text = s.cwd }, { integer = own } })
     if rows == nil then return nil, Failure.new("session.send: " .. tostring(why)) end
     if rows[1] == nil then
-      return nil, Failure.new("session.send: no session " .. tostring(id) .. " in this directory")
+      return nil, Failure.new("session.send: no session " .. tostring(id) .. " in this project")
     end
     emit(r, { type = "tell", id = id, from = own, text = text })
     return true
@@ -2133,6 +2159,22 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       local _, _ = db:close()
       if list == nil then return nil, list_why end
       return list, ""
+    end,
+    projects = function(): {Sessions.Project}?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local list, list_why = Sessions.projects(db, here)
+      local _, _ = db:close()
+      if list == nil then return nil, list_why end
+      return list, ""
+    end,
+    new_project = function(name: string): integer?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local made, made_why = Sessions.new_project(db, name, Clock.now_ns() // Clock.seconds(1))
+      local _, _ = db:close()
+      if made == nil then return nil, made_why end
+      return made, ""
     end,
     archive = function(id: integer, on: boolean): boolean, string
       local db, why = store(r)

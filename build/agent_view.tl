@@ -155,6 +155,18 @@ local record View
     can_continue: boolean
     can_archive: boolean
     here: boolean
+    --- The page's address of it, where it is not `/s/<id>` (`/` for the server's first meta session).
+    url?: string
+  end
+
+  --- A project, as `/projects` lists it.
+  record Project
+    id: integer
+    name: string
+    --- How many sessions it holds, not archived.
+    sessions: integer
+    --- Whether the page is in it.
+    here: boolean
   end
 
   --- A state for a live session that has shown nothing yet.
@@ -166,6 +178,8 @@ local record View
   --- A function's result as the log shows it ([`View.fn`]), and `/sessions`'s list.
   fn: function(name: string, body: string, id?: integer, shut?: boolean): string
   fn_sessions: function(rows: {View.Row}, now?: integer, zone?: Time.Zone): string
+  --- `/projects`'s list: each project, a link to its meta session (`/p/<id>`).
+  fn_projects: function(projects: {View.Project}): string
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
   --- The page's themes; the first is the main one.
@@ -1648,11 +1662,23 @@ function View.fn_sessions(rows: {View.Row}, now?: integer, zone?: Time.Zone): st
   local at = now or 0
   local out: mut {string} = { '<div class="flist">' }
   for _, r in ipairs(rows) do
-    local url = if r.kind == "live" and r.parent == nil then "/" else "/s/" .. tostring(r.id) end
+    local url = r.url or "/s/" .. tostring(r.id)
     table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '"><span class="sid">' .. tostring(r.id) .. '</span><span class="ft">' ..
         esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<span class="dim">no sessions yet</span>') end
+  table.insert(out, "</div>")
+  return table.concat(out)
+end
+
+function View.fn_projects(projects: {View.Project}): string
+  local out: mut {string} = { '<div class="flist">' }
+  for _, p in ipairs(projects) do
+    local meta = plural.count(p.sessions, "session") .. (if p.here then " · here" else "" end)
+    table.insert(out, '<a class="frow" href="/p/' .. tostring(p.id) .. '"><span class="sid">' .. tostring(p.id) ..
+        '</span><span class="ft">' .. esc(p.name) .. '</span><span class="fm">' .. esc(meta) .. "</span></a>")
+  end
+  table.insert(out, '<span class="dim">/project name goes to a project, and makes it where there is none.</span>')
   table.insert(out, "</div>")
   return table.concat(out)
 end
