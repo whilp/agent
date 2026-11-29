@@ -46,13 +46,18 @@
 /* The names older rules use. */
 :root { --tool: var(--bg-subtle); }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+/* Figures are tabular everywhere, so counts, costs and times line up. Every `font:` shorthand resets
+   font-variant-numeric, so this one rule must win over them. */
+* { font-variant-numeric: tabular-nums !important; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overscroll-behavior: none; }
 button, summary, a, label { touch-action: manipulation; }
 .touch { display: none; }
 :root { --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   /* The type scale, after Butterick: body, controls, captions; code is the mono at the controls' size. */
-  --t-body: 16px; --t-ui: 14px; --t-small: 12px; --radius: 6px; --col: 50rem; }
+  --t-body: 16px; --t-ui: 14px; --t-small: 12px; --col: 50rem;
+  /* Corners: small boxes, controls (buttons, dialogs), the composer field. Pills (999px) and dots (50%) are shapes. */
+  --radius: 6px; --radius-ctl: 10px; --radius-field: 12px; }
 html, body { height: 100%; }
 body { margin: 0; font: var(--t-body)/1.5 var(--sans); font-kerning: normal; text-rendering: optimizeLegibility; color: var(--fg); background: var(--bg);
   display: flex; flex-direction: column; height: 100dvh; overflow: hidden; -webkit-font-smoothing: antialiased;
@@ -63,7 +68,11 @@ button:hover:not(:disabled) { border-color: var(--dim); }
 button[type=submit] { background: var(--accent-muted-bg); border-color: var(--accent-muted-bg); color: var(--on-accent-muted); font-weight: 600; }
 button:disabled { opacity: .5; cursor: default; }
 button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent-muted); outline-offset: 1px; }
-kbd { font: var(--t-small) var(--mono); color: var(--dim); }
+kbd { font: var(--t-small) var(--sans); color: var(--dim); }
+/* The browser's defaults sit off the scale: small at 83%, headings at 1.17-2em, bold at 700. */
+small { font-size: var(--t-small); }
+h1, h2, h3, h4, h5, h6 { font-size: var(--t-body); }
+b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 [hidden] { display: none !important; }
 ::selection { background: var(--accent-muted-bg); color: var(--on-accent-muted); }
 
@@ -97,7 +106,7 @@ header#top #meta { flex: 0 1 auto; }
 /* toasts: under the header, centered, slide in and fade out; only the toast itself takes taps */
 #notice { position: fixed; top: calc(46px + env(safe-area-inset-top)); left: 0; right: 0; z-index: 5; display: flex;
   justify-content: center; padding: 0 16px; pointer-events: none; }
-#notice > .note { pointer-events: auto; cursor: pointer; max-width: min(40rem, 100%); font-size: 14px; color: var(--fg);
+#notice > .note { pointer-events: auto; cursor: pointer; max-width: min(40rem, 100%); font-size: var(--t-ui); color: var(--fg);
   background: var(--bg-subtle); border: 1px solid var(--line); border-left: 2px solid var(--bad); padding: 8px 14px;
   box-shadow: var(--shadow); animation: toast-in .16s ease-out; overflow-wrap: anywhere; }
 #notice > .note.leaving { animation: toast-out .16s ease-in forwards; }
@@ -142,12 +151,12 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 .msg.md > :last-child { margin-bottom: 0; }
 .msg.md p, .msg.md ul, .msg.md ol, .msg.md blockquote, .msg.md table { margin: 8px 0; }
 .msg.md h1, .msg.md h2, .msg.md h3, .msg.md h4, .msg.md h5, .msg.md h6 { margin: 18px 0 6px; line-height: 1.3; font-weight: 600; }
-.msg.md h1 { font-size: 1.25em; } .msg.md h2 { font-size: 1.1em; } .msg.md h3 { font-size: 1em; }
-.msg.md h4, .msg.md h5, .msg.md h6 { font-size: 1em; color: var(--dim); }
+.msg.md h1, .msg.md h2, .msg.md h3 { font-size: var(--t-body); }
+.msg.md h4, .msg.md h5, .msg.md h6 { font-size: var(--t-body); color: var(--dim); }
 .msg.md ul, .msg.md ol { padding-left: 1.4em; }
 .msg.md li::marker { color: var(--dim); }
 .msg.md li > p { margin: 4px 0; }
-.msg.md code { font: .875em var(--mono); background: var(--bg-subtle); padding: 1px 4px; border-radius: var(--radius); }
+.msg.md code { font: var(--t-ui) var(--mono); background: var(--bg-subtle); padding: 1px 4px; border-radius: var(--radius); }
 .msg.md pre { background: var(--bg-inset); border-left: 2px solid var(--line); padding: 10px 14px; white-space: pre; }
 .msg.md pre code { background: none; padding: 0; font-size: inherit; }
 .msg.md blockquote { border-left: 2px solid var(--line); padding-left: 12px; color: var(--dim); }
@@ -163,7 +172,7 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 .msg.peer > .md > :first-child { margin-top: 0; }
 .msg.peer > .md > :last-child { margin-bottom: 0; }
 /* a child session's report to the root: one line that folds open to the child's last words */
-.msg.proposal { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
+.msg.proposal { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
 .msg.proposal .head { margin-bottom: 4px; }
 .msg.proposal .who { font-weight: 600; }
 .msg.proposal ul { margin: 4px 0; padding-left: 18px; }
@@ -182,7 +191,7 @@ details.msg.report[open] { color: var(--fg); }
 details.msg.report > .md { margin-top: 8px; }
 /* a reference to a session (#123), which the server links: a chip that opens its page */
 a.sref, .msg.md a.sref { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px;
-  color: var(--accent-muted); background: var(--pick); font: 600 .875em var(--sans); font-variant-numeric: tabular-nums; text-decoration: none;
+  color: var(--accent-muted); background: var(--pick); font: 600 var(--t-ui) var(--sans); text-decoration: none;
   line-height: 1.5; vertical-align: baseline; }
 a.sref:hover { border-color: var(--accent-muted); }
 .msg.user a.sref { background: transparent; }
@@ -205,7 +214,7 @@ a.sref:hover { border-color: var(--accent-muted); }
 .runs:has(.gs.running) > summary::before { content: ""; position: absolute; left: 17px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px;
   border-radius: 50%; background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 .runs .gs .name { font-weight: 600; flex: none; }
-.runs .gs .hint { min-height: 1.4em; color: var(--dim); font: .875em var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.runs .gs .hint { min-height: 1.4em; color: var(--dim); font: var(--t-ui) var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .runs .gs .meta { color: var(--dim); flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 .runs:not([open]) > summary::after { content: "▸"; color: var(--dim); margin-left: 8px; }
 .runs[open] > summary::after { content: "▾"; color: var(--dim); margin-left: 8px; }
@@ -224,8 +233,8 @@ a.sref:hover { border-color: var(--accent-muted); }
 .tool.ok .st { color: var(--ok); }
 .tool.bad .st { color: var(--bad); }
 .tool.running .st { color: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
-.tool .name { font: 600 .875em var(--mono); flex: none; }
-.tool .hint { font: .875em var(--mono); }
+.tool .name { font: 600 var(--t-ui) var(--mono); flex: none; }
+.tool .hint { font: var(--t-ui) var(--mono); }
 .tool .meta { font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 .tool .hint { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .tool .meta { color: var(--dim); flex: none; }
@@ -233,7 +242,7 @@ a.sref:hover { border-color: var(--accent-muted); }
 .tool > :not(.head) + :not(.head) { box-shadow: inset 0 1px 0 var(--line-muted); }
 .tool pre { margin: 0; padding: 8px 14px; max-height: 45dvh; overflow: auto; font: var(--t-ui)/1.5 var(--mono); white-space: pre; tab-size: 2; }
 .tool pre.err { background: var(--bad-bg); color: var(--bad); white-space: pre-wrap; }
-.tool .more { display: block; color: var(--dim); font-style: italic; padding-top: 4px; }
+.tool .more { display: block; color: var(--dim); padding-top: 4px; }
 .tool details > summary { cursor: pointer; font: var(--t-small) var(--sans); color: var(--dim); padding: 5px 14px; list-style: none;
   user-select: none; }
 .tool details > summary:hover { color: var(--fg); }
@@ -260,8 +269,8 @@ pre.diff span.del > .mk { color: var(--del-fg); }
 
 /* syntax colors */
 .hl .k { color: var(--hl-k); } .hl .s { color: var(--hl-s); } .hl .n { color: var(--hl-n); }
-.hl .c { color: var(--hl-c); font-style: italic; } .hl .f { color: var(--hl-f); } .hl .t { color: var(--hl-t); }
-.hl .h { color: var(--hl-h); font-weight: 600; } .hl .b { font-weight: 600; } .hl .i { font-style: italic; }
+.hl .c { color: var(--hl-c); } .hl .f { color: var(--hl-f); } .hl .t { color: var(--hl-t); }
+.hl .h { color: var(--hl-h); font-weight: 600; } .hl .b { font-weight: 600; }
 .hl .u { color: var(--hl-s); }
 .hl .p { color: var(--hl-p); } .hl .add { color: var(--add-fg); } .hl .del { color: var(--del-fg); }
 pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-space: pre-wrap; }
@@ -277,7 +286,7 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 .bar button:hover:not(:disabled) { color: var(--fg); }
 /* + and / are icons in light boxes, the same as Stop and Steer: one height, one corner, one hairline */
 #attach, #fn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
-  border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+  border-radius: var(--radius-ctl); box-shadow: inset 0 0 0 1px var(--line); }
 #attach .ico, #fn .ico { width: 16px; height: 16px; }
 #model-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
 #model-chip[hidden] { display: none; }
@@ -308,7 +317,7 @@ table.usage td:last-child { color: var(--dim); }
 .chip { position: relative; flex: none; width: 56px; height: 56px; }
 .chip img { display: block; width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line); }
 .chip.busy { opacity: .5; border: 1px dashed var(--line); }
-.unpic { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; line-height: 20px; font-size: 12px;
+.unpic { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; line-height: 20px; font-size: var(--t-small);
   color: var(--fg); background: var(--bg); border: 1px solid var(--line); min-width: 0; min-height: 0; }
 #form.drop .field { outline: 1px dashed var(--accent-muted); outline-offset: -3px; }
 .pics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
@@ -316,7 +325,7 @@ table.usage td:last-child { color: var(--dim); }
 .pic img { max-width: min(100%, 360px); max-height: 240px; object-fit: contain; border: 1px solid var(--line); }
 .row { display: flex; gap: 4px; align-items: center; margin-left: auto; flex: none; }
 /* Send, Steer and Stop: one height and padding; Send and Steer are the same key (its word changes, its width does not) */
-#actions button { height: 30px; min-width: 64px; padding: 0 12px; font: 600 var(--t-ui) var(--sans); border: 0; border-radius: 8px; background: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+#actions button { height: 30px; min-width: 64px; padding: 0 12px; font: 600 var(--t-ui) var(--sans); border: 0; border-radius: var(--radius-ctl); background: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 #send { color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
 .field.typed #send, .field:has(.chip) #send { color: var(--on-accent-muted); background: var(--accent-muted-bg); }
 #send:disabled { opacity: .5; }
@@ -359,11 +368,11 @@ dialog::backdrop { background: var(--backdrop); }
   /* the composer reaches the screen's edge; the home indicator's inset is its own padding */
   #form { background: var(--bg-subtle); border-top: 1px solid var(--line-muted); padding: 0 0 env(safe-area-inset-bottom); }
   .field { background: none; border: 0; }
-  #form #text { font-size: 16px; line-height: 24px; padding: 12px 12px 2px; min-height: 38px; }
+  #form #text { font-size: var(--t-body); line-height: 24px; padding: 12px 12px 2px; min-height: 38px; }
   html.kb #form { padding-bottom: 0; }
   /* the bar's boxes: 44 px, the touch size; the icons 18 px */
   .bar { gap: 6px; padding: 0 6px 6px; }
-  .bar #attach, .bar #fn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border-radius: 10px; }
+  .bar #attach, .bar #fn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border-radius: var(--radius-ctl); }
   #attach .ico, #fn .ico { width: 18px; height: 18px; }
   #actions #stop { width: 44px; min-width: 44px; }
   /* on a phone Steer is its arrow alone, a box like Stop, so the model keeps its name */
@@ -372,13 +381,13 @@ dialog::backdrop { background: var(--backdrop); }
   #actions:has(#stop) #send .ico { width: 18px; height: 18px; color: var(--fg); }
   /* the indicators in the header (app.js moves them there): to the right, before the dot */
   header#top #stats { margin-left: auto; min-height: 0; height: 100%; padding: 0 4px; gap: 12px; background: none; border: 0; box-shadow: none; border-radius: 0; }
-  #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 14px; border-radius: 10px; }
+  #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 14px; border-radius: var(--radius-ctl); }
   #actions { gap: 6px; padding-right: 0; }
   .unpic { width: 26px; height: 26px; }
   .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }
   #pastbar button { min-height: var(--tap); }
-  .settings-box input[type=password], .settings-box input[type=text] { font-size: 16px; min-height: var(--tap); }
+  .settings-box input[type=password], .settings-box input[type=text] { font-size: var(--t-body); min-height: var(--tap); }
   a.sref { padding: 6px 8px; margin: -6px 0; }
   .tool pre { max-height: 38dvh; }
   /* with the keyboard up, leave room for the form-accessory bar iOS draws above it */
@@ -394,7 +403,7 @@ dialog::backdrop { background: var(--backdrop); }
 .srow .smeta { display: block; font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; color: var(--dim); margin-top: 2px; overflow-wrap: anywhere; }
 .srow.live .stitle b { color: var(--ok); }
 .srow.archived { opacity: .6; }
-.sinfo h2 { font-size: 1.25em; font-weight: 600; margin: 6px 0 10px; overflow-wrap: anywhere; line-height: 1.35; }
+.sinfo h2 { font-size: var(--t-body); font-weight: 600; margin: 6px 0 10px; overflow-wrap: anywhere; line-height: 1.35; }
 .sinfo dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; font: var(--t-ui) var(--sans); font-variant-numeric: tabular-nums; }
 .sinfo dt { color: var(--dim); }
 .sinfo dd { margin: 0; overflow-wrap: anywhere; }
@@ -406,8 +415,8 @@ dialog::backdrop { background: var(--backdrop); }
 /* Rounded corners (the page's boxes, fields and buttons), and the composer as one rounded field. */
 .tool { border-radius: var(--radius); overflow: hidden; }
 .msg.md pre, .msg.md table, .tool .changes, .pic img, .chip img { border-radius: var(--radius); }
-.field { border: 1px solid var(--line-muted); border-radius: 12px; }
-dialog { border-radius: 10px; overflow: hidden; }
+.field { border: 1px solid var(--line-muted); border-radius: var(--radius-field); }
+dialog { border-radius: var(--radius-ctl); overflow: hidden; }
 #notice:not(:empty) { border-radius: var(--radius); }
 
 /* A tool box's folded parts are one quiet line of toggles under its head; an open one takes the width. */
@@ -459,8 +468,9 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   /* the composer: a rounded field on the page's ground, the home indicator's inset under it */
   #form { background: var(--bg); border-top: 0; padding: 4px 8px calc(6px + env(safe-area-inset-bottom)); }
   html.kb #form { padding-bottom: 6px; }
-  .field { background: var(--bg-subtle); border: 1px solid var(--line-muted); border-radius: 18px; }
-  #send, #stop { border-radius: 10px; }
+  :root { --radius-field: 18px; }
+  .field { background: var(--bg-subtle); border: 1px solid var(--line-muted); border-radius: var(--radius-field); }
+  #send, #stop { border-radius: var(--radius-ctl); }
   .bar #model-chip, .bar #effort-chip { height: 44px; min-height: 44px; padding: 0 6px; }
   .tool pre.diff { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
@@ -475,7 +485,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 /* moves: the prompt menu, the "/" rows over the composer, the turn the keys went to, a child's report as one line */
 #menu { position: fixed; z-index: 20; display: flex; flex-direction: column; min-width: 11rem; padding: 4px 0;
   background: var(--bg-subtle); border: 1px solid var(--line); box-shadow: var(--shadow); }
-#menu button { border: 0; border-radius: 0; background: none; text-align: left; padding: 7px 14px; font-size: 14px; }
+#menu button { border: 0; border-radius: 0; background: none; text-align: left; padding: 7px 14px; font-size: var(--t-ui); }
 #menu button:hover, #menu button:focus-visible { background: var(--pick); outline: none; }
 #menu[hidden], #slash[hidden] { display: none; }
 .msg.user.held { background: var(--pick); }
@@ -488,7 +498,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #slash .item.fn .label { font: var(--t-ui) var(--mono); }
 #slash .group { font: var(--t-small) var(--sans); color: var(--dim); padding: 8px 14px 2px; }
 #slash .item { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; border-radius: 0;
-  border-left: 2px solid transparent; background: none; font-size: 14px; padding: 6px 12px; white-space: nowrap; overflow: hidden; }
+  border-left: 2px solid transparent; background: none; font-size: var(--t-ui); padding: 6px 12px; white-space: nowrap; overflow: hidden; }
 #slash .item .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #slash .item b { font-weight: 600; color: var(--accent-muted); }
 #slash .item small, #slash .item .cols { color: var(--dim); margin-left: auto; padding-left: 12px; flex: none; font: var(--t-small) var(--sans); }
@@ -541,9 +551,9 @@ details.msg.report[open] > summary .gist { display: none; }
 /* OK?: a session's proposal holds the line until it is answered */
 #ask[hidden] { display: none; }
 #ask { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px 0; min-width: 0; font-size: var(--t-ui); }
-#ask .okq { font: 600 var(--t-ui) var(--mono); color: var(--warn); flex: none; }
+#ask .okq { font: 600 var(--t-ui) var(--sans); color: var(--warn); flex: none; }
 #ask .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-#ask button { background: none; border: 0; padding: 0 4px; font: var(--t-small) var(--mono); color: var(--dim); flex: none; }
+#ask button { background: none; border: 0; padding: 0 4px; font: var(--t-small) var(--sans); color: var(--dim); flex: none; }
 #ask button.run { margin-left: auto; color: var(--warn); }
 #form.ask .field { border-color: var(--warn); }
 @media (pointer: coarse), (hover: none) { #ask button { min-height: var(--tap); padding: 0 10px; } #ask { align-items: center; padding-top: 4px; } }
