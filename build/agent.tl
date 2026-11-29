@@ -125,6 +125,7 @@ local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local Prompt = require("cosmic.agent.prompt")
 local Tutorial = require("build.agent_tutorial")
+local Models = require("build.agent_models")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local type Serve = require("build.agent_serve")
@@ -581,10 +582,13 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, stri
     return nil, "--model " .. name .. " does not go with --provider anthropic: a name with a slash is OpenRouter's"
   end
   if name == nil then
+    -- The page's default (Sol) where an OpenRouter key is set and no provider says otherwise; else cosmic.agent's.
     name = Agent.MODEL
     local own, _ = Auth.from(env_of(r), r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
     local other, _ = OpenRouter.sign(env_of(r))
-    if named == "openrouter" or (named == nil and own == nil and other ~= nil) then
+    if other ~= nil and named ~= "anthropic" then
+      name = Models.DEFAULT
+    elseif named == "openrouter" or (named == nil and own == nil and other ~= nil) then
       name = Auth.OPENROUTER_MODEL
     end
   end

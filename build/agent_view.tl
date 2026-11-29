@@ -235,7 +235,12 @@ function View.user(text: string, pictures?: string): string
     calls[#calls + 1] = '<p class="call ran"><span class="who">you</span> ran ' .. esc(call) .. "</p>"
     left = after
   end
-  if #calls > 0 then return table.concat(calls) .. View.user(left, pictures) end
+  -- Shut, as a group of snippets is: one row that says how many, and opens to name them.
+  if #calls > 0 then
+    return '<details class="runs calls"><summary><span class="gs ok"><span class="st">✓</span><span class="name">Ran ' ..
+      esc(plural.count(#calls, "function")) .. '</span></span></summary><div class="runbody">' .. table.concat(calls) ..
+      "</div></details>" .. View.user(left, pictures)
+  end
   -- The page's start of a role's session ("[begin]", as /tutorial sends it): the session looks empty until it answers.
   if text == "[begin]" then return "" end
   if pictures ~= nil and pictures ~= "" then
@@ -294,7 +299,7 @@ end
 function View.turn(html: string, attrs: string): string
   -- The calls ran before a prompt come first ([`View.user`]): the prompt's own div takes the attributes.
   local at = 1
-  if html:sub(1, 19) == '<p class="call ran"' then
+  if html:sub(1, 26) == '<details class="runs calls' then
     at = html:find('<div class="msg user"', 1, true) or 1
   end
   if html:sub(at, at + 20) ~= '<div class="msg user"' then return html end
@@ -1421,8 +1426,9 @@ end
 
 --- A function's result as the log shows it: "you ran /name", then what it gave.
 function View.fn(name: string, body: string): string
-  return '<div class="msg fn"><p class="call"><span class="who">you</span> ran <span class="fname">/' .. esc(name) ..
-    '</span></p><div class="fnbody">' .. body .. "</div></div>"
+  -- A row like a group of snippets', open: what was asked for shows, and the row shuts it.
+  return '<details class="msg fn runs" open><summary><span class="gs ok"><span class="st">✓</span><span class="name"><span class="who">you</span> ran ' ..
+    '<span class="fname">/' .. esc(name) .. '</span></span></span></summary><div class="fnbody">' .. body .. "</div></details>"
 end
 
 --- The sessions as `/sessions` prints them into the log: one line each, the live first, a link to its page.

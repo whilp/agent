@@ -516,12 +516,10 @@ details.msg.report[open] > summary .gist { display: none; }
 .msg.sending { opacity: .7; }
 
 /* a function's result in the log: "you ran /sessions", then its rows; the calls ran before a prompt */
-.call.ran { margin: 0 0 2px; font: var(--t-small) var(--mono); color: var(--dim); }
+.call.ran { margin: 0; padding: 2px 12px; font: var(--t-small) var(--mono); color: var(--dim); }
 .call.ran .who { color: var(--ok); }
-.msg.fn .call { margin: 0 0 4px; font: var(--t-small) var(--mono); color: var(--dim); }
-.msg.fn .call .who { color: var(--ok); }
-.msg.fn .call .fname { color: var(--fg); }
-.msg.fn .fnbody { border-left: 2px solid var(--line-muted); padding-left: 12px; }
+.msg.fn > summary .fname { font-family: var(--mono); }
+.msg.fn .fnbody { border-left: 2px solid var(--line-muted); padding-left: 12px; margin: 6px 0 0 12px; }
 .flist { display: flex; flex-direction: column; }
 .frow { display: flex; gap: 10px; align-items: baseline; padding: 3px 6px; border-radius: var(--radius); color: var(--fg); text-decoration: none; min-width: 0; font-size: var(--t-ui); }
 .frow:hover { background: var(--pick); }
