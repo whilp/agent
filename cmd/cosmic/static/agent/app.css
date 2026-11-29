@@ -232,3 +232,4 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   #form { padding-left: 0; padding-right: 0; padding-top: 0; }
   .tool pre { font-size: 12px; }
 }
+#results .item b { font-weight: 650; color: var(--accent); }

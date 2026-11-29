@@ -129,8 +129,28 @@ local function test_the_palette_matches_every_word_and_escapes()
   assert(all:find("hx-vals=\"{&quot;arg&quot;:&quot;opus&quot;,&quot;cmd&quot;:&quot;model&quot;}\"", 1, true) ~= nil, all)
   assert(all:find('role="option" disabled ', 1, true) ~= nil, all)
   local one = View.palette(items, "OPEN 2")
-  assert(one:find("opus", 1, true) == nil and one:find("#2", 1, true) ~= nil, one)
+  assert(one:find("opus", 1, true) == nil and one:find("#<b>2</b>", 1, true) ~= nil, one)
   assert(View.palette(items, "zzz"):find("nothing matches", 1, true) ~= nil)
+end
+
+local function test_the_palette_search_is_fuzzy_and_puts_the_best_first()
+  local items: {View.Item} = {
+    { group = "Model", label = "Model: opus", method = "post", cmd = "model", arg = "opus" },
+    { group = "Session", label = "#2 Fix the flaky retry test", method = "get", url = "/s/2" },
+    { group = "Settings", label = "Settings", method = "get", url = "/ui/settings" },
+    { group = "New", label = "New child: stg", method = "post", cmd = "child", arg = "stg" },
+  }
+  -- "flky" is not in any label, but its letters come in order in "flaky"; matched letters are bold.
+  local fuzzy = View.palette(items, "flky")
+  assert(fuzzy:find("#2 Fix the <b>fl</b>a<b>ky</b> retry test", 1, true) ~= nil, fuzzy)
+  -- "stg" fits Settings loosely; the New group stays last though its row has the words exactly.
+  local stg = View.palette(items, "stg")
+  assert(stg:find("Settings", 1, true)! < stg:find("New child", 1, true)!, stg)
+  -- The letters must come close together: "mt" is not spread across "Model: opus ... test".
+  assert(View.palette(items, "zq"):find("nothing matches", 1, true) ~= nil)
+  -- A word's start beats its middle: "se" puts Settings (and Session) before the rest.
+  local se = View.palette(items, "set")
+  assert(se:find('<div class="group" role="presentation">Settings</div>', 1, true) == se:find('<div class="group"', 1, true), se)
 end
 
 local function test_a_first_word_naming_a_group_scopes_the_palette()

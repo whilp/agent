@@ -525,13 +525,75 @@ function View.render(state: View.State, line: string): {View.Out}
   return {}
 end
 
---- Whether every word of `query` is in `text`, as the palette searches.
-local function matches(text: string, query: string): boolean
-  local hay = text:lower()
-  for word in query:lower():gmatch("%S+") do
-    if hay:find(word, 1, true) == nil then return false end
+--- Where one word of a search is in `hay` (lower case): as a whole, or else its letters in order
+--- within a short span, the tightest such (a fuzzy match). The positions of its letters, and how well
+--- it fits: 4 at the start of a word, 3 inside one, between 1 and 2 for letters apart; 0 where it is not.
+local record Spot
+  at: {integer}
+  fit: number
+end
+
+local function spot(hay: string, word: string): Spot
+  local at = hay:find(word, 1, true)
+  if at ~= nil then
+    local all: mut {integer} = {}
+    for i = at, at + #word - 1 do all[#all + 1] = i end
+    return { at = all, fit = if at == 1 or hay:sub(at - 1, at - 1):match("[%w]") == nil then 4 else 3 end }
   end
-  return true
+  local none: Spot = { at = {}, fit = 0 }
+  if #word < 2 then return none end
+  local best = none
+  local from = hay:find(word:sub(1, 1), 1, true)
+  while from ~= nil do
+    local found: mut {integer} = { from }
+    local pos = from
+    for i = 2, #word do
+      local next_at = hay:find(word:sub(i, i), pos + 1, true)
+      if next_at == nil then return best end
+      found[#found + 1] = next_at
+      pos = next_at
+    end
+    local span = pos - from + 1
+    if span <= #word * 3 and 1 + #word / span > best.fit then
+      best = { at = found, fit = 1 + #word / span }
+    end
+    from = hay:find(word:sub(1, 1), from + 1, true)
+  end
+  return best
+end
+
+--- How well `query` fits `text`: the sum of its words' fits, 0 where any word does not fit, 1 for no words.
+local function score(text: string, query: string): number
+  local hay = text:lower()
+  local total = 0.0
+  local any = false
+  for word in query:lower():gmatch("%S+") do
+    any = true
+    local f = spot(hay, word).fit
+    if f == 0 then return 0 end
+    total = total + f
+  end
+  return if any then total else 1 end
+end
+
+--- `label` escaped, with the letters the search found in it bold.
+local function marked(label: string, query: string): string
+  local low = label:lower()
+  local hit: mut {integer: boolean} = {}
+  for word in query:lower():gmatch("%S+") do
+    for _, i in ipairs(spot(low, word).at) do hit[i] = true end
+  end
+  local out: mut {string} = {}
+  local i = 1
+  while i <= #label do
+    local j = i
+    local on = hit[i] == true
+    while j + 1 <= #label and (hit[j + 1] == true) == on do j = j + 1 end
+    local piece = esc(label:sub(i, j))
+    out[#out + 1] = if on then "<b>" .. piece .. "</b>" else piece end
+    i = j + 1
+  end
+  return table.concat(out)
 end
 
 local PALETTE_MAX <const> = 40
@@ -583,9 +645,44 @@ function View.palette(items: {View.Item}, query: string): string
     out[#out + 1] = '<div class="scope" data-scope="' .. Html.raw_attr(Html.escape_attr(scope)) .. '">' .. esc(scope) ..
       " <small>⌫ to search all</small></div>"
   end
-  for _, item in ipairs(items) do
+  -- The rows that fit, best first: each group goes where its best row is, its rows by how well they
+  -- fit, and ties keep the order they were given in. The "New" group (a row that makes something
+  -- from the search itself) fits any search, so it stays last.
+  local record Hit
+    item: View.Item
+    score: number
+    index: integer
+  end
+  local hits: mut {Hit} = {}
+  local best: mut {string: number} = {}
+  local first: mut {string: integer} = {}
+  for i, item in ipairs(items) do
+    if scope == "" or item.group == scope then
+      local sc = score(item.group .. " " .. item.label .. " " .. (item.words or ""), wanted)
+      if sc > 0 then
+        hits[#hits + 1] = { item = item, score = sc, index = i }
+        if (best[item.group] or 0) < sc then best[item.group] = sc end
+        if first[item.group] == nil then first[item.group] = i end
+      end
+    end
+  end
+  local function rank(h: Hit): number
+    if h.item.group == "New" then return -1 end
+    return best[h.item.group] or 0
+  end
+  table.sort(hits, function(a: Hit, b: Hit): boolean
+    if a.item.group ~= b.item.group then
+      local ra, rb = rank(a), rank(b)
+      if ra ~= rb then return ra > rb end
+      return (first[a.item.group] or 0) < (first[b.item.group] or 0)
+    end
+    if a.score ~= b.score then return a.score > b.score end
+    return a.index < b.index
+  end)
+  for _, hit in ipairs(hits) do
+    local item = hit.item
     if shown >= PALETTE_MAX then break end
-    if (scope == "" or item.group == scope) and matches(item.group .. " " .. item.label .. " " .. (item.words or ""), wanted) then
+    do
       shown = shown + 1
       if item.group ~= group then
         group = item.group
@@ -603,7 +700,7 @@ function View.palette(items: {View.Item}, query: string): string
         local vals = Json.encode({ cmd = item.cmd or "", arg = item.arg or "" }) or "{}"
         attrs[#attrs + 1] = 'hx-post="/ui/do" hx-swap="none" hx-vals="' .. Html.raw_attr(Html.escape_attr(vals)) .. '"'
       end
-      out[#out + 1] = "<button " .. table.concat(attrs, " ") .. ">" .. esc(item.label) ..
+      out[#out + 1] = "<button " .. table.concat(attrs, " ") .. ">" .. marked(item.label, wanted) ..
         (if item.hint ~= nil and item.hint ~= "" then " <small>" .. esc(item.hint) .. "</small>" else "" end) .. "</button>"
     end
   end

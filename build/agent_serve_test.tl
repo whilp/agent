@@ -789,7 +789,9 @@ local function test_the_palette_searches_on_the_server()
     assert(all:find("#2 &lt;b&gt;x&lt;/b&gt;", 1, true) ~= nil and all:find('hx-push-url="/s/4"', 1, true) ~= nil, all)
     local some = get(client, "/ui/palette", { query = { q = "gpt" } }).body
     assert(some:find("openai/gpt-5", 1, true) ~= nil and some:find("Model: sonnet", 1, true) == nil, some)
-    assert(get(client, "/ui/palette", { query = { q = "model x/y" } }).body:find("Use model x/y", 1, true) ~= nil)
+    -- The letters a search found are bold: read the rows' text without that.
+    local made = get(client, "/ui/palette", { query = { q = "model x/y" } }).body:gsub("</?b>", "")
+    assert(made:find("Use model x/y", 1, true) ~= nil, made)
     assert(get(client, "/ui/palette", { query = { q = "zzzz" } }).body:find("nothing matches", 1, true) ~= nil)
   end)
 end
@@ -864,7 +866,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
   fx.feed('{"type":"session","id":7,"model":"m"}')
   Web.with_client(fx.app, function(client: Web.TestClient)
     signed_in(client)
-    local offered = get(client, "/ui/palette", { query = { q = "fix the bug" } }).body
+    local offered = get(client, "/ui/palette", { query = { q = "fix the bug" } }).body:gsub("</?b>", "")
     assert(offered:find("New child: fix the bug", 1, true) ~= nil, offered)
     local made = ui_post(client, "/ui/do", { cmd = "child", arg = " fix the bug " }, { ["x-agent-ui"] = "1", origin = ORIGIN,
       ["hx-request"] = "true" })
