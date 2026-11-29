@@ -127,7 +127,7 @@ await p.waitForSelector("#palette[open] #results .item");
 check(await p.locator("#results .item").count() > 3, "⌘K opens the palette with its commands");
 await shot(p, "2-desktop-palette");
 await p.keyboard.type("haiku");
-await p.waitForFunction(() => { const all = document.querySelectorAll("#results .item"); return all.length > 0 && all.length < 4 && all[0].textContent.startsWith("Model: haiku"); });
+await p.waitForFunction(() => { const all = document.querySelectorAll("#results .item"); return all.length > 0 && all.length < 4 && all[0].textContent.startsWith("Anthropic small"); });
 check(true, "the search narrows the rows on the server");
 if (process.env.DEBUG) console.log(await p.locator("#results").innerHTML(), await p.textContent("#send"));
 await p.keyboard.press("Enter");
