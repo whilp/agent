@@ -115,6 +115,15 @@ local function test_a_fork_holds_all_its_session_kept()
   assert(Sessions.kept(db, a, "k") == "[1]")
   local none, none_why = Sessions.fork(db, 999, "/c", "m", 2)
   assert(none == nil and none_why:find("no session 999", 1, true) ~= nil, none_why)
+  -- A fork from a prompt: the messages before it, no outputs, its last turn ended, a child of the one given.
+  assert(Sessions.add(db, a, { role = "assistant", content = "hello" }, "m"))
+  assert(Sessions.add(db, a, { role = "user", content = "again" }, "m"))
+  local c = assert(Sessions.fork(db, a, "/a", "m", 3, 2, a))
+  local cut = assert(Sessions.load(db, c))
+  assert(#cut.messages == 2 and cut.ended, tostring(#cut.messages))
+  assert(Sessions.answer(db, c, "c1") == nil and Sessions.kept(db, c, "k") == "[1]")
+  local rows = assert(db:rows("SELECT parent FROM sessions WHERE id = ?1", { { integer = c } }))
+  assert(rows[1]!:integer(1) == a)
 end
 
 local function test_a_session_keeps_values_by_key_within_its_limits()

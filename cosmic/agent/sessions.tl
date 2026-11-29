@@ -440,28 +440,36 @@ end
 
 --- A new session in `cwd` with `model`, begun at `seconds` (Unix time), that holds all session `from` kept: its
 --- messages, its tools' outputs (so a turn it left unfinished settles as it would), the values its snippets kept, and
---- whether its last turn ended; its id, or nil and why. All or none, in one transaction.
-function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer): integer?, string
+--- whether its last turn ended; its id, or nil and why. All or none, in one transaction. With `keep`, it holds only
+--- the first `keep` messages, and no outputs: it goes on from there, its last turn ended. With `parent`, it is a
+--- child of that session.
+function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer, keep?: integer,
+    parent?: integer): integer?, string
   local made: integer? = nil
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
-    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended)
-      SELECT ?2, ?3, ?4, ended FROM sessions WHERE id = ?1]],
-      { { integer = from }, { text = cwd }, { integer = seconds }, { text = model } })
+    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended, parent)
+      SELECT ?2, ?3, ?4, CASE WHEN ?5 THEN 1 ELSE ended END, ?6 FROM sessions WHERE id = ?1]],
+      { { integer = from }, { text = cwd }, { integer = seconds }, { text = model }, { integer = if keep ~= nil then 1 else 0 end },
+        if parent ~= nil then { integer = parent } else Sqlite.NULL end })
     if not ok then return nil, why end
     if db:changes() == 0 then
       return nil, Failure.new("no session " .. tostring(from) .. " to fork")
     end
     local id = db:last_insert_rowid()
     made = id
-    for _, copy in ipairs({
-        "INSERT INTO messages (session, seq, message, at, text) " ..
-          "SELECT ?2, seq, message, at, text FROM messages WHERE session = ?1",
-        "INSERT INTO outputs (session, tool, input, text, is_error, call, shown, at) " ..
-          "SELECT ?2, tool, input, text, is_error, call, shown, at FROM outputs WHERE session = ?1 ORDER BY id",
-        "INSERT INTO kept (session, key, value) SELECT ?2, key, value FROM kept WHERE session = ?1" }) do
-      local copied, copy_why = db:run(copy, { { integer = from }, { integer = id } })
-      if not copied then return nil, copy_why end
+    -- LIMIT -1 is no limit.
+    local both: {Sqlite.Value} = { { integer = from }, { integer = id } }
+    local copied, copy_why = db:run("INSERT INTO messages (session, seq, message, at, text) " ..
+      "SELECT ?2, seq, message, at, text FROM messages WHERE session = ?1 ORDER BY seq LIMIT ?3",
+      { { integer = from }, { integer = id }, { integer = keep or -1 } })
+    if not copied then return nil, copy_why end
+    if keep == nil then
+      local outputs, outputs_why = db:run("INSERT INTO outputs (session, tool, input, text, is_error, call, shown, at) " ..
+        "SELECT ?2, tool, input, text, is_error, call, shown, at FROM outputs WHERE session = ?1 ORDER BY id", both)
+      if not outputs then return nil, outputs_why end
     end
+    local values, values_why = db:run("INSERT INTO kept (session, key, value) SELECT ?2, key, value FROM kept WHERE session = ?1", both)
+    if not values then return nil, values_why end
     return true
   end)
   if not transacted then return nil, tostring(transact_why) end
