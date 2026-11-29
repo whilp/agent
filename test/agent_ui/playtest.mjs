@@ -383,6 +383,21 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
   }
 }
 
+// The balance loader sits in the stats button, whose target is the log: it must swap only itself. It inherited the
+// log as its target, and every 2 minutes replaced the whole log with the balance (the page "went blank").
+{
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  await p.waitForTimeout(800);
+  const before = await p.locator("#log > *").count();
+  const balance = p.waitForResponse((r) => r.url().includes("/ui/balance"), { timeout: 8000 }).then(() => true, () => false);
+  await p.evaluate(() => htmx.trigger(document.body, "statsRefresh"));
+  check(await balance, "the balance loads again on statsRefresh");
+  await p.waitForTimeout(300);
+  check(before > 1 && await p.locator("#log > *").count() === before && await p.locator("#log > #bal").count() === 0,
+    `a balance refresh leaves the log as it was (${before} entries)`);
+}
+
 // A page out of step with the server (on neo the log went empty, and a turn's updates found none of their parts):
 // the page loads again by itself, and the log is whole.
 {
