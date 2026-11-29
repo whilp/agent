@@ -907,3 +907,37 @@ local function test_a_childs_report_names_it_and_holds_its_last_words()
   assert(long:find(string.rep("t", 77) .. "...]", 1, true) ~= nil and long:find("(cut; Host.history reads the rest)", 1, true) ~= nil)
   assert(#long < Serve.REPORT + 200, tostring(#long))
 end
+
+--- A child of the root that is kept but not live is asleep: the palette shows it, and its page starts it
+--- again.
+local function test_an_asleep_child_shows_and_its_page_wakes_it()
+  local woken: mut {string} = {}
+  local built: Serve.Built? = nil
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return { { id = 12, started = "2026-11-28 18:00:00", model = "m", messages = 3, first = "old task", cost = 0, context = 0,
+        parent = 7 } }, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+  }
+  built = Serve.build{
+    token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end,
+    wake = function(id: integer, parent: integer): boolean, string
+      local said = tostring(id) .. "@" .. tostring(parent)
+      woken[#woken + 1] = said
+      local lane = assert(built).lane(function(_line: string): boolean, string return true, "" end, parent, "")
+      lane.feed('{"type":"session","id":12}')
+      return true, ""
+    end,
+  }
+  local fx = assert(built)
+  fx.feed('{"type":"session","id":7}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local palette = get(client, "/ui/palette").body
+    assert(palette:find("Child #12 old task", 1, true) ~= nil and palette:find("asleep", 1, true) ~= nil, palette)
+    local page = get(client, "/s/12").body
+    assert(woken[1] == "12@7" and page:find('sse-connect="/ui/events?s=12"', 1, true) ~= nil, page)
+  end)
+end

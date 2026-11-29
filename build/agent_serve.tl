@@ -94,6 +94,9 @@ local record Serve
     --- Starts a child session of session `parent` and gives it `task` as its first prompt ("" for none): its
     --- session's id, or nil and why. Nil where the page may start none.
     spawn?: function(task: string, parent: integer): integer?, string
+    --- Starts child session `id` again, one that is not live (a server that started again ends its children):
+    --- true, or false and why. Nil where the page starts none.
+    wake?: function(id: integer, parent: integer): boolean, string
   end
 
   --- What the page reads of the kept sessions: the newest of this
@@ -553,6 +556,18 @@ function Serve.build(options: Serve.Options): Serve.Built
     return "idle"
   end
 
+  --- The root's children that are kept but not live, newest first, by id, with their first prompt.
+  local function asleep(): {Sessions.Summary}
+    local out: mut {Sessions.Summary} = {}
+    local id = root.view.session
+    if id == 0 then return out end
+    local list, _ = options.library.list()
+    for _, one in ipairs(list or {}) do
+      if one.parent == id and live(one.id) == nil then out[#out + 1] = one end
+    end
+    return out
+  end
+
   local function publish(data: string, kept_too?: boolean)
     seq = seq + 1
     local ev: Sse.Event = { id = tostring(seq), event = "agent", data = data }
@@ -676,12 +691,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
       end
     end
-    -- The tree of live sessions: the root, then each child; a child starts with a task the search names.
-    local task = q:match("^%s*(.-)%s*$") or ""
-    if options.spawn ~= nil and #task >= 3 and root.view.session > 0 then
-      items[#items + 1] = { group = "Live", label = "New child: " .. task, hint = "under #" .. tostring(root.view.session),
-        words = "new child session task spawn start", method = "post", cmd = "child", arg = task }
-    end
+    -- The tree of live sessions: the root, then each child.
     for i, one in ipairs(lanes) do
       local id = one.view.session
       if id > 0 then
@@ -691,14 +701,24 @@ function Serve.build(options: Serve.Options): Serve.Built
           url = "/ui/go/" .. tostring(id), target = "#past" }
       end
     end
+    for _, one in ipairs(asleep()) do
+      items[#items + 1] = { group = "Live", label = "  Child #" .. tostring(one.id) .. " " .. one.first, hint = "asleep",
+        words = "live tree session go switch child wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" }
+    end
     local sessions, _ = options.library.list()
     for _, one in ipairs(sessions or {}) do
-      if live(one.id) == nil then
+      if live(one.id) == nil and (one.parent == nil or one.parent ~= root.view.session) then
         items[#items + 1] = { group = "Session", label = "#" .. tostring(one.id) .. " " .. (if one.first ~= "" then one.first else "(no prompt)" end),
           hint = one.started, words = "open switch session read " .. one.model, method = "get", url = "/s/" .. tostring(one.id), target = "#past", push = "/s/" .. tostring(one.id) }
       end
     end
     items[#items + 1] = { group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get", url = "/ui/settings", target = "#settings-body" }
+    -- Last, so that Enter on a search that names something else does that: a child with the search as its task.
+    local task = q:match("^%s*(.-)%s*$") or ""
+    if options.spawn ~= nil and #task >= 3 and root.view.session > 0 then
+      items[#items + 1] = { group = "New", label = "New child: " .. task, hint = "under #" .. tostring(root.view.session),
+        words = "new child session task spawn start", method = "post", cmd = "child", arg = task }
+    end
     return items
   end
 
@@ -936,6 +956,19 @@ function Serve.build(options: Serve.Options): Serve.Built
       local given = req.params["id"] or ""
       if given == tostring(root.view.session) then return Web.redirect("/") end
       local n = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+      local wake = options.wake
+      if n ~= nil and wake ~= nil and live(n) == nil and not Htmx.partial(req) then
+        -- An asleep child of the root starts again as its page opens.
+        for _, one in ipairs(asleep()) do
+          if one.id == n then
+            local ok, why = wake(n, root.view.session)
+            if not ok then
+              return Web.text("session " .. given .. " did not start again: " .. why .. "\n", { status = 503 })
+            end
+            break
+          end
+        end
+      end
       if n ~= nil and live(n) ~= nil and not Htmx.partial(req) then
         return page(files, "index.html", "text/html; charset=utf-8", nil, n)
       end
@@ -1147,8 +1180,8 @@ function Serve.main(setup: Serve.Setup): integer
     lane.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
   end
 
-  -- TODO: a server that starts again (deploy/neo/dev-reload.sh) leaves its children ended until the root tells
-  -- one again; start the root's children again with --session, as the root goes on with its own.
+  -- A server that starts again (deploy/neo/dev-reload.sh) leaves its children asleep: each starts again when the
+  -- root tells it something or its page opens, so no idle child holds memory.
   --- Starts a child session of `parent` with `task` as its first prompt ("" for none): a new one, or session `id`
   --- where given (one the root made, or one that ended). Its id, or nil and why.
   local function start_child(task: string, parent: integer, id?: integer): integer?, string
@@ -1240,6 +1273,11 @@ function Serve.main(setup: Serve.Setup): integer
 
   local built = Serve.build{
     spawn = if setup.child ~= nil then spawn else nil end,
+    wake = if setup.child ~= nil then function(id: integer, parent: integer): boolean, string
+      local _, why = start_child("", parent, id)
+      if why ~= "" then return false, why end
+      return true, ""
+    end else nil end,
     token = token,
     port = port,
     library = setup.library,
