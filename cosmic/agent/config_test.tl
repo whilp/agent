@@ -94,3 +94,12 @@ local function test_a_config_replaces_the_flags_it_sets()
     table.concat(got, " "))
   assert(table.concat(Config.apply(base, {}), " ") == table.concat(base, " "))
 end
+
+--- What a session manager's root is held to takes out the flags that widen, whatever was given.
+local function test_a_tight_config_takes_out_what_widens()
+  local tight: Config.Settings = { sandbox = "read", network = false, commands = false, modules = "none", connect = {}, grants = {} }
+  local base = { "agent", "rpc", "--commands", "--network", "--grant", "/x:w", "--connect", "a:1", "--sandbox", "write", "--mcp", "m.json" }
+  local got = Config.apply(base, tight)
+  assert(table.concat(got, " ") == "agent rpc --mcp m.json --sandbox read --modules none", table.concat(got, " "))
+  assert(#Config.widens(tight, { sandbox = "write" }) == 1)
+end

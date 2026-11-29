@@ -1775,7 +1775,12 @@ end
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
 --- to the sandbox the line names, as any rpc is.
 --- The options of `serve` alone, which its rpc child is not given.
-local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true }
+local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true,
+  ["--manager"] = true }
+
+--- What the root of `serve --manager` is held to, whatever flags it was given: a sandbox that reads alone, no
+--- network, no programs, no code of its own to load, no more paths or targets than the working directory.
+local MANAGER: Config.Settings = { sandbox = "read", network = false, commands = false, modules = "none", connect = {}, grants = {} }
 
 local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   if #got.words > 0 then
@@ -1815,7 +1820,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     i = i + 1
     local name = word:match("^(%-%-[%w-]+)=") or word
     if name == word and SERVE_ONLY[word] == true then
-      if word ~= "--open" then i = i + 1 end
+      if word ~= "--open" and word ~= "--manager" then i = i + 1 end
     elseif SERVE_ONLY[name] ~= true then
       command[#command + 1] = word
     end
@@ -1834,6 +1839,13 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end
   end
   child[#child + 1] = "--new"
+  -- A session manager's root is held tight: it reads (the sandbox read, no network, no programs, no code of its own
+  -- but Host's) and manages the other sessions; the children keep the flags above, which the user gave.
+  if got.set["--manager"] == true then
+    local tight: mut {string} = {}
+    for _, word in ipairs(Config.apply(command, MANAGER)) do tight[#tight + 1] = word end
+    command = tight
+  end
   -- The root's snippets start and message children; a child's start none, so the tree is one deep.
   command[#command + 1] = "--children"
   -- Each read opens the store and closes it again, so the page holds no handle while the child writes.

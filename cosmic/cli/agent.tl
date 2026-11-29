@@ -227,6 +227,8 @@ local function serve_spec(): mut {string: Flags.Option}
   spec["--login"] = { value = "login", about = "with --socket and --origin: sign in this tailnet login by the Tailscale-User-Login header of `tailscale serve`, with no token" }
   spec["--assets"] = { value = "dir", about = "read the page's files from this directory (cmd/cosmic/static/agent in a checkout), so an edit shows in the browser at once, with no rebuild or restart" }
   spec["--bind"] = { value = "address", about = "the address the port is bound at (default 127.0.0.1; 0.0.0.0 in a container whose port the host publishes)" }
+  spec["--manager"] = { about = "hold the root session tight, as a session manager: the sandbox reads alone, with no network, programs or code of its own, " ..
+      "so it observes and manages other sessions; the sessions it starts keep the flags given here" }
   spec["--open"] = { about = "open the login URL in the browser (open, or xdg-open) when no page comes back within 3 seconds of the start" }
   return spec
 end
