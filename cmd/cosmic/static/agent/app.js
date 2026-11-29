@@ -58,11 +58,26 @@ function wake() {
   clearTimeout(wakeTimer);
   wakeTimer = setTimeout(() => { if (link.className !== "up" && navigator.onLine !== false) location.reload(); }, 3000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+// Leaving the app: drop the composer's focus (the draft is kept), or iOS brings the keyboard back
+// over an old page on return. Coming back after a while: the event stream is surely dead and the
+// page may be stale, so load it afresh (the log replays once; the draft stays).
+let leftAt = 0;
+const STALE_MS = 20000;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    leftAt = Date.now();
+    if (document.activeElement === box) box.blur();
+    return;
+  }
+  if (leftAt && Date.now() - leftAt > STALE_MS) { location.reload(); return; }
+  fit();
+  setTimeout(fit, 300);
+  wake();
+});
 addEventListener("online", wake);
 // The browser knows the network is gone before the stream says so.
 addEventListener("offline", () => { link.className = "down"; link.title = "offline"; });
-addEventListener("pageshow", (ev) => { if (ev.persisted) wake(); });
+addEventListener("pageshow", (ev) => { if (ev.persisted) { fit(); location.reload(); } });
 document.body.addEventListener("htmx:sseMessage", (ev) => { if (ev.target.id === "reset") location.reload(); });
 
 // The composer: Enter sends (Shift+Enter, or any Enter on a touch screen, adds a line); it grows

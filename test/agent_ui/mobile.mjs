@@ -225,6 +225,29 @@ async function portrait(name) {
   await shot("keyboard");
   await p.setViewportSize(dev.viewport);
 
+  // Leaving the app and coming back: the keyboard is not left open over the page; after a while
+  // away the page loads afresh, with its log whole and once, and the draft kept.
+  const setHidden = (h) => p.evaluate((hid) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hid });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, h);
+  await p.fill("#text", "half a thought");
+  await p.dispatchEvent("#text", "input");
+  await p.focus("#text");
+  const seen = await p.locator("#log .msg.user").count();
+  await setHidden(true);
+  check(await p.evaluate(() => document.activeElement !== document.getElementById("text")), "leaving the app drops the composer's focus (no keyboard on return)");
+  await p.evaluate(() => { const n = Date.now; Date.now = () => n() + 60000; });
+  const gone = p.waitForEvent("load");
+  await setHidden(false);
+  await gone;
+  await p.waitForSelector("#link.up");
+  await p.waitForTimeout(500);
+  check(await p.locator("#log .msg.user").count() === seen, `after a long absence the page reloads with its log whole (${seen})`);
+  check(await p.inputValue("#text") === "half a thought", "and the draft is there");
+  await p.fill("#text", "");
+  await p.dispatchEvent("#text", "input");
+
   // Offline: the dot says so; online again, the log is whole and not doubled.
   const users = () => p.locator("#log .msg.user").count();
   const before = await users();
