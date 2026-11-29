@@ -17,7 +17,10 @@
 ---                   restarts and ended (of the last turn), parent (the
 ---                   session that started it as a child, or NULL),
 ---                   archived (1 where it is put away: listed last), name
----                   (what it was named, by itself or the person, or NULL)
+---                   (what it was named, by itself or the person, or NULL),
+---                   project (its project's id: 1, "home", from version 9)
+---     projects      id, name, started (Unix time), archived: a scope over a
+---                   meta session and the sessions beside it ([`Sessions.projects`])
 ---     messages      session, seq (from 1), message (JSON), at (Unix
 ---                   time it was kept; before version 6, the time of
 ---                   the request after it), text (its text blocks,
@@ -78,7 +81,7 @@
 ---                   store), which a resumed session reads again; the
 ---                   history call reads every session's
 ---
---- A database of an older version is made version 6 as it opens. There is no
+--- A database of an older version is made version 9 as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
 ---
 --- Ask and chat go on with the newest session in the working directory
@@ -118,6 +121,24 @@ local record Sessions
     archived?: boolean
     --- Its name ([`Sessions.rename`]); nil for none.
     name?: string
+    --- Its project's id ([`Sessions.projects`]); 1, the first, where the database had none.
+    project?: integer
+  end
+
+  --- A project: a scope over a meta session and the sessions beside it, as [`Sessions.projects`] lists it.
+  record Project
+    --- Its id; 1 is the first ([`Sessions.HOME`]).
+    id: integer
+    --- Its name.
+    name: string
+    --- When it was made (Unix seconds).
+    started: integer
+    --- Whether it is archived.
+    archived: boolean
+    --- How many sessions it holds, not archived.
+    sessions: integer
+    --- When its last message was kept (Unix seconds); nil for none.
+    active?: integer
   end
 
   --- A session as it was left: its messages, the model it used last,
@@ -316,6 +337,9 @@ local record Sessions
   --- The most bytes of a session's name ([`Sessions.rename`]).
   MAX_NAME: integer
 
+  --- The id of the first project, "home", which holds every session a database had before projects.
+  HOME: integer
+
   --- The role of a directory's meta session ([`Sessions.meta`]): the one `serve` shows first, which manages the others.
   META: string
 end
@@ -388,6 +412,15 @@ CREATE TABLE proposals (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFEREN
   config TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
   at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '');
 CREATE INDEX proposals_by_status ON proposals (status, id);
+]]
+
+--- What version 9 adds: projects ([`Sessions.projects`]), the first ("home") holding every session made before.
+local PROJECTS <const> = [[
+CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, started INTEGER NOT NULL,
+  archived INTEGER NOT NULL DEFAULT 0);
+INSERT INTO projects (id, name, started) VALUES (1, 'home', unixepoch());
+ALTER TABLE sessions ADD COLUMN project INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX sessions_by_project ON sessions (project, id);
 ]]
 
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
@@ -465,7 +498,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED, CONFIG, PROPOSALS })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED, CONFIG, PROPOSALS, PROJECTS })
   if migrated == nil then return refused(tostring(migrate_why)) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -474,11 +507,13 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   return db, ""
 end
 
---- A new session in `cwd` with `model`, begun at `seconds` (Unix time), a child of session `parent` where given:
---- its id, or nil and why.
-function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer, parent?: integer): integer?, string
-  local ok, why = db:run("INSERT INTO sessions (cwd, started, model, parent) VALUES (?1, ?2, ?3, ?4)",
-    { { text = cwd }, { integer = seconds }, { text = model }, if parent ~= nil then { integer = parent } else Sqlite.NULL end })
+--- A new session in `cwd` with `model`, begun at `seconds` (Unix time), a child of session `parent` where given, in
+--- project `project` (the first, [`Sessions.HOME`], where nil): its id, or nil and why.
+function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer, parent?: integer,
+                        project?: integer): integer?, string
+  local ok, why = db:run("INSERT INTO sessions (cwd, started, model, parent, project) VALUES (?1, ?2, ?3, ?4, ?5)",
+    { { text = cwd }, { integer = seconds }, { text = model }, if parent ~= nil then { integer = parent } else Sqlite.NULL end,
+      { integer = project or Sessions.HOME } })
   if not ok then return nil, tostring(why) end
   return db:last_insert_rowid(), ""
 end
@@ -487,13 +522,13 @@ end
 --- messages, its tools' outputs (so a turn it left unfinished settles as it would), the values its snippets kept, and
 --- whether its last turn ended; its id, or nil and why. All or none, in one transaction. With `keep`, it holds only
 --- the first `keep` messages, and no outputs: it goes on from there, its last turn ended. With `parent`, it is a
---- child of that session.
+--- child of that session. It is in session `from`'s project.
 function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer, keep?: integer,
                        parent?: integer): integer?, string
   local made: integer? = nil
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
-    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended, parent)
-      SELECT ?2, ?3, ?4, CASE WHEN ?5 THEN 1 ELSE ended END, ?6 FROM sessions WHERE id = ?1]],
+    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended, parent, project)
+      SELECT ?2, ?3, ?4, CASE WHEN ?5 THEN 1 ELSE ended END, ?6, project FROM sessions WHERE id = ?1]],
       { { integer = from }, { text = cwd }, { integer = seconds }, { text = model }, { integer = if keep ~= nil then 1 else 0 end },
         if parent ~= nil then { integer = parent } else Sqlite.NULL end })
     if not ok then return nil, why end
@@ -726,11 +761,12 @@ function Sessions.archive(db: Sqlite.Handle, id: integer, on: boolean): boolean,
   return true, ""
 end
 
---- The meta session of `cwd` ([`Sessions.META`]): the newest one not archived whose config's role is "meta", or nil
---- where it has none (why is "" then).
-function Sessions.meta(db: Sqlite.Handle, cwd: string): integer?, string
+--- The meta session of `cwd` and project `project` (the first, [`Sessions.HOME`], where nil) ([`Sessions.META`]): the
+--- newest one not archived whose config's role is "meta", or nil where it has none (why is "" then).
+function Sessions.meta(db: Sqlite.Handle, cwd: string, project?: integer): integer?, string
   local rows, why = db:rows([[SELECT id FROM sessions WHERE cwd = ?1 AND archived = 0 AND json_valid(config)
-    AND config ->> '$.role' = ?2 ORDER BY id DESC LIMIT 1]], { { text = cwd }, { text = Sessions.META } })
+    AND config ->> '$.role' = ?2 AND project = ?3 ORDER BY id DESC LIMIT 1]],
+    { { text = cwd }, { text = Sessions.META }, { integer = project or Sessions.HOME } })
   if rows == nil then return nil, tostring(why) end
   local row = rows[1]
   if row == nil then return nil, "" end
@@ -744,8 +780,8 @@ end
 function Sessions.clear(db: Sqlite.Handle, id: integer, seconds: integer): integer?, string
   local made: integer? = nil
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
-    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended, archived, name)
-      SELECT cwd, ?2, model, 1, 1, ?3 FROM sessions WHERE id = ?1]],
+    local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended, archived, name, project)
+      SELECT cwd, ?2, model, 1, 1, ?3, project FROM sessions WHERE id = ?1]],
       { { integer = id }, { integer = seconds }, { text = "cleared from #" .. tostring(id) } })
     if not ok then return nil, why end
     if db:changes() == 0 then
@@ -855,6 +891,85 @@ end
 --- The most bytes of a session's name.
 Sessions.MAX_NAME = 120
 Sessions.META = "meta"
+Sessions.HOME = 1
+
+--- The most bytes of a project's name.
+local MAX_PROJECT_NAME <const> = 80
+
+local function project_name(name: string): string?, string
+  local trimmed = name:gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+  if trimmed == "" then return nil, "a project has a name" end
+  if #trimmed > MAX_PROJECT_NAME then return nil, "a project's name is at most " .. String.counted(MAX_PROJECT_NAME, "byte") end
+  return trimmed, ""
+end
+
+--- A new project named `name`, trimmed, made at `seconds` (Unix time): its id, or nil and why (a blank name, or one
+--- another project not archived has, in any case).
+function Sessions.new_project(db: Sqlite.Handle, name: string, seconds: integer): integer?, string
+  local trimmed, bad = project_name(name)
+  if trimmed == nil then return nil, bad end
+  local same, _ = Sessions.find_project(db, trimmed)
+  if same ~= nil then return nil, "there is a project " .. trimmed .. " already (" .. tostring(same) .. ")" end
+  local ok, why = db:run("INSERT INTO projects (name, started) VALUES (?1, ?2)", { { text = trimmed }, { integer = seconds } })
+  if not ok then return nil, tostring(why) end
+  return db:last_insert_rowid(), ""
+end
+
+--- The project not archived that `given` names: its id ("3"), or its name in any case; nil where none is (why is ""
+--- then).
+function Sessions.find_project(db: Sqlite.Handle, given: string): integer?, string
+  local n = math.tointeger(tonumber(given))
+  local rows, why = db:rows([[SELECT id FROM projects WHERE archived = 0 AND (id = ?1 OR lower(name) = lower(?2))
+    ORDER BY id LIMIT 1]], { if n ~= nil then { integer = n } else Sqlite.NULL end, { text = given } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then return nil, "" end
+  return row:integer(1), ""
+end
+
+--- Names project `id` `name`, trimmed: true, or false and why.
+function Sessions.rename_project(db: Sqlite.Handle, id: integer, name: string): boolean, string
+  local trimmed, bad = project_name(name)
+  if trimmed == nil then return false, bad end
+  local ok, why = db:run("UPDATE projects SET name = ?2 WHERE id = ?1", { { integer = id }, { text = trimmed } })
+  if not ok then return false, tostring(why) end
+  if db:changes() == 0 then return false, "no project " .. tostring(id) end
+  return true, ""
+end
+
+--- Archives project `id`, or unarchives it where `on` is false: true, or false and why. The first ([`Sessions.HOME`])
+--- stays.
+function Sessions.archive_project(db: Sqlite.Handle, id: integer, on: boolean): boolean, string
+  if id == Sessions.HOME and on then return false, "the first project stays" end
+  local ok, why = db:run("UPDATE projects SET archived = ?2 WHERE id = ?1", { { integer = id }, { integer = if on then 1 else 0 end } })
+  if not ok then return false, tostring(why) end
+  if db:changes() == 0 then return false, "no project " .. tostring(id) end
+  return true, ""
+end
+
+--- The project of session `id`, or nil and why (no such session).
+function Sessions.project(db: Sqlite.Handle, id: integer): integer?, string
+  local rows, why = db:rows("SELECT project FROM sessions WHERE id = ?1", { { integer = id } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then return nil, "no session " .. tostring(id) end
+  return row:integer(1), ""
+end
+
+--- The projects, the first first, then by id; the archived ones only where `archived_too`. Each counts the sessions
+--- of `cwd` it holds.
+function Sessions.projects(db: Sqlite.Handle, cwd: string, archived_too?: boolean): {Sessions.Project}?, string
+  local listed, why = db:map([[SELECT p.id, p.name, p.started, p.archived,
+      (SELECT count(*) FROM sessions s WHERE s.project = p.id AND s.cwd = ?1 AND s.archived = 0),
+      (SELECT max(m.at) FROM sessions s JOIN messages m ON m.session = s.id WHERE s.project = p.id AND s.cwd = ?1)
+    FROM projects p WHERE ?2 OR p.archived = 0 ORDER BY p.id]], { { text = cwd }, { integer = if archived_too == true then 1 else 0 end } },
+    function(r: Sqlite.Row): Sessions.Project
+      return { id = r:integer(1), name = r:text(2), started = r:integer(3), archived = r:integer(4) ~= 0,
+        sessions = r:integer(5), active = if r:is_null(6) then nil else r:integer(6) end }
+    end)
+  if listed == nil then return nil, tostring(why) end
+  return listed, ""
+end
 
 --- Names session `id` `name`, trimmed, or lets its name go where it is nil or blank: true, or false and why.
 function Sessions.rename(db: Sqlite.Handle, id: integer, name?: string): boolean, string
@@ -877,13 +992,13 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0),
       coalesce((SELECT context FROM requests r WHERE r.session = s.id AND context IS NOT NULL
         ORDER BY id DESC LIMIT 1), 0),
-      s.parent, s.archived, s.name
+      s.parent, s.archived, s.name, s.project
     FROM sessions s WHERE s.cwd = ?1 ORDER BY s.archived, s.id DESC LIMIT ?2]],
     { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
       return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
         first = words(r:text(5)), cost = r:number(6), context = r:integer(7),
         parent = if r:is_null(8) then nil else r:integer(8) end, archived = r:integer(9) ~= 0,
-        name = if r:is_null(10) then nil else r:text(10) end }
+        name = if r:is_null(10) then nil else r:text(10) end, project = r:integer(11) }
     end)
   if not answered then return nil, tostring(answer_why) end
   return answered, ""
