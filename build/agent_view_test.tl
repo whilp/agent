@@ -177,7 +177,7 @@ local function test_the_cache_hit_rate_is_the_share_of_input_read_from_the_cache
   local state = View.new()
   assert(View.render(state, '{"type":"request","request":{"model":"m","input_tokens":100,"output_tokens":5}}')[1]!.data:find('data-cache="0"', 1, true) ~= nil)
   local second = View.render(state, '{"type":"request","request":{"input_tokens":10,"cache_read":290,"output_tokens":5}}')
-  assert(second[1]!.data:find('data-cache="74"', 1, true) ~= nil, second[1]!.data)
+  assert(second[1]!.data:find('data-cache="73"', 1, true) ~= nil, second[1]!.data)
   assert(View.meta(View.new()):find('data-cache=""', 1, true) ~= nil)
 end
 

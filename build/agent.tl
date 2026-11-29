@@ -1969,17 +1969,23 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end,
     usage = function(): Usage.Info?, string
       -- The numbers change as turns run, but the page asks often: one answer is kept for a minute.
-      if usage_kept ~= nil and Clock.now_ns() - usage_at < Clock.minutes(1) then return usage_kept, "" end
+      if usage_kept ~= nil and Clock.now_ns() - usage_at < Clock.minutes(1) then
+        return usage_kept, ""
+      end
       local env = env_of(r)
       local key = env("OPENROUTER_API_KEY")
-      if key == nil or key == "" then return nil, "no OpenRouter key: set OPENROUTER_API_KEY in /settings" end
+      if key == nil or key == "" then
+        return nil, "no OpenRouter key: set OPENROUTER_API_KEY in /settings"
+      end
       local root = OpenRouter.base_url(env)
       local info, why = Usage.read(function(path: string): string?, string
         local reply, bad = Http.request("GET", root .. path,
           { timeout_ns = Clock.seconds(15), headers = { authorization = "Bearer " .. key } })
         if reply == nil then return nil, tostring(bad) end
         -- A refusal still carries OpenRouter's own words (an error object): the parser reads them.
-        if reply.status ~= 200 and #reply.body == 0 then return nil, "HTTP " .. tostring(reply.status) end
+        if reply.status ~= 200 and #reply.body == 0 then
+          return nil, "HTTP " .. tostring(reply.status)
+        end
         return reply.body, ""
       end)
       if info == nil then return nil, why end

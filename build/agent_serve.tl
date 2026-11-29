@@ -1541,14 +1541,18 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/balance", function(_req: Web.Request): Web.Response
       -- The composer bar's short form: empty where it is not known (no key, no network), so the bar shows nothing.
       local read = options.library.usage
-      local info = if read ~= nil then read() else nil
+      local info: Usage.Info? = nil
+      if read ~= nil then
+        local got, _ = read()
+        info = got
+      end
       local value = options.library.value
-      local target = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil)
-      local budget = if info ~= nil then Usage.percent(info) else nil
-      local left = if info ~= nil then Usage.short(info) else ""
+      local target = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
+      local budget = if info ~= nil then Usage.percent(info) else nil end
+      local left = if info ~= nil then Usage.short(info) else "" end
       -- Nothing but data: the page's script writes the indicators from it and from the header's meta.
       return ui_html('<i id="bal" data-target="' .. tostring(target) .. '" data-budget="' .. (if budget ~= nil then tostring(budget) else "" end) ..
-        '" data-left="' .. View.escape(left) .. '"></i>')
+          '" data-left="' .. View.escape(left) .. '"></i>')
     end),
     Web.post("/ui/settings", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a setting") end

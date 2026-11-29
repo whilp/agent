@@ -74,8 +74,8 @@ local function test_target_reads_tokens_with_a_unit_and_defaults_to_250k()
 end
 
 local function test_percent_is_the_keys_limit_else_the_accounts_credits()
-  assert(Usage.percent(assert(Usage.parse(KEY, CREDITS))) == 25)
+  assert(Usage.percent((assert(Usage.parse(KEY, CREDITS)))) == 25)
   local open = '{"data":{"label":"k","usage":3,"limit":null}}'
-  assert(Usage.percent(assert(Usage.parse(open, CREDITS))) == 25)
-  assert(Usage.percent(assert(Usage.parse(open))) == nil)
+  assert(Usage.percent((assert(Usage.parse(open, CREDITS)))) == 25)
+  assert(Usage.percent((assert(Usage.parse(open)))) == nil)
 end

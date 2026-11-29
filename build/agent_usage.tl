@@ -106,7 +106,9 @@ function Usage.parse(key_body?: string, credits_body?: string, credits_note?: st
       end
     end
   end
-  if not seen then return nil, (if trouble ~= "" then trouble else "OpenRouter gave nothing" end) end
+  if not seen then
+    return nil, (if trouble ~= "" then trouble else "OpenRouter gave nothing" end)
+  end
   return info, ""
 end
 
@@ -137,7 +139,7 @@ end
 
 function Usage.target(text?: string): integer
   local digits, unit = (text or ""):lower():match("^%s*([%d%.]+)%s*([km]?)%s*$")
-  local n = if digits ~= nil then tonumber(digits) else nil
+  local n = if digits ~= nil then tonumber(digits) else nil end
   if n == nil or n <= 0 then return 250000 end
   local scale = if unit == "k" then 1000 elseif unit == "m" then 1000000 else 1 end
   return math.floor(n * scale)
@@ -145,8 +147,12 @@ end
 
 function Usage.percent(info: Usage.Info): integer?
   local spent, limit, used, credits = info.spent, info.limit, info.used, info.credits
-  if spent ~= nil and limit ~= nil and limit > 0 then return math.floor(spent * 100 / limit + 0.5) end
-  if used ~= nil and credits ~= nil and credits > 0 then return math.floor(used * 100 / credits + 0.5) end
+  if spent ~= nil and limit ~= nil and limit > 0 then
+    return math.floor(spent * 100 / limit + 0.5)
+  end
+  if used ~= nil and credits ~= nil and credits > 0 then
+    return math.floor(used * 100 / credits + 0.5)
+  end
   return nil
 end
 
@@ -169,7 +175,7 @@ function Usage.html(info: Usage.Info): string
   row("Spent this month", info.monthly)
   local note = if info.credits_note ~= "" then '<p class="note">' .. esc(info.credits_note) .. "</p>" else "" end
   local head = if info.label ~= "" then '<p class="note">Key ' .. esc(info.label) ..
-    (if info.free then " (free tier)" else "" end) .. "</p>" else "" end
+      (if info.free then " (free tier)" else "" end) .. "</p>" else "" end
   return head .. '<table class="usage">' .. table.concat(rows) .. "</table>" .. note
 end
 

@@ -1379,7 +1379,9 @@ end
 local function test_usage_shows_in_the_log_and_the_balance_is_data_for_the_footer()
   local library: Serve.Library = {
     list = LIBRARY.list, load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
-    value = function(name: string): string? return if name == "CONTEXT_TARGET" then "100k" else nil end,
+    value = function(name: string): string?
+      return (if name == "CONTEXT_TARGET" then "100k" else nil end)
+    end,
     usage = function(): Usage.Info?, string
       return Usage.parse('{"data":{"label":"k","usage":10,"limit":40,"limit_remaining":30}}', '{"data":{"total_credits":50,"total_usage":5}}')
     end,
@@ -1390,9 +1392,9 @@ local function test_usage_shows_in_the_log_and_the_balance_is_data_for_the_foote
     local shown = get(client, "/ui/fn/usage").body
     assert(shown:find("you</span> ran", 1, true) ~= nil and shown:find("Account balance", 1, true) ~= nil and shown:find("$45.00", 1, true) ~= nil, shown)
     local bal = get(client, "/ui/balance").body
-    assert(bal:find('data-target="100000"', 1, true) ~= nil and bal:find('data-budget="25"', 1, true) ~= nil
-      and bal:find('data-left="$30.00 left"', 1, true) ~= nil, bal)
-    assert(get(client, "/ui/line").body:find("/usage", 1, true) ~= nil)
+    assert(bal:find('data-target="100000"', 1, true) ~= nil and bal:find('data-budget="25"', 1, true) ~= nil and
+        bal:find('data-left="$30.00 left"', 1, true) ~= nil, bal)
+    assert(get(client, "/ui/line", { query = { text = "usa" } }).body:find("/usage", 1, true) ~= nil)
   end)
   local plain = fixture()
   Web.with_client(plain.built.app, function(client: Web.TestClient)
