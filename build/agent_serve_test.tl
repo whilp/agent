@@ -2,6 +2,7 @@
 --- what a command must come with, and what a page that loads late is given.
 
 local Json = require("cosmic.json")
+local Test = require("cosmic.test")
 local Serve = require("build.agent_serve")
 local type Sessions = require("cosmic.agent.sessions")
 local Stream = require("cosmic.stream")
@@ -11,6 +12,9 @@ local Assets = require("cosmic.web.assets")
 local Fs = require("cosmic.fs")
 local type Failure = require("cosmic.failure")
 local type Tailscale = require("cosmic.tailscale")
+
+-- The page is the files of the tool's directory, which the default fixture reads.
+Test.policy{ grants = { { path = "cmd/cosmic/static/agent", letters = "r" } } }
 
 local TOKEN <const> = "secret-token"
 local ORIGIN <const> = "http://127.0.0.1:8765"

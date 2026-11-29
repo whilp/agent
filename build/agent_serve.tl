@@ -35,6 +35,7 @@ local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
+local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
 local Clock = require("cosmic.clock")
@@ -290,6 +291,47 @@ end
 --- A new random text: 24 bytes as base64url.
 local function random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
+end
+
+function Serve.models(body: string): {Json.Value}?, string
+  local reply, bad = Json.decode_object(body)
+  if reply == nil then return nil, "the models are not JSON: " .. tostring(bad) end
+  local data = Json.array_of(reply["data"])
+  if data == nil then return nil, "the models' reply has no data" end
+  local function million(v?: Json.Value): Json.Value
+    local n = if v is string then tonumber(v) elseif v is number then v else nil end
+    return if n == nil then Json.null else n * 1000000 end
+  end
+  local out: mut {Json.Value} = {}
+  for _, one in ipairs(data) do
+    local m = Json.object_of(one)
+    local id = if m ~= nil then Json.string_of(m["id"]) else nil end
+    if m ~= nil and id ~= nil and Auth.routed(id) then
+      -- A model that says what it takes is kept only where that is tools: the agent's one tool is all it does.
+      local params = Json.array_of(m["supported_parameters"])
+      local tools = params == nil
+      if params ~= nil then
+        for _, p in ipairs(params) do
+          if p == "tools" then tools = true end
+        end
+      end
+      if tools then
+        local pricing = Json.object_of(m["pricing"])
+        local name, context = m["name"], m["context_length"]
+        out[#out + 1] = { id = id, name = if name is string then name else id end,
+          context = if context is number then context else Json.null end,
+          prompt = million(if pricing ~= nil then pricing["prompt"] else nil end),
+          completion = million(if pricing ~= nil then pricing["completion"] else nil end) }
+      end
+    end
+  end
+  table.sort(out, function(a: Json.Value, b: Json.Value): boolean
+    local x, y = Json.object_of(a), Json.object_of(b)
+    local xid = if x ~= nil then Json.string_of(x["id"]) else nil end
+    local yid = if y ~= nil then Json.string_of(y["id"]) else nil end
+    return (xid or "") < (yid or "")
+  end)
+  return Json.array(out), ""
 end
 
 function Serve.words(content?: Json.Value): string
