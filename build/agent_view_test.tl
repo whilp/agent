@@ -396,7 +396,8 @@ local function test_a_prompt_names_its_turn_for_a_fork()
     { role = "user", content = "c" } }, {})
   assert(past:find('<div class="msg user" data-session="4" data-seq="3">c</div>', 1, true) ~= nil, past)
   assert(past:find("data-kept", 1, true) == nil and past:find(">Continue<", 1, true) == nil, past)
-  local kept = View.past(4, "m", {}, {}, true)
+  local kept = View.past(4, "claude-haiku-4-5", {}, {}, true, "high")
+  assert(kept:find('data-model="claude-haiku-4-5"', 1, true) ~= nil and kept:find('data-effort="high"', 1, true) ~= nil, kept)
   assert(kept:find('id="pastbar" data-kept="4"', 1, true) ~= nil and kept:find(">Continue<", 1, true) == nil, kept)
 end
 

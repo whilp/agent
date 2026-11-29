@@ -134,8 +134,11 @@ form.addEventListener("pointerdown", (ev) => {
 // (The server swaps #meta whole, so watch the header and read it afresh.)
 const modelChip = $("model-chip"), effortChip = $("effort-chip"), stats = $("stats");
 function showModel() {
-  const meta = $("meta");
+  // A kept session's page shows that session's model and effort, from its bar; the live session's are not its.
+  const own = document.querySelector("#past #pastbar[data-model]");
+  const meta = own || $("meta");
   if (!meta) return;
+  form.classList.toggle("kept", !!own);
   // The server names the model as people say it ("Sonnet 4.5"); the id is in the title.
   const id = meta.dataset.model || "";
   const name = meta.dataset.name || id;
@@ -151,13 +154,18 @@ function showModel() {
   effortChip.title = "effort " + level + " (change how hard the next turn thinks)";
   effortChip.setAttribute("aria-label", effortChip.title);
   effortChip.classList.toggle("unset", !effort);
+  if (own) {
+    modelChip.title = (id ? id + " · " : "") + "/continue first to change it";
+    effortChip.title = "effort " + level + " · /continue first to change it";
+  }
   showStats();
 }
 // The footer's indicators, in whole percent: the context against the session's target length (a setting), the
 // share of input read from the cache, and the budget spent. The meta has the first two; the balance fragment
 // (#bal, in the hidden #st-load) has the target and the budget. A tap shows the budget's details.
 function showStats() {
-  const meta = $("meta"), bal = $("bal");
+  // A kept session's page leaves out the live session's context and cache; the budget is the account's.
+  const meta = form.classList.contains("kept") ? null : $("meta"), bal = $("bal");
   const used = Number(meta && meta.dataset.context || 0);
   const target = Number(bal && bal.dataset.target || 250000);
   const hit = meta && meta.dataset.cache !== undefined && meta.dataset.cache !== "" ? Number(meta.dataset.cache) : null;
@@ -178,6 +186,7 @@ function showStats() {
 }
 document.body.addEventListener("htmx:afterSwap", (ev) => { if (ev.target && ev.target.id === "st-load") showStats(); });
 new MutationObserver(showModel).observe($("top"), { childList: true, subtree: true, characterData: true, attributes: true });
+new MutationObserver(showModel).observe($("past"), { childList: true });
 showModel();
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
@@ -416,8 +425,9 @@ notice.addEventListener("click", dismiss);
 
 // The footer's words and ⌘K put a call in the line ("/" below): the model, the effort, another session.
 $("fn").addEventListener("click", () => line("/"));
-modelChip.addEventListener("click", () => line("/model "));
-effortChip.addEventListener("click", () => line("/effort "));
+// On a kept session's page the chips are that session's, which changes once it is live: they offer /continue.
+modelChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/model "));
+effortChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/effort "));
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); line("/go "); }
 });

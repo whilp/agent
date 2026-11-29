@@ -1055,7 +1055,15 @@ function Serve.build(options: Serve.Options): Serve.Built
     remember_pictures(loaded.messages)
     local html: mut {Json.Value} = {}
     for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
-    return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html, options.wake ~= nil and live(id) == nil), known, root.view.session), ""
+    -- Its own effort, where its config keeps one, for the composer bar on its page.
+    local effort = ""
+    local lookup = options.library.config
+    if lookup ~= nil then
+      local config, _ = lookup(id)
+      if config ~= nil then effort = config.effort or "" end
+    end
+    return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html, options.wake ~= nil and live(id) == nil, effort),
+      known, root.view.session), ""
   end
 
   history_html = function(id: integer): string
