@@ -69,7 +69,7 @@ document.body.addEventListener("htmx:sseMessage", (ev) => { if (ev.target.id ===
 // with its text, and keeps a draft across reloads.
 function grow() {
   box.style.height = "auto";
-  box.style.height = Math.min(box.scrollHeight + 2, innerHeight * 0.4) + "px";
+  box.style.height = Math.min(box.scrollHeight, innerHeight * 0.4) + "px";
 }
 const DRAFT = "agent-draft";
 try { box.value = localStorage.getItem(DRAFT) || ""; } catch (err) { /* no storage */ }

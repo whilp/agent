@@ -70,6 +70,26 @@ async function portrait(name) {
     check(px >= 16, `${sel} text is ${px}px, so focus does not zoom`);
   }
 
+  // Flat and level: the header button's and Send's centers sit on their rows' centers, the glyphs
+  // keep the content's margin, and the composer's bar reaches the screen's bottom with no band.
+  const lv = await p.evaluate(() => {
+    const r = (s) => document.querySelector(s).getBoundingClientRect();
+    const h = r("header#top"), o = r("#open-palette"), t = document.getElementById("text"), s = r("#send"), f = r("#form"), sc = r("#scroller");
+    const cs = getComputedStyle(t);
+    const line = t.getBoundingClientRect().top + parseFloat(cs.paddingTop) + parseFloat(cs.lineHeight) / 2;
+    const bw = (e) => parseFloat(getComputedStyle(e).borderTopWidth);
+    return { headMid: (h.top + h.bottom - 1) / 2, btnMid: (o.top + o.bottom) / 2, sendMid: (s.top + s.bottom) / 2, line,
+      btnBorder: bw(document.getElementById("open-palette")), sendBorder: bw(document.getElementById("send")),
+      formBottom: f.bottom, vh: innerHeight, bg: getComputedStyle(document.getElementById("form")).backgroundColor,
+      bodyPadL: parseFloat(getComputedStyle(document.body).paddingLeft), textLeft: t.getBoundingClientRect().left + parseFloat(cs.paddingLeft),
+      openRight: o.right - parseFloat(getComputedStyle(document.getElementById("open-palette")).paddingRight), vw: innerWidth };
+  });
+  check(Math.abs(lv.headMid - lv.btnMid) <= 1.5, `the Commands button is centered in the header (${lv.btnMid} vs ${lv.headMid})`);
+  check(Math.abs(lv.sendMid - lv.line) <= 1.5, `Send is centered on the text's line (${lv.sendMid} vs ${lv.line})`);
+  check(lv.btnBorder === 0 && lv.sendBorder === 0, "the header and composer buttons have no box");
+  check(Math.abs(lv.formBottom - lv.vh) <= 1 && lv.bg === "rgb(22, 27, 34)", "the composer's bar reaches the bottom edge with no band under it");
+  check(Math.abs(lv.vw - lv.openRight - 12) <= 1, "the Commands label keeps the content's 12 px margin (its touch area reaches past it)");
+
   // A long turn with wide code: nothing makes the page wider; the block scrolls inside itself.
   await send(p, "show me markdown");
   await send(p, "run tools");
