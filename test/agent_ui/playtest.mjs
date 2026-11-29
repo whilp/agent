@@ -61,6 +61,7 @@ check(!(await group.evaluate((d) => d.open)) && !(await p.locator(".tool.ok").fi
 await shot(p, "run-group-shut");
 await group.locator(":scope > summary").click();
 check(await group.locator(".tool").count() === 2, "opening the group shows each snippet's box");
+check(await group.locator(":scope > summary").evaluate((e) => getComputedStyle(e).position === "sticky" && getComputedStyle(e.parentElement).overflow !== "hidden"), "an open group's row sticks to the top, so a long one can be shut again");
 const ok = p.locator(".tool.ok").first();
 await ok.locator("details.output > summary").click();
 check(await ok.locator("pre.out").isVisible(), "a click shows what it printed");
