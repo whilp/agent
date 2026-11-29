@@ -45,7 +45,9 @@ const RUN_LS = 'local files = Host.find("src", ".tl")\n-- the biggest first\ntab
 const RUN_EDIT = 'local n = Host.edit("src/http.tl", {\n  { old = "local RETRIES <const> = 3\\n", new = "local RETRIES <const> = 5\\n" },\n  { old = "  sleep(1)\\n", new = "  sleep(backoff(attempt))\\n" },\n})\nHost.write("NOTES.md", { "# Notes", "", "Retries back off now." })\nprint(Host.test({ "src/http_test.tl" }).output)\nreturn n';
 
 const MD = "## Plan\n\nI will **read** the file, then change `main.tl`:\n\n- parse the flags\n- run the command\n- print a summary\n\n| step | time |\n|---|---|\n| parse | 1 ms |\n| run | 40 ms |\n\n```lua\nlocal function main(args)\n  return run(parse(args))\nend\n```\n\n> A quote, and <b>raw html</b> that stays text.\n\nThat is all.";
+const ESSAY = ["## Findings", "The page swaps the whole answer each time a block ends. Earlier blocks are rebuilt, so they flash and any selection is lost. A long paragraph also arrives in one piece, which moves the log by many lines at once.", "- first, the server sends every settled block again\n- then the page replaces the live box\n- last, the log jumps to its end with no easing", "```lua\nlocal function stream(blocks)\n  for _, b in ipairs(blocks) do\n    show(b)\n  end\nend\n```", "Short paragraph.", "Another long paragraph follows. It has `code`, **bold** words and enough text to wrap onto several lines on a phone, so that its height is large when it appears whole. The reader should see it fade in, with the log following gently.", "> A quote to finish.", "That is all."].join("\n\n");
 const SCRIPTS = {
+  async essay() { if (await stream(ESSAY, 30)) say(ESSAY); },
   // The root starts two children (rpc --children's spawn events) and ends its turn; their reports start its next.
   // The root asks the person to start a session (a propose event); the page's line asks OK?.
   async propose() {

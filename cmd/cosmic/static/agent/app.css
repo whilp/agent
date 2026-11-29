@@ -118,7 +118,14 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 .note.bad { color: var(--bad); }
 .note button { margin-left: 8px; }
 #live:empty { display: none; }
-.msg.live .typing { display: block; width: 7px; height: 15px; background: var(--accent); animation: pulse 1s steps(1) infinite; }
+.msg.live .typing { display: block; position: relative; height: 0; }
+.msg.live .typing::before { content: ""; position: absolute; left: 0; top: 4px; width: 7px; height: 15px; background: var(--accent); animation: pulse 1s steps(1) infinite; }
+/* A block of the live answer fades in and rises a little; it is added once and never rebuilt, so this plays once. */
+.msg.live > :not(.typing) { animation: reveal .24s ease-out backwards; }
+@keyframes reveal { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .msg.live > :not(.typing) { animation: none; } }
+.msg.md > .late { animation: reveal .24s ease-out backwards; }
+@media (prefers-reduced-motion: reduce) { .msg.md > .late { animation: none; } }
 .msg.md { white-space: normal; }
 .msg.md > :first-child { margin-top: 0; }
 .msg.md > :last-child { margin-bottom: 0; }

@@ -27,13 +27,70 @@ document.body.addEventListener("theme", (ev) => theme(ev.detail && ev.detail.nam
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => theme());
 
 // The log stays at its end while the reader is there; if they scrolled up, a button offers the end.
-let stuck = true;
+// It follows new content by easing toward the end, one step a frame, not by snapping: a block that
+// arrives whole would otherwise move the page by its full height in one frame.
+let stuck = true, following = 0;
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const atEnd = () => scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 48;
-scroller.addEventListener("scroll", () => { stuck = atEnd(); jump.hidden = stuck; }, { passive: true });
+const stopFollow = () => { if (following) { cancelAnimationFrame(following); following = 0; } };
+function follow() {
+  if (following) return;
+  const goal = () => scroller.scrollHeight - scroller.clientHeight;
+  // A long way (a session just opened) is a jump; a block or two is an ease.
+  if (calm.matches || goal() - scroller.scrollTop > scroller.clientHeight) { scroller.scrollTop = goal(); return; }
+  const step = () => {
+    const left = goal() - scroller.scrollTop;
+    if (!stuck || left <= 0.5) { following = 0; if (stuck) scroller.scrollTop = goal(); return; }
+    scroller.scrollTop += Math.max(1, Math.ceil(left * 0.2));
+    following = requestAnimationFrame(step);
+  };
+  following = requestAnimationFrame(step);
+}
+// Our own easing fires scroll events too; they must not decide whether the reader is at the end.
+scroller.addEventListener("scroll", () => { if (following) return; stuck = atEnd(); jump.hidden = stuck; }, { passive: true });
+// The reader's hand takes over at once.
+for (const name of ["wheel", "touchstart", "keydown", "pointerdown"]) scroller.addEventListener(name, stopFollow, { passive: true });
 new MutationObserver(() => {
-  if (stuck) scroller.scrollTop = scroller.scrollHeight;
+  if (stuck) follow();
   else jump.hidden = false;
 }).observe(scroller, { childList: true, subtree: true, characterData: true });
+
+// The live answer. The server sends every whole block so far each time one ends; the page keeps the
+// blocks it already shows and adds only the new ones, which fade in one after another. Blocks that
+// were not rebuilt do not flash, keep a selection, and do not move.
+const live = $("live"), parse = new DOMParser();
+let shown = 0;
+// When the message replaces the live box, the blocks the reader saw stay as they were; the ones that had not
+// settled (the last, which has no blank line after it) fade in, as the live ones did.
+document.body.addEventListener("htmx:sseMessage", (ev) => {
+  const e = ev.detail;
+  if (!e || e.type !== "log" || !shown || live.childElementCount) { if (e && e.type === "log") shown = 0; return; }
+  const last = document.querySelector("#log > .msg.assistant.md:last-child");
+  if (last) [...last.children].slice(shown).forEach((n) => n.classList.add("late"));
+  shown = 0;
+});
+document.body.addEventListener("htmx:sseBeforeMessage", (ev) => {
+  const e = ev.detail;
+  if (ev.target === live && e && e.type === "log") shown = [...live.children].filter((n) => !n.classList.contains("typing")).length;
+  if (ev.target !== live || !e || e.type !== "delta" || typeof e.data !== "string") return;
+  ev.preventDefault();
+  const next = [...parse.parseFromString("<body>" + e.data + "</body>", "text/html").body.children];
+  const caret = next.find((n) => n.classList.contains("typing")) || null;
+  const blocks = next.filter((n) => n !== caret);
+  const have = [...live.children].filter((n) => !n.classList.contains("typing"));
+  let at = 0;
+  while (at < have.length && at < blocks.length && have[at]._src === blocks[at].outerHTML) at++;
+  for (const n of have.slice(at)) n.remove();
+  let tail = live.querySelector(":scope > .typing");
+  if (caret && !tail) tail = live.appendChild(document.importNode(caret, true));
+  if (!caret && tail) { tail.remove(); tail = null; }
+  blocks.slice(at).forEach((b, i) => {
+    const el = document.importNode(b, true);
+    el._src = b.outerHTML;
+    el.style.animationDelay = Math.min(i, 5) * 80 + "ms";
+    live.insertBefore(el, tail);
+  });
+});
 jump.addEventListener("click", () => { scroller.scrollTop = scroller.scrollHeight; stuck = true; jump.hidden = true; });
 
 // The on-screen keyboard: iOS keeps the layout viewport and shrinks only the visual one, and pans
