@@ -1,0 +1,29 @@
+--- Syntax highlighting for the page of `cosmic agent serve` ([`build.agent_highlight`]).
+
+local Highlight = require("build.agent_highlight")
+
+local function test_teal_is_colored_by_the_lexer_and_escaped()
+  local html = Highlight.code("teal", 'local s = "<a>" -- a note\nprint(#s, true, Host.read(1.5))')
+  assert(html == '<span class="k">local</span> s = <span class="s">&quot;&lt;a&gt;&quot;</span> <span class="c">-- a note</span>\n' ..
+      '<span class="f">print</span>(#s, <span class="n">true</span>, <span class="t">Host</span>.<span class="f">read</span>(' ..
+      '<span class="n">1.5</span>))', html)
+  -- A source the lexer cannot read whole is shown whole all the same.
+  assert(Highlight.code("lua", 'x = "open'):find("open", 1, true) ~= nil)
+end
+
+local function test_a_diff_json_and_shell_and_any_other_language()
+  assert(Highlight.code("diff", "@@ -1 +1 @@\n-a\n+b\n c") ==
+      '<span class="hunk">@@ -1 +1 @@</span>\n<span class="del">-a</span>\n<span class="add">+b</span>\n c')
+  assert(Highlight.code("json", '{"a": [1, true, "x"]}') ==
+      '{<span class="p">&quot;a&quot;</span>: [<span class="n">1</span>, <span class="n">true</span>, <span class="s">&quot;x&quot;</span>]}')
+  assert(Highlight.code("sh", "$ echo 'hi' # say") ==
+      '<span class="c">$ </span>echo <span class="s">&#39;hi&#39;</span> <span class="c"># say</span>', Highlight.code("sh", "$ echo 'hi' # say"))
+  assert(Highlight.code("cobol", "<x>") == "&lt;x&gt;")
+end
+
+local function test_markdowns_blocks_of_a_known_language_are_colored()
+  local html = Highlight.markdown('<pre><code class="language-lua">local x = &quot;&amp;&lt;&quot;\n</code></pre>' ..
+      '<pre><code class="language-cobol">MOVE</code></pre>')
+  assert(html:find('<code class="language-lua hl"><span class="k">local</span> x = <span class="s">&quot;&amp;&lt;&quot;</span>', 1, true) ~= nil, html)
+  assert(html:find('<code class="language-cobol">MOVE</code>', 1, true) ~= nil, html)
+end

@@ -1,0 +1,197 @@
+--- Syntax highlighting for the page of `cosmic agent serve`, made on the server as HTML: text is
+--- escaped, and each token of note is a `<span>` of a class the page colors (`k` a keyword, `s` a
+--- string, `n` a number or constant, `c` a comment, `f` a called name, `t` a capitalized name such
+--- as a module, `p` a JSON key; `add`, `del` and `hunk` for the lines of a diff).
+---
+--- Teal and Lua are read by the checker's own lexer ([`lang.lexer`]), so the colors follow the
+--- language exactly; a diff by its line marks; JSON and shell by a few patterns. Any other text is
+--- only escaped.
+
+local Html = require("cosmic.html")
+local Lexer = require("lang.lexer")
+
+local record Highlight
+  code: function(lang: string, text: string): string
+  markdown: function(html: string): string
+  diff_line: function(line: string): string
+end
+
+local function esc(text: string): string
+  return Html.raw(Html.escape(text))
+end
+
+local function span(class: string, text: string): string
+  return '<span class="' .. class .. '">' .. esc(text) .. "</span>"
+end
+
+local function teal(text: string): string
+  local tokens = Lexer.lex(text, "code").tokens
+  local out: mut {string} = {}
+  local at = 1
+  local function upto(stop: integer)
+    if stop > at then
+      local piece = esc(text:sub(at, stop - 1))
+      out[#out + 1] = piece
+      at = stop
+    end
+  end
+  local function mark(class: string, from: integer, length: integer)
+    upto(from)
+    local piece = span(class, text:sub(from, from + length - 1))
+    out[#out + 1] = piece
+    at = from + length
+  end
+  local count = Lexer.count(tokens)
+  for i = 1, count do
+    for _, c in ipairs(tokens.comments[i] or {}) do mark("c", c.offset, c.length) end
+    local kind = Lexer.kind(tokens, i)
+    if kind == "$EOF$" then break end
+    local from, length = Lexer.offset(tokens, i), Lexer.length(tokens, i)
+    local word = Lexer.text(tokens, i)
+    local class = ""
+    if kind == "keyword" then
+      class = if word == "true" or word == "false" or word == "nil" then "n" else "k" end
+    elseif kind == "string" then
+      class = "s"
+    elseif kind == "integer" or kind == "number" then
+      class = "n"
+    elseif kind == "identifier" then
+      local after = if i < count then Lexer.kind(tokens, i + 1) else "$EOF$" end
+      if after == "(" or after == "string" or after == "{" then
+        class = "f"
+      elseif word:match("^%u") ~= nil then
+        class = "t"
+      end
+    end
+    if class ~= "" then mark(class, from, length) else upto(from + length) end
+  end
+  upto(#text + 1)
+  return table.concat(out)
+end
+
+function Highlight.diff_line(line: string): string
+  local first = line:sub(1, 1)
+  local class = if line:sub(1, 2) == "@@" then "hunk" elseif first == "+" then "add" elseif first == "-" then "del" else "" end
+  if class == "" then return esc(line) end
+  return span(class, line)
+end
+
+local function diff(text: string): string
+  local out: mut {string} = {}
+  for line in (text .. "\n"):gmatch("(.-)\n") do out[#out + 1] = Highlight.diff_line(line) end
+  if out[#out] == "" then out[#out] = nil end
+  return table.concat(out, "\n")
+end
+
+--- JSON: keys, strings, numbers and the three words, by patterns, with all else escaped.
+local function json(text: string): string
+  local out: mut {string} = {}
+  local at = 1
+  local n = #text
+  while at <= n do
+    local c = text:sub(at, at)
+    if c == '"' then
+      local stop = at + 1
+      while stop <= n do
+        local d = text:sub(stop, stop)
+        if d == "\\" then
+          stop = stop + 2
+        elseif d == '"' then
+          break
+        else
+          stop = stop + 1
+        end
+      end
+      local str = text:sub(at, stop)
+      local key = text:find("^%s*:", stop + 1) ~= nil
+      out[#out + 1] = span(if key then "p" else "s" end, str)
+      at = stop + 1
+    else
+      local num = text:match("^%-?%d[%d%.eE+%-]*", at)
+      local word = text:match("^%a+", at)
+      if num ~= nil then
+        out[#out + 1] = span("n", num)
+        at = at + #num
+      elseif word ~= nil then
+        out[#out + 1] = if word == "true" or word == "false" or word == "null" then span("n", word) else esc(word) end
+        at = at + #word
+      else
+        local plain = text:match('^[^"%-%d%a]+', at) or c
+        out[#out + 1] = esc(plain)
+        at = at + #plain
+      end
+    end
+  end
+  return table.concat(out)
+end
+
+--- Shell: a `#` comment, a quoted string, a `$ ` prompt; the rest escaped.
+local function shell(text: string): string
+  local out: mut {string} = {}
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local shown: mut {string} = {}
+    local rest = line
+    local prompt = rest:match("^%$ ")
+    if prompt ~= nil then
+      shown[#shown + 1] = span("c", prompt)
+      rest = rest:sub(3)
+    end
+    while rest ~= "" do
+      local before, quoted, after = rest:match("^(.-)(%b'')(.*)$")
+      local hash = rest:find("%f[#]#")
+      if hash ~= nil and (before == nil or hash <= #before) and (hash == 1 or rest:sub(hash - 1, hash - 1):match("%s") ~= nil) then
+        shown[#shown + 1] = esc(rest:sub(1, hash - 1)) .. span("c", rest:sub(hash))
+        rest = ""
+      elseif before ~= nil and quoted ~= nil and after ~= nil then
+        shown[#shown + 1] = esc(before) .. span("s", quoted)
+        rest = after
+      else
+        local b2, q2, a2 = rest:match('^(.-)(%b"")(.*)$')
+        if b2 ~= nil and q2 ~= nil and a2 ~= nil then
+          shown[#shown + 1] = esc(b2) .. span("s", q2)
+          rest = a2
+        else
+          shown[#shown + 1] = esc(rest)
+          rest = ""
+        end
+      end
+    end
+    out[#out + 1] = table.concat(shown)
+  end
+  if out[#out] == "" then out[#out] = nil end
+  return table.concat(out, "\n")
+end
+
+local LANGS <const>: {string: function(string): string} = {
+  teal = teal, tl = teal, lua = teal, luau = teal,
+  diff = diff, patch = diff,
+  json = json, jsonl = json,
+  sh = shell, bash = shell, shell = shell, console = shell, zsh = shell,
+}
+
+--- `text` in language `lang` as highlighted HTML; a language not known is only escaped.
+function Highlight.code(lang: string, text: string): string
+  local by = LANGS[lang:lower()]
+  if by == nil then return esc(text) end
+  return by(text)
+end
+
+local ENTITIES <const>: {string: string} = { ["&lt;"] = "<", ["&gt;"] = ">", ["&quot;"] = '"', ["&#39;"] = "'", ["&#x27;"] = "'" }
+
+local function unescape(html: string): string
+  local text = html:gsub("&[#%w]+;", function(e: string): string return ENTITIES[e] or e end)
+  return (text:gsub("&amp;", "&"))
+end
+
+--- The HTML of a message (as [`cosmic.markdown`] makes it) with each fenced block of a known
+--- language highlighted. A block's text is taken back from its escaped form, so it is the same text.
+function Highlight.markdown(html: string): string
+  return (html:gsub('<code class="language%-([%w_%+%-]+)">(.-)</code>', function(lang: string, inner: string): string
+    if LANGS[lang:lower()] == nil then
+      return '<code class="language-' .. lang .. '">' .. inner .. "</code>"
+    end
+    return '<code class="language-' .. lang .. ' hl">' .. Highlight.code(lang, unescape(inner)) .. "</code>"
+  end))
+end
+
+return Highlight
