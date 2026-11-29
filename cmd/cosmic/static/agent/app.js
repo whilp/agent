@@ -101,17 +101,17 @@ function showModel() {
   // The server names the model as people say it ("Sonnet 4.5"); the id is in the title.
   const id = meta.dataset.model || "";
   const name = meta.dataset.name || id;
-  if (modelChip.textContent !== name) modelChip.textContent = name;
+  // The model's name after a ◆; the effort is one bar, taller as it thinks harder (○ while the model picks).
+  const label = name ? "◆ " + name : "";
+  if (modelChip.textContent !== label) modelChip.textContent = label;
   modelChip.title = id ? id + " (change the model)" : "Change the model";
   const effort = meta.dataset.effort || "";
-  // "effort high", or "effort auto" while the model picks its own.
   const level = effort || "auto";
-  if (effortChip.dataset.level !== level) {
-    const tag = document.createElement("span");
-    tag.textContent = "effort ";
-    effortChip.replaceChildren(tag, level);
-    effortChip.dataset.level = level;
-  }
+  const bars = { auto: "○", low: "▁", medium: "▃", high: "▅", xhigh: "▇", max: "█" };
+  effortChip.dataset.level = level;
+  effortChip.textContent = bars[level] || "▃";
+  effortChip.title = "effort " + level + " (change how hard the next turn thinks)";
+  effortChip.setAttribute("aria-label", effortChip.title);
   effortChip.classList.toggle("unset", !effort);
   showStats();
 }

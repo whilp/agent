@@ -252,12 +252,9 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 .bar button:hover:not(:disabled) { color: var(--fg); }
 #attach { font-size: 18px; line-height: 1; }
 #fn { font: 600 16px var(--mono); line-height: 1; }
-/* On the narrowest phones the effort chip says only its level, so the bar keeps one line. */
-@media (max-width: 360px) { #effort-chip > span { display: none; } }
 #model-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
 #model-chip:empty { display: none; }
 #effort-chip { flex: none; }
-#effort-chip > span { color: var(--dim); }
 #effort-chip { color: var(--fg); }
 /* the footer's indicators: ctx, cache and budget, in percent; warm from the limit (orange), nothing where unknown */
 #stats { flex: 0 1 auto; min-width: 0; display: inline-flex; gap: 6px; padding: 4px 2px; color: var(--dim); font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }

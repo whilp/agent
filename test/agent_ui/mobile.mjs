@@ -197,7 +197,7 @@ async function portrait(name) {
   await p.tap("#effort-chip");
   await p.waitForSelector("#slash:not([hidden]) .item >> text=Effort: high");
   await p.locator("#slash .item", { hasText: "Effort: high" }).tap();
-  await p.waitForFunction(() => document.getElementById("effort-chip").textContent.trim() === "effort high");
+  await p.waitForFunction(() => document.getElementById("effort-chip").dataset.level === "high");
   check(true, "the effort chip picks the effort, and shows it");
 
   // After a send the keyboard stays up (the text keeps its focus); a swipe down on the log puts it away.
