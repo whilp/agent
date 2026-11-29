@@ -97,7 +97,7 @@ header#top #meta { flex: 0 1 auto; }
 @media (prefers-reduced-motion: reduce) { #notice > .note { animation: none; } }
 
 /* the log, or a kept session in its place: one centered column */
-main#scroller, #past { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; overscroll-behavior: contain;
+main#scroller, #past { --pad-top: 20px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; overscroll-behavior: contain;
   padding: 20px max(16px, calc((100% - var(--col)) / 2)) 28px; }
 #log { display: contents; }
 main#scroller > *, #log > *, #past > * { flex-shrink: 0; }
@@ -118,7 +118,14 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 .note.bad { color: var(--bad); }
 .note button { margin-left: 8px; }
 #live:empty { display: none; }
-.msg.live .typing { display: block; width: 7px; height: 15px; background: var(--accent); animation: pulse 1s steps(1) infinite; }
+.msg.live .typing { display: block; position: relative; height: 0; }
+.msg.live .typing::before { content: ""; position: absolute; left: 0; top: 4px; width: 7px; height: 15px; background: var(--accent); animation: pulse 1s steps(1) infinite; }
+/* A block of the live answer fades in and rises a little; it is added once and never rebuilt, so this plays once. */
+.msg.live > :not(.typing) { animation: reveal .24s ease-out backwards; }
+@keyframes reveal { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .msg.live > :not(.typing) { animation: none; } }
+.msg.md > .late { animation: reveal .24s ease-out backwards; }
+@media (prefers-reduced-motion: reduce) { .msg.md > .late { animation: none; } }
 .msg.md { white-space: normal; }
 .msg.md > :first-child { margin-top: 0; }
 .msg.md > :last-child { margin-bottom: 0; }
@@ -170,21 +177,28 @@ a.sref:hover { border-color: var(--accent); }
 .msg.user a.sref { background: transparent; }
 
 /* consecutive run calls: one shut row ("Ran 3 snippets"), its boxes inside when opened */
-.runs { width: 100%; border-radius: var(--radius); overflow: hidden; }
+.runs { width: 100%; border-radius: var(--radius); overflow: clip; }
 .runs > summary { cursor: pointer; list-style: none; padding: 3px 12px; font: var(--t-ui)/1.4 var(--sans); }
 .runs > summary::-webkit-details-marker { display: none; }
 .runs > summary:hover .name { color: var(--accent); }
-.runs .gs { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.runs .gs .st { flex: none; width: 1em; text-align: center; font-weight: 600; }
+.runs .gs { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.runs .gs .st { flex: none; width: 1em; text-align: center; font-weight: 600; line-height: 1; }
 .runs .gs.ok .st { color: var(--ok); }
 .runs .gs.bad .st { color: var(--bad); }
-.runs .gs.running .st { color: var(--accent); animation: pulse 1s ease-in-out infinite; }
+/* The pulse is a dot on the summary itself, which is never swapped: swapping the row as each snippet
+   answers would restart a pulse on it and blink. The dot is centered on the row's height. */
+/* an open group of many snippets is taller than the screen: its row stays at the top of the log, to shut it */
+.runs > summary { position: sticky; top: calc(-1 * var(--pad-top, 20px)); z-index: 2; min-height: 30px; background: var(--bg); }
+.runs[open] > summary { box-shadow: 0 1px 0 var(--line-muted); }
+.runs .gs.running .st { color: transparent; }
+.runs:has(.gs.running) > summary::before { content: ""; position: absolute; left: 17px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px;
+  border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; }
 .runs .gs .name { font-weight: 600; flex: none; }
-.runs .gs .hint { color: var(--dim); font: .875em var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.runs .gs .hint { min-height: 1.4em; color: var(--dim); font: .875em var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .runs .gs .meta { color: var(--dim); flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 .runs:not([open]) > summary::after { content: "▸"; color: var(--dim); margin-left: 8px; }
 .runs[open] > summary::after { content: "▾"; color: var(--dim); margin-left: 8px; }
-.runs > summary { display: flex; align-items: baseline; }
+.runs > summary { display: flex; align-items: center; }
 .runs > summary .gs { flex: 1; }
 .runs .runbody { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 4px 12px; }
 @media (max-width: 700px) { .runs > summary { min-height: var(--tap); align-items: center; } }
@@ -302,7 +316,7 @@ dialog::backdrop { background: var(--backdrop); }
 @media (max-width: 600px) {
   header#top { padding: 0 12px; gap: 10px; }
   header#top #session { display: none; }
-  main#scroller, #past { padding: 14px 12px 20px; }
+  main#scroller, #past { --pad-top: 14px; padding: 14px 12px 20px; }
   #form { padding-left: 0; padding-right: 0; padding-top: 0; }
   .tool pre { font-size: var(--t-small); }
 }
