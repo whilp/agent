@@ -184,10 +184,12 @@ pre { margin: 8px 0; overflow-x: auto; font: 12.5px/1.5 var(--mono); white-space
 .field { position: relative; background: var(--bg-subtle); border-top: 1px solid var(--line-muted); }
 #form textarea { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none !important; caret-color: var(--accent);
   padding: 12px 14px; padding-right: 130px; resize: none; display: block; min-height: 48px; }
-.row { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; align-items: center; }
-#send { background: none; border-color: var(--line); color: var(--dim); font: 13px var(--mono); font-weight: 400; padding: 3px 10px; }
+/* The buttons sit on the text's last line: as tall as a line, their bottom at the textarea's bottom padding. */
+.row { position: absolute; right: 10px; bottom: 12px; display: flex; gap: 6px; align-items: flex-end; }
+.row button { height: 1.6em; line-height: calc(1.6em - 2px); padding: 0 10px; font-size: 15px; }
+#send { background: none; border-color: var(--line); color: var(--dim); font-family: var(--mono); font-weight: 400; }
 #send:hover:not(:disabled), #text:not(:placeholder-shown) ~ .row #send { color: var(--fg); border-color: var(--dim); }
-#stop { background: none; color: var(--bad); border-color: var(--line); font-size: 12px; padding: 3px 10px; }
+#stop { background: none; color: var(--bad); border-color: var(--line); }
 #stop:hover { border-color: var(--bad); }
 
 /* dialogs: the palette and the settings */

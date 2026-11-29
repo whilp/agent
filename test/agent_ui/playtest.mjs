@@ -203,6 +203,22 @@ check(true, "a setting saves from its dialog");
 await shot(p, "4-desktop-settings");
 await p.keyboard.press("Escape");
 
+
+// The send button sits on the text's last line, however many lines there are.
+const aligned = (page) => page.evaluate(() => {
+  const t = document.getElementById("text"), b = document.getElementById("send");
+  const tr = t.getBoundingClientRect(), br = b.getBoundingClientRect();
+  const lineBottom = tr.bottom - parseFloat(getComputedStyle(t).paddingBottom);
+  return Math.abs(br.bottom - lineBottom) <= 1;
+});
+await p.fill("#text", "foor\nbar\nbaz");
+await p.dispatchEvent("#text", "input");
+check(await aligned(p), "the send button lines up with the text's last line");
+await shot(p, "8-desktop-composer");
+await p.fill("#text", "");
+await p.dispatchEvent("#text", "input");
+check(await aligned(p), "and with one empty line");
+
 // Themes: the main one is GitHub Dark Colorblind; a palette row picks another, and it stays.
 const bg = () => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
 check(await bg() === "rgb(13, 17, 23)", "the main theme is GitHub Dark Colorblind");
@@ -246,6 +262,8 @@ await m.waitForSelector("#palette[open] #results .item");
 await shot(m, "6-phone-palette");
 await m.locator("#palette").evaluate((d) => d.close());
 await m.fill("#text", "a line\nanother line");
+await m.dispatchEvent("#text", "input");
+check(await aligned(m), "on a phone the send button lines up with the text's last line");
 check(await m.inputValue("#text") === "a line\nanother line", "on a phone Enter adds a line");
 await m.tap("#send");
 await m.waitForSelector("#log .msg.user >> text=another line");
