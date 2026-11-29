@@ -37,7 +37,9 @@ self.addEventListener("fetch", (ev) => {
   });
   if (url.pathname === "/") {
     const late = new Promise((done) => setTimeout(done, 1200)).then(() => caches.match(ev.request));
-    ev.respondWith(Promise.race([fresh.catch(() => caches.match(ev.request)), late.then((hit) => hit || fresh)]));
+    // A proxy's error while the server restarts (Tailscale Serve: 502, no body) is no page: the cached one is.
+    const page = fresh.then((res) => res.ok ? res : caches.match(ev.request).then((hit) => hit || res), () => caches.match(ev.request));
+    ev.respondWith(Promise.race([page, late.then((hit) => hit || page)]));
     return;
   }
   ev.respondWith(caches.match(ev.request).then((hit) => {

@@ -169,9 +169,16 @@
       typedAt = 0;
     }
   });
-  for (const name of ["htmx:sendError", "htmx:swapError", "htmx:targetError", "htmx:oobErrorNoTarget"]) {
+  for (const name of ["htmx:sendError", "htmx:swapError", "htmx:targetError"]) {
     document.body.addEventListener(name, (ev) => track("error", name.slice(5), null, { path: ev.detail ? path(ev.detail) || undefined : undefined }));
   }
+  // A part an event updates that the page does not have: which one, and what the page held then.
+  const count = (id) => { const el = document.getElementById(id); return el ? el.childElementCount : -1; };
+  document.body.addEventListener("htmx:oobErrorNoTarget", (ev) => {
+    const d = ev.detail || {};
+    track("error", "oobErrorNoTarget", null, { sel: String(d.target || "").slice(0, 80), log: count("log"), past: count("past"),
+      logs: document.querySelectorAll("#log").length });
+  });
 
   // The event stream: up and down, and how long it was down.
   let downAt = 0, firstUp = true;
@@ -193,6 +200,18 @@
     if (sentAt && replied) { track("reply", "first_paint", now() - sentAt); sentAt = 0; }
   });
   if (log) painted.observe(log, { childList: true });
+  // The log going empty (or nearly) at once: what it held, and the event that did it.
+  let held = 0, lastEvent = null;
+  document.body.addEventListener("htmx:sseBeforeMessage", (ev) => {
+    const e = ev.detail || {};
+    const head = typeof e.data === "string" ? (e.data.match(/^<[a-z]+(?: (?:id|class|hx-swap-oob)="[^"]*")*/) || [""])[0] : "";
+    lastEvent = { type: e.type, id: e.lastEventId, bytes: typeof e.data === "string" ? e.data.length : 0, head: head.slice(0, 120) };
+  });
+  if (log) new MutationObserver(() => {
+    const n = log.childElementCount;
+    if (held >= 6 && n <= 1) track("error", "log_emptied", null, { before: held, after: n, event: lastEvent || undefined });
+    held = n;
+  }).observe(log, { childList: true });
   if (live) painted.observe(live, { childList: true, characterData: true, subtree: true });
 
   // The on-screen keyboard (app.js marks <html class="kb">), and toasts.

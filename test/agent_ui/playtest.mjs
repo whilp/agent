@@ -344,6 +344,30 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
   }
 }
 
+// A page out of step with the server (on neo the log went empty, and a turn's updates found none of their parts):
+// the page loads again by itself, and the log is whole.
+{
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  const quiet = errors.length;
+  await p.waitForTimeout(3200); // past the replay as the stream opens
+  const before = await p.locator("#log > *").count();
+  await p.evaluate(() => {
+    const log = document.getElementById("log");
+    log.replaceChildren();
+    new MutationObserver(() => { for (const g of log.querySelectorAll("details.runs, .tool")) g.remove(); }).observe(log, { childList: true });
+  });
+  const loaded = p.waitForEvent("load", { timeout: 20000 }).then(() => true, () => false);
+  await p.fill("#text", "run tools");
+  await p.keyboard.press("Enter");
+  check(await loaded, "a page that lost parts of its log loads again by itself");
+  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#stop", { state: "detached", timeout: 10000 }).catch(() => {});
+  await p.waitForTimeout(800);
+  check(await p.locator("#log > *").count() > before && await p.locator("#log details.runs").count() > 0, "after it, the log is whole again");
+  errors.length = quiet; // the missing parts were this check's own
+}
+
 // A child's page keeps working across a restart of the server under it (the "not live" bug).
 if (process.env.SERVE_MATCH) {
   const { execSync } = await import("node:child_process");

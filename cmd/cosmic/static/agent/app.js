@@ -206,14 +206,47 @@ showModel();
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
 const link = $("link");
+// A reload while the server is down (a deploy, a restart) shows what is in front of it instead, and
+// Tailscale Serve answers 502 with no body: a blank page with no script to bring it back. So the page
+// reloads only once the server answers.
+let reloading = false;
+async function reload() {
+  if (reloading) return;
+  reloading = true;
+  for (let wait = 500; ; wait = Math.min(wait * 2, 4000)) {
+    try { if ((await fetch("/version", { cache: "no-store" })).status < 500) break; } catch (err) { /* not up yet */ }
+    await new Promise((done) => setTimeout(done, wait));
+  }
+  location.reload();
+}
 document.body.addEventListener("htmx:sseOpen", () => { link.className = "up"; link.title = "connected"; link.textContent = ""; });
+// The log out of step with the server: an event updates a part the page does not have (htmx drops it with
+// oobErrorNoTarget), or the server says it lost events the page had not had yet (an SSE "reset"). The page then
+// shows less than the session holds, at worst an empty log, and only a reload set it right: so it reloads itself
+// (the log replays, the draft stays), at most once a minute. Not for the replay as the stream opens, which may hold
+// updates of parts older than what the server keeps.
+let inEvent = false, openAt = 0;
+function resync(why) {
+  let last = 0;
+  try { last = Number(sessionStorage.getItem("agent-resync") || 0); sessionStorage.setItem("agent-resync", String(Date.now())); } catch (err) { /* no storage */ }
+  if (Date.now() - last < 60000) return;
+  if (window.agentEvent) window.agentEvent("sse", "resync", null, { why });
+  reload();
+}
+document.body.addEventListener("htmx:sseOpen", (ev) => {
+  openAt = Date.now();
+  const source = ev.detail && ev.detail.source;
+  if (source && !source.agentReset) { source.agentReset = true; source.addEventListener("reset", () => resync("reset")); }
+});
+document.body.addEventListener("htmx:sseBeforeMessage", () => { inEvent = true; setTimeout(() => { inEvent = false; }); });
+document.body.addEventListener("htmx:oobErrorNoTarget", () => { if (inEvent && Date.now() - openAt > 3000) resync("missing"); });
 document.body.addEventListener("htmx:sseError", () => { link.className = "down"; link.title = "reconnecting…"; link.textContent = "offline"; });
 // A phone that slept or lost its network often holds a dead event stream: when the page is back
 // or the network is, and the stream is not up a moment later, reload (the draft is kept).
 let wakeTimer = 0;
 function wake() {
   clearTimeout(wakeTimer);
-  wakeTimer = setTimeout(() => { if (link.className !== "up" && navigator.onLine !== false) location.reload(); }, 3000);
+  wakeTimer = setTimeout(() => { if (link.className !== "up" && navigator.onLine !== false) reload(); }, 3000);
 }
 // Leaving the app: drop the composer's focus (the draft is kept), or iOS brings the keyboard back
 // over an old page on return. Coming back after a while: the event stream is surely dead and the
@@ -226,7 +259,7 @@ document.addEventListener("visibilitychange", () => {
     if (document.activeElement === box) box.blur();
     return;
   }
-  if (leftAt && Date.now() - leftAt > STALE_MS) { location.reload(); return; }
+  if (leftAt && Date.now() - leftAt > STALE_MS) { reload(); return; }
   fit();
   setTimeout(fit, 300);
   wake();
@@ -234,7 +267,7 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("online", wake);
 // The browser knows the network is gone before the stream says so.
 addEventListener("offline", () => { link.className = "down"; link.title = "offline"; });
-addEventListener("pageshow", (ev) => { if (ev.persisted) { fit(); location.reload(); } });
+addEventListener("pageshow", (ev) => { if (ev.persisted) { fit(); reload(); } });
 
 // The composer: Enter sends (Shift+Enter, or any Enter on a touch screen, adds a line); it grows
 // with its text, and keeps a draft across reloads.
@@ -464,15 +497,17 @@ document.body.addEventListener("htmx:afterSwap", (ev) => {
   for (;;) {
     try {
       const res = await fetch("/version", { cache: "no-store" });
+      // A proxy's 502 while the server restarts is not an answer: ask again.
+      if (res.status >= 500) throw new Error(String(res.status));
       const now = res.ok ? (await res.text()).trim() : "";
       if (now === "") return;
-      if (seen !== null && now !== seen) { location.reload(); return; }
+      if (seen !== null && now !== seen) { reload(); return; }
       // The app's files may have come from the cache at launch: if the server's are newer than
       // the ones this page last ran, load again once the cache has them.
       if (seen === null) {
         let ran = null;
         try { ran = localStorage.getItem("agent-version"); localStorage.setItem("agent-version", now); } catch (err) { /* no storage */ }
-        if (ran !== null && ran !== now) { setTimeout(() => location.reload(), 600); return; }
+        if (ran !== null && ran !== now) { setTimeout(reload, 600); return; }
       }
       seen = now;
     } catch (err) { /* the server is restarting: try again */ }
