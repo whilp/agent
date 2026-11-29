@@ -1,0 +1,649 @@
+--- @public
+--- Typed reads of every session sessions.db keeps ([`cosmic.agent.sessions`]): sessions, their messages, the runs
+--- of their tools, a search over what was said and what the tools gave, and the files each run changed. Each call
+--- takes a [`History.Query`] and gives a page of brief records: texts cut to [`History.CUT`] bytes, with how long
+--- the whole is and a handle to read it ([`History.message`]; Host.output for an output), and a cursor to the next
+--- page. A snippet of the run tool reads them as Host.sessions, Host.messages and the rest; the page of `cosmic agent
+--- serve` reads them on its own handle. Each call is one read-only SQL statement, sent through `run`, so the raw
+--- query (Host.history) stays beside it for what the calls do not ask.
+---
+---     local History = require("cosmic.agent.history")
+---     local Sessions = require("cosmic.agent.sessions")
+---     local db = assert(Sessions.open(":memory:"))
+---     local id = assert(Sessions.start(db, "/", "m", 0))
+---     assert(Sessions.add(db, id, { role = "user", content = "hello there" }, "m"))
+---     local run = History.on(db, id)
+---     local page = History.sessions(run)
+---     print(page.items[1].first) -- hello there
+
+local Json = require("cosmic.json")
+local Sessions = require("cosmic.agent.sessions")
+local Sqlite = require("cosmic.sqlite")
+local String = require("cosmic.string")
+
+local record History
+  --- What narrows a call. Each field is optional, and a call reads those that apply to it. A session's id of 0 is
+  --- the session that asks.
+  record Query
+    --- One session.
+    session?: integer
+    --- A root and its children: the tree of this root (0: the asking session's tree).
+    tree?: integer
+    --- The children of this session.
+    parent?: integer
+    --- Sessions whose name holds this, in any case.
+    name?: string
+    --- true: archived sessions alone; nil or false: those not archived ([`History.Query.all`] takes both).
+    archived?: boolean
+    --- Archived or not.
+    all?: boolean
+    --- Kept at or after this (Unix seconds).
+    since?: integer
+    --- Kept before this (Unix seconds).
+    before?: integer
+    --- A message's role: `user` or `assistant`.
+    role?: string
+    --- A message's kind (`prompt`, `reply`, `results`, `report`, `from`), or a hit's (those, or `output`).
+    kind?: string
+    --- A run's tool.
+    tool?: string
+    --- true: runs that failed alone; false: those that did not.
+    error?: boolean
+    --- What a message or output holds, 3 characters or more (FTS5, trigram).
+    text?: string
+    --- Runs that changed this file, as named or as the end of a path.
+    path?: string
+    --- Messages newest first.
+    newest?: boolean
+    --- The most items, 20 by default, at most 100.
+    limit?: integer
+    --- The cursor a page gave as `next`.
+    after?: string
+  end
+
+  --- A session, in brief.
+  record Session
+    --- Its id.
+    id: integer
+    --- What it was named; nil for none.
+    name?: string
+    --- The session that started it; nil for a root.
+    parent?: integer
+    --- How many sessions it started.
+    children: integer
+    --- Whether it is archived (put away: listed only when asked for).
+    archived: boolean
+    --- The directory it ran in.
+    cwd: string
+    --- The model it used last.
+    model: string
+    --- When it started (Unix seconds).
+    started: integer
+    --- When its last message was kept (Unix seconds); nil for none.
+    active?: integer
+    --- How many messages it holds.
+    messages: integer
+    --- What its requests cost, in USD.
+    cost: number
+    --- Its first prompt, cut.
+    first: string
+    --- Its last reply's words, cut; nil for none.
+    last?: string
+  end
+
+  --- A page of sessions, newest first.
+  record Sessions
+    --- This page's items.
+    items: {History.Session}
+    --- The cursor to the next page; nil at the end.
+    next?: string
+  end
+
+  --- A message, in brief: [`History.message`] reads it whole.
+  record Message
+    --- The session it is of.
+    session: integer
+    --- Its place in the session, from 1.
+    seq: integer
+    --- `user` or `assistant`.
+    role: string
+    --- `prompt` (the person's), `reply`, `results` (tool results), `report` (a child's "[child #"), `from`
+    --- (another session's "[from #").
+    kind: string
+    --- Its words, cut: the text blocks, no tool call or result.
+    text: string
+    --- How many bytes the whole of its words are.
+    bytes: integer
+    --- How many tools it called.
+    calls: integer
+    --- When it was kept (Unix seconds), where known.
+    at?: integer
+    --- What the request that made it cost, in USD.
+    cost?: number
+  end
+
+  record Messages
+    --- This page's items.
+    items: {History.Message}
+    --- The cursor to the next page ([`History.Query.after`]); nil at the end.
+    next?: string
+  end
+
+  --- One tool's run: its call and its output.
+  record Call
+    --- The output's id: Host.output(id) reads it whole.
+    output: integer
+    --- The session it is of.
+    session: integer
+    --- The assistant message that called it, where it is found.
+    seq?: integer
+    --- The tool_use id.
+    call?: string
+    --- `run`, or another tool's name.
+    tool: string
+    --- What it ran (a run's code, or another tool's input), cut.
+    code: string
+    --- Whether it failed.
+    is_error: boolean
+    --- How many bytes the whole output is.
+    bytes: integer
+    --- The start of what the model read of it, cut.
+    head: string
+    --- When it was kept (Unix seconds), where known.
+    at?: integer
+  end
+
+  --- A page of runs, newest first.
+  record Calls
+    --- This page's items.
+    items: {History.Call}
+    --- The cursor to the next page ([`History.Query.after`]); nil at the end.
+    next?: string
+  end
+
+  --- A place a search found.
+  record Hit
+    --- The session it is of.
+    session: integer
+    --- A message's seq, for a message.
+    seq?: integer
+    --- An output's id, for an output.
+    output?: integer
+    --- A message's kind, or `output`.
+    kind: string
+    --- The match in its context, marked >>so<<.
+    snippet: string
+    --- When it was kept (Unix seconds), where known.
+    at?: integer
+  end
+
+  --- A page of hits, newest first.
+  record Hits
+    --- This page's items.
+    items: {History.Hit}
+    --- The cursor to the next page ([`History.Query.after`]); nil at the end.
+    next?: string
+  end
+
+  --- A file a run changed.
+  record Change
+    --- The session it is of.
+    session: integer
+    --- The run's output: Host.output reads it; [`History.calls`] with `path` lists the runs.
+    output?: integer
+    --- The file, as the snippet named it.
+    path: string
+    --- `edit` or `write`.
+    kind: string
+    --- How many lines a write wrote.
+    lines?: integer
+    --- How many replacements an edit made.
+    edits?: integer
+    --- When it was kept (Unix seconds), where known.
+    at?: integer
+  end
+
+  --- A page of changes, newest first.
+  record Changes
+    --- This page's items.
+    items: {History.Change}
+    --- The cursor to the next page ([`History.Query.after`]); nil at the end.
+    next?: string
+  end
+
+  --- The rows of one read-only SQL statement, each an object of its columns (`?1` is the asking session), or nil
+  --- and why: Host.history's call in a snippet, [`History.on`] on a handle.
+  type Run = function(sql: string): ({{string: Json.Value}}) | (nil, string)
+
+  --- The most bytes of a text a brief record holds; a longer one ends in "...".
+  CUT: integer
+end
+
+History.CUT = 200
+
+local DEFAULT_LIMIT <const> = 20
+local MOST_LIMIT <const> = 100
+
+--- `s` as an SQL string literal: the reads are of a read-only handle, and a quote doubled is all SQLite asks.
+local function lit(s: string): string
+  return "'" .. String.as_utf8(s):gsub("'", "''") .. "'"
+end
+
+--- A session's id as SQL: 0 is the asking session (`?1`).
+local function sid(id: integer): string
+  if id == 0 then return "?1" end
+  return tostring(math.tointeger(id) or 0)
+end
+
+--- The root of session `id`'s tree, as SQL.
+local function root_of(id: integer): string
+  return "(SELECT coalesce(parent, id) FROM sessions WHERE id = " .. sid(id) .. ")"
+end
+
+--- The ids of the sessions of the tree of `id`, as SQL.
+local function tree_of(id: integer): string
+  local root = if id == 0 then root_of(0) else sid(id) end
+  return "(SELECT id FROM sessions WHERE id = " .. root .. " OR parent = " .. root .. ")"
+end
+
+--- `text` as an FTS5 phrase; raises where it is shorter than a trigram.
+local function phrase(text: string): string
+  if utf8.len(text) == nil or (utf8.len(text) or 0) < 3 then
+    error("history: search text is at least 3 characters: " .. Json.quote(String.as_utf8(text)), 3)
+  end
+  return lit('"' .. text:gsub('"', '""') .. '"')
+end
+
+local function limit_of(q: History.Query): integer
+  local n = q.limit or DEFAULT_LIMIT
+  if n < 1 then return 1 end
+  if n > MOST_LIMIT then return MOST_LIMIT end
+  return n
+end
+
+--- `text` cut to [`History.CUT`] bytes, on a character's edge, with "..." where `whole` (its length) is more.
+local function cut(text: string, whole: integer): string
+  if whole <= History.CUT and #text <= History.CUT then return text end
+  return String.cut(text, History.CUT) .. "..."
+end
+
+local function int(row: {string: Json.Value}, name: string): integer
+  return Json.integer_of(row[name]) or 0
+end
+
+local function maybe_int(row: {string: Json.Value}, name: string): integer?
+  return Json.integer_of(row[name])
+end
+
+local function text(row: {string: Json.Value}, name: string): string
+  return Json.string_of(row[name]) or ""
+end
+
+local function maybe_text(row: {string: Json.Value}, name: string): string?
+  return Json.string_of(row[name])
+end
+
+local function rows_of(run: History.Run, sql: string): {{string: Json.Value}}
+  local rows, why = run(sql)
+  if rows == nil then error("history: " .. tostring(why), 3) end
+  return rows
+end
+
+--- `where`, joined by AND, or "1" for none.
+local function all_of(where: {string}): string
+  if #where == 0 then return "1" end
+  return table.concat(where, " AND ")
+end
+
+--- The integers of a cursor, "a" or "a:b".
+local function cursor(after?: string): {integer}
+  local out: mut {integer} = {}
+  if after == nil then return out end
+  for part in after:gmatch("[^:]+") do
+    local n = math.tointeger(tonumber(part))
+    if n == nil then error("history: no cursor " .. Json.quote(String.as_utf8(after)), 3) end
+    out[#out + 1] = n
+  end
+  return out
+end
+
+--- Sessions, newest first: `session`, `tree`, `parent`, `name`, `archived`/`all`, `since`/`before` (of its last
+--- message), `text` (in its messages), `limit`, `after`.
+function History.sessions(run: History.Run, q?: History.Query): History.Sessions
+  local query: History.Query = q or {}
+  local where: mut {string} = {}
+  if query.session ~= nil then where[#where + 1] = "s.id = " .. sid(query.session) end
+  if query.tree ~= nil then where[#where + 1] = "s.id IN " .. tree_of(query.tree) end
+  if query.parent ~= nil then where[#where + 1] = "s.parent = " .. sid(query.parent) end
+  if query.name ~= nil then
+    where[#where + 1] = "instr(lower(coalesce(s.name, '')), lower(" .. lit(query.name) .. ")) > 0"
+  end
+  if query.all ~= true and query.session == nil then
+    where[#where + 1] = "s.archived = " .. (if query.archived == true then "1" else "0" end)
+  end
+  if query.text ~= nil then
+    where[#where + 1] = "s.id IN (SELECT session FROM messages_fts WHERE messages_fts MATCH " .. phrase(query.text) .. ")"
+  end
+  local at = cursor(query.after)
+  if at[1] ~= nil then where[#where + 1] = "s.id < " .. tostring(at[1]) end
+  local outer: mut {string} = {}
+  if query.since ~= nil then
+    outer[#outer + 1] = "coalesce(active, started) >= " .. tostring(query.since)
+  end
+  if query.before ~= nil then
+    outer[#outer + 1] = "coalesce(active, started) < " .. tostring(query.before)
+  end
+  local n = limit_of(query)
+  local sql = "SELECT * FROM (SELECT s.id, s.name, s.parent, s.archived, s.cwd, s.model, s.started, " ..
+    "(SELECT count(*) FROM sessions c WHERE c.parent = s.id) AS children, " ..
+    "(SELECT count(*) FROM messages m WHERE m.session = s.id) AS messages, " ..
+    "(SELECT max(m.at) FROM messages m WHERE m.session = s.id) AS active, " ..
+    "coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0) AS cost, " ..
+    "(SELECT substr(m.text, 1, " .. tostring(History.CUT + 1) .. ") FROM messages m " ..
+    "WHERE m.session = s.id AND m.kind = 'prompt' ORDER BY m.seq LIMIT 1) AS first, " ..
+    "(SELECT substr(m.text, 1, " .. tostring(History.CUT + 1) .. ") FROM messages m " ..
+    "WHERE m.session = s.id AND m.role = 'assistant' AND m.text <> '' ORDER BY m.seq DESC LIMIT 1) AS last " ..
+    "FROM sessions s WHERE " .. all_of(where) .. ") WHERE " .. all_of(outer) ..
+    " ORDER BY id DESC LIMIT " .. tostring(n + 1)
+  local items: mut {History.Session} = {}
+  local following: string? = nil
+  for i, row in ipairs(rows_of(run, sql)) do
+    if i > n then
+      following = tostring((items[#items]!).id)
+      break
+    end
+    local first = text(row, "first")
+    local last = maybe_text(row, "last")
+    items[#items + 1] = {
+      id = int(row, "id"), name = maybe_text(row, "name"), parent = maybe_int(row, "parent"),
+      children = int(row, "children"), archived = int(row, "archived") ~= 0, cwd = text(row, "cwd"),
+      model = text(row, "model"), started = int(row, "started"), active = maybe_int(row, "active"),
+      messages = int(row, "messages"), cost = Json.number_of(row["cost"]) or 0.0,
+      first = cut(first, #first), last = if last ~= nil then cut(last, #last) else nil end,
+    }
+  end
+  return { items = items, next = following }
+end
+
+--- Messages, in order (newest first with `newest`): `session`, `tree`, `role`, `kind`, `since`/`before`, `text`,
+--- `limit`, `after`.
+function History.messages(run: History.Run, q?: History.Query): History.Messages
+  local query: History.Query = q or {}
+  local where: mut {string} = {}
+  if query.session ~= nil then where[#where + 1] = "m.session = " .. sid(query.session) end
+  if query.tree ~= nil then where[#where + 1] = "m.session IN " .. tree_of(query.tree) end
+  if query.role ~= nil then where[#where + 1] = "m.role = " .. lit(query.role) end
+  if query.kind ~= nil then where[#where + 1] = "m.kind = " .. lit(query.kind) end
+  if query.since ~= nil then where[#where + 1] = "m.at >= " .. tostring(query.since) end
+  if query.before ~= nil then where[#where + 1] = "m.at < " .. tostring(query.before) end
+  if query.text ~= nil then
+    where[#where + 1] = "(m.session, m.seq) IN (SELECT session, seq FROM messages_fts WHERE messages_fts MATCH " ..
+      phrase(query.text) .. ")"
+  end
+  local newest = query.newest == true
+  local at = cursor(query.after)
+  if at[1] ~= nil and at[2] ~= nil then
+    where[#where + 1] = "(m.session, m.seq) " .. (if newest then "<" else ">" end) .. " (" .. tostring(at[1]) ..
+      ", " .. tostring(at[2]) .. ")"
+  end
+  local n = limit_of(query)
+  local order = if newest then "DESC" else "ASC" end
+  local sql = "SELECT m.session, m.seq, m.role, m.kind, substr(m.text, 1, " .. tostring(History.CUT + 1) ..
+    ") AS text, length(CAST(m.text AS BLOB)) AS bytes, m.at, " ..
+    "CASE WHEN json_type(m.message, '$.content') = 'array' THEN (SELECT count(*) FROM json_each(m.message, " ..
+    "'$.content') j WHERE j.value ->> '$.type' = 'tool_use') ELSE 0 END AS calls, " ..
+    "(SELECT sum(cost) FROM requests r WHERE r.session = m.session AND r.seq = m.seq) AS cost " ..
+    "FROM messages m WHERE " .. all_of(where) .. " ORDER BY m.session " .. order .. ", m.seq " .. order ..
+    " LIMIT " .. tostring(n + 1)
+  local items: mut {History.Message} = {}
+  local following: string? = nil
+  for i, row in ipairs(rows_of(run, sql)) do
+    if i > n then
+      local last = items[#items]!
+      following = tostring(last.session) .. ":" .. tostring(last.seq)
+      break
+    end
+    local bytes = int(row, "bytes")
+    items[#items + 1] = {
+      session = int(row, "session"), seq = int(row, "seq"), role = text(row, "role"), kind = text(row, "kind"),
+      text = cut(text(row, "text"), bytes), bytes = bytes, calls = int(row, "calls"), at = maybe_int(row, "at"),
+      cost = Json.number_of(row["cost"]),
+    }
+  end
+  return { items = items, next = following }
+end
+
+--- Message `seq` of session `session` (0: the asking one), whole, as typed pieces; raises where there is none.
+function History.message(run: History.Run, session: integer, seq: integer): Sessions.Message
+  local rows = rows_of(run, "SELECT message, role FROM messages WHERE session = " .. sid(session) .. " AND seq = " ..
+      tostring(math.tointeger(seq) or 0))
+  local row = rows[1]
+  if row == nil then
+    error("history: no message " .. tostring(seq) .. " in session " .. tostring(session), 2)
+  end
+  local m, why = Json.decode(text(row, "message"), { null_value = Json.null })
+  if m == nil then error("history: message " .. tostring(seq) .. ": " .. tostring(why), 2) end
+  local role = text(row, "role")
+  return { seq = seq, role = if role == "user" or role == "assistant" then role else "?" end,
+    parts = Sessions.parts(m) }
+end
+
+--- The code of a run, or a history read: what a search leaves out, so that one search does not find the last.
+local READS <const> = { "Host.history", "Host.output", "Host.sessions", "Host.messages", "Host.message",
+  "Host.calls", "Host.search", "Host.changes", "Host.children" }
+
+local function reads_history(alias: string): string
+  local out: mut {string} = {}
+  for _, name in ipairs(READS) do
+    out[#out + 1] = "instr(" .. alias .. ".input, " .. lit(name) .. ") = 0"
+  end
+  return table.concat(out, " AND ")
+end
+
+--- Runs, newest first: `session`, `tree`, `tool`, `error`, `text` (in the output), `path` (a file it changed),
+--- `since`/`before`, `limit`, `after`.
+function History.calls(run: History.Run, q?: History.Query): History.Calls
+  local query: History.Query = q or {}
+  local where: mut {string} = {}
+  if query.session ~= nil then where[#where + 1] = "o.session = " .. sid(query.session) end
+  if query.tree ~= nil then where[#where + 1] = "o.session IN " .. tree_of(query.tree) end
+  if query.tool ~= nil then where[#where + 1] = "o.tool = " .. lit(query.tool) end
+  if query.error ~= nil then
+    where[#where + 1] = "o.is_error = " .. (if query.error then "1" else "0" end)
+  end
+  if query.since ~= nil then where[#where + 1] = "o.at >= " .. tostring(query.since) end
+  if query.before ~= nil then where[#where + 1] = "o.at < " .. tostring(query.before) end
+  if query.text ~= nil then
+    where[#where + 1] = "o.id IN (SELECT rowid FROM outputs_fts WHERE outputs_fts MATCH " .. phrase(query.text) .. ")"
+  end
+  if query.path ~= nil then
+    where[#where + 1] = "o.id IN (SELECT output FROM changes WHERE path = " .. lit(query.path) ..
+      " OR path LIKE '%/' || " .. lit(query.path) .. ")"
+  end
+  local at = cursor(query.after)
+  if at[1] ~= nil then where[#where + 1] = "o.id < " .. tostring(at[1]) end
+  local n = limit_of(query)
+  local c = tostring(History.CUT + 1)
+  local sql = "SELECT o.id, o.session, o.call, o.tool, o.is_error, o.at, " ..
+    "substr(CASE WHEN json_valid(o.input) THEN coalesce(o.input ->> '$.code', o.input) ELSE o.input END, 1, " .. c ..
+    ") AS code, " ..
+    "length(CAST(o.text AS BLOB)) AS bytes, substr(coalesce(o.shown, o.text), 1, " .. c .. ") AS head, " ..
+    "(SELECT m.seq FROM messages m WHERE m.session = o.session AND m.role = 'assistant' AND o.call IS NOT NULL " ..
+    "AND instr(m.message, o.call) > 0 ORDER BY m.seq LIMIT 1) AS seq " ..
+    "FROM outputs o WHERE " .. all_of(where) .. " ORDER BY o.id DESC LIMIT " .. tostring(n + 1)
+  local items: mut {History.Call} = {}
+  local following: string? = nil
+  for i, row in ipairs(rows_of(run, sql)) do
+    if i > n then
+      following = tostring((items[#items]!).output)
+      break
+    end
+    local code, head = text(row, "code"), text(row, "head")
+    items[#items + 1] = {
+      output = int(row, "id"), session = int(row, "session"), seq = maybe_int(row, "seq"),
+      call = maybe_text(row, "call"), tool = text(row, "tool"), code = cut(code, #code),
+      is_error = int(row, "is_error") ~= 0, bytes = int(row, "bytes"), head = cut(head, #head),
+      at = maybe_int(row, "at"),
+    }
+  end
+  return { items = items, next = following }
+end
+
+--- What holds `text` (3 characters or more), newest first: messages' words and tools' outputs, less the outputs
+--- of runs that read history (Host.history, Host.search and the like). `kind` takes one kind (`output`, or a
+--- message's); `session`, `tree`, `since`/`before`, `limit`, `after`.
+function History.search(run: History.Run, text_of: string, q?: History.Query): History.Hits
+  local query: History.Query = q or {}
+  local matched = phrase(text_of)
+  local m_where: mut {string} = { "messages_fts MATCH " .. matched }
+  local o_where: mut {string} = { "outputs_fts MATCH " .. matched, reads_history("o") }
+  if query.session ~= nil then
+    m_where[#m_where + 1] = "m.session = " .. sid(query.session)
+    o_where[#o_where + 1] = "o.session = " .. sid(query.session)
+  end
+  if query.tree ~= nil then
+    m_where[#m_where + 1] = "m.session IN " .. tree_of(query.tree)
+    o_where[#o_where + 1] = "o.session IN " .. tree_of(query.tree)
+  end
+  if query.since ~= nil then
+    m_where[#m_where + 1] = "m.at >= " .. tostring(query.since)
+    o_where[#o_where + 1] = "o.at >= " .. tostring(query.since)
+  end
+  if query.before ~= nil then
+    m_where[#m_where + 1] = "m.at < " .. tostring(query.before)
+    o_where[#o_where + 1] = "o.at < " .. tostring(query.before)
+  end
+  local parts: mut {string} = {}
+  if query.kind ~= "output" then
+    if query.kind ~= nil then m_where[#m_where + 1] = "m.kind = " .. lit(query.kind) end
+    parts[#parts + 1] = "SELECT m.session, m.seq, NULL AS output, m.kind, " ..
+      "snippet(messages_fts, 0, '>>', '<<', '...', 16) AS snippet, m.at FROM messages_fts " ..
+      "JOIN messages m ON m.session = messages_fts.session AND m.seq = messages_fts.seq WHERE " .. all_of(m_where)
+  end
+  if query.kind == nil or query.kind == "output" then
+    parts[#parts + 1] = "SELECT o.session, NULL AS seq, o.id AS output, 'output' AS kind, " ..
+      "snippet(outputs_fts, 0, '>>', '<<', '...', 16) AS snippet, o.at FROM outputs_fts " ..
+      "JOIN outputs o ON o.id = outputs_fts.rowid WHERE " .. all_of(o_where)
+  end
+  local n = limit_of(query)
+  local skip = (cursor(query.after))[1] or 0
+  local sql = "SELECT * FROM (" .. table.concat(parts, " UNION ALL ") .. ") " ..
+    "ORDER BY coalesce(at, 0) DESC, coalesce(output, 0) DESC, session DESC, coalesce(seq, 0) DESC " ..
+    "LIMIT " .. tostring(n + 1) .. " OFFSET " .. tostring(skip)
+  local items: mut {History.Hit} = {}
+  local following: string? = nil
+  for i, row in ipairs(rows_of(run, sql)) do
+    if i > n then
+      following = tostring(skip + n)
+      break
+    end
+    items[#items + 1] = {
+      session = int(row, "session"), seq = maybe_int(row, "seq"), output = maybe_int(row, "output"),
+      kind = text(row, "kind"), snippet = text(row, "snippet"), at = maybe_int(row, "at"),
+    }
+  end
+  return { items = items, next = following }
+end
+
+--- The files runs changed, newest first: `path` (as named, or the end of a path), `session`, `tree`,
+--- `since`/`before`, `limit`, `after`. Runs before version 6 of sessions.db left none.
+function History.changes(run: History.Run, q?: History.Query): History.Changes
+  local query: History.Query = q or {}
+  local where: mut {string} = {}
+  if query.path ~= nil then
+    where[#where + 1] = "(c.path = " .. lit(query.path) .. " OR c.path LIKE '%/' || " .. lit(query.path) .. ")"
+  end
+  if query.session ~= nil then where[#where + 1] = "c.session = " .. sid(query.session) end
+  if query.tree ~= nil then where[#where + 1] = "c.session IN " .. tree_of(query.tree) end
+  if query.since ~= nil then where[#where + 1] = "c.at >= " .. tostring(query.since) end
+  if query.before ~= nil then where[#where + 1] = "c.at < " .. tostring(query.before) end
+  local at = cursor(query.after)
+  if at[1] ~= nil then where[#where + 1] = "c.id < " .. tostring(at[1]) end
+  local n = limit_of(query)
+  local sql = "SELECT c.id, c.session, c.output, c.path, c.kind, c.lines, c.edits, c.at FROM changes c WHERE " ..
+    all_of(where) .. " ORDER BY c.id DESC LIMIT " .. tostring(n + 1)
+  local items: mut {History.Change} = {}
+  local ids: mut {integer} = {}
+  local following: string? = nil
+  for i, row in ipairs(rows_of(run, sql)) do
+    if i > n then
+      following = tostring(ids[#ids]!)
+      break
+    end
+    ids[#ids + 1] = int(row, "id")
+    items[#items + 1] = {
+      session = int(row, "session"), output = maybe_int(row, "output"), path = text(row, "path"),
+      kind = text(row, "kind"), lines = maybe_int(row, "lines"), edits = maybe_int(row, "edits"),
+      at = maybe_int(row, "at"),
+    }
+  end
+  return { items = items, next = following }
+end
+
+--- The children of session `id` (0: the root of the asking session's tree), archived or not, newest first.
+function History.children(run: History.Run, id?: integer, q?: History.Query): History.Sessions
+  local given: History.Query = q or {}
+  local parent = id or 0
+  if parent == 0 then
+    local rows = rows_of(run, "SELECT " .. root_of(0) .. " AS root")
+    parent = int(rows[1] or {}, "root")
+  end
+  return History.sessions(run, { parent = parent, name = given.name, text = given.text, since = given.since,
+    before = given.before, archived = given.archived, all = if given.archived == nil then true else given.all end,
+    limit = given.limit, after = given.after })
+end
+
+--- One line for a session: `#12 name  41 messages  $0.82  "first prompt"`, for a page printed in a few KB.
+function History.line(s: History.Session): string
+  local first = s.first:gsub("%s+", " ")
+  return string.format("#%d%s%s  %s  $%.2f  %s", s.id, if s.name ~= nil then " " .. s.name else "" end,
+    if s.parent ~= nil then " (child of #" .. tostring(s.parent) .. ")" else "" end, String.counted(s.messages, "message"), s.cost,
+    Json.quote(String.cut(first, 80)))
+end
+
+--- A [`History.Run`] on `db`, whose `?1` is session `here`: what serve and the tests read with. It takes each
+--- column as JSON takes it.
+function History.on(db: Sqlite.Handle, here?: integer): History.Run
+  return function(sql: string): ({{string: Json.Value}}) | (nil, string)
+    local statement, why = db:prepare(sql)
+    if statement == nil then return nil, tostring(why) end
+    local names = statement:names()
+    local values: mut {Sqlite.Param} = {}
+    for index = 1, statement:parameters() do
+      values[index] = if index == 1 and here ~= nil then here else Sqlite.NULL end
+    end
+    local found, query_why = statement:query(values)
+    if found == nil then
+      statement:close()
+      return nil, tostring(query_why)
+    end
+    local rows: mut {{string: Json.Value}} = {}
+    while true do
+      local cells, step_why = found:read()
+      if cells == nil then
+        if step_why ~= nil then
+          local _, _ = found:close()
+          statement:close()
+          return nil, tostring(step_why)
+        end
+        break
+      end
+      local row: mut {string: Json.Value} = {}
+      for i, name in ipairs(names) do
+        local kind = cells:kind(i)
+        if kind == "integer" then
+          row[name] = cells:integer(i)
+        elseif kind == "number" then
+          row[name] = cells:number(i)
+        elseif kind ~= "null" then
+          row[name] = String.as_utf8(cells:bytes(i))
+        end
+      end
+      rows[#rows + 1] = row
+    end
+    statement:close()
+    return rows
+  end
+end
+
+return History

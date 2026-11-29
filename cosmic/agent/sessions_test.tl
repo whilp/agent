@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 5)
+  assert(version:integer(1) == 6)
   assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
   assert(assert(Fs.stat(tmp .. "/data")).mode & 0x1ff == 0x1c0)
   assert(db:close())
@@ -41,10 +41,13 @@ local function test_a_version_1_database_gains_what_version_2_adds(tmp: string)
   local path = tmp .. "/old.db"
   local db = assert(Sessions.open(path))
   local id = assert(Sessions.start(db, "/", "m", 0))
-  assert(db:exec("DROP TABLE kept; ALTER TABLE sessions DROP COLUMN parent; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN name; PRAGMA user_version = 1"))
+  assert(db:exec("DROP TRIGGER messages_indexed; DROP TABLE messages_fts; DROP TABLE changes; " ..
+    "ALTER TABLE messages DROP COLUMN kind; ALTER TABLE messages DROP COLUMN role; " ..
+    "ALTER TABLE messages DROP COLUMN text; ALTER TABLE messages DROP COLUMN at; ALTER TABLE outputs DROP COLUMN at; " ..
+    "DROP TABLE kept; ALTER TABLE sessions DROP COLUMN parent; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN name; PRAGMA user_version = 1"))
   assert(db:close())
   local again = assert(Sessions.open(path))
-  assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 5)
+  assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 6)
   assert(assert(Sessions.load(again, id)).model == "m")
   assert(Sessions.keep(again, id, "k", "1"))
   assert(again:close())

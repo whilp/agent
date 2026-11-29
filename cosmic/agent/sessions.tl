@@ -18,11 +18,26 @@
 ---                   session that started it as a child, or NULL),
 ---                   archived (1 where it is put away: listed last), name
 ---                   (what it was named, by itself or the person, or NULL)
----     messages      session, seq (from 1), message (JSON)
+---     messages      session, seq (from 1), message (JSON), at (Unix
+---                   time it was kept; before version 6, the time of
+---                   the request after it), text (its text blocks,
+---                   joined by newlines: no tool call or result), role
+---                   (`user` or `assistant`) and kind (`prompt`,
+---                   `reply`, `results`, `report`: a child's "[child #",
+---                   `from`: another session's "[from #"), these two
+---                   made from the others
+---     messages_fts  FTS5 over messages.text, trigram, with the
+---                   message's session and seq (unindexed)
 ---     outputs       id, session, tool, input (JSON), text (the whole
 ---                   output), is_error, call (the tool_use id), shown
----                   (what the model read, where less than text)
+---                   (what the model read, where less than text), at
+---                   (Unix time; nil before version 6)
 ---     outputs_fts   FTS5 over outputs.text, trigram, for queries
+---     changes       id, session, output (the run's, in outputs), path
+---                   (as the snippet named it), kind (`edit` or
+---                   `write`), lines (a write's), edits (an edit's
+---                   count), at (Unix time): each file a run changed
+---                   through Host.edit and Host.write, from version 6
 ---     requests      each request to the API: when (started, Unix ms) and
 ---                   how long (ms); what was asked (model, effort,
 ---                   max_tokens, betas, system, shape: the rest of the
@@ -63,7 +78,7 @@
 ---                   store), which a resumed session reads again; the
 ---                   history call reads every session's
 ---
---- A database of an older version is made version 5 as it opens. There is no
+--- A database of an older version is made version 6 as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
 ---
 --- Ask and chat go on with the newest session in the working directory
@@ -258,6 +273,18 @@ local record Sessions
     is_error: boolean
   end
 
+  --- A file a run changed, as [`Sessions.changes`] keeps it.
+  record Change
+    --- The file, as the snippet named it.
+    path: string
+    --- `edit` or `write`.
+    kind: string
+    --- How many lines a write wrote.
+    lines?: integer
+    --- How many replacements an edit made.
+    edits?: integer
+  end
+
   --- The most bytes of a session's name ([`Sessions.rename`]).
   MAX_NAME: integer
 end
@@ -281,6 +308,41 @@ ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
 --- What version 5 adds: a session's name ([`Sessions.rename`]).
 local NAME <const> = [[
 ALTER TABLE sessions ADD COLUMN name TEXT;
+]]
+
+--- The words of a message as SQL makes them from its JSON `m`: a string content, or its text blocks joined by newlines.
+local TEXT_OF <const> = [[coalesce(CASE json_type(m, '$.content') WHEN 'text' THEN m ->> '$.content'
+  WHEN 'array' THEN (SELECT group_concat(j.value ->> '$.text', char(10)) FROM json_each(m, '$.content') j
+    WHERE j.value ->> '$.type' = 'text') END, '')]]
+
+--- What version 6 adds: when each message and output was kept, a message's words, role and kind, a search over
+--- them, and the files each run changed ([`Sessions.changes`]). Messages kept before it take the time of the request
+--- after them (or the session's start); outputs kept before it have none.
+local TYPED <const> = [[
+ALTER TABLE messages ADD COLUMN at INTEGER;
+ALTER TABLE messages ADD COLUMN text TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN role TEXT GENERATED ALWAYS AS (message ->> '$.role') VIRTUAL;
+ALTER TABLE messages ADD COLUMN kind TEXT GENERATED ALWAYS AS (CASE
+  WHEN message ->> '$.role' = 'assistant' THEN 'reply'
+  WHEN message ->> '$.content[0].type' = 'tool_result' THEN 'results'
+  WHEN text LIKE '[child #%' THEN 'report'
+  WHEN text LIKE '[from #%' THEN 'from'
+  ELSE 'prompt' END) VIRTUAL;
+UPDATE messages SET text = ]] .. TEXT_OF:gsub("%f[%w]m%f[^%w]", "message") .. [[;
+UPDATE messages SET at = coalesce((SELECT min(r.started) FROM requests r
+    WHERE r.session = messages.session AND r.seq >= messages.seq) / 1000,
+  (SELECT s.started FROM sessions s WHERE s.id = messages.session));
+ALTER TABLE outputs ADD COLUMN at INTEGER;
+CREATE VIRTUAL TABLE messages_fts USING fts5(text, session UNINDEXED, seq UNINDEXED, tokenize = 'trigram');
+INSERT INTO messages_fts (text, session, seq) SELECT text, session, seq FROM messages WHERE text <> '';
+CREATE TRIGGER messages_indexed AFTER INSERT ON messages WHEN new.text <> '' BEGIN
+  INSERT INTO messages_fts (text, session, seq) VALUES (new.text, new.session, new.seq);
+END;
+CREATE TABLE changes (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id),
+  output INTEGER REFERENCES outputs (id), path TEXT NOT NULL, kind TEXT NOT NULL, lines INTEGER, edits INTEGER,
+  at INTEGER);
+CREATE INDEX changes_by_path ON changes (path);
+CREATE INDEX changes_by_session ON changes (session, id);
 ]]
 
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
@@ -329,6 +391,11 @@ function Sessions.last_reply(db: Sqlite.Handle, id: integer): string?
   return row:text(1)
 end
 
+local function int(v?: integer): Sqlite.Value
+  if v == nil then return {} end
+  return { integer = v }
+end
+
 --- The database at `path`, made where there is none: its owner's alone
 --- (the file 0600, a directory made for it 0700), its schema brought up
 --- to date ([`Sqlite.Handle.migrate`]: two runs that make it at once take
@@ -353,7 +420,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED })
   if migrated == nil then return refused(tostring(migrate_why)) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -387,9 +454,10 @@ function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: str
     local id = db:last_insert_rowid()
     made = id
     for _, copy in ipairs({
-        "INSERT INTO messages (session, seq, message) SELECT ?2, seq, message FROM messages WHERE session = ?1",
-        "INSERT INTO outputs (session, tool, input, text, is_error, call, shown) " ..
-          "SELECT ?2, tool, input, text, is_error, call, shown FROM outputs WHERE session = ?1 ORDER BY id",
+        "INSERT INTO messages (session, seq, message, at, text) " ..
+          "SELECT ?2, seq, message, at, text FROM messages WHERE session = ?1",
+        "INSERT INTO outputs (session, tool, input, text, is_error, call, shown, at) " ..
+          "SELECT ?2, tool, input, text, is_error, call, shown, at FROM outputs WHERE session = ?1 ORDER BY id",
         "INSERT INTO kept (session, key, value) SELECT ?2, key, value FROM kept WHERE session = ?1" }) do
       local copied, copy_why = db:run(copy, { { integer = from }, { integer = id } })
       if not copied then return nil, copy_why end
@@ -406,9 +474,9 @@ function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model
   local text, why = Json.encode(message)
   if text == nil then return false, tostring(why) end
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
-    local ok, run_why = db:run([[INSERT INTO messages (session, seq, message)
-      SELECT ?1, coalesce(max(seq), 0) + 1, ?2 FROM messages WHERE session = ?1]],
-      { { integer = id }, { text = text } })
+    local ok, run_why = db:run([[INSERT INTO messages (session, seq, message, at, text)
+      SELECT ?1, coalesce(max(seq), 0) + 1, ?2, unixepoch(), ]] .. TEXT_OF:gsub("%f[%w]m%f[^%w]", "?2") ..
+        [[ FROM messages WHERE session = ?1]], { { integer = id }, { text = text } })
     if not ok then return nil, run_why end
     return db:run("UPDATE sessions SET model = ?2 WHERE id = ?1", { { integer = id }, { text = model } })
   end)
@@ -451,11 +519,28 @@ end
 --- or nil and why.
 function Sessions.output(db: Sqlite.Handle, id: integer, o: Sessions.Output): integer?, string
   local call: Sqlite.Value = if o.call ~= nil then { text = o.call } else {} end
-  local ok, why = db:run([[INSERT INTO outputs (session, tool, input, text, is_error, call)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6)]], { { integer = id }, { text = o.tool }, { text = o.input }, { text = o.text },
+  local ok, why = db:run([[INSERT INTO outputs (session, tool, input, text, is_error, call, at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, unixepoch())]], { { integer = id }, { text = o.tool }, { text = o.input }, { text = o.text },
       { integer = if o.is_error then 1 else 0 end }, call })
   if not ok then return nil, tostring(why) end
   return db:last_insert_rowid(), ""
+end
+
+--- Keeps `changes`, the files the run of output `output` of session `id` changed, in one transaction: true, or
+--- false and why.
+function Sessions.changes(db: Sqlite.Handle, id: integer, output: integer, changes: {Sessions.Change}): boolean, string
+  if #changes == 0 then return true, "" end
+  local ok, why = db:transact(function(): (true) | (nil, Failure)
+    for _, c in ipairs(changes) do
+      local put, put_why = db:run([[INSERT INTO changes (session, output, path, kind, lines, edits, at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, unixepoch())]], { { integer = id }, { integer = output }, { text = c.path },
+          { text = c.kind }, int(c.lines), int(c.edits) })
+      if not put then return nil, put_why end
+    end
+    return true
+  end)
+  if not ok then return false, tostring(why) end
+  return true, ""
 end
 
 --- Keeps `text` as what the model read of output `id`, where that is
@@ -516,11 +601,6 @@ function Sessions.answer(db: Sqlite.Handle, id: integer, call: string): Sessions
     end)
   if found == nil then return nil, tostring(why) end
   return found[1], ""
-end
-
-local function int(v?: integer): Sqlite.Value
-  if v == nil then return {} end
-  return { integer = v }
 end
 
 local function str(v?: string): Sqlite.Value
@@ -660,6 +740,21 @@ local function part_of(b: Json.Value): Sessions.Part?
   return { kind = kind, text = "" }
 end
 
+--- The pieces of message `m`, as the API takes it: a string content is one text piece.
+function Sessions.parts(m: Json.Value): {Sessions.Part}
+  local content = (Json.object_of(m) or {})["content"]
+  local parts: mut {Sessions.Part} = {}
+  if content is string then
+    table.insert(parts, { kind = "text", text = content })
+  else
+    for _, b in ipairs(Json.array_of(content) or {}) do
+      local part = part_of(b)
+      if part ~= nil then table.insert(parts, part) end
+    end
+  end
+  return parts
+end
+
 --- Session `id` as typed records for showing: its messages in order, each broken into parts (text, thinking,
 --- tool calls and their results), and what each reply cost; or nil and why, where there is no such session.
 ---
@@ -707,16 +802,7 @@ function Sessions.read(db: Sqlite.Handle, id: integer): Sessions.History?, strin
   for seq, m in ipairs(loaded.messages) do
     local object = Json.object_of(m) or {}
     local role = object["role"]
-    local content = object["content"]
-    local parts: mut {Sessions.Part} = {}
-    if content is string then
-      table.insert(parts, { kind = "text", text = content })
-    else
-      for _, b in ipairs(Json.array_of(content) or {}) do
-        local part = part_of(b)
-        if part ~= nil then table.insert(parts, part) end
-      end
-    end
+    local parts = Sessions.parts(m)
     local who = "?"
     if role == "user" then who = "user" elseif role == "assistant" then who = "assistant" end
     table.insert(messages, { seq = seq, role = who, parts = parts, usage = by_seq[seq] })
