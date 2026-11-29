@@ -54,7 +54,8 @@ button, summary, a, label { touch-action: manipulation; }
 .touch { display: none; }
 :root { --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  /* The type scale, after Butterick: body, controls, captions; code is the mono at the controls' size. */
+  /* The type scale, after Butterick: body, controls, captions. Code blocks are the mono at the controls' size;
+     code inside a line of text is the mono at that line's size (Plex Mono and Sans share x-height .531em, cap height .703em). */
   --t-body: 16px; --t-ui: 14px; --t-small: 12px; --col: 50rem;
   /* Corners: small boxes, controls (buttons, dialogs), the composer field. Pills (999px) and dots (50%) are shapes. */
   --radius: 6px; --radius-ctl: 10px; --radius-field: 12px; }
@@ -190,7 +191,7 @@ html[data-times="on"] time.ts { display: inline; }
 .msg.md ul, .msg.md ol { padding-left: 1.4em; }
 .msg.md li::marker { color: var(--dim); }
 .msg.md li > p { margin: 4px 0; }
-.msg.md code { font: var(--t-ui) var(--mono); background: var(--bg-subtle); padding: 1px 4px; border-radius: var(--radius); }
+.msg.md code { font-family: var(--mono); font-size: inherit; background: var(--bg-subtle); padding: 1px 4px; border-radius: var(--radius); }
 .msg.md pre { background: var(--bg-inset); border-left: 2px solid var(--line); padding: 10px 14px; white-space: pre; }
 .msg.md pre code { background: none; padding: 0; font-size: inherit; }
 .msg.md blockquote { border-left: 2px solid var(--line); padding-left: 12px; color: var(--dim); }
@@ -635,7 +636,7 @@ body.nocursor, body.nocursor * { cursor: none !important; }
 .connections p:last-child { margin-bottom: 0; }
 .connections p.sub { color: var(--dim); font-size: var(--t-ui); }
 .connections strong { font-weight: 600; }
-.connections code { font-family: var(--mono); font-size: var(--t-ui); }
+.connections code { font-family: var(--mono); font-size: inherit; }
 .connections .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .connections .note { margin-top: 6px; }
 /* The sign-in's code: a tap selects all of it, and the copy button copies it. */

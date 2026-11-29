@@ -402,6 +402,9 @@ await p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
       if (!["400", "600"].includes(cs.fontWeight)) why.push("weight " + cs.fontWeight);
       if (fam === "IBM Plex Mono" && cs.fontStyle !== "normal") why.push("mono " + cs.fontStyle);
       if (/\d/.test(text) && !cs.fontVariantNumeric.includes("tabular-nums")) why.push("proportional figures");
+      // Mono inside a line of sans text is the line's size: the two Plex faces share x-height and cap height.
+      const up = e.parentElement && getComputedStyle(e.parentElement);
+      if (fam === "IBM Plex Mono" && getComputedStyle(e).display === "inline" && up && up.fontFamily.includes("IBM Plex Sans") && cs.fontSize !== up.fontSize) why.push(`inline mono ${cs.fontSize} in ${up.fontSize} text`);
       if (why.length) bad.add(`${e.tagName.toLowerCase()}.${[...e.classList].join(".")} "${text.slice(0, 20)}": ${why.join(", ")}`);
     }
     shut.forEach((d) => { d.open = false; });
