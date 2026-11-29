@@ -28,6 +28,7 @@
 --- origin gives a Secure cookie.
 
 local Child = require("cosmic.child")
+local Config = require("cosmic.agent.config")
 local Codec = require("cosmic.codec")
 local Cookies = require("cosmic.web.cookies")
 local Csp = require("cosmic.web.csp")
@@ -100,6 +101,11 @@ local record Serve
     --- Starts child session `id` again, one that is not live (a server that started again ends its children):
     --- true, or false and why. Nil where the page starts none.
     wake?: function(id: integer, parent: integer): boolean, string
+    --- Changes the config of child session `id` by `diff` ([`Config.merge`]): the lines it changes
+    --- ([`Config.describe`]) and why not. It is kept; a model or effort change goes to the session at once, and a
+    --- change to what holds its tools ([`Config.restarts`]) ends its process and starts it again, so the session must
+    --- be idle. Nil where the page changes none.
+    reconfigure?: function(id: integer, diff: Config.Settings): {string}?, string
     --- Where the page's events and the server's own are kept ([`build.agent_events`]); nil for none.
     events?: Events.Store
   end
@@ -122,6 +128,10 @@ local record Serve
     --- A new session, a child of `parent`, that holds the first `keep` messages of session `id` and goes on with
     --- `model` ([`Sessions.fork`]): its id, or nil and why. Nil where none may be made.
     fork?: function(id: integer, keep: integer, model: string, parent: integer): integer?, string
+    --- Session `id`'s config ([`Sessions.config`]): empty where none is kept. Nil where none is kept at all.
+    config?: function(id: integer): Config.Settings?, string
+    --- Keeps session `id`'s config ([`Sessions.set_config`]): true, or false and why.
+    set_config?: function(id: integer, config: Config.Settings): boolean, string
   end
 
   --- What [`Serve.main`] takes.
@@ -1666,6 +1676,8 @@ function Serve.main(setup: Serve.Setup): integer
 
   --- The send of each live child session, by its id: where a `tell` of the root goes.
   local tells: mut {integer: function(line: string): boolean, string} = {}
+  --- What ends the process of each live child session, by its id: the session sleeps.
+  local sleepers: mut {integer: function()} = {}
   -- Set once the root's send is made, below: where a child's report goes.
   local report: function(text: string) = function(_text: string) end
 
@@ -1706,15 +1718,26 @@ function Serve.main(setup: Serve.Setup): integer
   -- root tells it something or its page opens, so no idle child holds memory.
   --- Starts a child session of `parent` with `task` as its first prompt ("" for none): a new one, or session `id`
   --- where given (one the root made, or one that ended). Its id, or nil and why.
-  local function start_child(task: string, parent: integer, id?: integer): integer?, string
+  local function start_child(task: string, parent: integer, id?: integer, with?: Config.Settings): integer?, string
     local built = made
     local child_command = setup.child
     if built == nil or over then return nil, "the server is stopping" end
     if child_command == nil then return nil, "this server starts no child session" end
-    local argv: mut {string} = {}
-    for _, word in ipairs(child_command) do
-      if id == nil or word ~= "--new" then argv[#argv + 1] = word end
+    -- The config kept for the session, and what this start adds, hold in place of the root's flags.
+    local config: Config.Settings = {}
+    local lookup = setup.library.config
+    if id ~= nil and lookup ~= nil then
+      local kept, kept_why = lookup(id)
+      if kept == nil then return nil, kept_why end
+      config = kept
     end
+    if with ~= nil then config = Config.merge(config, with) end
+    local words: mut {string} = {}
+    for _, word in ipairs(child_command) do
+      if id == nil or word ~= "--new" then words[#words + 1] = word end
+    end
+    local argv: mut {string} = {}
+    for _, word in ipairs(Config.apply(words, config)) do argv[#argv + 1] = word end
     argv[#argv + 1] = if id ~= nil then "--session" else "--parent" end
     argv[#argv + 1] = tostring(id or parent)
     -- A child of the root is of its tree: it may start sessions, tell them things, and name itself.
@@ -1733,10 +1756,11 @@ function Serve.main(setup: Serve.Setup): integer
       if ok == nil then return false, tostring(trouble) end
       return true, ""
     end
-    local lane = built.lane(send, parent, task, function()
+    local function sleep()
       local stdin = running.stdin_stream
       if stdin ~= nil then local _, _ = stdin:close() end
-    end)
+    end
+    local lane = built.lane(send, parent, task, sleep)
     Poll.spawn(function()
       child_pump(running, lane, task, parent)
       gone = true
@@ -1751,6 +1775,15 @@ function Serve.main(setup: Serve.Setup): integer
     if lane.session() == 0 then return nil, "its process ended before it started" end
     Events.note(setup.events, "rpc", "child_start", waited / 1e6, lane.session(), { woke = id ~= nil })
     tells[lane.session()] = send
+    sleepers[lane.session()] = sleep
+    -- What a start asked is kept with the session, so the next start holds it too.
+    local keep = setup.library.set_config
+    if with ~= nil and keep ~= nil then
+      local kept, kept_why = keep(lane.session(), config)
+      if not kept then
+        say("serve: the config of #" .. tostring(lane.session()) .. " was not kept: " .. kept_why)
+      end
+    end
     if task ~= "" then
       local ok, trouble = send(assert(Json.encode({ type = "prompt", text = task })))
       if not ok then return nil, "its first prompt: " .. trouble end
@@ -1760,6 +1793,47 @@ function Serve.main(setup: Serve.Setup): integer
 
   local function spawn(task: string, parent: integer): integer?, string
     return start_child(task, parent)
+  end
+
+  --- Changes child session `id`'s config by `diff`: what it changed, as [`Config.describe`] says, and why not. A model
+  --- or effort change goes to the live session as a command; a change to a held field ends its process and starts it
+  --- again (the caller sees that the turn is over), which runs under the new flags.
+  local function reconfigure(id: integer, diff: Config.Settings): {string}?, string
+    local lookup, keep = setup.library.config, setup.library.set_config
+    if lookup == nil or keep == nil then return nil, "this server keeps no config" end
+    local was, was_why = lookup(id)
+    if was == nil then return nil, was_why end
+    local want = Config.merge(was, diff)
+    local ok, bad = Config.check(want)
+    if not ok then return nil, bad end
+    local lines = Config.describe(was, diff)
+    local stored, stored_why = keep(id, want)
+    if not stored then return nil, stored_why end
+    local send = tells[id]
+    if send == nil then return lines, "" end
+    if Config.restarts(was, diff) then
+      local sleep = sleepers[id]
+      if sleep ~= nil then sleep() end
+      local waited = 0
+      while tells[id] ~= nil and waited < Serve.START_NS do
+        local _, _ = Clock.sleep(DRAIN_STEP_NS)
+        waited = waited + DRAIN_STEP_NS
+      end
+      if tells[id] ~= nil then return nil, "its process did not end" end
+      local owner = made
+      local parent = if owner ~= nil then owner.root() else 0 end
+      local _, why = start_child("", parent, id)
+      if why ~= "" then return nil, why end
+      return lines, ""
+    end
+    local model, effort = diff.model, diff.effort
+    if model ~= nil and model ~= was.model then
+      local _, _ = send(assert(Json.encode({ type = "model", text = model })))
+    end
+    if effort ~= nil and effort ~= was.effort then
+      local _, _ = send(assert(Json.encode({ type = "effort", text = effort })))
+    end
+    return lines, ""
   end
 
   --- Passes one line to the root's child.
@@ -1820,6 +1894,7 @@ function Serve.main(setup: Serve.Setup): integer
       if why ~= "" then return false, why end
       return true, ""
     end else nil end,
+    reconfigure = if setup.child ~= nil then reconfigure else nil end,
     token = token,
     port = port,
     library = setup.library,

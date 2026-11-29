@@ -107,6 +107,7 @@ local Verb = require("cosmic.cli.agent")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
+local Config = require("cosmic.agent.config")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Grant = require("cosmic.relay.grant")
@@ -1828,6 +1829,22 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       local _, _ = db:close()
       if loaded == nil then return nil, load_why end
       return loaded, ""
+    end,
+    config = function(id: integer): Config.Settings?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local kept, kept_why = Sessions.config(db, id)
+      local _, _ = db:close()
+      if kept == nil then return nil, kept_why end
+      return kept, ""
+    end,
+    set_config = function(id: integer, config: Config.Settings): boolean, string
+      local db, why = store(r)
+      if db == nil then return false, why end
+      local ok, set_why = Sessions.set_config(db, id, config)
+      local _, _ = db:close()
+      if not ok then return false, set_why end
+      return true, ""
     end,
     settings = function(): {string: boolean}?, string
       local path, why = settings_path(r)

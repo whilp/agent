@@ -86,3 +86,11 @@ local function test_a_session_keeps_its_config()
   assert(missing == nil and miss_why:find("no session", 1, true) ~= nil, miss_why)
   assert(db:close())
 end
+
+local function test_a_config_replaces_the_flags_it_sets()
+  local base = { "--model", "opus", "--sandbox=write", "--network", "--connect", "a:1", "--commands", "--port", "9", "--new" }
+  local got = Config.apply(base, { sandbox = "read", network = false, connect = { "b:2" }, effort = "high" })
+  assert(table.concat(got, " ") == "--model opus --commands --port 9 --new --effort high --sandbox read --connect b:2",
+    table.concat(got, " "))
+  assert(table.concat(Config.apply(base, {}), " ") == table.concat(base, " "))
+end

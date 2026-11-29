@@ -285,6 +285,40 @@ function Config.of_flags(argv: {string}): Config.Parsed
   return { settings = c, rest = rest }
 end
 
+--- The flags of a setting, by field, with whether each takes a value: what [`Config.apply`] drops from a command
+--- line where the config sets the field.
+local FLAG_OF <const>: {string: boolean} = {
+  ["--model"] = true, ["--effort"] = true, ["--sandbox"] = true, ["--network"] = false, ["--connect"] = true,
+  ["--grant"] = true, ["--commands"] = false, ["--modules"] = true, ["--budget"] = true, ["--mcp"] = true,
+}
+
+--- `argv`, a command line's words after the program, with each flag of a field that `c` sets taken out and put
+--- again as `c` says ([`Config.flags`]): the rest is as it was. A boolean that `c` sets false is taken out and not
+--- put again, so the flag's absence says it.
+function Config.apply(argv: {string}, c: Config.Settings): {string}
+  local dropped: {string: boolean} = {
+    ["--model"] = c.model ~= nil, ["--effort"] = c.effort ~= nil, ["--sandbox"] = c.sandbox ~= nil,
+    ["--network"] = c.network ~= nil, ["--connect"] = c.connect ~= nil, ["--grant"] = c.grants ~= nil,
+    ["--commands"] = c.commands ~= nil, ["--modules"] = c.modules ~= nil, ["--budget"] = c.budget ~= nil,
+    ["--mcp"] = c.mcp ~= nil,
+  }
+  local out: mut {string} = {}
+  local i = 1
+  while i <= #argv do
+    local word = argv[i] or ""
+    i = i + 1
+    local name = word:match("^(%-%-[%w-]+)=") or word
+    local takes = FLAG_OF[name]
+    if takes ~= nil and dropped[name] == true then
+      if takes and name == word then i = i + 1 end
+    else
+      out[#out + 1] = word
+    end
+  end
+  for _, word in ipairs(Config.flags(c)) do out[#out + 1] = word end
+  return out
+end
+
 --- The letters of a grant: "r" where it names none.
 local function letters_of(grant: string): string, string
   local path, letters = grant:match("^(.+):(%a+)$")
