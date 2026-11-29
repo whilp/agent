@@ -124,6 +124,7 @@ local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local Prompt = require("cosmic.agent.prompt")
+local Tutorial = require("build.agent_tutorial")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local type Serve = require("build.agent_serve")
@@ -712,10 +713,18 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if root_arg ~= nil then
     root_id = Number.integer(root_arg)
   end
+  -- A role's brief follows the system prompt, so the model knows the job it was started for.
+  local role, role_brief = got.values["--role"], ""
+  if role ~= nil then
+    if role ~= Tutorial.NAME then
+      return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME)
+    end
+    role_brief = "\n\n" .. Tutorial.BRIEF
+  end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
     provider = chosen.provider, namer = namer_for(r), cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
-        children = got.set["--children"] == true or root_arg ~= nil, root = root_id }),
+        children = got.set["--children"] == true or root_arg ~= nil, root = root_id }) .. role_brief,
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
     mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })

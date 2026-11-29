@@ -199,6 +199,8 @@ local modules: Flags.Option = { value = "list",
     "modules, . the working directory's; --grant another), or none (default cosmic,.)" }
 local budget: Flags.Option = { value = "limits",
   about = "the most each turn may spend, such as tokens=200000,cost=0.50,turns=20,time=10m; the first reached ends it" }
+local role: Flags.Option = { value = "name",
+  about = "a role whose brief follows the system prompt: tutorial (teach the web page, one step at a time)" }
 local mcp: Flags.Option = { value = "file",
   about = "the MCP servers snippets may call (default ~/.config/cosmic/mcp.json; see cosmic.agent.mcp)" }
 
@@ -208,7 +210,7 @@ local function session_spec(): mut {string: Flags.Option}
     ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
     ["--new"] = new, ["--fork"] = fork, ["--parent"] = parent,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
-    ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
+    ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget, ["--role"] = role,
   }
 end
 

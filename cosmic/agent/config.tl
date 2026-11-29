@@ -37,6 +37,8 @@ local record Config
     mut budget?: string
     --- The MCP servers' file, as `--mcp` takes it.
     mut mcp?: string
+    --- A role whose brief follows the system prompt, as `--role` takes it ("tutorial").
+    mut role?: string
   end
 
   --- What [`Config.of_flags`] reads: the settings the flags name, and the words that name none.
@@ -97,6 +99,10 @@ function Config.check(c: Config.Settings): boolean, string
     end
     if grant == "" or grant:find("[%c]") ~= nil then return false, "a grant names a path" end
   end
+  local role = c.role
+  if role ~= nil and role:match("^[%w-]+$") == nil then
+    return false, "a role is a name of letters, digits and -"
+  end
   for _, text in ipairs({ c.model or "", c.modules or "", c.budget or "", c.mcp or "" }) do
     if text:find("[%c]") ~= nil then return false, "a setting holds no control character" end
   end
@@ -128,6 +134,8 @@ function Config.encode(c: Config.Settings): string?, string
   if modules ~= nil then put("modules", modules) end
   if budget ~= nil then put("budget", budget) end
   if mcp ~= nil then put("mcp", mcp) end
+  local role = c.role
+  if role ~= nil then put("role", role) end
   local text = "{" .. table.concat(parts, ",") .. "}"
   if #text > Config.MAX then
     return nil, "a config is at most " .. String.counted(Config.MAX, "byte")
@@ -168,7 +176,7 @@ function Config.decode(text: string): Config.Settings?, string
       local list = list_of(name)
       if list == nil then return nil, "config: " .. name .. " is a list of strings" end
       if name == "connect" then c.connect = list else c.grants = list end
-    elseif name == "model" or name == "effort" or name == "sandbox" or name == "modules" or name == "budget" or name == "mcp" then
+    elseif name == "model" or name == "effort" or name == "sandbox" or name == "modules" or name == "budget" or name == "mcp" or name == "role" then
       local s = text_of(name)
       if s == nil then return nil, "config: " .. name .. " is a string" end
       if name == "model" then
@@ -181,6 +189,8 @@ function Config.decode(text: string): Config.Settings?, string
         c.modules = s
       elseif name == "budget" then
         c.budget = s
+      elseif name == "role" then
+        c.role = s
       else
         c.mcp = s
       end
@@ -199,7 +209,7 @@ function Config.merge(base: Config.Settings, diff: Config.Settings): Config.Sett
   local out: Config.Settings = {
     model = base.model, effort = base.effort, sandbox = base.sandbox, network = base.network,
     connect = base.connect, grants = base.grants, commands = base.commands, modules = base.modules,
-    budget = base.budget, mcp = base.mcp,
+    budget = base.budget, mcp = base.mcp, role = base.role,
   }
   if diff.model ~= nil then out.model = diff.model end
   if diff.effort ~= nil then out.effort = diff.effort end
@@ -211,6 +221,7 @@ function Config.merge(base: Config.Settings, diff: Config.Settings): Config.Sett
   if diff.modules ~= nil then out.modules = diff.modules end
   if diff.budget ~= nil then out.budget = diff.budget end
   if diff.mcp ~= nil then out.mcp = diff.mcp end
+  if diff.role ~= nil then out.role = diff.role end
   return out
 end
 
@@ -232,6 +243,7 @@ function Config.flags(c: Config.Settings): {string}
   if c.modules ~= nil then put("--modules", c.modules) end
   if c.budget ~= nil then put("--budget", c.budget) end
   if c.mcp ~= nil then put("--mcp", c.mcp) end
+  if c.role ~= nil then put("--role", c.role) end
   return out
 end
 
@@ -276,6 +288,8 @@ function Config.of_flags(argv: {string}): Config.Parsed
       c.budget = value()
     elseif name == "--mcp" then
       c.mcp = value()
+    elseif name == "--role" then
+      c.role = value()
     else
       rest[#rest + 1] = word
     end
@@ -290,6 +304,7 @@ end
 local FLAG_OF <const>: {string: boolean} = {
   ["--model"] = true, ["--effort"] = true, ["--sandbox"] = true, ["--network"] = false, ["--connect"] = true,
   ["--grant"] = true, ["--commands"] = false, ["--modules"] = true, ["--budget"] = true, ["--mcp"] = true,
+  ["--role"] = true,
 }
 
 --- `argv`, a command line's words after the program, with each flag of a field that `c` sets taken out and put
@@ -300,7 +315,7 @@ function Config.apply(argv: {string}, c: Config.Settings): {string}
     ["--model"] = c.model ~= nil, ["--effort"] = c.effort ~= nil, ["--sandbox"] = c.sandbox ~= nil,
     ["--network"] = c.network ~= nil, ["--connect"] = c.connect ~= nil, ["--grant"] = c.grants ~= nil,
     ["--commands"] = c.commands ~= nil, ["--modules"] = c.modules ~= nil, ["--budget"] = c.budget ~= nil,
-    ["--mcp"] = c.mcp ~= nil,
+    ["--mcp"] = c.mcp ~= nil, ["--role"] = c.role ~= nil,
   }
   local out: mut {string} = {}
   local i = 1
@@ -380,7 +395,7 @@ end
 function Config.restarts(from: Config.Settings, want: Config.Settings): boolean
   local function held(c: Config.Settings): string
     local text, _ = Config.encode({ sandbox = c.sandbox, network = c.network, connect = c.connect, grants = c.grants,
-      commands = c.commands, modules = c.modules, budget = c.budget, mcp = c.mcp })
+      commands = c.commands, modules = c.modules, budget = c.budget, mcp = c.mcp, role = c.role })
     return text or ""
   end
   return held(from) ~= held(Config.merge(from, want))
@@ -415,6 +430,7 @@ function Config.describe(from: Config.Settings, want: Config.Settings): {string}
   change("modules", from.modules, want.modules)
   change("budget", from.budget, want.budget)
   change("mcp", from.mcp, want.mcp)
+  change("role", from.role, want.role)
   return out
 end
 

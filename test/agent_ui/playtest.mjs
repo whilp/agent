@@ -358,14 +358,17 @@ if (process.env.SERVE_MATCH) {
   const switched = await note("opus");
   const notice = (await p.textContent("#notice")) || "";
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
-  // /tutorial: a child whose long teaching prompt folds to one line in its log.
+  // /tutorial: a child of role tutorial, begun by a "[begin]" the log does not show.
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
   await run("/tutorial", "/tutorial");
   await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 }).catch(() => {});
-  const folded = await p.waitForSelector("#log details.msg.setup:not([open])", { timeout: 8000 }).then(() => true, () => false);
-  check(folded && !(await p.locator("#log .msg.user", { hasText: "What is true about the page" }).count()), "the tutorial's prompt folds to one line");
-  await p.waitForTimeout(600);
+  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(800);
+  // (The fake's sessions all hold the same history; what counts is that "[begin]" is not a message of yours.)
+  const began = await p.waitForFunction(() => document.getElementById("log").textContent.includes("You said: [begin]"), null, { timeout: 8000 }).then(() => true, () => false);
+  check(began && !(await p.locator("#log .msg.user", { hasText: "[begin]" }).count()),
+    "the tutorial's start is not shown as a message");
   await shot(p, "t-tutorial");
 }
 
