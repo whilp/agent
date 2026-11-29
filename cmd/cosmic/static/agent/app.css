@@ -221,7 +221,7 @@ dialog#palette[open] { display: flex; flex-direction: column; }
 #results .empty { color: var(--dim); padding: 12px 16px; font: 12px var(--mono); }
 #palette .keys { margin: 0; padding: 6px 16px; border-top: 1px solid var(--line-muted); font: 11px var(--mono); color: var(--dim);
   display: flex; gap: 6px; align-items: center; }
-@media (pointer: coarse) { #palette .keys { display: none; } }
+@media (pointer: coarse), (hover: none), (max-width: 600px) { #palette .keys { display: none; } }
 dialog#settings .head { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px;
   border-bottom: 1px solid var(--line); }
 dialog#settings .head button { background: none; border: 0; color: var(--dim); padding: 2px 8px; }
@@ -245,7 +245,7 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
 
 /* Touch screens: every target at least 44 px, text fields 16 px (iOS zooms on focus below that),
    nothing that shows only on hover, the composer a flex row with its buttons at the bottom right. */
-@media (pointer: coarse) {
+@media (pointer: coarse), (hover: none), (max-width: 600px) {
   :root { --tap: 44px; }
   button { min-height: var(--tap); min-width: var(--tap); font-size: 15px; -webkit-touch-callout: none; }
   header#top { height: calc(var(--tap) + 4px); }
@@ -253,7 +253,9 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   #open-palette kbd { display: none; }
   #open-palette .touch { display: inline; }
   #jump { bottom: calc(var(--form-h, 96px) + 12px); }
-  #form textarea { font-size: 16px; padding-right: 14px; min-height: var(--tap); }
+  #form textarea { font-size: 16px; padding-right: 8px; min-height: var(--tap); width: auto; flex: 1 1 0; min-width: 0; }
+  .field { min-width: 0; }
+  html.kb #form { padding-bottom: 8px; }
   .field { display: flex; align-items: flex-end; }
   .row { position: static; padding: 0 6px 0 0; align-self: flex-end; }
   .row button { height: var(--tap); line-height: normal; padding: 0 14px; font-size: 15px; }

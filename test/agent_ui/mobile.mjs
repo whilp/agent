@@ -181,6 +181,14 @@ async function portrait(name) {
   await p.goBack();
   await p.waitForFunction(() => document.getElementById("past").childElementCount === 0);
 
+  // The composer fits the width, Send fully on screen, even with a long unbroken word typed.
+  await p.fill("#text", "x".repeat(300));
+  await p.dispatchEvent("#text", "input");
+  const fit = await p.evaluate(() => { const b = document.getElementById("send").getBoundingClientRect(), f = document.getElementById("form"); return { right: b.right, w: innerWidth, over: f.scrollWidth - f.clientWidth }; });
+  check(fit.right <= fit.w && fit.over <= 0, `the composer fits the width with Send on screen (${Math.round(fit.right)} ≤ ${fit.w})`);
+  await p.fill("#text", "");
+  await p.dispatchEvent("#text", "input");
+
   // The keyboard: the visual viewport shrinks; the composer must stay on screen, the header too.
   await p.tap("#text");
   const full = dev.viewport.height, kb = Math.round(full * 0.42);
@@ -236,6 +244,19 @@ async function landscape(name) {
   await ctx.close();
 }
 
+// A browser that does not say "touch" (hover and pointer reports like a mouse) but is phone-narrow
+// gets the touch layout all the same.
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 700 } });
+  await ctx.addCookies(cookies);
+  const p = await ctx.newPage();
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  await tall(p, "#open-palette", "(narrow, no touch) the palette button");
+  await tall(p, "#send", "(narrow, no touch) Send");
+  check(await p.locator("#open-palette .touch").isVisible(), "(narrow, no touch) the palette button says Commands");
+  await ctx.close();
+}
 for (const n of ["iPhone SE", "iPhone 13", "iPhone 15 Pro Max"]) await portrait(n);
 for (const n of ["iPhone SE landscape", "iPhone 13 landscape"]) await landscape(n);
 
