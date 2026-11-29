@@ -23,3 +23,7 @@ local function test_count_and_exact()
   assert(human.exact(12) == "12")
   assert(human.exact(1000000) == "1,000,000")
 end
+
+local function test_tokens_are_spelled_tok_ktok_mtok()
+  assert(human.tokens(850) == "850 tok" and human.tokens(3700) == "3.7 ktok" and human.tokens(1234567) == "1.2 Mtok")
+end

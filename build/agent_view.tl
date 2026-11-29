@@ -446,16 +446,19 @@ end
 function View.meta(state: View.State): string
   local parts: mut {string} = {}
   if state.tokens > 0 then
-    parts[#parts + 1] = human.count(state.tokens, "token")
+    parts[#parts + 1] = human.tokens(state.tokens)
     parts[#parts + 1] = string.format("$%.4f", state.cost)
   end
+  -- No separator: each fact is its own span, and the header's gap spaces them as it spaces the rest.
+  local spans: mut {string} = {}
+  for i, part in ipairs(parts) do spans[i] = "<span>" .. esc(part) .. "</span>" end
   -- The composer's model chip reads these: the context used against the model's window, and the effort.
   local hit = if state.inputs > 0 then tostring(math.floor(state.cached * 100 / state.inputs + 0.5)) else "" end
   local window = if state.model:find("[1m]", 1, true) ~= nil then 1000000 else 200000 end
   return '<span id="meta" hx-swap-oob="true" data-context="' .. tostring(state.context) .. '" data-window="' .. tostring(window) .. '" data-cache="' .. hit ..
     '" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) ..
     '" data-model="' .. Html.raw_attr(Html.escape_attr(state.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.model))) ..
-    '"' .. (if state.tokens > 0 then ' title="' .. human.exact(state.tokens) .. " " .. plural.noun(state.tokens, "token") .. '"' else "" end) .. '>' .. esc(table.concat(parts, " · ")) .. "</span>"
+    '"' .. (if state.tokens > 0 then ' title="' .. human.exact(state.tokens) .. " " .. plural.noun(state.tokens, "token") .. '"' else "" end) .. '>' .. table.concat(spans) .. "</span>"
 end
 
 --- The send and stop buttons and the status line, by whether a turn is on; `live` is false once

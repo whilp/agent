@@ -727,7 +727,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     -- The header names the session; the model, size and cost are the composer's and the meter's.
     -- The id's "#" is the stylesheet's, so it is not linked to the page it is on.
     local text = if lane.name ~= "" then " " .. View.escape(lane.name) else "" end
-    if lane.parent ~= 0 then text = text .. " · under #" .. tostring(lane.parent) end
+    if lane.parent ~= 0 then text = text .. " under #" .. tostring(lane.parent) end
     ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true"><span class="sid">' ..
         tostring(id) .. "</span>" .. text .. "</span>" })
   end
@@ -1110,7 +1110,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
     service = service:lower()
     local spec = CONNECT[service]
-    if spec == nil then return ui_fail("/connect knows github, openrouter and anthropic, not " .. service) end
+    if spec == nil then
+      return ui_fail("/connect knows github, openrouter and anthropic, not " .. service)
+    end
     local setting, label, secret = spec[1]!, spec[2]!, spec[3]!
     local changed = options.changed
     if rest == "off" then
@@ -1168,7 +1170,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       return to_log("context", '<p>The session length to aim for is ' .. tostring(now) .. ' tokens. /context &lt;tokens&gt; sets it.</p>')
     end
     local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
-    if n == nil or n <= 0 then return ui_fail("/context takes a number of tokens: /context 250000") end
+    if n == nil or n <= 0 then
+      return ui_fail("/context takes a number of tokens: /context 250000")
+    end
     ran(req, "/context " .. tostring(n))
     local ok, why = options.library.set("CONTEXT_TARGET", tostring(n))
     if not ok then return ui_fail(why) end
@@ -1719,7 +1723,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/openrouter/start", function(_req: Web.Request): Web.Response
       -- A sign-in: the browser goes to OpenRouter, which sends it back to /openrouter/callback with a code.
       local verifier, why = OpenrouterAuth.verifier()
-      if verifier == nil then return Web.text("OpenRouter: " .. tostring(why) .. "\n", { status = 500 }) end
+      if verifier == nil then
+        return Web.text("OpenRouter: " .. tostring(why) .. "\n", { status = 500 })
+      end
       openrouter_verifier, openrouter_until = verifier, Clock.monotonic_ns() + Clock.minutes(10)
       return Web.redirect(OpenrouterAuth.url((public or origin_name) .. "/openrouter/callback", verifier), { status = 302 })
     end),
@@ -1732,11 +1738,15 @@ function Serve.build(options: Serve.Options): Serve.Built
       if verifier == nil or Clock.monotonic_ns() > openrouter_until then
         return Web.text("no OpenRouter sign-in waits here: start one again from /settings\n", { status = 400 })
       end
-      if code == nil or code == "" then return Web.text("OpenRouter sent no code\n", { status = 400 }) end
+      if code == nil or code == "" then
+        return Web.text("OpenRouter sent no code\n", { status = 400 })
+      end
       local key, why = OpenrouterAuth.exchange(code, verifier, { timeout_ns = Clock.seconds(30) })
       if key == nil then return Web.text(tostring(why) .. "\n", { status = 502 }) end
       local ok, set_why = options.library.set("OPENROUTER_API_KEY", key)
-      if not ok then return Web.text("the key is not kept: " .. set_why .. "\n", { status = 500 }) end
+      if not ok then
+        return Web.text("the key is not kept: " .. set_why .. "\n", { status = 500 })
+      end
       local changed = options.changed
       if changed ~= nil then changed() end
       return Web.redirect("/")
@@ -2135,7 +2145,9 @@ function Serve.main(setup: Serve.Setup): integer
   --- Passes one line to the root's child.
   local function send_root(line: string): boolean, string
     local running = child
-    if running == nil then return false, "it has not started: set the API key with /connect anthropic <key>" end
+    if running == nil then
+      return false, "it has not started: set the API key with /connect anthropic <key>"
+    end
     if over then return false, "its process ended" end
     local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
     if ok == nil then return false, tostring(trouble) end

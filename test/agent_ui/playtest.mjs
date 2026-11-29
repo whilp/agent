@@ -44,7 +44,7 @@ await p.waitForSelector("#log .msg.md h2", { timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 check(await p.locator("#live").textContent() === "", "the message replaces the live words");
 check(await p.evaluate(() => window.blocksSeen && !window.rawSeen), "the live answer shows rendered blocks, never raw Markdown");
-check(/tokens/.test(await p.textContent("#meta")), "the totals show");
+check(/tok/.test(await p.textContent("#meta")), "the totals show");
 
 // Tools: a box per call, its result in it, a failure marked.
 await p.fill("#text", "run tools");

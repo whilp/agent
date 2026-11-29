@@ -1,5 +1,5 @@
 --- Big numbers in short form for people to read: 16934 is 17k, 1234567 is 1.2M. Under 1000 the
---- number is exact. The exact number belongs in a `title` ([`human.span`]).
+--- number is exact. The exact number belongs in a `title` (a span's).
 
 local plural = require("build.plural")
 
@@ -32,6 +32,14 @@ end
 --- `n` with its noun, short: "17k tokens", "1 token".
 function human.count(n: integer, singular: string, several?: string): string
   return human.number(n) .. " " .. plural.noun(n, singular, several)
+end
+
+--- A count of tokens, short: "850 tok", "3.7 ktok", "1.2 Mtok".
+function human.tokens(n: integer): string
+  local short = human.number(n)
+  local digits, unit = short:match("^(%-?[%d.]+)(%a?)$")
+  if digits == nil then return short .. " tok" end
+  return digits .. " " .. (unit or "") .. "tok"
 end
 
 --- The exact `n` with thousands separators: 16,934.

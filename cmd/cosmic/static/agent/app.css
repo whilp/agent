@@ -81,7 +81,9 @@ header#top { padding: 0 16px; height: 40px; display: flex; align-items: center; 
   white-space: nowrap; min-width: 0; font: var(--t-ui) var(--sans); }
 header#top strong { font-weight: 600; }
 header#top > span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-header#top #meta { flex: 0 1 auto; }
+header#top #meta { flex: 0 1 auto; display: inline-flex; gap: inherit; }
+/* An empty fact takes no gap: the line is the dot, cosmic, the totals and the name, evenly spaced. */
+header#top > span:empty:not(#link) { display: none; }
 #status.busy::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px;
   background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 /* The connection, first: a dot, and a word only while it is not up ("offline"). Then the short facts, and
