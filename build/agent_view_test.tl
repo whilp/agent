@@ -269,14 +269,10 @@ local function test_a_sessions_detail_offers_what_may_be_done_with_it()
   assert(shown:find("live · idle", 1, true) ~= nil and shown:find("<dt>cost</dt>", 1, true) == nil, shown)
 end
 
-local function test_settings_mark_the_one_asked_for_and_the_composer_input()
-  local html = View.settings({ { name = "ANTHROPIC_API_KEY", about = "", set = false } }, "", "search", "ANTHROPIC_API_KEY")
+local function test_settings_mark_the_one_asked_for()
+  local html = View.settings({ { name = "ANTHROPIC_API_KEY", about = "", set = false } }, "", "ANTHROPIC_API_KEY")
   assert(html:find('<form id="set-ANTHROPIC_API_KEY" class="at"', 1, true) ~= nil, html)
-  assert(html:find('<div id="set-input">', 1, true) ~= nil, html)
-  assert(html:find('class="pick on" aria-pressed="true"', 1, true) ~= nil, html)
-  local _, on = html:gsub('class="pick on"', "")
-  assert(on == 1 and html:find("&quot;arg&quot;:&quot;search&quot;", 1, true) ~= nil, html)
-  assert(View.input("nope") == "textarea" and View.input(nil) == "textarea" and View.input("rich") == "rich")
+  assert(html:find("Composer input", 1, true) == nil, html)
 end
 
 local function test_settings_say_whether_each_is_set_and_never_a_value()

@@ -437,49 +437,6 @@ async function landscape(name) {
 for (const n of ["iPhone SE", "iPhone 13", "iPhone 15 Pro Max"]) await portrait(n);
 for (const n of ["iPhone SE landscape", "iPhone 13 landscape"]) await landscape(n);
 
-// The composer's element, as Settings picks it: each kind takes text, lights Send, and sends on its tap.
-{
-  const ctx = await browser.newContext({ ...devices["iPhone 13"] });
-  await ctx.addCookies(cookies);
-  const p = await ctx.newPage();
-  p.on("pageerror", (e) => errors.push("input: " + e.message));
-  await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
-  // From the picker: "Settings: Composer input" opens the settings at it; a pick reloads the page.
-  await p.tap("#open-palette");
-  await p.keyboard.type("composer input");
-  await p.waitForSelector("#results button.item >> text=Settings: Composer input");
-  await p.tap("#results button.item >> text=Settings: Composer input");
-  await p.waitForSelector("#settings[open] #set-input.at");
-  check(await p.locator("#set-input .pick.on").textContent() === "Text area", "Settings open at the composer input, the text area picked");
-  for (const [kind, label, tag] of [["plaintext", "Editable text (plain)", "DIV"], ["rich", "Editable text", "DIV"],
-    ["search", "Search field (one line)", "INPUT"], ["text", "Text field (one line)", "INPUT"],
-    ["textarea-plain", "Text area, no autocorrect", "TEXTAREA"], ["textarea", "Text area", "TEXTAREA"]]) {
-    if (!(await p.locator("#settings[open]").count())) {
-      await p.tap("#open-palette");
-      await p.keyboard.type("settings composer");
-      await p.tap("#results button.item >> text=Settings: Composer input");
-      await p.waitForSelector("#settings[open] #set-input");
-    }
-    await Promise.all([p.waitForEvent("load"), p.tap(`#set-input .pick >> text="${label}"`)]);
-    await p.waitForSelector("#link.up");
-    const el = await p.evaluate(() => [document.documentElement.dataset.input, document.getElementById("text").tagName]);
-    check(el[0] === kind && el[1] === tag, `${label}: the composer is a ${tag} (${el.join(" ")})`);
-    const before = await p.locator("#log .msg.user").count();
-    await p.tap("#text");
-    await p.keyboard.type("hi from " + kind);
-    check(await p.locator(".field.typed").count() === 1, `${label}: typing lights Send`);
-    await p.tap("#send");
-    await p.waitForSelector("#stop", { timeout: 3000 }).catch(() => {});
-    await idle(p);
-    const last = await p.locator("#log .msg.user").last().textContent();
-    check(await p.locator("#log .msg.user").count() === before + 1 && last.includes("hi from " + kind), `${label}: Send sends what was typed`);
-    check(await p.evaluate(() => { const t = document.getElementById("text"); return ("value" in t ? t.value : t.textContent) === ""; }), `${label}: the composer is empty after`);
-    if (shots) await p.screenshot({ path: `${shots}/m-input-${kind}.png` });
-  }
-  await ctx.close();
-}
-
 // What makes it installable and native-feeling, read from the page's own head.
 {
   const html = await (await bp.request.get(origin + "/")).text();

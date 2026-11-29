@@ -472,16 +472,7 @@ details.msg.report[open] > summary .gist { display: none; }
 /* the events page (/events/view) */
 .evstats h3 { font-size: var(--t-small); font-weight: 600; margin: 14px 0 4px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
 
-/* The composer's other elements (Settings, Composer input): a one-line field, or an editable div
-   that grows like the text area up to 40% of the screen, with its placeholder drawn while empty. */
-div#text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; cursor: text; -webkit-user-modify: read-write-plaintext-only; }
-div#text[contenteditable="true"] { -webkit-user-modify: read-write; }
-div#text:empty::before { content: attr(data-placeholder); color: var(--dim); pointer-events: none; }
-input#text { -webkit-appearance: none; appearance: none; min-height: 44px; }
-input#text::-webkit-search-cancel-button { display: none; }
-#settings-body .picks { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
-#settings-body .pick { background: none; color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius); font: var(--t-ui) var(--sans); padding: 6px 10px; min-height: 36px; }
-#settings-body .pick.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+/* the setting a picker row named (/ui/settings?at=) */
 #settings-body .at { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: var(--radius); }
 
 /* A row that opened a request shows it at once. */

@@ -4,61 +4,14 @@
 // command palette, keeping the log at its end, the composer's Enter and height, and the reload
 // when the page's files change.
 const $ = (id) => document.getElementById(id);
-// The composer's element, as the settings chose it (a cookie, so it is this browser's): iOS treats each its own
-// way, the bar over the keyboard among them. The page has a text area; another kind takes its place here.
-(function chooseInput() {
-  const m = document.cookie.match(/(?:^|;\s*)agent_input=([^;]*)/);
-  const kind = m ? decodeURIComponent(m[1]) : "textarea";
-  const old = document.getElementById("text");
-  document.documentElement.dataset.input = kind;
-  if (!old || kind === "textarea") return;
-  if (kind === "textarea-plain") {
-    for (const [k, v] of [["autocomplete", "off"], ["autocorrect", "off"], ["autocapitalize", "off"], ["spellcheck", "false"]]) old.setAttribute(k, v);
-    return;
-  }
-  let el = null;
-  if (kind === "plaintext" || kind === "rich") {
-    el = document.createElement("div");
-    el.setAttribute("contenteditable", kind === "rich" ? "true" : "plaintext-only");
-    el.setAttribute("role", "textbox");
-    el.setAttribute("aria-multiline", "true");
-    el.setAttribute("aria-label", old.placeholder);
-    el.dataset.placeholder = old.placeholder;
-  } else if (kind === "search" || kind === "text") {
-    el = document.createElement("input");
-    el.type = kind;
-    el.name = "text";
-    el.placeholder = old.placeholder;
-    el.autocomplete = "off";
-    el.setAttribute("enterkeyhint", "send");
-  }
-  if (!el) return;
-  el.id = "text";
-  old.replaceWith(el);
-})();
 const scroller = $("scroller"), box = $("text"), form = $("form"), palette = $("palette"), q = $("q");
 const results = $("results"), settings = $("settings"), jump = $("jump"), notice = $("notice");
-// The composer's text, whatever its element: an editable div has no value.
-const editable = !("value" in box);
-const val = () => editable ? box.innerText.replace(/\n$/, "") : box.value;
-function typed() {
-  if (editable && box.textContent === "") box.replaceChildren();
-  box.closest(".field").classList.toggle("typed", val().trim() !== "");
-}
-function setVal(text) {
-  if (editable) box.textContent = text; else box.value = text;
-  typed();
-}
+// The composer's text; .typed on its box lights Send.
+const val = () => box.value;
+function typed() { box.closest(".field").classList.toggle("typed", val().trim() !== ""); }
+function setVal(text) { box.value = text; typed(); }
 // The caret to the end of the text.
-function caretEnd() {
-  if (!editable) { box.setSelectionRange(box.value.length, box.value.length); return; }
-  const range = document.createRange();
-  range.selectNodeContents(box);
-  range.collapse(false);
-  const sel = getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
-}
+function caretEnd() { box.setSelectionRange(box.value.length, box.value.length); }
 const coarse = matchMedia("(pointer: coarse), (hover: none)").matches || navigator.maxTouchPoints > 0;
 
 // Themes: the page's colors are tokens of app.css, one block a theme. The server sets
@@ -99,7 +52,7 @@ function fit() {
   document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
   // With the keyboard up there is no home indicator under the composer, so no inset under it. iOS may shrink
   // innerHeight with the keyboard too, so the test is against the tallest the viewport has been.
-  const typing = document.activeElement && document.activeElement.matches("textarea, input, [contenteditable]");
+  const typing = document.activeElement && document.activeElement.matches("textarea, input");
   if (vv) tallest = typing ? Math.max(tallest, Math.round(vv.height)) : Math.round(vv.height);
   document.documentElement.classList.toggle("kb", !!vv && Math.max(tallest, innerHeight) - vv.height > 120);
   if (stuck) scroller.scrollTop = scroller.scrollHeight;
@@ -207,7 +160,6 @@ addEventListener("pageshow", (ev) => { if (ev.persisted) { fit(); location.reloa
 // The composer: Enter sends (Shift+Enter, or any Enter on a touch screen, adds a line); it grows
 // with its text, and keeps a draft across reloads.
 function grow() {
-  if (box.tagName !== "TEXTAREA") return; // an editable div grows by itself; a field is one line
   box.style.height = "auto";
   box.style.height = Math.min(box.scrollHeight, innerHeight * 0.4) + "px";
 }
@@ -298,12 +250,6 @@ box.addEventListener("paste", (ev) => {
   const data = ev.clipboardData;
   if (!data) return;
   const pics = [...data.files].filter((f) => f.type.startsWith("image/"));
-  // An editable div takes what is pasted as text, never as markup.
-  if (box.getAttribute("contenteditable") === "true" && !pics.length) {
-    ev.preventDefault();
-    document.execCommand("insertText", false, data.getData("text/plain"));
-    return;
-  }
   // Text that comes with a picture (copied from a page) is what the person pastes; a screenshot has none.
   if (!pics.length || data.getData("text/plain")) return;
   ev.preventDefault();
@@ -379,9 +325,6 @@ form.addEventListener("htmx:afterRequest", (ev) => {
   notice.replaceChildren();
   stuck = true;
 });
-
-// The form sends the composer's text whatever its element (an editable div is no form field).
-form.addEventListener("htmx:configRequest", (ev) => { if (ev.target === form) ev.detail.parameters.text = val(); });
 
 // A slash command in the composer is the page's own, not a prompt: "/sessions" (or "/list") opens
 // the session list, whatever the keyboard.
@@ -567,7 +510,7 @@ document.body.addEventListener("htmx:afterSwap", (ev) => {
     const at = t.querySelector(".at");
     if (at) {
       at.scrollIntoView({ block: "center" });
-      const f = at.querySelector("input:not([type=hidden]), .pick.on, button");
+      const f = at.querySelector("input:not([type=hidden]), button");
       if (f && !coarse) f.focus();
     }
   }
