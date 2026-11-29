@@ -109,7 +109,7 @@ async function portrait(name) {
   await shot("log");
 
   // A group row of snippets: its head is a tall tap target, and a tap opens it.
-  const row = p.locator("#log details.runs:not(.solo) > summary").first();
+  const row = p.locator("#log details.runs > summary").first();
   if (await row.count()) {
     await row.scrollIntoViewIfNeeded();
     check((await row.boundingBox()).height >= 44, "a group row is at least 44 px tall");

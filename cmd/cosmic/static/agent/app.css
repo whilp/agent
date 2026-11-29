@@ -188,8 +188,6 @@ a.sref:hover { border-color: var(--accent); }
 .runs[open] > summary::after { content: "▾"; color: var(--dim); margin-left: 8px; }
 .runs > summary { display: flex; align-items: baseline; }
 .runs > summary .gs { flex: 1; }
-.runs.solo > summary { display: none; }
-.runs.solo .runbody { padding: 0; }
 .runs .runbody { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 4px 12px; }
 @media (max-width: 700px) { .runs > summary { min-height: var(--tap); align-items: center; } }
 

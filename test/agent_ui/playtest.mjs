@@ -49,10 +49,8 @@ check(/tokens/.test(await p.textContent("#meta")), "the totals show");
 // Tools: a box per call, its result in it, a failure marked.
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");
-await p.waitForSelector(".tool.running");
-check(true, "a lone running snippet shows its box, running");
-await p.waitForSelector("#log details.runs:not(.solo) .gs.running", { state: "attached", timeout: 6000 });
-check((await p.locator("#log details.runs:not(.solo) .gs.running .name").last().textContent()).startsWith("Running "), "a second snippet makes it a Running group row");
+await p.waitForSelector("#log details.runs .gs.running");
+check((await p.locator("#log details.runs .gs.running .name").last().textContent()).startsWith("Running "), "a running snippet shows as a shut Running group row");
 await p.waitForSelector(".tool.bad", { state: "attached", timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 // Two consecutive run calls are one shut group row, "Ran 2 snippets", its boxes inside.
@@ -72,16 +70,18 @@ await shot(p, "1-desktop-tools");
 // An edit: the files a snippet changed, as diffs.
 await p.fill("#text", "edit the retries");
 await p.keyboard.press("Enter");
-await p.waitForSelector(".tool.ok .changes", { timeout: 6000 });
+await p.waitForSelector(".tool.ok .changes", { state: "attached", timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+await p.locator("#log details.runs").last().locator(":scope > summary").click();
 await p.locator(".tool .changes").last().scrollIntoViewIfNeeded();
 await shot(p, "1b-desktop-edit");
 
 // A refused snippet, and highlighted blocks in the words.
 await p.fill("#text", "refused");
 await p.keyboard.press("Enter");
-await p.waitForSelector(".tool.bad .refused", { timeout: 6000 });
+await p.waitForSelector(".tool.bad .refused", { state: "attached", timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+await p.locator("#log details.runs").last().locator(":scope > summary").click();
 await p.fill("#text", "show a diff");
 await p.keyboard.press("Enter");
 await p.waitForSelector("#log .msg.md code.language-diff.hl .add", { timeout: 6000 });

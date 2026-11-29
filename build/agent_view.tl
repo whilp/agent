@@ -672,10 +672,10 @@ local function group_head(id: integer, g: View.Group, oob?: boolean): string
 end
 
 --- A closed group row around its boxes.
-local function group_html(id: integer, g: View.Group, boxes: string, oob?: boolean): string
-  -- A lone snippet shows its box, open, with no row: the row is for several.
-  return '<details class="runs' .. (if g.n == 1 then " solo" else "" end) .. '" id="g-' .. tostring(id) .. '"' .. (if g.n == 1 then " open" else "" end) ..
-    (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. '><summary>' .. group_head(id, g) .. '</summary><div class="runbody" id="g-' ..
+local function group_html(id: integer, g: View.Group, boxes: string): string
+  -- Always shut: snippets run quietly, the row says how many and what is running.
+  return '<details class="runs" id="g-' .. tostring(id) .. '"' ..
+    '><summary>' .. group_head(id, g) .. '</summary><div class="runbody" id="g-' ..
     tostring(id) .. '-body">' .. boxes .. "</div></details>"
 end
 
@@ -734,12 +734,7 @@ local function assistant(object: {string: Json.Value}, message: {string: Json.Va
       state.owner[item.id] = id
       g.boxes[#g.boxes + 1] = item.html
       state.slot[item.id] = #g.boxes
-      if g.n == 2 then
-        -- The second joins: the group is drawn again as a shut row over both.
-        out[#out + 1] = group_html(id, g, table.concat(g.boxes), true)
-      else
-        out[#out + 1] = '<div hx-swap-oob="beforeend:#g-' .. tostring(id) .. '-body">' .. item.html .. "</div>" .. group_head(id, g, true)
-      end
+      out[#out + 1] = '<div hx-swap-oob="beforeend:#g-' .. tostring(id) .. '-body">' .. item.html .. "</div>" .. group_head(id, g, true)
     end
   end
   out[#out + 1] = clear_live()

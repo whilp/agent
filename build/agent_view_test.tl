@@ -117,11 +117,11 @@ end
 local function test_consecutive_runs_are_one_group_live()
   local state = View.new()
   local first = View.render(state, run_call("a", "return 1"))[1]!.data
-  assert(first:find('<details class="runs solo" id="g-1" open>', 1, true) ~= nil and first:find("Running 1 snippet", 1, true) ~= nil, first)
+  assert(first:find('<details class="runs" id="g-1">', 1, true) ~= nil and first:find("Running 1 snippet", 1, true) ~= nil, first)
   assert(first:find('<div class="tool running" id="t-a">', 1, true) ~= nil, first)
   local second = View.render(state, run_call("b", "return 2"))[1]!.data
-  -- The second joins the first's group, drawn again as a shut row over both boxes.
-  assert(second:find('<details class="runs" id="g-1" hx-swap-oob="outerHTML">', 1, true) ~= nil and second:find('id="t-a"', 1, true) ~= nil and second:find('id="t-b"', 1, true) ~= nil, second)
+  -- The second joins the first's group: its box is appended to the body, the summary swapped.
+  assert(second:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and second:find('<details class="runs"', 1, true) == nil, second)
   assert(second:find("Running 2 snippets", 1, true) ~= nil and second:find('<code class="hint">return 2</code>', 1, true) ~= nil, second)
   -- A third is appended to the body, the summary swapped.
   local third = View.render(state, run_call("t", "return 9"))[1]!.data
@@ -135,7 +135,7 @@ local function test_consecutive_runs_are_one_group_live()
   -- Words end the group: the next run opens another.
   View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"hm"}]}}')
   local later = View.render(state, run_call("c", "return 3"))[1]!.data
-  assert(later:find('<details class="runs solo" id="g-2" open>', 1, true) ~= nil, later)
+  assert(later:find('<details class="runs" id="g-2">', 1, true) ~= nil, later)
 end
 
 --- A kept session shows the same groups; another tool or a prompt between runs splits them.
@@ -150,7 +150,7 @@ local function test_consecutive_runs_are_one_group_in_a_kept_session()
     call("c", "bash"), answer("c"), call("d", "run"), answer("d") }, {})
   assert(html:find("Ran 2 snippets", 1, true) ~= nil and html:find("Ran 1 snippet", 1, true) ~= nil, html)
   local _, groups = html:gsub('<details class="runs', "")
-  assert(groups == 2 and html:find('<details class="runs solo"', 1, true) ~= nil, html)
+  assert(groups == 2 and html:find(" open", 1, true) == nil, html)
   assert(html:find("Running", 1, true) == nil, html)
 end
 
