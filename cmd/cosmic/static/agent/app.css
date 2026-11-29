@@ -271,7 +271,13 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   button { border-radius: 0; }
   #open-palette { padding: 0 12px; margin-right: -12px; height: 100%; border: 0; background: none; color: var(--dim); font: 13px var(--mono); }
   #open-palette kbd { display: none; }
-  #sessions-link { display: inline-flex; align-items: center; height: 100%; padding: 0 12px; color: var(--dim); font: 13px var(--mono); text-decoration: none; flex: none; }
+  #sessions-link { display: inline-flex; align-items: center; height: 100%; padding: 0 12px; color: var(--dim); font: 13px var(--mono); flex: none; border: 0; background: none; }
+  /* a picker row on a phone: its label wraps whole, its detail columns on a line under it */
+  #results button.item { flex-wrap: wrap; white-space: normal; overflow: visible; row-gap: 2px; }
+  #results button.item .cols { flex: 1 1 100%; min-width: 0; margin-left: 0; justify-content: flex-start; flex-wrap: wrap; gap: 4px 12px; }
+  #results button.item .cols .col { min-width: 0; text-align: left; }
+  #results button.item small { margin-left: auto; }
+  #results button.item .label { flex: 1 1 auto; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   #open-palette .touch { display: inline; }
   #jump { bottom: calc(var(--form-h, 96px) + 12px); }
   /* the composer reaches the screen's edge; the home indicator's inset is its own padding */
@@ -297,6 +303,7 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   dialog#palette { margin-top: 8px; max-height: min(60dvh, calc(var(--vvh, 100dvh) - 16px)); }
 }
 /* Detail columns of a picker row (model price, context ...). */
+#results .item .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #results .item .cols { display: flex; gap: 12px; margin-left: auto; flex: none; font: 11px var(--mono); color: var(--dim); }
 #results .item .cols .col { min-width: 7ch; text-align: right; white-space: nowrap; }
 #results .item small + .cols { margin-left: 0; }

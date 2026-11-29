@@ -240,22 +240,30 @@ async function portrait(name) {
   await p.fill("#text", "");
   await p.dispatchEvent("#text", "input");
 
-  // The slash command: "/sessions" in the composer opens the list, and is not sent as a prompt.
+  // The slash command: "/sessions" in the composer opens the session picker, and is not sent as a prompt.
   const sent = await p.locator("#log .msg.user").count();
   await p.fill("#text", "/sessions");
   await p.dispatchEvent("#text", "input");
   await p.tap("#send");
-  await p.waitForSelector("#past .srow");
-  check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions opens the list and is not sent as a prompt");
-  await p.goBack();
-  await p.waitForFunction(() => document.getElementById("past").childElementCount === 0).catch(() => {});
+  await p.waitForSelector('#palette[open] #results .scope[data-scope="Session"]');
+  check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions opens the session picker and is not sent as a prompt");
+  await p.evaluate(() => document.getElementById("palette").close());
 
-  // The session list and a session's detail, by touch: whole titles, tall rows, the actions.
+  // The Sessions link opens the same picker; its rows carry detail columns and wrap rather than cut off.
   await tall(p, "#sessions-link", "the Sessions link");
   await p.tap("#sessions-link");
+  await p.waitForSelector('#palette[open] #results .scope[data-scope="Session"]');
+  await p.waitForSelector("#results .item .cols");
+  check(await p.locator("#results .item .cols").count() >= 2, "session rows carry detail columns (model, messages, cost, day)");
+  const pcut = await p.evaluate(() => [...document.querySelectorAll("#results .item")].filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+  check(pcut === 0, "no session row in the picker is cut off");
+  await shot("session-picker");
+  await p.evaluate(() => document.getElementById("palette").close());
+
+  // The full list page and a session's detail, by touch: whole titles, tall rows, the actions.
+  await p.goto(origin + "/list");
   await p.waitForSelector("#past .srow");
   check(await p.locator("#past .srow").count() >= 3, "the session list shows the sessions");
-  check(new URL(p.url()).pathname === "/list", "the list has its own URL");
   const cut = await p.evaluate(() => [...document.querySelectorAll(".srow .stitle, .srow .smeta")].filter((e) => e.scrollWidth > e.clientWidth + 1).length);
   check(cut === 0, "no title or line of facts is cut off");
   check(await p.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), "the list fits the width");
@@ -274,8 +282,11 @@ async function portrait(name) {
   await shot("detail");
   await p.locator(".sinfo .sacts button", { hasText: "Read it" }).tap();
   await p.waitForSelector("#pastbar >> text=read only");
-  for (let i = 0; i < 3; i++) { await p.goBack(); await p.waitForTimeout(150); }
-  await p.waitForFunction(() => document.getElementById("past").childElementCount === 0);
+  await p.locator("#pastbar a.flat", { hasText: "Info" }).tap();
+  await p.waitForSelector("#past .sinfo");
+  check(true, "a kept session's Info link opens its detail");
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
 
   // The keyboard: the visual viewport shrinks; the composer must stay on screen, the header too.
   await p.tap("#text");

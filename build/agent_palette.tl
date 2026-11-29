@@ -65,6 +65,16 @@ function Palette.called(name?: string, first: string): string
 end
 local called = Palette.called
 
+--- A kept session's model, size, cost and day, as a palette row's detail columns.
+local function session_cols(one: Sessions.Summary): {string}
+  local cols: mut {string} = {}
+  if one.model ~= "" then cols[#cols + 1] = one.model end
+  cols[#cols + 1] = tostring(one.messages) .. " msgs"
+  if one.cost > 0 then cols[#cols + 1] = string.format("$%.2f", one.cost) end
+  if one.started ~= "" then cols[#cols + 1] = one.started:sub(1, 10) end
+  return cols
+end
+
 --- A model's price and context, as a palette row's detail columns.
 local function detail(m?: {string: Json.Value}): {string}
   if m == nil then return {} end
@@ -194,7 +204,7 @@ function Palette.items(input: Palette.Input): {View.Item}
       url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
   for _, one in ipairs(input.asleep) do
-    add({ group = "Live", label = "  Child #" .. tostring(one.id) .. " " .. called(one.name, one.first), hint = "asleep",
+    add({ group = "Live", label = "  Child #" .. tostring(one.id) .. " " .. called(one.name, one.first), hint = "asleep", cols = session_cols(one),
       words = "live tree session go switch child wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
   -- An archived session is found only by a search that says so.
@@ -204,7 +214,7 @@ function Palette.items(input: Palette.Input): {View.Item}
       local url = "/s/" .. tostring(one.id)
       add({ group = "Session", label = "#" .. tostring(one.id) .. " " ..
           called(one.name, if one.first ~= "" then one.first else "(no prompt)" end) .. (if one.archived == true then " (archived)" else "" end),
-        hint = one.started, words = "open switch session read " .. one.model, method = "get", url = url, target = "#past", push = url })
+        cols = session_cols(one), words = "open switch session read " .. one.model, method = "get", url = url, target = "#past", push = url })
     end
   end
   add({ group = "View", label = "All sessions", hint = "list", words = "sessions list history browse all", method = "get",

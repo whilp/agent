@@ -247,7 +247,7 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
   box.value = "";
   grow();
   try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
-  $("sessions-link").click();
+  openSessions();
 });
 
 // A request that failed with no fragment of its own (the server is down, say) says so.
@@ -288,6 +288,10 @@ function openPalette() {
 }
 $("open-palette").addEventListener("click", openPalette);
 modelChip.addEventListener("click", () => { openPalette(); search("model "); });
+// The session picker: the palette's "session " scope (its rows carry model, size, cost and day; the
+// "All sessions" row there opens the full list page).
+function openSessions() { if (palette.open) palette.close(); openPalette(); search("session "); }
+$("sessions-link").addEventListener("click", openSessions);
 q.addEventListener("click", () => { if (q.readOnly) { q.readOnly = false; q.blur(); q.focus(); } });
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); openPalette(); }

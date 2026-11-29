@@ -859,7 +859,7 @@ function View.palette(items: {View.Item}, query: string): string
         local vals = Json.encode({ cmd = item.cmd or "", arg = item.arg or "" }) or "{}"
         attrs[#attrs + 1] = 'hx-post="/ui/do" hx-swap="none" hx-vals="' .. Html.raw_attr(Html.escape_attr(vals)) .. '"'
       end
-      out[#out + 1] = "<button " .. table.concat(attrs, " ") .. ">" .. marked(item.label, wanted) ..
+      out[#out + 1] = "<button " .. table.concat(attrs, " ") .. ">" .. "<span class=\"label\">" .. marked(item.label, wanted) .. "</span>" ..
         (if item.hint ~= nil and item.hint ~= "" then " <small>" .. esc(item.hint) .. "</small>" else "" end) ..
         View.cols(item.cols) .. "</button>"
     end
@@ -958,7 +958,9 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
   end
   local parts: mut {string} = {}
   parts[#parts + 1] = '<div class="note" id="pastbar">session ' .. tostring(id) .. (if model ~= "" then " (" .. esc(model) .. ")" else "" end) ..
-    ', read only <button type="button" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Back to the live session</button></div>'
+    ', read only <a class="flat" href="/info/' .. tostring(id) .. '" hx-get="/ui/info/' .. tostring(id) ..
+    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</a>' ..
+    ' <button type="button" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Back to the live session</button></div>'
   for i, one in ipairs(messages) do
     local message = Json.object_of(one)
     if message ~= nil then
