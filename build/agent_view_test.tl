@@ -25,11 +25,20 @@ end
 
 local function test_a_delta_is_not_kept_and_a_message_clears_it()
   local state = View.new()
-  local d = View.render(state, '{"type":"delta","text":"<x>"}')
-  assert(d[1]!.event == "delta" and d[1]!.data == "&lt;x&gt;" and not d[1]!.keep)
+  -- The first words show only that an answer is coming; raw Markdown never shows.
+  local d = View.render(state, '{"type":"delta","text":"<x> **a"}')
+  assert(d[1]!.event == "delta" and d[1]!.data == '<span class="typing"></span>' and not d[1]!.keep, d[1]!.data)
+  assert(#View.render(state, '{"type":"delta","text":"b**"}') == 0)
+  -- A blank line ends a block: the page gets the whole blocks so far, rendered.
+  local para = View.render(state, '{"type":"delta","text":"\\n\\n```\\ncode\\n\\nmore"}')[1]!.data
+  assert(para:find("&lt;x&gt; <strong>ab</strong>", 1, true) ~= nil and para:find("code", 1, true) == nil, para)
+  -- A blank line inside a code block does not end it; its closing fence does.
+  local fenced = View.render(state, '{"type":"delta","text":"\\n```\\ntail"}')[1]!.data
+  assert(fenced:find("more", 1, true) ~= nil and fenced:find("tail", 1, true) == nil, fenced)
   local m = View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]},"html":"<p>hi</p>"}')
   assert(m[1]!.data:find('<div class="msg assistant md"><p>hi</p></div>', 1, true) ~= nil, m[1]!.data)
   assert(m[1]!.data:find('<div id="live" hx-swap-oob="innerHTML"></div>', 1, true) ~= nil)
+  assert(state.live == "" and state.settled == 0)
 end
 
 local function test_a_tools_result_draws_its_box_again_and_a_long_one_is_cut()
@@ -65,7 +74,7 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   local html = done[1]!.data
   assert(html:find('<div class="tool ok" id="t-r1" hx-swap-oob="outerHTML">', 1, true) ~= nil, html)
   assert(html:find('<div class="note runnote">Output cut: a note</div>', 1, true) ~= nil, html)
-  assert(html:find('<pre class="out">hello\n&lt;b&gt;</pre>', 1, true) ~= nil, html)
+  assert(html:find('<details class="output"><summary>output · 2 lines</summary><pre class="out">hello\n&lt;b&gt;</pre></details>', 1, true) ~= nil, html)
   assert(html:find('<span class="label">returned</span>', 1, true) ~= nil and html:find('<span class="p">&quot;n&quot;</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="meta">2 lines, returned</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="path">a.md</span> <span class="add">+1</span> <span class="del">−1</span>', 1, true) ~= nil, html)

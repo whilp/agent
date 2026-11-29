@@ -34,6 +34,10 @@ local record View
     pending: mut {string}
     --- What a call's snippet changed, by id, from its result event, until its result comes.
     changes: mut {string: {Json.Value}}
+    --- The words of the answer being written, and how much of them the page shows: only whole
+    --- blocks (paragraphs, lists, closed code blocks), rendered, never raw Markdown half written.
+    mut live: string
+    mut settled: integer
   end
 
   --- One SSE event for the page.
@@ -107,7 +111,7 @@ View.LIMIT = 8000
 
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, busy = false, session = 0, unfinished = false, tools = {}, pending = {},
-    changes = {} }
+    changes = {}, live = "", settled = 0 }
 end
 
 function View.escape(text: string): string
@@ -189,6 +193,25 @@ function View.actions(state: View.State, live: boolean): string
     '<button id="send" type="submit" aria-label="' .. label .. '" title="' .. label .. ' (Enter)"' .. disabled .. ">" ..
     shown .. "</button></div>" ..
     '<span id="status" hx-swap-oob="true"' .. (if state.busy then ' class="busy"' else "" end) .. ">" .. status .. "</span>"
+end
+
+--- How much of `text` is whole blocks: up to its last blank line or closed code fence outside a
+--- code block; 0 where no block has ended yet.
+local function settled_length(text: string): integer
+  local at, open, cut = 1, false, 0
+  while true do
+    local nl = text:find("\n", at, true)
+    if nl == nil then break end
+    local line = text:sub(at, nl - 1)
+    if line:match("^%s*```") ~= nil or line:match("^%s*~~~") ~= nil then
+      open = not open
+      if not open then cut = nl end
+    elseif not open and line:match("^%s*$") ~= nil then
+      cut = nl
+    end
+    at = nl + 1
+  end
+  return cut
 end
 
 local function clear_live(): string
@@ -334,8 +357,10 @@ local function run_output(text: string, failed: boolean): string, string
   if rest == "(no output)" then rest = "" end
   if rest ~= "" then
     local shown, more = cut_note(rest, View.LIMIT)
-    parts[#parts + 1] = '<pre class="out">' .. esc(shown) .. more .. "</pre>"
     meta = plural.count(count_lines(rest), "line")
+    -- What it printed is folded, its size in the summary; errors and the returned value stay open.
+    parts[#parts + 1] = '<details class="output"><summary>output · ' .. meta .. '</summary><pre class="out">' ..
+      esc(shown) .. more .. "</pre></details>"
   end
   if returned ~= "" then
     local shown, more = cut_note(returned, 2000)
@@ -448,8 +473,24 @@ function View.render(state: View.State, line: string): {View.Out}
   if kind == "delta" then
     local text = Json.string_of(object["text"])
     if text == nil then return {} end
-    return { { event = "delta", data = esc(text), keep = false } }
-  elseif kind == "session" then
+    local first = state.live == ""
+    state.live = state.live .. text
+    local cut = settled_length(state.live)
+    if cut > state.settled then
+      -- A block has ended: the page's #live is the whole blocks so far, rendered.
+      state.settled = cut
+      local html = Highlight.markdown(Html.raw(Markdown.html(state.live:sub(1, cut))))
+      return { { event = "delta", data = html .. '<span class="typing"></span>', keep = false } }
+    end
+    if first then
+      return { { event = "delta", data = '<span class="typing"></span>', keep = false } }
+    end
+    return {}
+  end
+  if kind == "message" or kind == "end" or kind == "exit" or kind == "error" then
+    state.live, state.settled = "", 0
+  end
+  if kind == "session" then
     local id = Json.integer_of(object["id"])
     if id ~= nil then state.session = id end
     local model = Json.string_of(object["model"])

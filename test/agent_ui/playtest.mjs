@@ -24,7 +24,15 @@ await p.waitForSelector("#link.up", { timeout: 5000 });
 check(true, "the events connect");
 const users = () => p.locator("#log .msg.user").count();
 
-// A prompt by Enter; the answer streams, then is replaced by its markdown.
+// A prompt by Enter; the answer streams in whole rendered blocks, then is replaced by its message.
+await p.evaluate(() => {
+  window.rawSeen = false; window.blocksSeen = false;
+  const live = document.getElementById("live");
+  new MutationObserver(() => {
+    if (/\*\*|```|^## /m.test(live.textContent)) window.rawSeen = true;
+    if (live.querySelector("h2, p, ul")) window.blocksSeen = true;
+  }).observe(live, { childList: true, subtree: true, characterData: true });
+});
 await p.fill("#text", "show me markdown");
 await p.keyboard.press("Enter");
 await p.waitForSelector("#stop", { timeout: 3000 });
@@ -35,6 +43,7 @@ check(true, "deltas stream into the live message");
 await p.waitForSelector("#log .msg.md h2", { timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 check(await p.locator("#live").textContent() === "", "the message replaces the live words");
+check(await p.evaluate(() => window.blocksSeen && !window.rawSeen), "the live answer shows rendered blocks, never raw Markdown");
 check(await p.locator("#log blockquote").last().textContent().then((t) => t.includes("<b>raw html</b>")), "raw HTML in the words stays text");
 check(/tokens/.test(await p.textContent("#meta")), "the totals show");
 
@@ -47,7 +56,10 @@ check(await p.locator(".tool.running details.code[open] pre.hl .k").count() > 0,
 await p.waitForSelector(".tool.bad", { timeout: 6000 });
 check(await p.locator(".tool.ok").count() === 1, "a run that went well is marked ✓");
 const ok = p.locator(".tool.ok").first();
-check(await ok.locator("pre.out").isVisible(), "what a run printed shows without a click");
+check(!(await ok.locator("pre.out").isVisible()), "what a run printed is folded");
+check((await ok.locator("details.output > summary").textContent()).includes("5 lines"), "its fold says how many lines");
+await ok.locator("details.output > summary").click();
+check(await ok.locator("pre.out").isVisible(), "a click shows what it printed");
 check((await ok.locator(".returned").textContent()).includes('"count":12'), "what a run returned shows apart, as JSON");
 check((await ok.locator(".meta").textContent()).includes("5 lines"), "the head says how much it printed");
 check((await ok.locator(".hint").textContent()).startsWith("local files"), "the head shows the code's first line");
@@ -76,9 +88,9 @@ check((await p.locator(".tool .refused .label").last().textContent()).includes("
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 await p.fill("#text", "show a diff");
 await p.keyboard.press("Enter");
-await p.waitForSelector(".msg.md code.language-diff.hl .add", { timeout: 6000 });
-check(await p.locator(".msg.md code.language-json.hl .p").count() > 0, "a json block in the words is highlighted");
-check(await p.locator(".msg.md code.language-sh.hl .c").count() > 0, "a shell block in the words is highlighted");
+await p.waitForSelector("#log .msg.md code.language-diff.hl .add", { timeout: 6000 });
+check(await p.locator("#log .msg.md code.language-json.hl .p").count() > 0, "a json block in the words is highlighted");
+check(await p.locator("#log .msg.md code.language-sh.hl .c").count() > 0, "a shell block in the words is highlighted");
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 await shot(p, "1c-desktop-blocks");
 
