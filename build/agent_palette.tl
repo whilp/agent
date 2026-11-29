@@ -1,0 +1,229 @@
+--- The rows of the command palette of `cosmic agent serve`: what a page may do now, in the order it shows them.
+---
+--- [`Palette.items`] is a pure function of a [`Palette.Input`], the state serve reads for one request (the
+--- page's live session, the live tree, the kept sessions, what the server may do). [`build.agent_view`]'s
+--- [`View.palette`] searches and draws the rows; serve's `/ui/do` runs the `post` ones.
+
+local Json = require("cosmic.json")
+local Models = require("build.agent_models")
+local View = require("build.agent_view")
+local type Sessions = require("cosmic.agent.sessions")
+
+local record Palette
+  --- One live session of the tree, as the palette lists it.
+  record Live
+    id: integer
+    --- Its name ("" for none).
+    name: string
+    --- What it was asked first ("" for the root).
+    task: string
+    --- working, idle, ended or starting.
+    state: string
+  end
+
+  --- What [`Palette.items`] reads.
+  record Input
+    --- The search as typed.
+    q: string
+    --- The page's theme, which the Theme rows mark.
+    theme: string
+    --- The page's live session.
+    view: View.State
+    --- Whether the page's live session is a child that may be put to sleep.
+    can_sleep: boolean
+    --- The live sessions, the root first.
+    live: {Palette.Live}
+    --- How many children have a turn on.
+    working: integer
+    --- The root's children that are kept but not live.
+    asleep: {Sessions.Summary}
+    --- The kept sessions of this directory, newest first.
+    sessions: {Sessions.Summary}
+    --- The session the page shows: its URL's, else its live session's.
+    shown: integer
+    --- The root session's id, 0 until it names it.
+    root: integer
+    --- OpenRouter's models, as [`Serve.models`] gives them; asked for only by a search in the "model " scope.
+    models?: function(): {Json.Value}?, string
+    --- Whether OPENROUTER_API_KEY is set.
+    keyed: boolean
+    --- What the server may do: start a session that is not live, archive, rename, start a child.
+    can_wake: boolean
+    can_archive: boolean
+    can_rename: boolean
+    can_spawn: boolean
+  end
+
+  items: function(input: Palette.Input): {View.Item}
+  --- What a session is called: its name, else what it was asked first.
+  called: function(name?: string, first: string): string
+end
+
+function Palette.called(name?: string, first: string): string
+  if name ~= nil and name ~= "" then return name end
+  return first
+end
+local called = Palette.called
+
+--- A model's price and context, as a palette row's detail columns.
+local function detail(m?: {string: Json.Value}): {string}
+  if m == nil then return {} end
+  local out: mut {string} = {}
+  local prompt = Json.number_of(m["prompt"])
+  if prompt ~= nil then
+    out[#out + 1] = string.format("$%.2f/$%.2f per M", prompt, Json.number_of(m["completion"]) or 0)
+  end
+  local context = Json.number_of(m["context"])
+  if context ~= nil then
+    out[#out + 1] = string.format("%dk ctx", math.floor(context / 1000))
+  end
+  return out
+end
+
+--- The Model rows: a free id typed after "model", the short list (build/agent_models.tl), and OpenRouter's whole
+--- list to a search inside the "model " scope. Its reply tells what each model costs and holds, and which curated
+--- ids it does not know.
+local function model_rows(input: Palette.Input, add: function(item: View.Item))
+  local q, view = input.q, input.view
+  local wait = if view.busy then "after the turn ends" else "" end
+  local free = q:match("^%s*model%s+(%S+)%s*$")
+  if free ~= nil then
+    add({ group = "Model", label = "Use model " .. free, hint = wait, words = "model", method = "post",
+      cmd = "model", arg = free, disabled = view.busy })
+  end
+  local picking = q:match("^%s*model%s") ~= nil
+  local searching = q:match("^%s*model%s+%S") ~= nil
+  local offered: mut {string: {string: Json.Value}} = {}
+  local listed = false
+  local models = input.models
+  if models ~= nil and picking then
+    local list, _ = models()
+    for _, one in ipairs(list or {}) do
+      local m = Json.object_of(one)
+      local id = if m ~= nil then Json.string_of(m["id"]) else nil end
+      if m ~= nil and id ~= nil then offered[id] = m end
+      listed = true
+    end
+  end
+  local shown_ids: mut {string: boolean} = {}
+  for _, row in ipairs(Models.ROWS) do
+    shown_ids[row.id] = true
+    local current = view.model == row.id or (not row.routed and view.model:find(row.id, 1, true) ~= nil)
+    local cols: mut {string} = { row.id }
+    local entry = offered[row.id]
+    for _, c in ipairs(detail(entry)) do cols[#cols + 1] = c end
+    local why = ""
+    if row.routed and not input.keyed then
+      why = "needs OPENROUTER_API_KEY"
+    elseif row.routed and listed and entry == nil then
+      why = "not on OpenRouter"
+    end
+    add({ group = "Model", label = Models.label(row),
+      hint = if current then "current" elseif why ~= "" then why else wait end,
+      cols = cols, words = row.id .. " " .. row.vendor .. " " .. row.tier .. " switch use" .. (if row.routed then " openrouter" else "" end),
+      method = "post", cmd = "model", arg = row.id, disabled = view.busy or why ~= "" })
+  end
+  if picking and searching then
+    local ids: mut {string} = {}
+    for id in pairs(offered) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local m = offered[id]!
+      if shown_ids[id] == nil then
+        add({ group = "Model", label = "Model: " .. id, hint = if id == view.model then "current" else "" end,
+          cols = detail(m), words = (Json.string_of(m["name"]) or "") .. " openrouter", method = "post", cmd = "model", arg = id,
+          disabled = view.busy or not input.keyed })
+      end
+    end
+  elseif picking and not searching then
+    add({ group = "Model", label = "More: type to search every OpenRouter model, or a vendor/name id",
+      words = "all list", method = "post", cmd = "", disabled = true })
+  end
+end
+
+function Palette.items(input: Palette.Input): {View.Item}
+  local q, view, root = input.q, input.view, input.root
+  local items: mut {View.Item} = {}
+  local function add(item: View.Item) items[#items + 1] = item end
+  if view.busy then
+    add({ group = "Turn", label = "Stop the turn", words = "abort cancel", method = "post", cmd = "stop" })
+  end
+  if view.unfinished then
+    add({ group = "Turn", label = "Finish the interrupted turn", words = "resume continue", method = "post", cmd = "resume" })
+  end
+  model_rows(input, add)
+  if input.working > 0 then
+    add({ group = "Live", label = "Stop every child's turn", hint = tostring(input.working) .. " working",
+      words = "abort cancel children all", method = "post", cmd = "stop-children" })
+  end
+  if input.can_sleep then
+    add({ group = "Live", label = "Put this child to sleep", hint = "ends its process; it wakes when opened",
+      words = "close end quit sleep free memory", method = "post", cmd = "sleep" })
+  end
+  local is_live: mut {integer: boolean} = {}
+  for _, one in ipairs(input.live) do is_live[one.id] = true end
+  -- What the page shows: the session of its URL (a kept one's, or a live child's), else the root.
+  local shown_id = input.shown
+  local shown: Sessions.Summary? = nil
+  for _, one in ipairs(input.sessions) do
+    if one.id == shown_id then shown = one end
+  end
+  if shown ~= nil and shown_id ~= root then
+    local name = "session #" .. tostring(shown_id)
+    if is_live[shown_id] == nil and input.can_wake then
+      local was = if shown.archived == true then "archived" else "" end
+      add({ group = "Session", label = "Continue " .. name, hint = was,
+        words = "resume go on live start wake", method = "post", cmd = "continue", arg = tostring(shown_id) })
+    end
+    if input.can_archive then
+      if shown.archived == true then
+        add({ group = "Session", label = "Unarchive " .. name, words = "restore archived", method = "post",
+          cmd = "unarchive", arg = tostring(shown_id) })
+      else
+        add({ group = "Session", label = "Archive " .. name, hint = "hides it from search",
+          words = "hide put away", method = "post", cmd = "archive", arg = tostring(shown_id) })
+      end
+    end
+  end
+  -- The tree of live sessions: the root, then each child.
+  for i, one in ipairs(input.live) do
+    local name = if i == 1 then ("Root #" .. tostring(one.id) .. (if one.name ~= "" then " " .. one.name else "" end))
+      else "  Child #" .. tostring(one.id) .. " " .. called(one.name, one.task) end
+    add({ group = "Live", label = name, hint = one.state .. (if one.id == view.session then " · here" else "" end),
+      words = "live tree session go switch " .. (if i == 1 then "root" else "child" end), method = "get",
+      url = "/ui/go/" .. tostring(one.id), target = "#past" })
+  end
+  for _, one in ipairs(input.asleep) do
+    add({ group = "Live", label = "  Child #" .. tostring(one.id) .. " " .. called(one.name, one.first), hint = "asleep",
+      words = "live tree session go switch child wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" })
+  end
+  -- An archived session is found only by a search that says so.
+  local archived_too = q:lower():find("archiv", 1, true) ~= nil
+  for _, one in ipairs(input.sessions) do
+    if is_live[one.id] == nil and (one.parent == nil or one.parent ~= root) and (one.archived ~= true or archived_too) then
+      local url = "/s/" .. tostring(one.id)
+      add({ group = "Session", label = "#" .. tostring(one.id) .. " " ..
+          called(one.name, if one.first ~= "" then one.first else "(no prompt)" end) .. (if one.archived == true then " (archived)" else "" end),
+        hint = one.started, words = "open switch session read " .. one.model, method = "get", url = url, target = "#past", push = url })
+    end
+  end
+  add({ group = "View", label = "All sessions", hint = "list", words = "sessions list history browse all", method = "get",
+    url = "/ui/sessions", target = "#past", push = "/list" })
+  add({ group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get",
+    url = "/ui/settings", target = "#settings-body" })
+  for _, t in ipairs(View.theme_items(input.theme)) do add(t) end
+  -- Last, so that Enter on a search that names something else does that: a child with the search as its task.
+  local task = q:match("^%s*(.-)%s*$") or ""
+  local new_name = task:match("^[Rr]ename%s+(.-)$")
+  if input.can_rename and shown_id > 0 and new_name ~= nil and new_name ~= "" then
+    add({ group = "Session", label = "Rename session #" .. tostring(shown_id) .. " to " .. new_name,
+      words = "rename name call title", method = "post", cmd = "rename", arg = tostring(shown_id) .. " " .. new_name })
+  end
+  if input.can_spawn and #task >= 3 and root > 0 then
+    add({ group = "New", label = "New child: " .. task, hint = "under #" .. tostring(root),
+      words = "new child session task spawn start", method = "post", cmd = "child", arg = task })
+  end
+  return items
+end
+
+return Palette
