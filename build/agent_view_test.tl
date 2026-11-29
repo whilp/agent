@@ -434,6 +434,7 @@ end
 local function test_a_prompt_shows_the_calls_ran_before_it_as_quiet_lines()
   local html = View.user("[you ran /model haiku]\n[you ran /go 7]\nhello")
   assert(html:find('<p class="call ran"><span class="who">you</span> ran /model haiku</p>', 1, true) ~= nil, html)
+  assert(html:find('<details class="runs calls">', 1, true) == 1 and html:find("Ran 2 functions", 1, true) ~= nil, html)
   assert(html:find("/go 7", 1, true) ~= nil and html:find('<div class="msg user">hello</div>', 1, true) ~= nil, html)
 end
 

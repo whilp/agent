@@ -21,6 +21,8 @@ local record Models
   end
 
   ROWS: {Models.Row}
+  --- The model a new session gets where none is named and an OpenRouter key is set (else cosmic.agent's default).
+  DEFAULT: string
   --- The friendly name of a curated OpenRouter id ("openai/gpt-6-luna" is "Luna"); nil for any other id.
   name_of: function(id: string): string?
   --- The label of a row: "Vendor tier".
@@ -35,6 +37,8 @@ Models.ROWS = {
   { vendor = "OpenAI", tier = "large", name = "Sol", id = "openai/gpt-6-sol", routed = true },
   { vendor = "Google", tier = "mid", name = "Neon", id = "google/gemini-4-neon", routed = true },
 }
+
+Models.DEFAULT = "openai/gpt-6-sol"
 
 function Models.name_of(id: string): string?
   for _, row in ipairs(Models.ROWS) do
