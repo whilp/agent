@@ -110,3 +110,12 @@ local function test_parallel_calls_sent_whole_at_one_index_stay_apart()
   local text = assert(Json.encode(m))
   assert(has(text, '{"id":"a","input":{"a":1},"name":"run","type":"tool_use"},{"id":"b","input":{"b":2},"name":"run","type":"tool_use"}'), text)
 end
+
+local function test_a_picture_goes_as_an_image_url()
+  local messages = assert(Json.decode_array('[{"role":"user","content":[' ..
+      '{"type":"image","source":{"type":"base64","media_type":"image/png","data":"QUJD"}},{"type":"text","text":"what is this"}]}]'))
+  local input: Provider.Input = { model = "m/n", effort = "low", system = "s", where = "", tools = Json.array({}),
+    messages = messages, max_tokens = 10, stream = true }
+  local text = assert(Json.encode(OpenRouter.provider.body(input)))
+  assert(has(text, '{"content":[{"text":"what is this","type":"text"},{"image_url":{"url":"data:image/png;base64,QUJD"},"type":"image_url"}],"role":"user"}'), text)
+end

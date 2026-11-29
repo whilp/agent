@@ -105,14 +105,117 @@ box.addEventListener("input", () => {
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && !coarse) {
     ev.preventDefault();
-    if (box.value.trim()) htmx.trigger(form, "submit");
+    if (box.value.trim() || chips.childElementCount) htmx.trigger(form, "submit");
   }
+});
+
+// Pictures: paste (a screenshot, a copied image), drop, or the Image button (on a phone: the photo library
+// or the camera). Each is shrunk here to what the model reads well (1568 px at most, under 900 KB), sent to
+// the server, and shown as a chip; the chip's hidden field sends it with the message. A send clears the chips.
+const chips = $("chips"), attach = $("attach"), file = $("file");
+const MAX_EDGE = 1568, MAX_BYTES = 900 * 1024, MAX_PICTURES = 6;
+const KINDS = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+function blobOf(canvas, type, quality) {
+  return new Promise((done) => canvas.toBlob(done, type, quality));
+}
+async function shrink(blob) {
+  let bitmap = null;
+  try { bitmap = await createImageBitmap(blob, { imageOrientation: "from-image" }); } catch (err) { /* not decodable here */ }
+  if (!bitmap) {
+    if (KINDS.includes(blob.type) && blob.size <= MAX_BYTES) return blob;
+    throw new Error("this browser cannot read that picture");
+  }
+  let edge = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+  if (edge === 1 && blob.size <= MAX_BYTES && KINDS.includes(blob.type)) { bitmap.close(); return blob; }
+  for (let quality = 0.85; ; ) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * edge));
+    canvas.height = Math.max(1, Math.round(bitmap.height * edge));
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const out = await blobOf(canvas, "image/jpeg", quality);
+    if (out && out.size <= MAX_BYTES) { bitmap.close(); return out; }
+    if (quality > 0.6) quality -= 0.15; else edge *= 0.75;
+    if (edge < 0.1) { bitmap.close(); throw new Error("that picture is too large"); }
+  }
+}
+// A chip: the picture's thumbnail (the server holds it), the field that sends its sha, and a remove button.
+function chip(sha) {
+  const el = document.createElement("span");
+  el.className = "chip";
+  const img = document.createElement("img");
+  img.src = "/ui/img/" + sha;
+  img.alt = "a picture";
+  const field = document.createElement("input");
+  field.type = "hidden";
+  field.name = "image";
+  field.value = sha;
+  const x = document.createElement("button");
+  x.type = "button";
+  x.className = "unpic";
+  x.setAttribute("aria-label", "Remove the picture");
+  x.textContent = "✕";
+  el.append(img, field, x);
+  return el;
+}
+async function addPictures(files) {
+  const list = [...files].filter((f) => f.type.startsWith("image/"));
+  for (const f of list) {
+    if (chips.childElementCount >= MAX_PICTURES) { say("At most " + MAX_PICTURES + " pictures to a message."); return; }
+    const wait = document.createElement("span");
+    wait.className = "chip busy";
+    chips.append(wait);
+    try {
+      const res = await fetch("/ui/image", { method: "POST", body: await shrink(f), headers: { "x-agent-ui": "1" } });
+      if (!res.ok) throw new Error("the server answered " + res.status);
+      wait.replaceWith(chip((await res.text()).trim()));
+    } catch (err) {
+      wait.remove();
+      say("The picture was not added: " + err.message + ".");
+    }
+  }
+}
+box.addEventListener("paste", (ev) => {
+  const data = ev.clipboardData;
+  if (!data) return;
+  const pics = [...data.files].filter((f) => f.type.startsWith("image/"));
+  // Text that comes with a picture (copied from a page) is what the person pastes; a screenshot has none.
+  if (!pics.length || data.getData("text/plain")) return;
+  ev.preventDefault();
+  addPictures(pics);
+});
+for (const name of ["dragenter", "dragover"]) {
+  form.addEventListener(name, (ev) => {
+    if ([...(ev.dataTransfer ? ev.dataTransfer.types : [])].includes("Files")) { ev.preventDefault(); form.classList.add("drop"); }
+  });
+}
+form.addEventListener("dragleave", (ev) => { if (!form.contains(ev.relatedTarget)) form.classList.remove("drop"); });
+form.addEventListener("drop", (ev) => {
+  form.classList.remove("drop");
+  if (!ev.dataTransfer || !ev.dataTransfer.files.length) return;
+  ev.preventDefault();
+  addPictures(ev.dataTransfer.files);
+});
+attach.addEventListener("click", () => file.click());
+file.addEventListener("change", () => { addPictures(file.files); file.value = ""; });
+chips.addEventListener("click", (ev) => {
+  const x = ev.target.closest(".unpic");
+  if (x) { x.closest(".chip").remove(); box.focus(); }
+});
+// A message waits for a picture on its way.
+form.addEventListener("htmx:confirm", (ev) => {
+  if (ev.target !== form || !chips.querySelector(".busy")) return;
+  ev.preventDefault();
+  say("A picture is still being added.");
 });
 form.addEventListener("htmx:afterRequest", (ev) => {
   if (ev.target !== form || !ev.detail.successful) return;
   box.value = "";
   grow();
   try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
+  chips.replaceChildren();
   notice.replaceChildren();
   stuck = true;
 });

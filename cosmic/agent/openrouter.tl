@@ -103,10 +103,18 @@ local function chat_messages(input: Provider.Input): {Json.Value}
     local role = message and message["role"]
     if message ~= nil and role == "user" then
       local words: mut {string} = {}
+      local pictures: mut {Json.Value} = {}
       for _, b in ipairs(blocks_of(message["content"])) do
         local block, _ = Json.to_object(b)
         local kind = block and block["type"]
-        if block ~= nil and kind == "tool_result" then
+        if block ~= nil and kind == "image" then
+          -- An image block is OpenAI's image_url part, the bytes as a data URL.
+          local source, _ = Json.to_object(block["source"])
+          local media, data = source and source["media_type"], source and source["data"]
+          if media is string and data is string then
+            pictures[#pictures + 1] = { type = "image_url", image_url = { url = "data:" .. media .. ";base64," .. data } }
+          end
+        elseif block ~= nil and kind == "tool_result" then
           local text = result_text(block["content"])
           if block["is_error"] == true then text = "Error: " .. text end
           local used = block["tool_use_id"]
@@ -116,7 +124,14 @@ local function chat_messages(input: Provider.Input): {Json.Value}
           if said is string then words[#words + 1] = said end
         end
       end
-      if #words > 0 then out[#out + 1] = { role = "user", content = table.concat(words, "\n") } end
+      if #pictures > 0 then
+        local parts: mut {Json.Value} = {}
+        if #words > 0 then parts[1] = { type = "text", text = table.concat(words, "\n") } end
+        for _, one in ipairs(pictures) do parts[#parts + 1] = one end
+        out[#out + 1] = { role = "user", content = Json.array(parts) }
+      elseif #words > 0 then
+        out[#out + 1] = { role = "user", content = table.concat(words, "\n") }
+      end
     elseif message ~= nil and role == "assistant" then
       local words: mut {string} = {}
       local calls: mut {Json.Value} = {}

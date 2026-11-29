@@ -485,8 +485,10 @@ local record Agent
     --- its turn: true, or false and why. Why is the API's trouble, the
     --- model's refusal, or that the user stopped it; the conversation
     --- keeps what was said before it. A blank prompt is refused, as the
-    --- API refuses it.
-    prompt: function(Session, text: string): boolean, string
+    --- API refuses it. `images` are the Messages API's image blocks
+    --- (`{type = "image", source = {type = "base64", media_type, data}}`)
+    --- that go with the words, before them; a prompt of images alone is fine.
+    prompt: function(Session, text: string, images?: {Json.Value}): boolean, string
     --- Takes the unfinished turn up again, as `prompt` runs one: a
     --- request the run ended in the middle of is sent again. At most 5
     --- times a turn: false and why after that, or where no turn is
@@ -1439,16 +1441,23 @@ local function loop(s: Agent.Session): boolean, string
   end
 end
 
---- Adds `text` to `s` as the user's, and runs the loop until the model ends its turn.
-local function prompt(s: Agent.Session, text: string): boolean, string
-  if text:match("^%s*$") then return false, "the prompt is blank" end
+--- Adds `text` to `s` as the user's, with `images` before it, and runs the loop until the model ends its turn.
+local function prompt(s: Agent.Session, text: string, images?: {Json.Value}): boolean, string
+  local pictures = images or {}
+  if text:match("^%s*$") and #pictures == 0 then return false, "the prompt is blank" end
   s.stopped, s.spent = false, false
   local marked, mark_why = mark(s, 0, false)
   if not marked then return false, mark_why end
   local budget = s.budget
   -- The budget goes in the turn's message, not the system prompt, so the cache holds whatever the budget.
-  local content: Json.Value = if budget == nil then text else
-    Json.array({ { type = "text", text = text }, { type = "text", text = budget_note(budget) } }) end
+  local content: Json.Value = text
+  if budget ~= nil or #pictures > 0 then
+    local blocks: mut {Json.Value} = {}
+    for _, one in ipairs(pictures) do blocks[#blocks + 1] = one end
+    if not text:match("^%s*$") then blocks[#blocks + 1] = { type = "text", text = text } end
+    if budget ~= nil then blocks[#blocks + 1] = { type = "text", text = budget_note(budget) } end
+    content = Json.array(blocks)
+  end
   local kept, keep_why = add(s, { role = "user", content = content })
   if not kept then return false, keep_why end
   return loop(s)
@@ -1519,8 +1528,8 @@ local class AgentSession is Agent.Session
   mut sent_ns?: integer
   mut budget?: Agent.Budget
 
-  function prompt(self, text: string): boolean, string
-    return prompt(self, text)
+  function prompt(self, text: string, images?: {Json.Value}): boolean, string
+    return prompt(self, text, images)
   end
 
   function resume(self): boolean, string

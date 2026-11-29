@@ -10,6 +10,8 @@
 --- All text that came from the model, a tool or a person is escaped here; the one markup that is
 --- not is [`cosmic.markdown`]'s, which keeps raw HTML in the text as text.
 
+local Codec = require("cosmic.codec")
+local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
@@ -98,7 +100,7 @@ local record View
   render: function(state: View.State, line: string): {View.Out}
   --- A person's message, escaped; a child session's report to the root ("[child #9 · task] finished its turn. Its
   --- last words:" and them, as serve sends it) is a card that folds: its first line, and its words as markdown.
-  user: function(text: string): string
+  user: function(text: string, pictures?: string): string
   escape: function(text: string): string
   cut: function(text: string, limit: integer): string
   --- The most bytes of a tool's output shown.
@@ -119,7 +121,10 @@ function View.escape(text: string): string
 end
 local esc = View.escape
 
-function View.user(text: string): string
+function View.user(text: string, pictures?: string): string
+  if pictures ~= nil and pictures ~= "" then
+    return '<div class="msg user">' .. pictures .. (if text ~= "" then '<div class="said">' .. esc(text) .. "</div>" else "" end) .. "</div>"
+  end
   -- A message from another session of the tree (Host.session_send): who sent it, then its words.
   local from, said = text:match("^%[from #(%d+)%] (.*)$")
   if from ~= nil and said ~= nil then
@@ -163,6 +168,29 @@ local function words(content?: Json.Value): string
     end
   end
   return table.concat(out, "\n\n")
+end
+
+--- The pictures of a message's content as HTML: each a thumbnail that opens the picture. The sha is the event's own, or of
+--- the bytes where a kept session gives them; `session` tells the server where to read one it no longer holds.
+local function pictures_of(content?: Json.Value, session?: integer): string
+  local blocks = Json.array_of(content)
+  if blocks == nil then return "" end
+  local out: mut {string} = {}
+  for _, one in ipairs(blocks) do
+    local block = Json.object_of(one)
+    local source = if block ~= nil then Json.object_of(block["source"]) else nil end
+    if block ~= nil and block["type"] == "image" and source ~= nil then
+      local sha = Json.string_of(source["sha"])
+      local data = Json.string_of(source["data"])
+      if sha == nil and data ~= nil then sha = Hash.hex_sha256((Codec.unbase64(data)) or data) end
+      if sha ~= nil and sha:match("^%x+$") ~= nil then
+        local url = "/ui/img/" .. sha .. (if session ~= nil and session > 0 then "?s=" .. tostring(session) else "" end)
+        out[#out + 1] = '<a class="pic" href="' .. url .. '" target="_blank"><img src="' .. url .. '" alt="a picture" loading="lazy"></a>'
+      end
+    end
+  end
+  if #out == 0 then return "" end
+  return '<div class="pics">' .. table.concat(out) .. "</div>"
 end
 
 local function safe_id(id: string): string
@@ -541,7 +569,7 @@ function View.render(state: View.State, line: string): {View.Out}
     end
     state.busy = true
     state.unfinished = false
-    return log(View.user(words(message["content"])) .. clear_resume() .. View.actions(state, true))
+    return log(View.user(words(message["content"]), pictures_of(message["content"], state.session)) .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
     state.model = model
@@ -808,7 +836,8 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
         parts[#parts + 1] = assistant({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results)
       else
         local text = words(message["content"])
-        if text ~= "" then parts[#parts + 1] = View.user(text) end
+        local pics = pictures_of(message["content"], id)
+        if text ~= "" or pics ~= "" then parts[#parts + 1] = View.user(text, pics) end
       end
     end
   end

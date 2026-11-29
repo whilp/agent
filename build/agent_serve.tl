@@ -37,6 +37,7 @@ local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local View = require("build.agent_view")
 local Json = require("cosmic.json")
+local plural = require("build.plural")
 local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
@@ -278,6 +279,23 @@ local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmani
 
 local TOPIC <const> = "agent"
 local MAX_COMMAND <const> = 256 * 1024
+--- The most pictures to a message, and the bytes of pictures the server keeps for the page.
+local record Picture
+  media: string
+  data: string
+end
+
+local MAX_IMAGES <const> = 6
+local IMAGE_CACHE <const> = 96 * 1024 * 1024
+
+--- The media type of a picture from its first bytes, or nil where it is none the model takes.
+local function sniff_image(bytes: string): string?
+  if bytes:sub(1, 3) == "\255\216\255" then return "image/jpeg" end
+  if bytes:sub(1, 8) == "\137PNG\r\n\26\n" then return "image/png" end
+  if bytes:sub(1, 4) == "GIF8" then return "image/gif" end
+  if bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 12) == "WEBP" then return "image/webp" end
+  return nil
+end
 
 --- An event whose line is too long for the page, as a small one that says so.
 local function stub(line: string): string
@@ -766,8 +784,50 @@ function Serve.build(options: Serve.Options): Serve.Built
     return form
   end
 
-  local function ui_send(lane: Lane, kind: string, text?: string): Web.Response
-    local line = if text ~= nil then Json.encode({ type = kind, text = text }) else Json.encode({ type = kind }) end
+  -- The pictures of the page, by the SHA-256 of their bytes: what the composer uploaded, and what a kept session holds
+  -- (the page asks for it by the sha its events carry). The oldest go when the cache is over IMAGE_CACHE bytes.
+  local pictures: mut {string: Picture} = {}
+  local picture_order: mut {string} = {}
+  local picture_bytes = 0
+  local function remember_picture(media: string, data: string): string
+    local sha = Hash.hex_sha256(data)
+    if pictures[sha] == nil then
+      pictures[sha] = { media = media, data = data }
+      picture_order[#picture_order + 1] = sha
+      picture_bytes = picture_bytes + #data
+      while picture_bytes > IMAGE_CACHE and #picture_order > 1 do
+        local old = table.remove(picture_order, 1)
+        local gone = if old ~= nil then pictures[old] else nil end
+        if old ~= nil and gone ~= nil then
+          picture_bytes = picture_bytes - #gone.data
+          pictures[old] = nil
+        end
+      end
+    end
+    return sha
+  end
+
+  --- The images of a kept session's messages, put in the cache (so the page can ask for them).
+  local function remember_pictures(messages: {Json.Value})
+    for _, m in ipairs(messages) do
+      local message = Json.object_of(m)
+      local blocks = if message ~= nil then Json.array_of(message["content"]) else nil end
+      for _, b in ipairs(blocks or {}) do
+        local block = Json.object_of(b)
+        local source = if block ~= nil then Json.object_of(block["source"]) else nil end
+        local media = if source ~= nil then Json.string_of(source["media_type"]) else nil end
+        local data = if source ~= nil then Json.string_of(source["data"]) else nil end
+        if block ~= nil and block["type"] == "image" and media ~= nil and data ~= nil then
+          local _ = remember_picture(media, (Codec.unbase64(data)) or "")
+        end
+      end
+    end
+  end
+
+  local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
+    local line = if text == nil then Json.encode({ type = kind })
+      elseif images ~= nil and #images > 0 then Json.encode({ type = kind, text = text, images = Json.array(images) })
+      else Json.encode({ type = kind, text = text }) end
     local ok, trouble = lane.send(assert(line))
     if not ok then return ui_fail("the session: " .. trouble) end
     return Web.empty(204)
@@ -796,6 +856,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if id == nil then return nil, "a session's id is a number" end
     local loaded, why = options.library.load(id)
     if loaded == nil then return nil, why end
+    remember_pictures(loaded.messages)
     local html: mut {Json.Value} = {}
     for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
     return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html), known, root.view.session), ""
@@ -1087,11 +1148,52 @@ function Serve.build(options: Serve.Options): Serve.Built
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local text = Url.query_first(form, "text") or ""
-      if text:match("^%s*$") then return Web.empty(204) end
+      local shas = Url.query_all(form, "image")
+      if text:match("^%s*$") and #shas == 0 then return Web.empty(204) end
       if #text > MAX_COMMAND then return ui_fail("that command is too long") end
+      if #shas > MAX_IMAGES then
+        return ui_fail("at most " .. plural.count(MAX_IMAGES, "picture") .. " to a message")
+      end
+      local images: mut {Json.Value} = {}
+      for _, sha in ipairs(shas) do
+        local held = pictures[sha]
+        if held == nil then return ui_fail("a picture is gone from the server: add it again") end
+        images[#images + 1] = { media_type = held.media, data = Codec.base64(held.data) }
+      end
       local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
-      return ui_send(lane, if lane.view.busy then "steer" else "prompt" end, text)
+      return ui_send(lane, if lane.view.busy then "steer" else "prompt" end, text, images)
+    end),
+    -- A picture for the composer: its bytes as the body, its type from its first bytes. The answer is its sha, which the page makes a chip of.
+    Web.post("/ui/image", function(req: Web.Request): Web.Response
+      if not from_page(req) then
+        return Web.text("a picture comes from the page\n", { status = 403 })
+      end
+      local body, _ = req:bytes()
+      if body == nil or #body == 0 then return Web.text("no picture came\n", { status = 400 }) end
+      local media = sniff_image(body)
+      if media == nil then
+        return Web.text("that is not a jpeg, png, gif or webp picture\n", { status = 415 })
+      end
+      local sha = remember_picture(media, body)
+      return Web.text(sha, { headers = { ["cache-control"] = "no-store" } })
+    end),
+    Web.get("/ui/img/:sha", function(req: Web.Request): Web.Response
+      local sha = req.params["sha"] or ""
+      local held = pictures[sha]
+      if held == nil then
+        -- A kept session's picture, after the server started again: read it from the session the page names.
+        local query, _ = req:query()
+        local given = if query ~= nil then Url.query_first(query, "s") else nil end
+        local id = if given ~= nil and given:match("^%d+$") ~= nil then math.tointeger(tonumber(given)) else nil end
+        if id ~= nil then
+          local loaded, _ = options.library.load(id)
+          if loaded ~= nil then remember_pictures(loaded.messages) end
+          held = pictures[sha]
+        end
+      end
+      if held == nil then return Web.text("no such picture\n", { status = 404 }) end
+      return Web.text(held.data, { headers = { ["content-type"] = held.media, ["cache-control"] = "private, max-age=86400, immutable" } })
     end),
     Web.post("/ui/stop", function(req: Web.Request): Web.Response
       if not from_page(req) then

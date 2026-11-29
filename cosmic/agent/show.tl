@@ -19,6 +19,8 @@
 local type Agent = require("cosmic.agent")
 local type AgentEdit = require("cosmic.edit")
 local Diff = require("cosmic.diff")
+local Codec = require("cosmic.codec")
+local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Sessions = require("cosmic.agent.sessions")
@@ -254,6 +256,36 @@ function Show.text(out: function(line: string), err: function(line: string), lay
   end
 end
 
+--- `message` for an event: an image block keeps its type and media type, and its bytes (which would make the
+--- event too large for a page) give way to the SHA-256 of the picture in `sha`. A message with no image is itself.
+local function picture_sha(data: string): string
+  return Hash.hex_sha256((Codec.unbase64(data)) or data)
+end
+
+local function lean(message: Json.Value): Json.Value
+  local object = Json.object_of(message)
+  local blocks = if object ~= nil then Json.array_of(object["content"]) else nil end
+  if object == nil or blocks == nil then return message end
+  local found = false
+  local out: mut {Json.Value} = {}
+  for _, one in ipairs(blocks) do
+    local block = Json.object_of(one)
+    local source = if block ~= nil then Json.object_of(block["source"]) else nil end
+    local data = if source ~= nil then Json.string_of(source["data"]) else nil end
+    if block ~= nil and block["type"] == "image" and source ~= nil and data ~= nil then
+      found = true
+      out[#out + 1] = { type = "image", source = { type = "base64", media_type = Json.string_of(source["media_type"]) or "image/png", sha = picture_sha(data) } }
+    else
+      out[#out + 1] = one
+    end
+  end
+  if not found then return message end
+  local copy: mut {string: Json.Value} = {}
+  for k, v in pairs(object) do copy[k] = v end
+  copy["content"] = Json.array(out)
+  return copy
+end
+
 --- The JSON object `cosmic agent ask --json` writes for `e`, or nil for one it writes nothing of (text, which the
 --- message that holds it carries): `{type = "delta", text, index}` for a piece of the model's words (text only) as they arrive,
 --- `{type = "tool", name, input}`, `{type = "result", name, is_error, changes?}` (changes: what a snippet changed, each
@@ -287,7 +319,7 @@ function Show.object(e: Agent.Event): Json.Value?
   if e.kind == "blocked" then
     return { type = "blocked", name = e.name, caller = e.caller, reason = e.reason }
   end
-  if e.kind == "message" then return { type = "message", message = e.message } end
+  if e.kind == "message" then return { type = "message", message = lean(e.message) } end
   if e.kind == "request" then
     local q = e.request
     local usage: mut {string: Json.Value} = { model = q.served or q.model, status = q.status, ms = q.ms }

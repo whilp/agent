@@ -350,6 +350,66 @@ if (process.env.SERVE_MATCH) {
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
 }
 
+// Pictures: a paste, a file chosen (shrunk before it goes), a chip's remove button, and a message of a picture alone.
+{
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up", { timeout: 5000 });
+  await p.waitForFunction(() => !document.querySelector("#actions #stop"), null, { timeout: 15000 }).catch(() => {});
+  const make = (w, h) => p.evaluate(async ([w, h]) => {
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const g = c.getContext("2d");
+    for (let x = 0; x < w; x += 40) for (let y = 0; y < h; y += 40) { g.fillStyle = `hsl(${(x * 7 + y * 3) % 360} 70% 50%)`; g.fillRect(x, y, 40, 40); }
+    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  }, [w, h]);
+  const small = Buffer.from(await make(200, 120));
+  // A paste of a screenshot: no text with it, so the page takes it as a picture.
+  await p.focus("#text");
+  await p.evaluate(async (bytes) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(bytes)], "shot.png", { type: "image/png" }));
+    document.getElementById("text").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, [...small]);
+  await p.waitForSelector("#chips .chip:not(.busy) img", { timeout: 5000 });
+  check(await p.locator("#chips .chip").count() === 1, "a pasted picture becomes a chip");
+  check(await p.locator("#chips .chip img").evaluate((i) => i.complete && i.naturalWidth === 200), "its thumbnail is the picture the server holds");
+  await p.click("#chips .unpic");
+  check(await p.locator("#chips .chip").count() === 0, "a chip's remove button takes it back");
+  // A big file chosen by the Image button is shrunk to 1568 px at most.
+  const big = Buffer.from(await make(3200, 2000));
+  await p.setInputFiles("#file", { name: "big.png", mimeType: "image/png", buffer: big });
+  await p.waitForSelector("#chips .chip:not(.busy) img", { timeout: 8000 });
+  const wide = await p.locator("#chips .chip img").evaluate((i) => i.naturalWidth);
+  check(wide > 0 && wide <= 1568, `a large picture is shrunk before it goes (${wide} px wide)`);
+  // A message with words and a picture, sent by Enter.
+  const before = await users();
+  await p.fill("#text", "what is in this picture");
+  await p.press("#text", "Enter");
+  await p.waitForFunction((n) => document.querySelectorAll("#log .msg.user").length > n, before, { timeout: 5000 });
+  const sent = p.locator("#log .msg.user").last();
+  check(await sent.locator(".pics img").count() === 1, "the message shows its picture");
+  check(await sent.locator(".pics img").evaluate((i) => i.complete && i.naturalWidth > 0), "the picture loads from the server");
+  check((await sent.textContent()).includes("what is in this picture"), "and its words");
+  check(await p.locator("#chips .chip").count() === 0, "the chips clear once it is sent");
+  await p.waitForFunction(() => document.getElementById("log").textContent.includes("(1 picture)"), null, { timeout: 15000 });
+  check(true, "the agent was told of the picture");
+  await shot(p, "pictures");
+  // A picture alone is a message too.
+  await p.waitForFunction(() => !document.querySelector("#actions #stop"), null, { timeout: 15000 }).catch(() => {});
+  await p.setInputFiles("#file", { name: "one.png", mimeType: "image/png", buffer: small });
+  await p.waitForSelector("#chips .chip:not(.busy) img", { timeout: 5000 });
+  const again = await users();
+  await p.press("#text", "Enter");
+  await p.waitForFunction((n) => document.querySelectorAll("#log .msg.user").length > n, again, { timeout: 5000 });
+  check(await p.locator("#log .msg.user").last().locator(".pics img").count() === 1, "a picture alone is sent");
+  // Something that is no picture is refused.
+  const quiet = errors.length;
+  const refused = await p.evaluate(async () => (await fetch("/ui/image", { method: "POST", body: "not a picture", headers: { "x-agent-ui": "1" } })).status);
+  errors.length = quiet; // the browser logs the refusal
+  check(refused === 415, "text posted as a picture is refused");
+}
+
 check(errors.length === 0, "no script errors" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
