@@ -307,6 +307,30 @@ local function stub(line: string): string
   return text or '{"type":"large"}'
 end
 
+--- The events kept for a page that loads late: the newest, at most [`Serve.KEPT`] of them and
+--- [`Serve.KEPT_BYTES`] of their data.
+local record Kept
+  events: mut {Sse.Event}
+  sizes: mut {integer}
+  mut total: integer
+end
+
+local function new_kept(): Kept
+  return { events = {}, sizes = {}, total = 0 }
+end
+
+--- Keeps `ev`, letting the oldest go past the limits.
+local function keep_event(k: Kept, ev: Sse.Event)
+  local size = #(ev.data or "")
+  k.events[#k.events + 1] = ev
+  k.sizes[#k.sizes + 1] = size
+  k.total = k.total + size
+  while #k.events > Serve.KEPT or k.total > Serve.KEPT_BYTES do
+    table.remove(k.events, 1)
+    k.total = k.total - (table.remove(k.sizes, 1) or 0)
+  end
+end
+
 --- The directory of the page's files in a checkout.
 local DIRECTORY <const> = "cmd/cosmic/static/agent"
 
@@ -521,30 +545,17 @@ function Serve.build(options: Serve.Options): Serve.Built
     hosts[#hosts + 1] = parts.host
     secure = parts.scheme == "https"
   end
-  local kept: mut {Sse.Event} = {}
-  local sizes: mut {integer} = {}
-  local total = 0
+  -- The JSON page's events (cosmic's /events), kept for a page that loads late.
+  local kept = new_kept()
   local seq = 0
   local ended = false
-
-  local function keep(ev: Sse.Event)
-    local size = #(ev.data or "")
-    kept[#kept + 1] = ev
-    sizes[#sizes + 1] = size
-    total = total + size
-    while #kept > Serve.KEPT or total > Serve.KEPT_BYTES do
-      table.remove(kept, 1)
-      total = total - (table.remove(sizes, 1) or 0)
-    end
-  end
 
   -- The page's own events: HTML fragments (build.agent_view) of the same lines, kept the same way, one lane a
   -- live session. The first lane is the root session, which the command line started; each other is a child.
   local record Lane
     view: View.State
-    kept: mut {Sse.Event}
-    sizes: mut {integer}
-    mut total: integer
+    --- Its events, kept for a page that loads late.
+    kept: Kept
     mut seq: integer
     topic: string
     send: function(line: string): boolean, string
@@ -560,7 +571,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   local made_lanes = 0
   local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Lane
     made_lanes = made_lanes + 1
-    local lane: Lane = { view = View.new(), kept = {}, sizes = {}, total = 0, seq = 0,
+    local lane: Lane = { view = View.new(), kept = new_kept(), seq = 0,
       topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
       parent = parent, task = task, name = "", close = close }
     lanes[#lanes + 1] = lane
@@ -595,14 +606,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
     local ev: Sse.Event = { id = tostring(lane.seq), event = out.event, data = data }
     if out.keep then
-      local kept_events, kept_sizes = lane.kept, lane.sizes
-      kept_events[#kept_events + 1] = ev
-      kept_sizes[#kept_sizes + 1] = #data
-      lane.total = lane.total + #data
-      while #kept_events > Serve.KEPT or lane.total > Serve.KEPT_BYTES do
-        table.remove(kept_events, 1)
-        lane.total = lane.total - (table.remove(kept_sizes, 1) or 0)
-      end
+      keep_event(lane.kept, ev)
     end
     hub:publish(lane.topic, ev)
   end
@@ -725,7 +729,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   local function publish(data: string, kept_too?: boolean)
     seq = seq + 1
     local ev: Sse.Event = { id = tostring(seq), event = "agent", data = data }
-    if kept_too ~= false then keep(ev) end
+    if kept_too ~= false then keep_event(kept, ev) end
     hub:publish(TOPIC, ev)
   end
 
@@ -952,7 +956,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local initial: {Sse.Event} = {}
       if after == nil then
         local copy: mut {Sse.Event} = {}
-        for i, ev in ipairs(kept) do copy[i] = ev end
+        for i, ev in ipairs(kept.events) do copy[i] = ev end
         initial = copy
       end
       local sub, why = hub:subscribe({ TOPIC }, { after = after })
@@ -1001,7 +1005,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if last ~= nil and last > lane.seq then after = nil end
       if after == nil then
         local copy: mut {Sse.Event} = { { event = "log", data = View.clear() } }
-        for _, ev in ipairs(lane.kept) do copy[#copy + 1] = ev end
+        for _, ev in ipairs(lane.kept.events) do copy[#copy + 1] = ev end
         initial = copy
       end
       local sub, why = hub:subscribe({ lane.topic }, { after = after })
@@ -1317,7 +1321,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       publish(text or '{"type":"exit"}')
       ui_feed(root, text or '{"type":"exit"}')
     end,
-    kept = function(): integer return #kept end,
+    kept = function(): integer return #kept.events end,
     -- Every topic: the JSON page's events and the htmx page's (one topic a live session).
     watchers = function(): integer return hub:subscribers() end,
     lane = function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
@@ -1376,26 +1380,38 @@ function Serve.main(setup: Serve.Setup): integer
   -- What the root's `spawn` and `tell` events go to: set below, once the children's code is made.
   local on_asked: function(line: string) = function(_line: string) end
 
-  --- The pump of the child's lines to `built`, until it ends; then the server goes too.
-  local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
+  --- Passes a `spawn` or `tell` line of any session of the tree to [`on_asked`], in a task of its own.
+  local function hand_on(line: string)
+    if line:find('"spawn"', 1, true) == nil and line:find('"tell"', 1, true) == nil then return end
+    local kind = kind_of(line)
+    if kind == "spawn" or kind == "tell" then Poll.spawn(function() on_asked(line) end) end
+  end
+
+  --- Gives each line of `running`'s standard output to `each` until it ends, then waits for it: how it ended,
+  --- in words for the page, its result, and why the read was cut ("" where it was not). A line past the most
+  --- the read holds ends it with the rest unread, and a child left writing to a pipe nobody reads never ends:
+  --- such a child is stopped first. `done`, where given, is called as the output ends, before the wait.
+  local function read_out(running: Child.Handle, each: function(line: string), done?: function()): string, Child.Result?, string
     local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
-    for line in lines:each() do
-      built.feed(line)
-      if line:find('"end"', 1, true) ~= nil and kind_of(line) == "end" then busy = false end
-      if (line:find('"spawn"', 1, true) ~= nil or line:find('"tell"', 1, true) ~= nil) then
-        local kind = kind_of(line)
-        if kind == "spawn" or kind == "tell" then Poll.spawn(function() on_asked(line) end) end
-      end
-    end
-    over = true
-    -- A line past the most `lines` holds ends the read with the rest unread, and a
-    -- child left writing to a pipe nobody reads never ends: stop it first.
+    for line in lines:each() do each(line) end
+    if done ~= nil then done() end
     local cut = lines:failure()
     if cut ~= "" then local _, _ = running:stop() end
     local result = running:wait()
-    if signalled ~= nil then return end
     local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
-    built.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
+    return (if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end), result, cut
+  end
+
+  --- The pump of the child's lines to `built`, until it ends; then the server goes too.
+  local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
+    local why, result, cut = read_out(running, function(line: string)
+      built.feed(line)
+      if line:find('"end"', 1, true) ~= nil and kind_of(line) == "end" then busy = false end
+      hand_on(line)
+    end)
+    over = true
+    if signalled ~= nil then return end
+    built.finish(why)
     code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 1 end
     -- The page reads the exit event before the server goes.
     local _, _ = Clock.sleep(Serve.LINGER_NS)
@@ -1426,41 +1442,33 @@ function Serve.main(setup: Serve.Setup): integer
   --- The pump of a child session's lines to its lane, until it ends; the server stays. Each of its turns that
   --- ends is told to the root, with the child's last words.
   local function child_pump(running: Child.Handle, lane: Serve.Feed, task: string, parent: integer)
-    local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
     local last = ""
-    for line in lines:each() do
+    local why, _, _ = read_out(running, function(line: string)
       lane.feed(line)
-      if (line:find('"spawn"', 1, true) ~= nil or line:find('"tell"', 1, true) ~= nil) then
-        local kind = kind_of(line)
-        if kind == "spawn" or kind == "tell" then Poll.spawn(function() on_asked(line) end) end
+      hand_on(line)
+      if line:find('"assistant"', 1, true) == nil and line:find('"end"', 1, true) == nil then
+        return
       end
-      if line:find('"assistant"', 1, true) ~= nil or line:find('"end"', 1, true) ~= nil then
-        local object, _ = Json.decode_object(line)
-        local kind = if object ~= nil then object["type"] else nil end
-        if object ~= nil and kind == "message" then
-          local m = Json.object_of(object["message"])
-          if m ~= nil and m["role"] == "assistant" then
-            local words = Serve.words(m["content"])
-            if words ~= "" then last = words end
-          end
-        elseif object ~= nil and kind == "end" then
-          local trouble = object["error"]
-          local said = if trouble is string then trouble else "" end
-          -- Only the root's children report to it; a session continued on its own reports to nobody.
-          local b = made
-          if b ~= nil and parent ~= 0 and parent == b.root() then
-            report(Serve.report(lane.session(), task, object["ok"] == true, said, last))
-          end
-          last = ""
+      local object, _ = Json.decode_object(line)
+      local kind = if object ~= nil then object["type"] else nil end
+      if object ~= nil and kind == "message" then
+        local m = Json.object_of(object["message"])
+        if m ~= nil and m["role"] == "assistant" then
+          local words = Serve.words(m["content"])
+          if words ~= "" then last = words end
         end
+      elseif object ~= nil and kind == "end" then
+        local trouble = object["error"]
+        local said = if trouble is string then trouble else "" end
+        -- Only the root's children report to it; a session continued on its own reports to nobody.
+        local b = made
+        if b ~= nil and parent ~= 0 and parent == b.root() then
+          report(Serve.report(lane.session(), task, object["ok"] == true, said, last))
+        end
+        last = ""
       end
-    end
-    tells[lane.session()] = nil
-    local cut = lines:failure()
-    if cut ~= "" then local _, _ = running:stop() end
-    local result = running:wait()
-    local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
-    lane.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
+    end, function() tells[lane.session()] = nil end)
+    lane.finish(why)
   end
 
   -- A server that starts again (deploy/neo/dev-reload.sh) leaves its children asleep: each starts again when the
