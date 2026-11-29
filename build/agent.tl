@@ -511,7 +511,7 @@ local function backend_for(r: Run, name: string): Backend?, string
   local env = env_of(r)
   if Auth.routed(name) then
     if name:match("^[%w._:/-]+$") == nil then
-      return nil, "--model " .. name .. " is not an OpenRouter model: name it maker/model, such as anthropic/claude-haiku-4.5"
+      return nil, "--model " .. name .. " is not an OpenRouter model: name it vendor/name, such as anthropic/claude-haiku-4.5"
     end
     local sign, why = OpenRouter.sign(env)
     if sign == nil then return nil, why end
@@ -522,10 +522,11 @@ local function backend_for(r: Run, name: string): Backend?, string
     model = name
   else
     model = if name == "opus" then Agent.MODELS.opus elseif name == "sonnet" then Agent.MODELS.sonnet
-      elseif name == "haiku" then Agent.MODELS.haiku else nil
+      elseif name == "haiku" then Agent.MODELS.haiku else nil end
   end
   if model == nil then
-    return nil, "a model is opus, sonnet, haiku, claude-..., or an OpenRouter model (maker/model)"
+    return nil, "--model takes opus, sonnet or haiku, not " .. name ..
+      " (or a claude-... name, or an OpenRouter model, vendor/name)"
   end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   local sign, why = Auth.from(env, base)
@@ -545,21 +546,24 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, stri
     return nil, "--provider is anthropic or openrouter"
   end
   if named == "openrouter" and name == nil then
-    return nil, "--provider openrouter needs --model maker/model, such as anthropic/claude-haiku-4.5 " ..
+    return nil, "--provider openrouter needs --model vendor/name, such as anthropic/claude-haiku-4.5 " ..
       "(the models are listed at https://openrouter.ai/models)"
   end
   if name ~= nil and named ~= nil and Auth.routed(name) ~= (named == "openrouter") then
-    return nil, "--model " .. name .. " does not go with --provider " .. named .. ": OpenRouter's models are named maker/model"
+    if named == "openrouter" then
+      return nil, "--model " .. name .. " is not an OpenRouter model: name it vendor/name, such as anthropic/claude-haiku-4.5"
+    end
+    return nil, "--model " .. name .. " does not go with --provider anthropic: a name with a slash is OpenRouter's"
   end
   if name == nil then
     name = Agent.MODEL
     local own, _ = Auth.from(env_of(r), r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
     local other, _ = OpenRouter.sign(env_of(r))
-    if named == "openrouter" or (named == nil and own == nil and other ~= nil) then name = Auth.OPENROUTER_MODEL end
+    if named == "openrouter" or (named == nil and own == nil and other ~= nil) then
+      name = Auth.OPENROUTER_MODEL
+    end
   end
   return backend_for(r, name)
-end
-
 end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.

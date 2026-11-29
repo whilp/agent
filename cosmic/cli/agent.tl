@@ -164,8 +164,7 @@
 
 local Flags = require("cosmic.flags")
 
-local model: Flags.Option = { value = "name", about = "the latest of opus, sonnet or haiku, or an OpenRouter model such as openai/gpt-5 (needs OPENROUTER_API_KEY; default sonnet, or the session's own)",
-  choices = { "opus", "sonnet", "haiku" } }
+local model: Flags.Option = { value = "name", about = "the latest of opus, sonnet or haiku, or an OpenRouter model such as openai/gpt-5 (needs OPENROUTER_API_KEY; default sonnet, or the session's own)" }
 local provider: Flags.Option = { value = "name", about = "where the conversation goes: anthropic (the default) or " ..
     "openrouter, which needs OPENROUTER_API_KEY (default COSMIC_AGENT_PROVIDER)",
   choices = { "anthropic", "openrouter" } }
