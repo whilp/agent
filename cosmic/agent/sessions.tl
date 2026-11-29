@@ -88,6 +88,7 @@
 --- 0700: it holds what the tools read. Read it with sqlite3, and
 --- delete it to forget every session.
 
+local Config = require("cosmic.agent.config")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
@@ -345,6 +346,11 @@ CREATE INDEX changes_by_path ON changes (path);
 CREATE INDEX changes_by_session ON changes (session, id);
 ]]
 
+--- What version 7 adds: a session's config, JSON ([`Sessions.set_config`]); nil for none.
+local CONFIG <const> = [[
+ALTER TABLE sessions ADD COLUMN config TEXT;
+]]
+
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -420,7 +426,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED, CONFIG })
   if migrated == nil then return refused(tostring(migrate_why)) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -444,7 +450,7 @@ end
 --- the first `keep` messages, and no outputs: it goes on from there, its last turn ended. With `parent`, it is a
 --- child of that session.
 function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer, keep?: integer,
-    parent?: integer): integer?, string
+                       parent?: integer): integer?, string
   local made: integer? = nil
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
     local ok, why = db:run([[INSERT INTO sessions (cwd, started, model, ended, parent)
@@ -460,12 +466,12 @@ function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: str
     -- LIMIT -1 is no limit.
     local both: {Sqlite.Value} = { { integer = from }, { integer = id } }
     local copied, copy_why = db:run("INSERT INTO messages (session, seq, message, at, text) " ..
-      "SELECT ?2, seq, message, at, text FROM messages WHERE session = ?1 ORDER BY seq LIMIT ?3",
+        "SELECT ?2, seq, message, at, text FROM messages WHERE session = ?1 ORDER BY seq LIMIT ?3",
       { { integer = from }, { integer = id }, { integer = keep or -1 } })
     if not copied then return nil, copy_why end
     if keep == nil then
       local outputs, outputs_why = db:run("INSERT INTO outputs (session, tool, input, text, is_error, call, shown, at) " ..
-        "SELECT ?2, tool, input, text, is_error, call, shown, at FROM outputs WHERE session = ?1 ORDER BY id", both)
+          "SELECT ?2, tool, input, text, is_error, call, shown, at FROM outputs WHERE session = ?1 ORDER BY id", both)
       if not outputs then return nil, outputs_why end
     end
     local values, values_why = db:run("INSERT INTO kept (session, key, value) SELECT ?2, key, value FROM kept WHERE session = ?1", both)
@@ -671,6 +677,27 @@ end
 --- Archives session `id`, or unarchives it where `on` is false: true, or false and why (no such session).
 function Sessions.archive(db: Sqlite.Handle, id: integer, on: boolean): boolean, string
   local ok, why = db:run("UPDATE sessions SET archived = ?2 WHERE id = ?1", { { integer = id }, { integer = if on then 1 else 0 end } })
+  if not ok then return false, tostring(why) end
+  if db:changes() == 0 then return false, "no session " .. tostring(id) end
+  return true, ""
+end
+
+--- Session `id`'s config ([`cosmic.agent.config`]): empty where none is kept, or nil and why (no such session, or a
+--- config that is not well formed).
+function Sessions.config(db: Sqlite.Handle, id: integer): Config.Settings?, string
+  local rows, why = db:rows("SELECT config FROM sessions WHERE id = ?1", { { integer = id } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then return nil, "no session " .. tostring(id) end
+  if row:is_null(1) then return {}, "" end
+  return Config.decode(row:text(1))
+end
+
+--- Keeps `config` as session `id`'s, in place of the one kept: true, or false and why.
+function Sessions.set_config(db: Sqlite.Handle, id: integer, config: Config.Settings): boolean, string
+  local text, bad = Config.encode(config)
+  if text == nil then return false, bad end
+  local ok, why = db:run("UPDATE sessions SET config = ?2 WHERE id = ?1", { { integer = id }, { text = text } })
   if not ok then return false, tostring(why) end
   if db:changes() == 0 then return false, "no session " .. tostring(id) end
   return true, ""

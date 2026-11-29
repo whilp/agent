@@ -116,7 +116,7 @@ local function test_a_version_5_database_gains_typed_messages(tmp: string)
   assert(db:exec("DROP TRIGGER messages_indexed; DROP TABLE messages_fts; DROP TABLE changes; " ..
       "ALTER TABLE messages DROP COLUMN kind; ALTER TABLE messages DROP COLUMN role; " ..
       "ALTER TABLE messages DROP COLUMN text; ALTER TABLE messages DROP COLUMN at; " ..
-      "ALTER TABLE outputs DROP COLUMN at; PRAGMA user_version = 5"))
+      "ALTER TABLE outputs DROP COLUMN at; ALTER TABLE sessions DROP COLUMN config; PRAGMA user_version = 5"))
   assert(db:close())
   local again = assert(Sessions.open(path))
   local run = History.on(again, id)
