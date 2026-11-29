@@ -130,8 +130,9 @@ await p.keyboard.press("Escape");
 await p.keyboard.press("Control+k");
 await p.keyboard.type("flaky");
 if (process.env.DEBUG) { await p.waitForTimeout(500); console.log(await p.locator("#results").innerHTML(), await p.evaluate(() => document.getElementById("palette").open)); }
-await p.waitForFunction(() => document.querySelectorAll("#results .item").length === 1);
-await p.keyboard.press("Enter");
+// The Live group's "New child: flaky" row comes first; the session is the row after it.
+await p.waitForFunction(() => [...document.querySelectorAll("#results .item")].some((el) => el.textContent.startsWith("#6")));
+await p.click("#results .item >> text=#6");
 await p.waitForSelector("#pastbar");
 check(new URL(p.url()).pathname === "/s/6", "opening a session pushes its URL");
 check(!(await p.isVisible("#form")), "a kept session is read only");
@@ -160,8 +161,7 @@ check(await users() === before, `a reload shows each message once (${before})`);
 // Settings: open from the palette, save a value.
 await p.keyboard.press("Control+k");
 await p.keyboard.type("settings");
-await p.waitForFunction(() => document.querySelectorAll("#results .item").length === 1);
-await p.keyboard.press("Enter");
+await p.click("#results .item:not([hx-vals*=child]) >> text=/settings/i");
 await p.waitForSelector("#settings[open] form");
 await p.fill("#settings-body form:nth-of-type(1) input[type=password]", "sk-test");
 await p.click("#settings-body form:nth-of-type(1) button[type=submit]");
@@ -175,8 +175,8 @@ const bg = () => p.evaluate(() => getComputedStyle(document.body).backgroundColo
 check(await bg() === "rgb(13, 17, 23)", "the main theme is GitHub Dark Colorblind");
 await p.keyboard.press("Control+k");
 await p.keyboard.type("theme light");
-await p.waitForFunction(() => { const all = document.querySelectorAll("#results .item"); return all.length === 1 && all[0].textContent.includes("Light"); });
-await p.keyboard.press("Enter");
+await p.waitForFunction(() => { const all = document.querySelectorAll("#results [data-pick-theme]"); return all.length === 1 && all[0].textContent.includes("Light"); });
+await p.click("#results [data-pick-theme]");
 await p.waitForFunction(() => !document.getElementById("palette").open);
 check(await bg() === "rgb(255, 255, 255)", "a Theme row sets the theme");
 check(await p.getAttribute('meta[name="theme-color"]', "content") === "#ffffff", "the bar's color follows the theme");
