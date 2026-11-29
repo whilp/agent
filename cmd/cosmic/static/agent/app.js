@@ -768,6 +768,26 @@ function turnParts(i) {
   for (let el = all[i] ? all[i].nextElementSibling : shownLog().firstElementChild; el && !el.matches(".msg.user"); el = el.nextElementSibling) out.push(el);
   return out;
 }
+// A selection in the log stays until the reader changes it. Something the reader did not do (Safari dropped it a few
+// seconds after it was made) gets it back, if its text is still in the page. Each loss goes to the events.
+let heldSel = null, handAt = 0;
+for (const name of ["pointerdown", "keydown", "touchstart"]) addEventListener(name, () => { handAt = Date.now(); }, { capture: true, passive: true });
+document.addEventListener("selectionchange", () => {
+  const sel = getSelection();
+  const r = sel.rangeCount ? sel.getRangeAt(0) : null;
+  const inLog = (n) => !!n && !!(n.nodeType === 1 ? n : n.parentElement).closest("#log, #live, #past");
+  if (r && !r.collapsed && inLog(r.startContainer) && inLog(r.endContainer)) { heldSel = r.cloneRange(); return; }
+  const was = heldSel;
+  heldSel = null;
+  if (!was || Date.now() - handAt < 500) return;
+  const a = document.activeElement;
+  if (a instanceof Element && a.matches("input, textarea, [contenteditable]")) return;
+  const whole = was.startContainer.isConnected && was.endContainer.isConnected;
+  if (window.agentEvent) window.agentEvent("select", "lost", null, { kept: whole, after_ms: Date.now() - handAt });
+  if (!whole) return;
+  sel.removeAllRanges();
+  sel.addRange(was);
+});
 // ⌘A (Ctrl+A) selects the transcript, not the header or the line. A field with words in it keeps its own
 // select-all. The line lets go of the focus so ⌘C copies the log; the next key typed goes back to the line.
 document.addEventListener("keydown", (ev) => {

@@ -63,6 +63,20 @@ await p.keyboard.press("ControlOrMeta+a");
 check(await p.evaluate(() => { const b = document.getElementById("text"); return document.activeElement === b && b.selectionStart === 0 && b.selectionEnd === 1; }), "⌘A in a line with words selects those words");
 await p.fill("#text", "");
 
+// A selection in the log that something other than the reader drops comes back.
+await p.evaluate(() => {
+  document.activeElement.blur();
+  const el = document.querySelector("#log .msg.md p"), r = document.createRange();
+  r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r);
+});
+await p.waitForTimeout(600);
+await p.evaluate(() => getSelection().removeAllRanges());
+await p.waitForTimeout(100);
+check(await p.evaluate(() => getSelection().toString().length > 0), "a log selection the page drops comes back");
+await p.mouse.click(5, 300);
+await p.waitForTimeout(100);
+check(await p.evaluate(() => getSelection().toString().length === 0), "a click clears a log selection");
+
 // Tools: a box per call, its result in it, a failure marked.
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");
