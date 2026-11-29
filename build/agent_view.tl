@@ -50,7 +50,6 @@ local record View
     keep: boolean
   end
 
-  --- One row of the command palette.
   --- A palette query split: the group it names (or ""), and the words to search for.
   record Scope
     group: string
@@ -63,6 +62,7 @@ local record View
     label: string
   end
 
+  --- One row of the command palette.
   record Item
     group: string
     label: string
@@ -112,28 +112,48 @@ local record View
     set: boolean
   end
 
+  --- A state for a live session that has shown nothing yet.
   new: function(): View.State
+  --- A palette row's detail columns, as small spans that line up from row to row.
   cols: function(cols?: {string}): string
+  --- The palette's rows that fit `query`, best first, under their groups' titles (at most 40).
   palette: function(items: {View.Item}, query: string): string
+  --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
+  --- The page's themes; the first is the main one.
   THEMES: {View.Theme}
+  --- `given` where it names a theme, else the main theme's name.
   theme: function(given?: string): string
+  --- The palette's Theme rows, `current` marked.
   theme_items: function(current: string): {View.Item}
+  --- A kept session, read only; `html` holds each assistant message's rendered words, by its index.
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
+  --- The session list.
   sessions: function(rows: {View.Row}, archived_too: boolean): string
+  --- One session's detail view, with what may be done with it.
   info: function(row: View.Row): string
+  --- The settings dialog's forms, with `note` over them.
   settings: function(items: {View.Setting}, note: string): string
+  --- An error for the page's #notice.
   notice: function(text: string): string
+  --- What a page that connects afresh is sent first: an empty log and status.
   clear: function(): string
+  --- The fragments for one line of the rpc child's events; `state` carries what spans events.
   render: function(state: View.State, line: string): {View.Out}
   --- A person's message, escaped; a child session's report to the root ("[child #9 · task] finished its turn. Its
   --- last words:" and them, as serve sends it) is a card that folds: its first line, and its words as markdown.
   user: function(text: string, pictures?: string): string
+  --- `text` escaped for HTML, as markup that may be joined to the page's.
   escape: function(text: string): string
+  --- `text` cut to at most `limit` bytes, at a character's edge.
   cut: function(text: string, limit: integer): string
+  --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
+  words: function(content?: Json.Value): string
   --- The most bytes of a tool's output shown.
   LIMIT: integer
+  --- The header's model, tokens and cost, swapped in where they are.
   meta: function(state: View.State): string
+  --- The send and stop buttons and the status line; `live` is false once the session has ended.
   actions: function(state: View.State, live: boolean): string
 end
 
@@ -183,7 +203,7 @@ function View.cut(text: string, limit: integer): string
   return text:sub(1, at)
 end
 
-local function words(content?: Json.Value): string
+function View.words(content?: Json.Value): string
   if content is string then return content end
   local blocks = Json.array_of(content)
   if blocks == nil then return "" end
@@ -197,6 +217,7 @@ local function words(content?: Json.Value): string
   end
   return table.concat(out, "\n\n")
 end
+local words = View.words
 
 --- The pictures of a message's content as HTML: each a thumbnail that opens the picture. The sha is the event's own, or of
 --- the bytes where a kept session gives them; `session` tells the server where to read one it no longer holds.
@@ -847,16 +868,20 @@ function View.palette(items: {View.Item}, query: string): string
   return table.concat(out)
 end
 
---- A kept session, read only: its messages as the live log draws them, with each tool's result in its box.
+--- The button back from a kept session's view to the live one.
 local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Live session</button>'
 
 local function row_meta(r: View.Row): string
   local bits: mut {string} = {}
-  if r.kind == "live" then bits[#bits + 1] = "live · " .. r.state
-  elseif r.kind == "asleep" then bits[#bits + 1] = "asleep"
-  elseif r.kind == "archived" then bits[#bits + 1] = "archived" end
+  if r.kind == "live" then
+    bits[#bits + 1] = "live · " .. r.state
+  elseif r.kind == "asleep" then
+    bits[#bits + 1] = "asleep"
+  elseif r.kind == "archived" then
+    bits[#bits + 1] = "archived"
+  end
   if r.model ~= "" then bits[#bits + 1] = r.model end
-  bits[#bits + 1] = tostring(r.messages) .. " msgs"
+  bits[#bits + 1] = plural.count(r.messages, "msg")
   if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
   if r.started ~= "" then bits[#bits + 1] = r.started end
   return table.concat(bits, " · ")
@@ -870,14 +895,14 @@ function View.sessions(rows: {View.Row}, archived_too: boolean): string
   for _, r in ipairs(rows) do
     local url = "/info/" .. tostring(r.id)
     table.insert(out, '<a class="srow ' .. r.kind .. '" href="' .. url .. '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
-      url .. '"><span class="stitle"><b>#' .. tostring(r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
-      '</span><span class="smeta">' .. esc(row_meta(r)) .. "</span></a>")
+        url .. '"><span class="stitle"><b>#' .. tostring(r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
+        '</span><span class="smeta">' .. esc(row_meta(r)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
   table.insert(out, "</div>")
   table.insert(out, '<div class="note"><a class="flat" href="/list' .. (if archived_too then "" else "?archived=1" end) .. '" hx-get="/ui/sessions' ..
-    (if archived_too then "" else "?archived=1" end) .. '" hx-target="#past" hx-swap="innerHTML">' ..
-    (if archived_too then "hide archived" else "show archived" end) .. "</a></div>")
+      (if archived_too then "" else "?archived=1" end) .. '" hx-target="#past" hx-swap="innerHTML">' ..
+      (if archived_too then "hide archived" else "show archived" end) .. "</a></div>")
   return table.concat(out)
 end
 
@@ -894,7 +919,7 @@ function View.info(r: View.Row): string
   fact("started", r.started)
   fact("messages", tostring(r.messages))
   fact("cost", if r.cost > 0 then string.format("$%.2f", r.cost) else "" end)
-  fact("context", if r.context > 0 then tostring(r.context) .. " tokens" else "" end)
+  fact("context", if r.context > 0 then plural.count(r.context, "token") else "" end)
   fact("under", if r.parent ~= nil then "#" .. tostring(r.parent) else "" end)
   table.insert(out, "</dl>")
   if r.first ~= "" then table.insert(out, '<div class="sfirst">' .. esc(r.first) .. "</div>") end
@@ -910,12 +935,13 @@ function View.info(r: View.Row): string
   if r.can_archive then
     local cmd = if r.kind == "archived" then "unarchive" else "archive" end
     table.insert(out, '<button type="button" class="quiet" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"' .. cmd .. '","arg":"' .. tostring(r.id) .. '"}\'>' ..
-      (if r.kind == "archived" then "Unarchive" else "Archive" end) .. "</button>")
+        (if r.kind == "archived" then "Unarchive" else "Archive" end) .. "</button>")
   end
   table.insert(out, "</div></div>")
   return table.concat(out)
 end
 
+--- A kept session, read only: its messages as the live log draws them, with each tool's result in its box.
 function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
