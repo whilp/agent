@@ -83,6 +83,9 @@ local record View
   notice: function(text: string): string
   clear: function(): string
   render: function(state: View.State, line: string): {View.Out}
+  --- A person's message, escaped; a child session's report to the root ("[child #9 · task] finished its turn. Its
+  --- last words:" and them, as serve sends it) is a card that folds: its first line, and its words as markdown.
+  user: function(text: string): string
   escape: function(text: string): string
   cut: function(text: string, limit: integer): string
   --- The most bytes of a tool's output shown.
@@ -102,6 +105,19 @@ function View.escape(text: string): string
   return Html.raw(Html.escape(text))
 end
 local esc = View.escape
+
+function View.user(text: string): string
+  local head, rest = text:match("^(%[child #%d+[^\n]*)\n\n(.*)$")
+  if head == nil and text:match("^%[child #%d+") ~= nil and text:find("\n", 1, true) == nil then
+    head, rest = text, ""
+  end
+  if head == nil or rest == nil then return '<div class="msg user">' .. esc(text) .. "</div>" end
+  local ok = head:find("finished its turn", 1, true) ~= nil
+  head = head:gsub(" Its last words:$", "")
+  local body = if rest ~= "" then '<div class="md">' .. Highlight.markdown(Html.raw(Markdown.html(rest))) .. "</div>" else "" end
+  return '<details class="msg report' .. (if ok then "" else " bad" end) .. '"><summary>' .. esc(head) .. "</summary>" ..
+    body .. "</details>"
+end
 
 --- `text` cut to at most `limit` bytes, at a character's edge.
 function View.cut(text: string, limit: integer): string
@@ -469,7 +485,7 @@ function View.render(state: View.State, line: string): {View.Out}
     end
     state.busy = true
     state.unfinished = false
-    return log('<div class="msg user">' .. esc(words(message["content"])) .. "</div>" .. clear_resume() .. View.actions(state, true))
+    return log(View.user(words(message["content"])) .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
     state.model = model
@@ -621,7 +637,7 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
         parts[#parts + 1] = assistant({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results)
       else
         local text = words(message["content"])
-        if text ~= "" then parts[#parts + 1] = '<div class="msg user">' .. esc(text) .. "</div>" end
+        if text ~= "" then parts[#parts + 1] = View.user(text) end
       end
     end
   end

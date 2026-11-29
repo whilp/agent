@@ -113,6 +113,15 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 .msg.md td { border-bottom: 1px solid var(--line-muted); }
 .msg.md hr { border: 0; border-top: 1px solid var(--line-muted); }
 .msg.md a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+/* a child session's report to the root: one line that folds open to the child's last words */
+details.msg.report { border-left: 2px solid var(--ok); padding: 4px 0 4px 12px; color: var(--dim); }
+details.msg.report.bad { border-left-color: var(--bad); }
+details.msg.report > summary { cursor: pointer; list-style: none; }
+details.msg.report > summary::-webkit-details-marker { display: none; }
+details.msg.report > summary::before { content: "▸ "; }
+details.msg.report[open] > summary::before { content: "▾ "; }
+details.msg.report[open] { color: var(--fg); }
+details.msg.report > .md { margin-top: 8px; }
 /* a reference to a session (#123), which the server links: a chip that opens its page */
 a.sref, .msg.md a.sref { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px;
   color: var(--accent); background: var(--pick); font: 600 0.9em ui-monospace, monospace; text-decoration: none;

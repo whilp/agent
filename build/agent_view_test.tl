@@ -149,3 +149,13 @@ local function test_a_first_word_naming_a_group_scopes_the_palette()
   assert(scoped:find('<div class="scope" data-scope="Session">Session', 1, true) ~= nil, scoped)
   assert(scoped:find("#2 fix", 1, true) ~= nil and scoped:find("opus", 1, true) == nil, scoped)
 end
+
+--- A child's report to the root folds: its first line shows, and its words are markdown; any other message is text.
+local function test_a_childs_report_is_a_card_that_folds()
+  local card = View.user("[child #9 · count] finished its turn. Its last words:\n\nThere are **3** <b>.")
+  assert(card:find('<details class="msg report"><summary>[child #9 · count] finished its turn.</summary>', 1, true) ~= nil, card)
+  assert(card:find("<strong>3</strong>", 1, true) ~= nil and card:find("<b>", 1, true) == nil, card)
+  local bad = View.user("[child #9] ended its turn early: HTTP 500. It said nothing.")
+  assert(bad:find('class="msg report bad"', 1, true) ~= nil and bad:find('class="md"', 1, true) == nil, bad)
+  assert(View.user("[child me] <i>") == '<div class="msg user">[child me] &lt;i&gt;</div>', View.user("[child me] <i>"))
+end
