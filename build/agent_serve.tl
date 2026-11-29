@@ -879,14 +879,18 @@ function Serve.build(options: Serve.Options): Serve.Built
       local back = lane.view.prompts - (id_of(turn) or 0)
       at = if back >= 0 then from_person[#from_person - back] else nil end
     end
-    if at == nil or at < 1 or at > #loaded.messages then return ui_fail("that prompt is not in session #" .. tostring(id)) end
+    if at == nil or at < 1 or at > #loaded.messages then
+      return ui_fail("that prompt is not in session #" .. tostring(id))
+    end
     local made, fork_why = fork(id, at - 1, if lane.view.session == id and lane.view.model ~= "" then lane.view.model else loaded.model end,
       root.view.session)
     if made == nil then return ui_fail("the fork: " .. fork_why) end
     local rename = options.library.rename
     if rename ~= nil then local _, _ = rename(made, "fork of #" .. tostring(id)) end
     local ok, wake_why = wake(made, root.view.session)
-    if not ok then return ui_fail("session #" .. tostring(made) .. " did not start: " .. wake_why) end
+    if not ok then
+      return ui_fail("session #" .. tostring(made) .. " did not start: " .. wake_why)
+    end
     return go_to(req, "/s/" .. tostring(made))
   end
 
