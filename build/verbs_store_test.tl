@@ -23,9 +23,13 @@ local tool_fixture = require("build.tool_fixture")
 --- bundle `refresh` reads, and what bin/zig reads to find or fetch zig.
 --- `store`: the verbs it runs in this process ([`build.invoke`]) read
 --- every module's rows.
+
+-- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
+-- directory of build/ stands for its files, which keeps the count under that as the tree grows.
 Test.policy{
   profiles = { "cosmic" },
   grants = {
+    { path = "build", letters = "r" },
     { path = "o/bin", letters = "rx" },
     { path = "vendor/cacert/certdata.txt", letters = "r" },
     { path = "o/cosmic.db", letters = "r" },
