@@ -31,6 +31,17 @@ local function test_a_diff_of_a_known_language_colors_each_lines_code()
   assert(Highlight.diff_line("-x <y>") == '<span class="del">-x &lt;y&gt;</span>')
 end
 
+local function test_raw_markdown_is_colored_and_its_fences_by_their_language()
+  local html = Highlight.code("md", "# Title <x>\n- a `b` **c** [d](e)\n> q\n```lua\nlocal x\n```\nplain *em*")
+  local want = '<span class="h"># Title &lt;x&gt;</span>\n' ..
+    '<span class="k">- </span>a <span class="s">`b`</span> <span class="b">**c**</span> <span class="p">[d]</span><span class="u">(e)</span>\n' ..
+    '<span class="c">&gt; q</span>\n<span class="c">```lua</span>\n<span class="k">local</span> x\n<span class="c">```</span>\n' ..
+    'plain <span class="i">*em*</span>'
+  assert(html == want, html)
+  assert(Highlight.lang_of("README.md") == "markdown")
+  assert(Highlight.diff_line("+## New", "markdown") == '<span class="add"><span class="mk">+</span><span class="h">## New</span></span>')
+end
+
 local function test_markdowns_blocks_of_a_known_language_are_colored()
   local html = Highlight.markdown('<pre><code class="language-lua">local x = &quot;&amp;&lt;&quot;\n</code></pre>' ..
       '<pre><code class="language-cobol">MOVE</code></pre>')

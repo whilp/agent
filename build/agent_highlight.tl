@@ -173,12 +173,93 @@ local function shell(text: string): string
   return table.concat(out, "\n")
 end
 
+--- Markdown's inline marks in a line: `code`, **strong**, *emphasis* and [links](url); the rest escaped.
+local record Mark
+  pat: string
+  class: string
+end
+
+local INLINE <const>: {Mark} = {
+  { pat = "`[^`]+`", class = "s" }, { pat = "%*%*[^*]+%*%*", class = "b" }, { pat = "__[^_]+__", class = "b" },
+  { pat = "%f[%w*]%*[^*%s][^*]-%*", class = "i" }, { pat = "%[[^%]]+%]%([^)%s]+%)", class = "a" },
+  { pat = "<https?://[^>%s]+>", class = "u" },
+}
+
+local function md_inline(text: string): string
+  local out: mut {string} = {}
+  local at = 1
+  while at <= #text do
+    local best, best_stop, class = 0, 0, ""
+    for _, one in ipairs(INLINE) do
+      local from, stop = text:find(one.pat, at)
+      if from ~= nil and stop ~= nil and (best == 0 or from < best) then
+        best, best_stop, class = from, stop, one.class
+      end
+    end
+    if best == 0 then break end
+    out[#out + 1] = esc(text:sub(at, best - 1))
+    local piece = text:sub(best, best_stop)
+    if class == "a" then
+      local label, url = piece:match("^(%b[])(%(.*%))$")
+      out[#out + 1] = span("p", label or piece) .. (if url ~= nil then span("u", url) else "" end)
+    else
+      out[#out + 1] = span(class, piece)
+    end
+    at = best_stop + 1
+  end
+  out[#out + 1] = esc(text:sub(at))
+  return table.concat(out)
+end
+
+--- One line of Markdown, alone: a heading, quote, rule, fence or list item, and the inline marks in it.
+local function md_line(line: string): string
+  if line:match("^%s*```") ~= nil or line:match("^%s*~~~") ~= nil then return span("c", line) end
+  if line:match("^#+%s") ~= nil or line:match("^#+$") ~= nil then return span("h", line) end
+  if line:match("^%s*>") ~= nil then return span("c", line) end
+  if line:match("^%s*[-*_]%s*[-*_]%s*[-*_][-*_%s]*$") ~= nil then return span("c", line) end
+  local marker, rest = line:match("^(%s*[-*+]%s+)(.*)$")
+  if marker == nil then marker, rest = line:match("^(%s*%d+[.)]%s+)(.*)$") end
+  if marker ~= nil and rest ~= nil then return span("k", marker) .. md_inline(rest) end
+  return md_inline(line)
+end
+
+--- The languages a fenced block may name, filled once they are all defined (Markdown itself is not one).
+local FENCED: mut {string: function(string): string} = {}
+
+--- Markdown text: line by line, with each fenced block's lines colored as the block's language.
+local function markdown(text: string): string
+  local out: mut {string} = {}
+  local fence: string? = nil
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local opens = line:match("^%s*```%s*([%w_%+%-]*)") or line:match("^%s*~~~%s*([%w_%+%-]*)")
+    if fence == nil and opens ~= nil then
+      fence = opens
+      out[#out + 1] = span("c", line)
+    elseif fence ~= nil and (line:match("^%s*```%s*$") ~= nil or line:match("^%s*~~~%s*$") ~= nil) then
+      fence = nil
+      out[#out + 1] = span("c", line)
+    elseif fence ~= nil then
+      local by = if fence ~= "" then FENCED[fence:lower()] else nil end
+      out[#out + 1] = if by ~= nil then by(line) else esc(line) end
+    else
+      out[#out + 1] = md_line(line)
+    end
+  end
+  if out[#out] == "" then out[#out] = nil end
+  return table.concat(out, "\n")
+end
+
 local LANGS <const>: {string: function(string): string} = {
   teal = teal, tl = teal, lua = teal, luau = teal,
   diff = diff, patch = diff,
   json = json, jsonl = json,
   sh = shell, bash = shell, shell = shell, console = shell, zsh = shell,
+  md = markdown, markdown = markdown,
 }
+
+for name, by in pairs(LANGS) do
+  if by ~= markdown then FENCED[name] = by end
+end
 
 --- `text` in language `lang` as highlighted HTML; a language not known is only escaped.
 function Highlight.code(lang: string, text: string): string
@@ -189,9 +270,11 @@ end
 
 LANG_OF_LINE["json"] = json
 LANG_OF_LINE["shell"] = shell
+LANG_OF_LINE["markdown"] = md_line
 
 local EXTENSIONS <const>: {string: string} = {
   tl = "teal", lua = "teal", luau = "teal", json = "json", jsonl = "json", sh = "shell", bash = "shell", zsh = "shell",
+  md = "markdown", markdown = "markdown",
 }
 
 --- The language a file's name says, by its extension, as [`Highlight.diff_line`] takes it; nil where it is not known.
