@@ -296,13 +296,20 @@ function say(text) {
   d.textContent = text;
   notice.replaceChildren(d);
 }
-// A notice goes on a click, or by itself after a while.
+// A toast goes on a click, or by itself after a while: it fades out first.
 let noticeTimer = 0;
+function dismiss() {
+  clearTimeout(noticeTimer);
+  const t = notice.firstElementChild;
+  if (!t || t.classList.contains("leaving")) return;
+  t.classList.add("leaving");
+  setTimeout(() => { if (notice.firstElementChild === t) notice.replaceChildren(); }, 170);
+}
 new MutationObserver(() => {
   clearTimeout(noticeTimer);
-  if (notice.childElementCount) noticeTimer = setTimeout(() => notice.replaceChildren(), 8000);
+  if (notice.childElementCount) noticeTimer = setTimeout(dismiss, 6000);
 }).observe(notice, { childList: true });
-notice.addEventListener("click", () => notice.replaceChildren());
+notice.addEventListener("click", dismiss);
 
 // The command palette: ⌘K or Ctrl+K opens it; the server searches; arrows move, Enter runs.
 function items() { return [...results.querySelectorAll(".item:not([disabled])")]; }
@@ -312,25 +319,27 @@ function pick(i) {
   if (all[i]) all[i].scrollIntoView({ block: "nearest" });
 }
 function picked() { return items().findIndex((el) => el.getAttribute("aria-selected") === "true"); }
-function openPalette() {
+// `start` is the search it opens on ("session ", "model "): its rows (fetched ahead) are in before the
+// dialog is shown, so the first paint is the picker itself, not the full list and then the scope.
+function openPalette(start = "") {
   if (palette.open) { palette.close(); return; }
   if (settings.open) settings.close();
-  q.value = "";
+  q.value = start;
   waiting = false;
   // On a touch screen the keyboard would cover the list: the field wakes (and the keyboard comes) on a tap.
   q.readOnly = coarse;
+  warmed(start);
   palette.showModal();
   if (coarse) q.blur(); else q.focus();
-  warmed("");
   htmx.trigger(q, "palette");
 }
-$("open-palette").addEventListener("click", openPalette);
-modelChip.addEventListener("click", () => { openPalette(); search("model "); });
-effortChip.addEventListener("click", () => { openPalette(); search("effort "); });
+$("open-palette").addEventListener("click", () => openPalette());
+modelChip.addEventListener("click", () => openPalette("model "));
+effortChip.addEventListener("click", () => openPalette("effort "));
 meter.addEventListener("click", () => say(meter.title));
 // The session picker: the palette's "session " scope (its rows carry model, size, cost and day; the
 // "All sessions" row there opens the full list page).
-function openSessions() { if (palette.open) palette.close(); openPalette(); search("session "); }
+function openSessions() { if (palette.open) palette.close(); openPalette("session "); }
 $("sessions-link").addEventListener("click", openSessions);
 q.addEventListener("click", () => { if (q.readOnly) { q.readOnly = false; q.blur(); q.focus(); } });
 document.addEventListener("keydown", (ev) => {
@@ -348,6 +357,7 @@ function search(text) { q.value = text; warmed(text); htmx.trigger(q, "palette")
 // The pickers people open most are fetched ahead, so the palette shows rows at once; the server's
 // fresh answer replaces them a moment later.
 const warm = new Map();
+let shownHtml = null;
 const WARM = ["", "session ", "model ", "effort "];
 function prefetch() {
   for (const text of WARM) {
@@ -363,6 +373,7 @@ function warmed(text) {
   // Never under a request on its way: htmx would abort it.
   if (html == null || document.querySelector("#palette .htmx-request")) return;
   results.innerHTML = html;
+  shownHtml = html;
   htmx.process(results);
   pick(0);
 }
@@ -404,9 +415,17 @@ q.addEventListener("htmx:configRequest", (ev) => { asked = ev.detail.parameters.
 let moved = -1;
 q.addEventListener("input", () => { moved = -1; });
 results.addEventListener("htmx:afterSwap", () => pick(moved >= 0 ? Math.min(moved, items().length - 1) : 0));
-results.addEventListener("htmx:afterSettle", () => {
+function settled() {
   shownFor = asked;
   if (waiting && shownFor === q.value) { waiting = false; runPicked(); }
+}
+results.addEventListener("htmx:afterSettle", settled);
+// An answer that is the very rows already shown (from the prefetch) swaps nothing: no repaint, no blip.
+results.addEventListener("htmx:beforeSwap", (ev) => {
+  if (ev.detail.target !== results) return;
+  if (ev.detail.serverResponse !== shownHtml) { shownHtml = ev.detail.serverResponse; return; }
+  ev.detail.shouldSwap = false;
+  settled();
 });
 results.addEventListener("pointermove", (ev) => {
   const el = ev.target.closest(".item");

@@ -157,9 +157,14 @@ check(new URL(p.url()).pathname === "/" && await p.isVisible("#form"), "Back ret
 await p.goto(origin + "/s/5");
 await p.waitForSelector("#pastbar >> text=session 5");
 check(true, "a session's URL loads it directly");
-await p.click("#pastbar button");
+check(!(await p.locator("#pastbar button", { hasText: "live session" }).count()), "a session's page has no back-to-live button");
+const earlier = await p.locator("#past .msg").count();
+await p.click("#pastbar button:has-text('Continue')");
 await p.waitForSelector("#form", { state: "visible" });
-check(new URL(p.url()).pathname === "/", "its button returns to the live session");
+check(new URL(p.url()).pathname === "/s/5", "its Continue button opens it live");
+await p.waitForSelector("#link.up", { timeout: 10000 });
+check(await p.locator("#log .msg").count() >= earlier && earlier > 0, "a continued session shows its earlier messages");
+await p.goto(origin + "/");
 const missing = await p.request.get(origin + "/s/99");
 check(missing.status() === 404, "a missing session is a 404");
 

@@ -131,7 +131,9 @@ local record View
   --- The palette's Theme rows, `current` marked.
   theme_items: function(current: string): {View.Item}
   --- A kept session, read only; `html` holds each assistant message's rendered words, by its index.
-  past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
+  past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean): string
+  --- A kept session's messages as the live log draws them, with no bar.
+  history: function(id: integer, messages: {Json.Value}, html: {Json.Value}): string
   --- The session list.
   sessions: function(rows: {View.Row}, archived_too: boolean): string
   --- One session's detail view, with what may be done with it.
@@ -275,9 +277,9 @@ end
 --- the session has ended, and then nothing is sent.
 function View.actions(state: View.State, live: boolean): string
   local label = if state.busy then "Steer" else "Send" end
-  local shown = if state.busy then "↵ steer" else "↵" end
+  local shown = label
   local disabled = if live then "" else " disabled" end
-  local stop = if state.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none">Stop</button>' else "" end
+  local stop = if state.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none"><i aria-hidden="true"></i>Stop</button>' else "" end
   local status = if state.busy then "working…" else "" end
   return '<div id="actions" class="row" hx-swap-oob="true">' .. stop ..
     '<button id="send" type="submit" aria-label="' .. label .. '" title="' .. label .. ' (Enter)"' .. disabled .. ">" ..
@@ -924,7 +926,7 @@ end
 --- One session's detail: everything about it, whole, and what can be done with it.
 function View.info(r: View.Row): string
   local out: mut {string} = {}
-  table.insert(out, '<div class="note" id="pastbar">session ' .. tostring(r.id) .. ' <a class="flat" href="/list" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</a> ' .. BACK .. "</div>")
+  table.insert(out, '<div class="note" id="pastbar">session ' .. tostring(r.id) .. ' <a class="flat" href="/list" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</a></div>')
   table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
   local function fact(k: string, val: string)
     if val ~= "" then table.insert(out, "<dt>" .. k .. "</dt><dd>" .. esc(val) .. "</dd>") end
@@ -956,8 +958,8 @@ function View.info(r: View.Row): string
   return table.concat(out)
 end
 
---- A kept session, read only: its messages as the live log draws them, with each tool's result in its box.
-function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
+--- A kept session's messages as the live log draws them, with each tool's result in its box.
+function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}): string
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
     local message = Json.object_of(one)
@@ -972,10 +974,6 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
     end
   end
   local parts: mut {string} = {}
-  parts[#parts + 1] = '<div class="note" id="pastbar">session ' .. tostring(id) .. (if model ~= "" then " (" .. esc(model) .. ")" else "" end) ..
-    ', read only <a class="flat" href="/info/' .. tostring(id) .. '" hx-get="/ui/info/' .. tostring(id) ..
-    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</a>' ..
-    ' <button type="button" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Back to the live session</button></div>'
   for i, one in ipairs(messages) do
     local message = Json.object_of(one)
     if message ~= nil then
@@ -990,6 +988,15 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
     end
   end
   return table.concat(parts)
+end
+
+--- A kept session, read only: its bar, then its messages.
+function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean): string
+  local bar = '<div class="note" id="pastbar">session ' .. tostring(id) .. (if model ~= "" then " (" .. esc(model) .. ")" else "" end) ..
+    ', read only <a class="flat" href="/info/' .. tostring(id) .. '" hx-get="/ui/info/' .. tostring(id) ..
+    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</a>' ..
+    (if can_continue == true then ' <button type="button" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"continue","arg":"' .. tostring(id) .. '"}\'>Continue</button>' else "" end) .. "</div>"
+  return bar .. View.history(id, messages, html)
 end
 
 --- What a page that connects afresh is sent first, before the kept events: an empty log, so a

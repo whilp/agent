@@ -630,6 +630,10 @@ function Serve.build(options: Serve.Options): Serve.Built
         View.escape(text) .. "</span>" })
   end
 
+  -- A kept session's messages as the log shows them, "" where it has none: set once the library's pictures are
+  -- known (past_view's neighbors, below).
+  local history_html: function(id: integer): string = function(_id: integer): string return "" end
+
   local function ui_feed(lane: Lane, line: string)
     local before = lane.view.session
     for _, out in ipairs(View.render(lane.view, line)) do ui_publish(lane, out) end
@@ -644,6 +648,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       header(lane)
     elseif kind == "session" and lane.view.session > 0 then
       if before == 0 then
+        -- A session that starts again shows what it said before, ahead of its new turns.
+        local earlier = history_html(lane.view.session)
+        if earlier ~= "" then ui_publish(lane, { event = "log", keep = true, data = earlier }) end
         -- A session that starts again has the name it was given before.
         local list, _ = options.library.list()
         for _, one in ipairs(list or {}) do
@@ -876,7 +883,16 @@ function Serve.build(options: Serve.Options): Serve.Built
     remember_pictures(loaded.messages)
     local html: mut {Json.Value} = {}
     for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
-    return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html), known, root.view.session), ""
+    return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html, options.wake ~= nil and live(id) == nil), known, root.view.session), ""
+  end
+
+  history_html = function(id: integer): string
+    local loaded, _ = options.library.load(id)
+    if loaded == nil or #loaded.messages == 0 then return "" end
+    remember_pictures(loaded.messages)
+    local html: mut {Json.Value} = {}
+    for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
+    return View.history(id, loaded.messages, html)
   end
 
   --- Every session as the list and detail views show it: the live tree, the root's sleeping children, then the kept ones.

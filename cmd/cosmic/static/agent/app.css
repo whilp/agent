@@ -68,10 +68,16 @@ header#top #meta { flex: 0 1 auto; }
 #open-palette { padding: 2px 6px; background: none; border-color: var(--line-muted); flex: none; }
 @keyframes pulse { 50% { opacity: .3; } }
 
-#notice:not(:empty) { position: fixed; top: calc(48px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 5;
-  max-width: min(40rem, calc(100vw - 32px)); background: var(--bg-subtle); border-left: 2px solid var(--bad);
-  padding: 8px 14px; box-shadow: var(--shadow); cursor: pointer; }
-#notice .note { font-size: 14px; }
+/* toasts: under the header, centered, slide in and fade out; only the toast itself takes taps */
+#notice { position: fixed; top: calc(46px + env(safe-area-inset-top)); left: 0; right: 0; z-index: 5; display: flex;
+  justify-content: center; padding: 0 16px; pointer-events: none; }
+#notice > .note { pointer-events: auto; cursor: pointer; max-width: min(40rem, 100%); font-size: 14px; color: var(--fg);
+  background: var(--bg-subtle); border: 1px solid var(--line); border-left: 2px solid var(--bad); padding: 8px 14px;
+  box-shadow: var(--shadow); animation: toast-in .16s ease-out; overflow-wrap: anywhere; }
+#notice > .note.leaving { animation: toast-out .16s ease-in forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { #notice > .note { animation: none; } }
 
 /* the log, or a kept session in its place: one centered column */
 main#scroller, #past { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; overscroll-behavior: contain;
@@ -82,8 +88,9 @@ main#scroller > *, #log > *, #past > * { flex-shrink: 0; }
 body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, body:has(#past:not(:empty)) #jump { display: none !important; }
 #pastbar { position: sticky; top: -20px; background: var(--bg); padding: 10px 0; margin-top: -10px; z-index: 1;
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line-muted); font-size: 13px; }
-#jump { position: fixed; right: 20px; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 2;
+#jump { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--form-h, 96px) + 12px); z-index: 2;
   box-shadow: var(--shadow); padding: 4px 12px; }
+#jump[hidden] { display: none; }
 
 /* messages: the person's turn is a prompt line, not a bubble; a rule marks where each turn starts */
 .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -201,10 +208,12 @@ pre { margin: 8px 0; overflow-x: auto; font: 12.5px/1.5 var(--mono); white-space
 #model-chip:empty { display: none; }
 #effort-chip { flex: none; }
 #effort-chip.unset { opacity: .55; }
-/* the context meter: a short bar filled as far as the context is used; orange from 80% */
+/* the context meter: a donut filled clockwise as far as the context is used; orange from 80% */
 #ctx { flex: none; display: inline-flex; align-items: center; padding: 4px 6px; }
-#ctx > span { display: block; width: 28px; height: 6px; background: linear-gradient(to right, var(--dim) var(--used, 0%), var(--line) var(--used, 0%)); }
-#ctx.full > span { background: linear-gradient(to right, var(--bad) var(--used, 0%), var(--line) var(--used, 0%)); }
+#ctx > span { display: block; width: 16px; height: 16px; border-radius: 50%;
+  background: conic-gradient(var(--dim) var(--used, 0%), var(--line) 0);
+  -webkit-mask: radial-gradient(circle, transparent 4.5px, #000 5px); mask: radial-gradient(circle, transparent 4.5px, #000 5px); }
+#ctx.full > span { background: conic-gradient(var(--bad) var(--used, 0%), var(--line) 0); }
 /* Pictures: the composer's chips, one row of same-size thumbnails that scrolls sideways, so adding one never moves the text. */
 #chips { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; }
 #chips:not(:empty) { padding: 10px 14px 0; }
@@ -218,9 +227,14 @@ pre { margin: 8px 0; overflow-x: auto; font: 12.5px/1.5 var(--mono); white-space
 .pic { display: block; line-height: 0; }
 .pic img { max-width: min(100%, 360px); max-height: 240px; object-fit: contain; border: 1px solid var(--line); }
 .row { display: flex; gap: 4px; align-items: center; margin-left: auto; flex: none; }
-#send { color: var(--dim); font-size: 15px; }
-.field:has(#text:not(:placeholder-shown)) #send, .field:has(.chip) #send { color: var(--accent); }
-#stop { color: var(--bad); }
+/* Send, Steer and Stop: one height and padding; Send and Steer are the same key (its word changes, its width does not) */
+#actions button { height: 30px; min-width: 64px; padding: 0 14px; font: 600 13px var(--mono); border: 0; background: var(--bg-inset); }
+#send { color: var(--dim); }
+.field:has(#text:not(:placeholder-shown)) #send, .field:has(.chip) #send { color: var(--on-accent); background: var(--accent-bg); }
+#send:disabled { opacity: .5; }
+#stop { color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+#stop i { display: block; width: 8px; height: 8px; background: currentColor; }
+#stop:hover:not(:disabled) { background: var(--bg-inset); }
 
 /* dialogs: the palette and the settings */
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); color: inherit; padding: 0;
@@ -285,7 +299,6 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   #results button.item small { margin-left: auto; }
   #results button.item .label { flex: 1 1 auto; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   #open-palette .touch { display: inline; }
-  #jump { bottom: calc(var(--form-h, 96px) + 12px); }
   /* the composer reaches the screen's edge; the home indicator's inset is its own padding */
   #form { background: var(--bg-subtle); border-top: 1px solid var(--line-muted); padding: 0 0 env(safe-area-inset-bottom); }
   .field { background: none; border: 0; }
@@ -296,10 +309,8 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   .bar button { height: 52px; min-width: 44px; padding: 0 8px; }
   #attach { font-size: 26px; min-width: 56px; padding: 0 14px; }
   #ctx { min-width: 44px; justify-content: center; }
-  .row button { min-width: 64px; font-size: 20px; }
-  /* Send, once there is something to send, is a filled key */
-  .field:has(#text:not(:placeholder-shown)) #send, .field:has(.chip) #send { background: var(--accent-bg); color: var(--on-accent); }
-  #send { margin: 0 4px; height: 44px; min-height: 44px; padding: 0 16px; }
+  #actions button { min-width: 72px; font-size: 15px; height: 44px; min-height: 44px; padding: 0 16px; }
+  #actions { gap: 6px; padding-right: 6px; }
   .unpic { width: 26px; height: 26px; }
   .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }
