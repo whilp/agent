@@ -1493,7 +1493,7 @@ function View.missing(given: string, why: string, list: string): string
   -- The store's own "no session N" says nothing more; another why (a store that cannot be read) is shown.
   local more = why ~= "" and why ~= "no session " .. given
   local said = "Session " .. given .. " is not here" .. (if more then ": " .. why else "" end) ..
-    ". Go back to live, press ⌘1 for session 1, or open one of these."
+    ". Go back to live, press Ctrl+1 for session 1, or open one of these."
   return bar .. View.notice(said) .. list
 end
 

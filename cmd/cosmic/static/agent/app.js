@@ -513,10 +513,10 @@ modelChip.addEventListener("click", () => line(form.classList.contains("kept") ?
 effortChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/effort "));
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); line("/go "); }
-  // ⌘1 (Ctrl+1) is the meta session, ⌘2..⌘9 the other sessions, lowest number first. A browser tab may keep ⌘digit
-  // for its tabs; Ctrl+digit then does the same. A slot with no session, or the one shown, answers 204: the page stays.
+  // Ctrl+1 is the meta session, Ctrl+2..Ctrl+9 the other sessions, lowest number first. ⌘digit stays the browser's
+  // (its tabs). A slot with no session, or the one shown, answers 204: the page stays.
   const slot = /^Digit([1-9])$/.exec(ev.code || "");
-  if (slot && (ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); location.assign("/slot/" + slot[1] + "?at=" + encodeURIComponent(location.pathname)); }
+  if (slot && ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); location.assign("/slot/" + slot[1] + "?at=" + encodeURIComponent(location.pathname)); }
 });
 // A function's result goes at the end of the log ("you ran /sessions"): the log follows it there.
 document.body.addEventListener("htmx:afterSwap", (ev) => {

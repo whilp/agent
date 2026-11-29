@@ -277,7 +277,7 @@ local record Serve
   build: function(options: Serve.Options): Serve.Built
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
   words: function(content?: Json.Value): string
-  --- The sessions ⌘2 to ⌘9 go to, in order: the ids of `rows` but the meta session's and the archived ones,
+  --- The sessions Ctrl+2 to Ctrl+9 go to, in order: the ids of `rows` but the meta session's and the archived ones,
   --- lowest first.
   slots: function(meta: integer, rows: {View.Row}): {integer}
   --- `html` with each `#123` of its text that `known` takes as a session made a link to that session's page (the
@@ -1841,9 +1841,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       return ui_html(html)
     end),
     -- To a live session's own page, as a whole page: its events are another stream.
-    -- ⌘1 to ⌘9 on the page: slot 1 is the meta session, and slot n the (n-1)th lowest-numbered of the other sessions
+    -- Ctrl+1 to Ctrl+9 on the page: slot 1 is the meta session, and slot n the (n-1)th lowest-numbered of the other sessions
     -- not archived. A slot with no session is a 204, so the page stays where it is; so is the slot of the session
-    -- the page already shows (its path in `at`), so ⌘1 on the meta session neither reloads nor scrolls.
+    -- the page already shows (its path in `at`), so Ctrl+1 on the meta session neither reloads nor scrolls.
     Web.get("/slot/:n", function(req: Web.Request): Web.Response
       local n = id_of(req.params["n"])
       if n == nil or n < 1 then return Web.empty(204) end

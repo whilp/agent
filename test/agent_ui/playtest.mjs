@@ -613,7 +613,7 @@ if (process.env.SERVE_MATCH) {
   const switched = await note("opus");
   const notice = (await p.textContent("#notice")) || "";
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
-  // ⌘2 (Ctrl+2) goes to the lowest-numbered session but the meta session (#3, asleep, which wakes), ⌘1 back to the
+  // Ctrl+2 goes to the lowest-numbered session but the meta session (#3, asleep, which wakes), Ctrl+1 back to the
   // meta session; a slot with no session leaves the page where it is.
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
@@ -649,6 +649,9 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.press("Control+9");
   await p.waitForTimeout(500);
   check(new URL(p.url()).pathname === "/", "a slot with no session leaves the page where it is");
+  await p.keyboard.press("Meta+2");
+  await p.waitForTimeout(500);
+  check(new URL(p.url()).pathname === "/", "⌘2 stays the browser's: the page does not go to a session");
   // /tutorial: a child of role tutorial, begun by a "[begin]" the log does not show.
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");

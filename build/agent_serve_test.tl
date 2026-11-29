@@ -866,7 +866,7 @@ local function test_a_missing_session_still_gets_the_whole_page_and_a_way_back()
     assert(res.status == 404, tostring(res.status))
     assert((res.headers["content-type"] or ""):find("text/html", 1, true) ~= nil)
     for _, want in ipairs({ "<!doctype html>", 'id="text"', "app.js", 'sse-connect="/ui/events"', "No session", "is not here",
-        'hx-get="/ui/past/0"', 'hx-push-url="/"', "⌘1", 'href="/s/4"' }) do
+        'hx-get="/ui/past/0"', 'hx-push-url="/"', "Ctrl+1", 'href="/s/4"' }) do
       assert(res.body:find(want, 1, true) ~= nil, want .. "\n" .. res.body)
     end
     assert(res.body:find("<!--past-->", 1, true) == nil, res.body)
@@ -1072,7 +1072,7 @@ local function test_clear_empties_a_sessions_log_on_its_cleared_event()
   end)
 end
 
---- ⌘1 goes to the meta session; ⌘2 on to the other sessions not archived, lowest number first, live or asleep; a slot
+--- Ctrl+1 goes to the meta session; Ctrl+2 on to the other sessions not archived, lowest number first, live or asleep; a slot
 --- with no session is a 204, so the page stays.
 local function test_a_slot_goes_to_the_meta_session_then_the_lowest_numbered()
   local library: Serve.Library = {
