@@ -45,6 +45,8 @@ local type Scopes = require("lang.scopes")
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   mut spec: verb_spec.Spec
+  --- Compiles sources for a caller in this process.
+  checked: function(sources: {Grammar.Source}): {Grammar.Compiled}?, string
   --- Where `run` writes: what a test stands in for.
   record Io
     --- Writes to standard output, as given: the caller adds newlines.
@@ -152,6 +154,34 @@ end
 --- The count of `n` type errors, as a phrase.
 local function counted(n: integer): string
   return tostring(n) .. (if n == 1 then " type error" else " type errors" end)
+end
+
+--- What a compile with no `.d.tl` named checks against: the binary's own globals and `cosmic.*` modules, and what a
+--- standalone run refuses. Nil and why where they cannot be read.
+local function alone_options(): Grammar.Standalone?, string
+  local Pipeline = require("build.pipeline")
+  local options, why = Pipeline.alone()
+  if options == nil then return nil, why end
+  local ProjectRefusals = require("build.project_refusals")
+  local library = require("build.tree_program").library_modules(options.globals)
+  return {
+    globals = options.globals.sources, adjust = options.globals.adjust, library = library, standard = Pipeline.carried(),
+    refusals = function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Grammar.Problem}
+      local found: mut {Grammar.Problem} = {}
+      for _, at in ipairs(ProjectRefusals.places(chunk, scoped, Pipeline.kept)) do
+        found[#found + 1] = { code = "project_refusal", msg = at.text, fix = "", y = at.y, x = at.x, offset = 0 }
+      end
+      return found
+    end,
+  }, ""
+end
+
+--- Compiles `sources` together, each checked as this verb checks a file named with no `.d.tl`: what [`build.overlay`]
+--- compiles a checkout's changed modules with.
+function verb.checked(sources: {Grammar.Source}): {Grammar.Compiled}?, string
+  local alone, why = alone_options()
+  if alone == nil then return nil, why end
+  return require("build.compile_grammar").compile(sources, nil, alone), ""
 end
 
 --- Runs the command line `argv`, `compile` at slot 1, and returns the
