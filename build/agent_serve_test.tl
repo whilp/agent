@@ -807,6 +807,19 @@ local function test_the_palette_searches_on_the_server()
   end)
 end
 
+local function test_the_server_paints_the_theme_of_its_cookie_and_the_picker_runs_a_model()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(get(client, "/").body:find('data-theme="github-dark-colorblind"', 1, true) ~= nil)
+    local light = get(client, "/", { headers = { cookie = "agent_theme=github-light-colorblind" } }).body
+    assert(light:find('data-theme="github-light-colorblind"', 1, true) ~= nil, light)
+    local picked = get(client, "/ui/palette", { query = { q = "haiku" } }).body
+    local row = picked:find("Anthropic small", 1, true)
+    assert(row ~= nil and picked:find("&quot;arg&quot;:&quot;haiku&quot;", 1, true) ~= nil, picked)
+  end)
+end
+
 local function test_a_kept_session_has_its_own_url()
   local fx = fixture()
   fx.built.feed('{"type":"session","id":9}')
