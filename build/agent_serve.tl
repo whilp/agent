@@ -161,7 +161,7 @@ local record Serve
     finish: function(why: string)
     --- How many events are kept for a page that loads.
     kept: function(): integer
-    --- How many pages are reading the events now.
+    --- How many pages are reading the events now, of any live session.
     watchers: function(): integer
     --- Adds a live child session, whose commands go to `send`: what takes its lines. `parent` is the session that
     --- started it and `task` what it was asked first; `close` ends its process, which puts it to sleep.
@@ -375,6 +375,12 @@ function Serve.origin(text: string): string?, string
   return parts.scheme .. "://" .. host .. ":" .. tostring(port), ""
 end
 
+--- The session id `text` names (digits alone), or nil.
+local function id_of(text?: string): integer?
+  if text == nil or text:match("^%d+$") == nil then return nil end
+  return math.tointeger(tonumber(text))
+end
+
 --- A new random text: 24 bytes as base64url.
 local function random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
@@ -477,21 +483,7 @@ function Serve.report(id: integer, task: string, ok: boolean, trouble: string, w
   return head .. how .. " Its last words:\n\n" .. said
 end
 
-function Serve.words(content?: Json.Value): string
-  if content == nil then return "" end
-  if content is string then return content end
-  local blocks = Json.array_of(content)
-  if blocks == nil then return "" end
-  local out: mut {string} = {}
-  for _, one in ipairs(blocks) do
-    local block = Json.object_of(one)
-    if block ~= nil and block["type"] == "text" then
-      local text = Json.string_of(block["text"])
-      if text ~= nil and text ~= "" then out[#out + 1] = text end
-    end
-  end
-  return table.concat(out, "\n\n")
-end
+Serve.words = View.words
 
 --- The HTML of an assistant's message, or nil for any other message or one with no words.
 local function message_html(m?: Json.Value): string?
@@ -564,9 +556,12 @@ function Serve.build(options: Serve.Options): Serve.Built
     close?: function()
   end
   local lanes: mut {Lane} = {}
+  -- How many lanes were made: each lane's topic is its own number, never reused, as an ended child leaves `lanes`.
+  local made_lanes = 0
   local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Lane
+    made_lanes = made_lanes + 1
     local lane: Lane = { view = View.new(), kept = {}, sizes = {}, total = 0, seq = 0,
-      topic = if #lanes == 0 then "ui" else "ui:" .. tostring(#lanes + 1) end, send = send, ended = false,
+      topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
       parent = parent, task = task, name = "", close = close }
     lanes[#lanes + 1] = lane
     return lane
@@ -664,14 +659,20 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   --- The live session a request is for: the one its `x-agent-session` header or `s` query names, else the
   --- root. Nil where it names one that is not live.
-  local function lane_of(req: Web.Request): Lane?
+  --- The session a request names: its `x-agent-session` header, else its `s` query; nil where it names none.
+  local function named_session(req: Web.Request): string?
     local given = req:header("x-agent-session")
     if given == nil then
       local query, _ = req:query()
       if query ~= nil then given = Url.query_first(query, "s") end
     end
+    return given
+  end
+
+  local function lane_of(req: Web.Request): Lane?
+    local given = named_session(req)
     if given == nil or given == "" then return root end
-    local n = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+    local n = id_of(given)
     if n == nil then return nil end
     if n == root.view.session then return root end
     return live(n)
@@ -706,13 +707,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if lane ~= nil then return lane end
     local wake = options.wake
     if wake == nil then return nil end
-    local given = req:header("x-agent-session")
-    if given == nil then
-      local query, _ = req:query()
-      if query ~= nil then given = Url.query_first(query, "s") end
-    end
-    if given == nil or given:match("^%d+$") == nil then return nil end
-    local n = math.tointeger(tonumber(given))
+    local n = id_of(named_session(req))
     if n == nil then return nil end
     -- A server that just started knows its root's children once the root names its session: a page that comes
     -- back at once (its events, after a restart) waits for that, as a 404 would end its event stream for good.
@@ -762,6 +757,11 @@ function Serve.build(options: Serve.Options): Serve.Built
     return from ~= nil and (from == origin or from == origin_name or from == public)
   end
 
+  --- The answer to a command or setting that did not come from the page (`what` names it).
+  local function not_from_page(what: string): Web.Response
+    return Web.text(what .. " comes from the page\n", { status = 403 })
+  end
+
   --- The page's theme, from its cookie (the browser's choice, not the server's).
   local function theme_of(req: Web.Request): string
     return View.theme(Cookies.parse(req:header("cookie"))["agent_theme"])
@@ -776,6 +776,13 @@ function Serve.build(options: Serve.Options): Serve.Built
     local res = ui_html(View.notice(why))
     local ok, _ = Htmx.apply(res, { retarget = "#notice", reswap = "innerHTML" })
     if not ok then return Web.text(why .. "\n", { status = 422 }) end
+    return res
+  end
+
+  --- Sends the page to `url`: a whole load for htmx (HX-Redirect), else a redirect.
+  local function go_to(req: Web.Request, url: string): Web.Response
+    local res, bad = Htmx.redirect_to(req, url)
+    if res == nil then return ui_fail(tostring(bad)) end
     return res
   end
 
@@ -854,7 +861,7 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   --- A kept session as the page shows it, read only, by its id as the URL gives it.
   local function past_view(given: string): string?, string
-    local id = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+    local id = id_of(given)
     if id == nil then return nil, "a session's id is a number" end
     local loaded, why = options.library.load(id)
     if loaded == nil then return nil, why end
@@ -894,7 +901,6 @@ function Serve.build(options: Serve.Options): Serve.Built
     return out
   end
 
-  --- What the palette offers now, in the order it shows it; the search is View.palette's.
   --- The session a request's page shows: the id of its URL (`/s/<id>`, as htmx's HX-Current-URL names it), else
   --- its live session's.
   local function viewing(req: Web.Request, lane: Lane): integer
@@ -904,6 +910,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return n or lane.view.session
   end
 
+  --- What the palette offers now, in the order it shows it; the search is View.palette's.
   local function palette_items(req: Web.Request, q: string, lane: Lane, theme: string): {View.Item}
     local view = lane.view
     local items: mut {View.Item} = {}
@@ -939,9 +946,13 @@ function Serve.build(options: Serve.Options): Serve.Built
       if m == nil then return {} end
       local out: mut {string} = {}
       local prompt = Json.number_of(m["prompt"])
-      if prompt ~= nil then out[#out + 1] = string.format("$%.2f/$%.2f per M", prompt, Json.number_of(m["completion"]) or 0) end
+      if prompt ~= nil then
+        out[#out + 1] = string.format("$%.2f/$%.2f per M", prompt, Json.number_of(m["completion"]) or 0)
+      end
       local context = Json.number_of(m["context"])
-      if context ~= nil then out[#out + 1] = string.format("%dk ctx", math.floor(context / 1000)) end
+      if context ~= nil then
+        out[#out + 1] = string.format("%dk ctx", math.floor(context / 1000))
+      end
       return out
     end
     local settings, _ = options.library.settings()
@@ -1087,7 +1098,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.get("/sessions/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
-      local id = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+      local id = id_of(given)
       if id == nil then
         return Web.text("a session's id is a number\n", { status = 404 })
       end
@@ -1121,9 +1132,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       return Web.json({ models = Json.array(list) }, { headers = { ["cache-control"] = "no-store" } })
     end),
     Web.post("/settings", function(req: Web.Request): Web.Response
-      if not from_page(req) then
-        return Web.text("a setting comes from the page\n", { status = 403 })
-      end
+      if not from_page(req) then return not_from_page("a setting") end
       local body, why = req:text()
       if body == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
       if #body > Settings.MAX_VALUE * 2 then
@@ -1163,9 +1172,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       return Sse.EventStream(req, sub, { retry_ms = 1000, initial = initial })
     end),
     Web.post("/command", function(req: Web.Request): Web.Response
-      if not from_page(req) then
-        return Web.text("a command comes from the page\n", { status = 403 })
-      end
+      if not from_page(req) then return not_from_page("a command") end
       local body, why = req:text()
       if body == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
       if #body > MAX_COMMAND then
@@ -1214,9 +1221,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       return Sse.EventStream(req, sub, { retry_ms = 1000, initial = initial })
     end),
     Web.post("/ui/send", function(req: Web.Request): Web.Response
-      if not from_page(req) then
-        return Web.text("a command comes from the page\n", { status = 403 })
-      end
+      if not from_page(req) then return not_from_page("a command") end
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local text = Url.query_first(form, "text") or ""
@@ -1238,9 +1243,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     -- A picture for the composer: its bytes as the body, its type from its first bytes. The answer is its sha, which the page makes a chip of.
     Web.post("/ui/image", function(req: Web.Request): Web.Response
-      if not from_page(req) then
-        return Web.text("a picture comes from the page\n", { status = 403 })
-      end
+      if not from_page(req) then return not_from_page("a picture") end
       local body, _ = req:bytes()
       if body == nil or #body == 0 then return Web.text("no picture came\n", { status = 400 }) end
       local media = sniff_image(body)
@@ -1257,7 +1260,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         -- A kept session's picture, after the server started again: read it from the session the page names.
         local query, _ = req:query()
         local given = if query ~= nil then Url.query_first(query, "s") else nil end
-        local id = if given ~= nil and given:match("^%d+$") ~= nil then math.tointeger(tonumber(given)) else nil end
+        local id = id_of(given)
         if id ~= nil then
           local loaded, _ = options.library.load(id)
           if loaded ~= nil then remember_pictures(loaded.messages) end
@@ -1268,25 +1271,19 @@ function Serve.build(options: Serve.Options): Serve.Built
       return Web.text(held.data, { headers = { ["content-type"] = held.media, ["cache-control"] = "private, max-age=86400, immutable" } })
     end),
     Web.post("/ui/stop", function(req: Web.Request): Web.Response
-      if not from_page(req) then
-        return Web.text("a command comes from the page\n", { status = 403 })
-      end
+      if not from_page(req) then return not_from_page("a command") end
       local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
       return ui_send(lane, "abort")
     end),
     Web.post("/ui/resume", function(req: Web.Request): Web.Response
-      if not from_page(req) then
-        return Web.text("a command comes from the page\n", { status = 403 })
-      end
+      if not from_page(req) then return not_from_page("a command") end
       local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
       return ui_send(lane, "resume")
     end),
     Web.post("/ui/do", function(req: Web.Request): Web.Response
-      if not from_page(req) then
-        return Web.text("a command comes from the page\n", { status = 403 })
-      end
+      if not from_page(req) then return not_from_page("a command") end
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
@@ -1325,7 +1322,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         return ui_send(lane, "model", given)
       end
       if cmd == "continue" or cmd == "archive" or cmd == "unarchive" then
-        local n = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+        local n = id_of(given)
         if n == nil or n == root.view.session then
           return ui_fail("name a session other than the root")
         end
@@ -1346,9 +1343,7 @@ function Serve.build(options: Serve.Options): Serve.Built
             close()
           end
           -- The page goes to the root, which an archived session's page is no longer worth showing over.
-          local res, bad = Htmx.redirect_to(req, if cmd == "archive" then "/" else "/s/" .. given end)
-          if res == nil then return ui_fail(tostring(bad)) end
-          return res
+          return go_to(req, if cmd == "archive" then "/" else "/s/" .. given end)
         end
         -- Continue: an archived session comes back, and its child starts, as a child of its parent where it has one.
         if found.archived == true and archive ~= nil then local _, _ = archive(n, false) end
@@ -1358,9 +1353,7 @@ function Serve.build(options: Serve.Options): Serve.Built
           local ok, why = wake(n, found.parent or 0)
           if not ok then return ui_fail("session #" .. given .. " did not start: " .. why) end
         end
-        local res, bad = Htmx.redirect_to(req, "/s/" .. given)
-        if res == nil then return ui_fail(tostring(bad)) end
-        return res
+        return go_to(req, "/s/" .. given)
       end
       if cmd == "stop-children" then
         for i, one in ipairs(lanes) do
@@ -1375,9 +1368,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         if lane == root or close == nil then return ui_fail("only a child session sleeps") end
         if lane.view.busy then return ui_fail("stop its turn first") end
         close()
-        local res, bad = Htmx.redirect_to(req, "/")
-        if res == nil then return ui_fail(tostring(bad)) end
-        return res
+        return go_to(req, "/")
       end
       if cmd == "child" then
         local spawn = options.spawn
@@ -1385,9 +1376,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         if root.view.session == 0 then return ui_fail("the root session has not started") end
         local id, why = spawn(given:match("^%s*(.-)%s*$") or "", root.view.session)
         if id == nil then return ui_fail("the child session: " .. why) end
-        local res, bad = Htmx.redirect_to(req, "/s/" .. tostring(id))
-        if res == nil then return ui_fail(tostring(bad)) end
-        return res
+        return go_to(req, "/s/" .. tostring(id))
       end
       return ui_fail("not a command: " .. cmd)
     end),
@@ -1410,14 +1399,14 @@ function Serve.build(options: Serve.Options): Serve.Built
       return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
     end),
     Web.get("/ui/info/:id", function(req: Web.Request): Web.Response
-      local n = math.tointeger(tonumber(req.params["id"] or ""))
+      local n = id_of(req.params["id"])
       for _, r in ipairs(session_rows(true, (lane_of(req) or root).view.session)) do
         if r.id == n then return ui_html(View.info(r)) end
       end
       return ui_fail("no such session")
     end),
     Web.get("/info/:id", function(req: Web.Request): Web.Response
-      local n = math.tointeger(tonumber(req.params["id"] or ""))
+      local n = id_of(req.params["id"])
       for _, r in ipairs(session_rows(true, root.view.session)) do
         if r.id == n then
           local html = View.info(r)
@@ -1438,16 +1427,14 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/go/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
       local target = if given == tostring(root.view.session) then "/" else "/s/" .. given end
-      local res, bad = Htmx.redirect_to(req, target)
-      if res == nil then return ui_fail(tostring(bad)) end
-      return res
+      return go_to(req, target)
     end),
     -- A session's own URL: a live child's page, or a kept session's, the whole page with it shown, or for htmx the
     -- kept view alone.
     Web.get("/s/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
       if given == tostring(root.view.session) then return Web.redirect("/") end
-      local n = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+      local n = id_of(given)
       local wake = options.wake
       if n ~= nil and wake ~= nil and live(n) == nil and not Htmx.partial(req) then
         -- An asleep child of the root starts again as its page opens.
@@ -1473,9 +1460,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       return ui_settings("")
     end),
     Web.post("/ui/settings", function(req: Web.Request): Web.Response
-      if not from_page(req) then
-        return Web.text("a setting comes from the page\n", { status = 403 })
-      end
+      if not from_page(req) then return not_from_page("a setting") end
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local name = Url.query_first(form, "name") or ""
@@ -1543,7 +1528,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       ui_feed(root, text or '{"type":"exit"}')
     end,
     kept = function(): integer return #kept end,
-    watchers = function(): integer return hub:subscribers(TOPIC) end,
+    -- Every topic: the JSON page's events and the htmx page's (one topic a live session).
+    watchers = function(): integer return hub:subscribers() end,
     lane = function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
       local lane = new_lane(send, parent, task, close)
       return {

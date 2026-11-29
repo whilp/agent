@@ -27,9 +27,9 @@
 --- ANTHROPIC_BASE_URL, where set, replaces https://api.anthropic.com.
 ---
 --- A model named as OpenRouter names it, with its maker before a slash
---- (openai/gpt-5, anthropic/claude-sonnet-4.5), goes to OpenRouter's
---- Anthropic-compatible API at https://openrouter.ai/api, signed with
---- OPENROUTER_API_KEY as a bearer token ([`Auth.openrouter`]).
+--- (openai/gpt-5, anthropic/claude-sonnet-4.5), goes to OpenRouter
+--- ([`cosmic.agent.openrouter`]), signed with OPENROUTER_API_KEY as a
+--- bearer token ([`Auth.openrouter`]).
 ---
 --- --model opus is claude-opus-5-5, --model sonnet (the default) is
 --- claude-sonnet-5-5, and --model haiku is claude-haiku-5-5: the latest
@@ -48,17 +48,9 @@ local record Auth
   type Send = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
   --- The headers that sign the next request, or nil and why.
   type Sign = function(): {string: string}?, string
-
-  --- Where requests for a model go and what signs them ([`Auth.route`]).
-  record Route
-    --- What signs a request to it.
-    sign: Auth.Sign
-    --- The API root.
-    base: string
-  end
   --- The clock, in nanoseconds. A test stands in for it.
   mut now_ns: function(): integer
-  --- OpenRouter's API root: its /v1/messages takes the Claude API's requests.
+  --- OpenRouter's API root; its model list is at /v1/models.
   OPENROUTER: string
   --- The model a session is started with where only OPENROUTER_API_KEY is set.
   OPENROUTER_MODEL: string
@@ -168,19 +160,6 @@ function Auth.openrouter(env: function(string): string?): Auth.Sign?, string
     return nil, "no credential: set OPENROUTER_API_KEY for an OpenRouter model"
   end
   return fixed({ authorization = "Bearer " .. key }), ""
-end
-
---- The API root and what signs requests for `model`: OpenRouter's for a model it names, else the Claude API's
---- at `base` ([`Auth.from`]). Nil and why where the credential it needs is unset.
-function Auth.route(env: function(string): string?, base: string, model: string, send?: Auth.Send): Auth.Route?, string
-  if Auth.routed(model) then
-    local sign, why = Auth.openrouter(env)
-    if sign == nil then return nil, why end
-    return { sign = sign, base = Auth.OPENROUTER }, ""
-  end
-  local sign, why = Auth.from(env, base, send)
-  if sign == nil then return nil, why end
-  return { sign = sign, base = base }, ""
 end
 
 return Auth

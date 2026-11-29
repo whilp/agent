@@ -87,7 +87,6 @@ addEventListener("online", wake);
 // The browser knows the network is gone before the stream says so.
 addEventListener("offline", () => { link.className = "down"; link.title = "offline"; });
 addEventListener("pageshow", (ev) => { if (ev.persisted) { fit(); location.reload(); } });
-document.body.addEventListener("htmx:sseMessage", (ev) => { if (ev.target.id === "reset") location.reload(); });
 
 // The composer: Enter sends (Shift+Enter, or any Enter on a touch screen, adds a line); it grows
 // with its text, and keeps a draft across reloads.

@@ -21,13 +21,17 @@
 --- what check a change before it is committed.
 
 local Compile = require("build.compile")
+local Env = require("cosmic.env")
+local exit_status = require("build.exit_status")
 local Fs = require("cosmic.fs")
 local Globals = require("cosmic.internal.globals")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local type Grammar = require("build.compile_grammar")
 local _ = require("build.reads.all")
+local log = require("build.logger").log
 
 local record Overlay
   --- A module of the checkout that differs from what the binary carries.
@@ -65,6 +69,8 @@ local record Overlay
   --- Has `require` load the modules of the snapshot at `directory`, ahead of the binary's; a snapshot another binary
   --- made is left alone. False and why where it cannot: the snapshot is unreadable, or one of its modules is loaded already.
   install: function(directory: string): boolean, string
+  --- `cosmic --overlay <dir> [agent ...]`, `argv` from `--overlay`: what [`build.dispatch`] runs for it.
+  main: function(argv: {string}): integer
 end
 
 Overlay.VARIABLE = "COSMIC_OVERLAY"
@@ -294,6 +300,80 @@ function Overlay.install(directory: string): boolean, string
     local _ = assert(preload(name, chunk))
   end
   return true, ""
+end
+
+--- `cosmic --overlay <dir> [agent ...]`: compiles the modules of the checkout here that differ from this binary's into a
+--- snapshot under `dir` ([`build.overlay`]), then replaces this process with this program running the `agent` line, told
+--- to load them. The process keeps its id, so a supervisor's signal reaches the agent. With no command it compiles and
+--- reports alone: the check a reload makes before it stops what runs. 0 when it did what was asked, 1 where it cannot,
+--- 2 for a line it refuses, 4 where the change does not compile.
+--- @param argv the command line, `--overlay` at slot 1
+function Overlay.main(argv: {string}): integer
+  -- What is loaded now is loaded when the new process installs the overlay too: it cannot be replaced.
+  local held: mut {string: boolean} = {}
+  for name in pairs(package.loaded) do
+    if name is string then held[name] = true end
+  end
+  local base = argv[2]
+  if base == nil or base == "" or base:sub(1, 1) == "-" or (argv[3] ~= nil and argv[3] ~= "agent") then
+    log:complain("--overlay takes a directory, then nothing (to check the change) or an agent command line, " ..
+        "`cosmic --overlay <dir> agent serve ...`")
+    return 2
+  end
+  local root, root_why = Fs.absolute(".")
+  if root == nil then
+    log:complain("--overlay: " .. tostring(root_why))
+    return 1
+  end
+  local status, _ = Fs.status(root .. "/build/dispatch.tl")
+  if status == nil or status.exists ~= true then
+    log:complain("--overlay: run it at the root of cosmic's checkout; " .. root .. " is not one")
+    return 2
+  end
+  local ready, ready_why = Fs.mkdirs(base)
+  if not ready then
+    log:complain("--overlay: " .. tostring(ready_why))
+    return 1
+  end
+  local into, into_why = Fs.absolute(base)
+  if into == nil then
+    log:complain("--overlay: " .. tostring(into_why))
+    return 1
+  end
+  local carried, carried_why = Overlay.carried()
+  if carried == nil then
+    log:complain("--overlay: " .. carried_why)
+    return 1
+  end
+  local changed, changed_why = Overlay.changed(root, carried, Overlay.source)
+  if changed == nil then
+    log:complain("--overlay: " .. changed_why)
+    return 1
+  end
+  local made, why = Overlay.make(changed, into, held)
+  if made == nil then
+    log:complain("--overlay: " .. why)
+    return exit_status.uncompiled
+  end
+  local _, _ = Fs.put(Fs.stderr, "cosmic: overlay: " .. tostring(#made.modules) .. " changed" ..
+      (if #made.modules > 0 then " (" .. table.concat(made.modules, ", ") .. ")" else "" end) .. "\n")
+  for _, note in ipairs(made.notes) do
+    local _, _ = Fs.put(Fs.stderr, "cosmic: overlay: not checked in full: " .. note .. "\n")
+  end
+  if argv[3] == nil then return 0 end
+  local program, missing = Proc.executable()
+  if program == nil then
+    log:complain("--overlay: cannot start the tool again: " .. tostring(missing))
+    return 1
+  end
+  local environment = Env.all()
+  -- Empty where nothing changed, so that one inherited names no snapshot.
+  environment[Overlay.VARIABLE] = made.directory
+  local again: mut {string} = { program }
+  for slot = 3, #argv do again[#again + 1] = argv[slot] end
+  local failure = Proc.exec(again, { env = environment })
+  log:complain("--overlay: cannot start the tool again: " .. tostring(failure))
+  return 1
 end
 
 return Overlay
