@@ -165,7 +165,7 @@ const essay = async () => {
   const days = await p.evaluate(async () => {
     const t = document.querySelector("#log > .msg.user time.ts");
     t.setAttribute("datetime", new Date(Date.now() - 86400e3).toISOString());
-    document.body.dispatchEvent(new Event("htmx:afterSettle"));
+    document.body.dispatchEvent(new CustomEvent("htmx:afterSettle", { detail: {} })); // htmx's own events carry a detail
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)));
     return [...document.querySelectorAll("#log > .day")].map((d) => d.textContent);
   });
