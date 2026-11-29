@@ -165,7 +165,7 @@ local record View
   palette: function(items: {View.Item}, query: string): string
   --- A function's result as the log shows it ([`View.fn`]), and `/sessions`'s list.
   fn: function(name: string, body: string, id?: integer, shut?: boolean): string
-  fn_sessions: function(rows: {View.Row}, now?: integer): string
+  fn_sessions: function(rows: {View.Row}, now?: integer, zone?: Time.Zone): string
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
   --- The page's themes; the first is the main one.
@@ -185,7 +185,7 @@ local record View
   --- The same, its top-level parts one by one.
   history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}): {string}
   --- The session list.
-  sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer): string
+  sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer, zone?: Time.Zone): string
   --- One session's detail view, with what may be done with it.
   info: function(row: View.Row): string
   --- The settings dialog's forms, with `note` over them. The one named `at` (a key's name) is marked for the page
@@ -255,7 +255,7 @@ local record View
   model_name: function(id: string): string
   --- How long ago a UTC time ("2026-11-28 18:00:00") was, from `now` (Unix time): "5 min ago", "3 h ago", "2 d ago",
   --- else its day; "" for "".
-  ago: function(started: string, now: integer): string
+  ago: function(started: string, now: integer, zone?: Time.Zone): string
   --- A function's result added to the log: the newest of a run of them shows open, the ones before fold into one
   --- shut "Ran N actions" row (hx-swap-oob parts move them).
   fn_add: function(state: View.State, name: string, body: string): string
@@ -463,20 +463,26 @@ local function days_from_civil(y: integer, m: integer, d: integer): integer
   return era * 146097 + doe - 719468
 end
 
-function View.ago(started: string, now: integer): string
+--- A UTC time ("2026-11-28 18:00:00") as Unix time, nil where it is not one.
+local function started_at(started: string): integer?
   local y, mo, d, h, mi, se = started:match("^(%d+)%-(%d+)%-(%d+)[ T](%d+):(%d+):(%d+)")
-  if y == nil or mo == nil or d == nil or h == nil or mi == nil or se == nil then
-    return started:sub(1, 10)
-  end
+  if y == nil or mo == nil or d == nil or h == nil or mi == nil or se == nil then return nil end
   local function n(text: string): integer return math.tointeger(tonumber(text)) or 0 end
-  local at = days_from_civil(n(y), n(mo), n(d)) * 86400 + n(h) * 3600 + n(mi) * 60 + n(se)
+  return days_from_civil(n(y), n(mo), n(d)) * 86400 + n(h) * 3600 + n(mi) * 60 + n(se)
+end
+
+function View.ago(started: string, now: integer, zone?: Time.Zone): string
+  local at = started_at(started)
+  if at == nil then return started:sub(1, 10) end
+  -- Its day is the reader's, in `zone` (the page's, from its agent_tz cookie), UTC's where none is given.
+  local day = Time.format_date(at * 1000000000, zone)
   local age = now - at
-  if age < 0 then return started:sub(1, 10) end
+  if age < 0 then return day end
   if age < 60 then return "just now" end
   if age < 3600 then return tostring(age // 60) .. " min ago" end
   if age < 86400 then return tostring(age // 3600) .. " h ago" end
   if age < 7 * 86400 then return tostring(age // 86400) .. " d ago" end
-  return started:sub(1, 10)
+  return day
 end
 
 function View.meta(state: View.State): string
@@ -1299,7 +1305,7 @@ end
 --- The button back from a kept session's view to the live one.
 local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Back to live</button>'
 
-local function row_meta(r: View.Row, now: integer): string
+local function row_meta(r: View.Row, now: integer, zone?: Time.Zone): string
   local bits: mut {string} = {}
   if r.kind == "live" then
     bits[#bits + 1] = r.state
@@ -1311,25 +1317,23 @@ local function row_meta(r: View.Row, now: integer): string
   if r.model ~= "" then bits[#bits + 1] = model_name(r.model) end
   bits[#bits + 1] = human.count(r.messages, "msg")
   if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
-  if r.started ~= "" then bits[#bits + 1] = View.ago(r.started, now) end
+  if r.started ~= "" then bits[#bits + 1] = View.ago(r.started, now, zone) end
   return table.concat(bits, " · ")
 end
 
 --- The sessions as a list a thumb can read, under Live, Today and Earlier: each a row of its id and title (wrapped,
 --- not cut) over a line of facts.
-function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer): string
+function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer, zone?: Time.Zone): string
   local at = now or 0
   local out: mut {string} = {}
   table.insert(out, '<div class="note" id="pastbar"><span class="where">Sessions</span> ' .. BACK .. "</div>")
   table.insert(out, '<div class="slist">')
-  local today = (if at > 0 then at // 86400 else -1 end)
+  -- Today is the reader's, in `zone`.
+  local today = if at > 0 then Time.format_date(at * 1000000000, zone) else "-" end
   local heading = ""
   for _, r in ipairs(rows) do
-    local y, mo, d = r.started:match("^(%d+)%-(%d+)%-(%d+)")
-    local day = -2
-    if y ~= nil and mo ~= nil and d ~= nil then
-      day = days_from_civil(math.tointeger(tonumber(y)) or 0, math.tointeger(tonumber(mo)) or 0, math.tointeger(tonumber(d)) or 0)
-    end
+    local began = started_at(r.started)
+    local day = if began ~= nil then Time.format_date(began * 1000000000, zone) else "" end
     local group = if r.kind == "live" then "Live" elseif day == today then "Today" else "Earlier" end
     if group ~= heading then
       heading = group
@@ -1339,7 +1343,7 @@ function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer): 
     table.insert(out, '<a class="srow ' .. r.kind .. (if r.kind == "live" then " " .. r.state else "" end) .. '" href="' .. url ..
         '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
         url .. '"><span class="stitle"><b>#' .. tostring(r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
-        '</span><span class="smeta">' .. esc(row_meta(r, at)) .. "</span></a>")
+        '</span><span class="smeta">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
   table.insert(out, "</div>")
@@ -1631,13 +1635,13 @@ function View.fn_add(state: View.State, name: string, body: string): string
 end
 
 --- The sessions as `/sessions` prints them into the log: one line each, the live first, a link to its page.
-function View.fn_sessions(rows: {View.Row}, now?: integer): string
+function View.fn_sessions(rows: {View.Row}, now?: integer, zone?: Time.Zone): string
   local at = now or 0
   local out: mut {string} = { '<div class="flist">' }
   for _, r in ipairs(rows) do
     local url = if r.kind == "live" and r.parent == nil then "/" else "/s/" .. tostring(r.id) end
     table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '"><span class="sid">' .. tostring(r.id) .. '</span><span class="ft">' ..
-        esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at)) .. "</span></a>")
+        esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<span class="dim">no sessions yet</span>') end
   table.insert(out, "</div>")

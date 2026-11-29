@@ -31,6 +31,7 @@ local Child = require("cosmic.child")
 local Config = require("cosmic.agent.config")
 local Codec = require("cosmic.codec")
 local Cookies = require("cosmic.web.cookies")
+local Time = require("cosmic.time")
 local Csp = require("cosmic.web.csp")
 local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
@@ -998,6 +999,15 @@ function Serve.build(options: Serve.Options): Serve.Built
     return Web.text(what .. " comes from the page\n", { status = 403 })
   end
 
+  --- The page's time zone, from its agent_tz cookie (times.js sets it to the device's zone name): nil where it has
+  --- none or names no zone the binary carries, which is UTC.
+  local function zone_of(req: Web.Request): Time.Zone?
+    local name = Cookies.parse(req:header("cookie"))["agent_tz"]
+    if name == nil or name == "" or #name > 64 then return nil end
+    local zone, _ = Time.zone(name)
+    return zone
+  end
+
   --- The page's theme, from its cookie (the browser's choice, not the server's).
   local function theme_of(req: Web.Request): string
     return View.theme(Cookies.parse(req:header("cookie"))["agent_theme"])
@@ -1764,7 +1774,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local name = req.params["name"] or ""
       if name == "sessions" or name == "events" then ran(req, "/" .. name) end
       if name == "sessions" then
-        return ui_html(fn_html(req, name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000)))
+        return ui_html(fn_html(req, name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000, zone_of(req))))
       elseif name == "usage" then
         local read = options.library.usage
         if read == nil then return ui_fail("this page shows no usage") end
@@ -1796,12 +1806,12 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/sessions", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session), archived_too, Clock.now_ns() // 1000000000))
+      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session), archived_too, Clock.now_ns() // 1000000000, zone_of(req)))
     end),
     Web.get("/list", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      local html = View.sessions(session_rows(archived_too, root.view.session), archived_too, Clock.now_ns() // 1000000000)
+      local html = View.sessions(session_rows(archived_too, root.view.session), archived_too, Clock.now_ns() // 1000000000, zone_of(req))
       if Htmx.partial(req) then return ui_html(html) end
       return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
     end),
@@ -1883,7 +1893,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if html == nil then
         -- No such session (an old link, a store made afresh): the whole page still, its line and its keys, with
         -- why and the way back; a 404, so a script still sees it is not there.
-        local list = View.fn_sessions(session_rows(false, root.view.session), Clock.now_ns() // 1000000000)
+        local list = View.fn_sessions(session_rows(false, root.view.session), Clock.now_ns() // 1000000000, zone_of(req))
         local shown = Serve.link_sessions(View.missing(given, why, list), known, root.view.session)
         if Htmx.partial(req) then return ui_html(shown) end
         return page(files, "index.html", "text/html; charset=utf-8", shown, nil, theme_of(req), 404)

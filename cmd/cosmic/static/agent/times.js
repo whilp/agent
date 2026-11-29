@@ -8,8 +8,8 @@
 // Days: where the local day changes between two stamps (and above the first, when it is not today), a quiet line
 // names the day: "Today", "Yesterday", "Friday", "Sun, Nov 22", "Sun, Nov 22, 2025". It is a <div class="day">
 // put in the log here, no cell, not selectable.
-// Time zones: the server stamps UTC; the page writes every time and day in the device's own zone, so a page in
-// another zone (travel, a second device) shows its own local times. The title names the zone the time is in
+// Time zones: the server stamps UTC and learns the device's zone from the agent_tz cookie (set here). The page
+// writes every time and day in the device's own zone, so a page in another zone (travel, a second device) shows its own local times. The title names the zone the time is in
 // ("PST", or "PDT" for a summer stamp), so a DST change between two stamps shows.
 // /times on (a cookie) shows every stamp; else the hovered or current cell's time is
 // on its copy bar (app.js's "cellbar" event), and on a touch screen a tapped message shows its own.
@@ -19,6 +19,14 @@
   const root = document.documentElement;
   const cookie = () => /(?:^|;\s*)agent_times=on(?:;|$)/.test(document.cookie);
   root.classList.toggle("times", cookie());
+  // The device's zone, for the server: a cookie rides on every request, the event stream's too (which carries no
+  // headers of its own), so the server can write dates in the reader's zone (the session list) and know it.
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && !document.cookie.split(/;\s*/).includes("agent_tz=" + encodeURIComponent(tz))) {
+      document.cookie = "agent_tz=" + encodeURIComponent(tz) + "; path=/; max-age=34560000; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
+    }
+  } catch { /* no zone: the server uses UTC */ }
   // A gap this long or longer between a turn and the next prompt is named on the prompt.
   const QUIET = 15 * 60;
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

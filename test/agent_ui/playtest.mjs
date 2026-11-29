@@ -137,6 +137,7 @@ const essay = async () => {
   check(await when.isVisible() && /^\d\d:\d\d · (now|\d+m ago)$/.test(await when.textContent()), `hovering a prompt shows its time on its copy bar (${await when.textContent()})`);
   check(/^\d\d:\d\d · \+\d+s$/.test(await p.locator("#log > .msg.md time.ts").last().textContent()), "a reply's stamp says how long after its prompt it came");
   check(/\d{4}/.test(await stamp.getAttribute("title")), "a stamp's title is its full date");
+  check(/agent_tz=[A-Za-z]/.test(await p.evaluate(() => document.cookie)), "the page tells the server its time zone in a cookie");
   await p.mouse.move(5, 5);
   // T, on a current cell, shows them all for the page, and again hides them.
   await p.focus("#text");

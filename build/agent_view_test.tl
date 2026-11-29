@@ -1,6 +1,7 @@
 --- The HTML of the page of `cosmic agent serve` ([`build.agent_view`]).
 
 local Json = require("cosmic.json")
+local Time = require("cosmic.time")
 local View = require("build.agent_view")
 
 local function test_text_is_escaped_and_cut_at_a_characters_edge()
@@ -523,4 +524,12 @@ local function test_history_stamps_each_message_with_its_kept_time()
   assert(select(2, html:gsub("<time ", "")) == 2, "a message with no time has no stamp")
   local report = View.stamp(View.user("[child #9 · lint] finished its turn. Its last words:\n\nall good"), 1795990740)
   assert(report:find("<summary><time ", 1, true) ~= nil, report)
+end
+
+--- A session's day is the reader's: in their zone, not UTC's.
+local function test_a_sessions_day_is_in_the_readers_zone()
+  local la = assert(Time.zone("America/Los_Angeles"))
+  local now = 1795990740 + 30 * 86400
+  assert(View.ago("2026-11-30 03:00:00", now) == "2026-11-30")
+  assert(View.ago("2026-11-30 03:00:00", now, la) == "2026-11-29", View.ago("2026-11-30 03:00:00", now, la))
 end
