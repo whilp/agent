@@ -129,13 +129,12 @@ const essay = async () => {
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");
 await p.waitForSelector("#log details.runs .gs.running");
-check(/snippet/.test(await p.locator("#log details.runs .gs.running .name").last().textContent()), "a running snippet shows as a shut group row, pulsing");
+check(/^Running \d+ actions?$/.test(await p.locator("#log details.runs .gs.running .name").last().textContent()), "a running snippet shows as a shut group row, pulsing: Running N actions");
 await p.waitForSelector(".tool.bad", { state: "attached", timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
-// Two consecutive run calls are one shut group row, "2 snippets", its boxes inside.
+// Two consecutive run calls are one shut group row, "Ran 2 actions (1 failed)", its boxes inside.
 const group = p.locator("#log details.runs").last();
-check((await group.locator("summary .name").textContent()) === "2 snippets", "consecutive runs are one group: 2 snippets");
-check(await group.locator("summary .meta").textContent() === "1 failed", "the group row counts the failures");
+check((await group.locator("summary .name").textContent()) === "Ran 2 actions (1 failed)", "consecutive runs are one group that counts its failures: Ran 2 actions (1 failed)");
 check(!(await group.evaluate((d) => d.open)) && !(await p.locator(".tool.ok").first().isVisible()), "a group is shut by default, its boxes hidden");
 await shot(p, "run-group-shut");
 await group.locator(":scope > summary").click();
@@ -304,6 +303,13 @@ await p.waitForSelector("#log .msg.fn .connections >> text=is saved");
 check(await p.inputValue("#text") === "", "/connect prints into the log, and the line is empty after it");
 check(!(await p.textContent("#log")).includes("sk-test-secret"), "the log never shows the key");
 await shot(p, "4-desktop-connect");
+// The functions you ran before a prompt are one shut row of actions above it, marked as yours, not a list of commands.
+await p.fill("#text", "connected now");
+await p.keyboard.press("Enter");
+await p.waitForSelector("#log details.calls.by-user");
+check((await p.locator("#log details.calls.by-user summary .name").last().textContent()) === "Ran 1 action", "functions you ran show as one row: Ran 1 action");
+check(!(await p.locator("#log details.calls.by-user").last().evaluate((d) => d.open)), "the row of your actions is shut");
+await p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
 
 // Type: with every fold open, each piece of text is IBM Plex at 16, 14 or 12 px, weight 400 or 600,
 // mono upright (no italic Plex Mono is served), and figures tabular. The stylesheet test checks app.css;

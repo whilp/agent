@@ -124,24 +124,24 @@ local function run_result(id: string, failed: boolean): string
     '","is_error":' .. tostring(failed) .. ',"content":[{"type":"text","text":"ok"}]}]}}'
 end
 
---- Consecutive run calls are one group row: ">2 snippets<" while live, ">2 snippets<" once all answered.
+--- Consecutive run calls are one group row: ">Running 2 actions<" while live, ">Ran 2 actions<" once all answered.
 local function test_consecutive_runs_are_one_group_live()
   local state = View.new()
   local first = View.render(state, run_call("a", "return 1"))[1]!.data
-  assert(first:find('<details class="runs" id="g-1">', 1, true) ~= nil and first:find(">1 snippet<", 1, true) ~= nil, first)
+  assert(first:find('<details class="runs" id="g-1">', 1, true) ~= nil and first:find(">Running 1 action<", 1, true) ~= nil, first)
   assert(first:find('<div class="tool running" id="t-a">', 1, true) ~= nil, first)
   local second = View.render(state, run_call("b", "return 2"))[1]!.data
   -- The second joins the first's group: its box is appended to the body, the summary swapped.
   assert(second:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and second:find('<details class="runs"', 1, true) == nil, second)
-  assert(second:find(">2 snippets<", 1, true) ~= nil and second:find('<code class="hint">return 2</code>', 1, true) ~= nil, second)
+  assert(second:find(">Running 2 actions<", 1, true) ~= nil and second:find('<code class="hint">return 2</code>', 1, true) ~= nil, second)
   -- A third is appended to the body, the summary swapped.
   local third = View.render(state, run_call("t", "return 9"))[1]!.data
-  assert(third:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and third:find(">3 snippets<", 1, true) ~= nil, third)
+  assert(third:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and third:find(">Running 3 actions<", 1, true) ~= nil, third)
   local _ = View.render(state, run_result("t", false))
   local one = View.render(state, run_result("a", false))[1]!.data
-  assert(one:find(">3 snippets<", 1, true) ~= nil and one:find("2 done", 1, true) ~= nil, one)
+  assert(one:find(">Running 3 actions<", 1, true) ~= nil and one:find("done", 1, true) == nil, one)
   local two = View.render(state, run_result("b", true))[1]!.data
-  assert(two:find(">3 snippets<", 1, true) ~= nil and two:find("1 failed", 1, true) ~= nil and two:find('class="gs bad"', 1, true) ~= nil, two)
+  assert(two:find(">Ran 3 actions (1 failed)<", 1, true) ~= nil and two:find('class="gs bad"', 1, true) ~= nil, two)
   assert(two:find('<div class="tool bad" id="t-b" hx-swap-oob="outerHTML">', 1, true) ~= nil, two)
   -- Words end the group: the next run opens another.
   View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"hm"}]}}')
@@ -159,7 +159,7 @@ local function test_consecutive_runs_are_one_group_in_a_kept_session()
   end
   local html = View.past(1, "m", { { role = "user", content = "go" }, call("a", "run"), answer("a"), call("b", "run"), answer("b"),
     call("c", "bash"), answer("c"), call("d", "run"), answer("d") }, {})
-  assert(html:find(">2 snippets<", 1, true) ~= nil and html:find(">1 snippet<", 1, true) ~= nil, html)
+  assert(html:find(">Ran 2 actions<", 1, true) ~= nil and html:find(">Ran 1 action<", 1, true) ~= nil, html)
   local _, groups = html:gsub('<details class="runs', "")
   assert(groups == 2 and html:find(" open", 1, true) == nil, html)
   assert(html:find("Running", 1, true) == nil, html)
@@ -424,7 +424,7 @@ end
 local function test_a_prompt_shows_the_calls_ran_before_it_as_quiet_lines()
   local html = View.user("[you ran /model haiku]\n[you ran /go 7]\nhello")
   assert(html:find('<p class="call ran">/model haiku</p>', 1, true) ~= nil and html:find("you ran", 1, true) == nil, html)
-  assert(html:find('<details class="runs calls by-user">', 1, true) == 1 and html:find(">/model haiku · /go 7<", 1, true) ~= nil, html)
+  assert(html:find('<details class="runs calls by-user">', 1, true) == 1 and html:find(">Ran 2 actions<", 1, true) ~= nil and html:find(" · ", 1, true) == nil, html)
   assert(html:find("/go 7", 1, true) ~= nil and html:find('<div class="msg user">hello</div>', 1, true) ~= nil, html)
 end
 

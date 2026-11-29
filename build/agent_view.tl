@@ -239,6 +239,8 @@ local record View
   --- How long ago a UTC time ("2026-11-28 18:00:00") was, from `now` (Unix time): "5 min ago", "3 h ago", "2 d ago",
   --- else its day; "" for "".
   ago: function(started: string, now: integer): string
+  --- A group of actions as its row says it: "Running 3 actions", "Ran 3 actions", "Ran 3 actions (1 failed)".
+  actions_name: function(n: integer, done: boolean, failures?: integer): string
   --- The send and stop buttons and the status line; `live` is false once the session has ended.
   actions: function(state: View.State, live: boolean): string
 end
@@ -265,12 +267,12 @@ function View.user(text: string, pictures?: string): string
     calls[#calls + 1] = call
     left = after
   end
-  -- The same shut row as the agent's snippets; that you ran them shows in its look (the row of your prompts' color).
+  -- The same shut row as the agent's snippets, "Ran 2 actions"; that you ran them shows in its look (the row of your prompts' color).
   if #calls > 0 then
     local lines: mut {string} = {}
     for i, call in ipairs(calls) do lines[i] = '<p class="call ran">' .. esc(call) .. "</p>" end
     return '<details class="runs calls by-user"><summary><span class="gs user"><span class="st">›</span><span class="name">' ..
-      esc(table.concat(calls, " · ")) .. '</span></span></summary><div class="runbody">' .. table.concat(lines) ..
+      esc(View.actions_name(#calls, true)) .. '</span></span></summary><div class="runbody">' .. table.concat(lines) ..
       "</div></details>" .. View.user(left, pictures)
   end
   -- The page's start of a role's session ("[begin]", as /tutorial sends it): the session looks empty until it answers.
@@ -731,20 +733,23 @@ local record Item
   hint: string
 end
 
---- A group's summary line: "3 snippets", with a pulse until every one has answered, then ✓ (or ✗).
+--- A group of actions (snippets the agent ran, functions you ran) as its row says it: "Running 3 actions"
+--- until every one has answered, then "Ran 3 actions", or "Ran 3 actions (1 failed)".
+function View.actions_name(n: integer, done: boolean, failures?: integer): string
+  local failed = failures or 0
+  return (if done then "Ran " else "Running " end) .. plural.count(n, "action") ..
+    (if done and failed > 0 then " (" .. tostring(failed) .. " failed)" else "" end)
+end
+
+--- A group's summary line, with a pulse until every one has answered, then ✓ (or ✗).
 --- It is the span `g-N-sum`, swapped in place as results come, so the group's open or shut state stays.
 local function group_head(id: integer, g: View.Group, oob?: boolean): string
   local live = g.done < g.n
   local state = if live then "running" elseif g.bad > 0 then "bad" else "ok" end
   local status = if live then "…" elseif g.bad > 0 then "✗" else "✓" end
-  local meta = plural.count(g.n, "snippet")
-  local bits: mut {string} = {}
-  if g.bad > 0 then bits[#bits + 1] = tostring(g.bad) .. " failed" end
-  if live and g.done > 0 then bits[#bits + 1] = tostring(g.done) .. " done" end
   return '<span class="gs ' .. state .. '" id="g-' .. tostring(id) .. '-sum"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. '><span class="st">' .. status .. '</span>' ..
-    '<span class="name">' .. esc(meta) .. "</span>" ..
-    (if live and g.hint ~= "" then '<code class="hint">' .. esc(g.hint) .. "</code>" else '<span class="hint"></span>' end) ..
-    (if #bits > 0 then '<span class="meta">' .. esc(table.concat(bits, " · ")) .. "</span>" else "" end) .. "</span>"
+    '<span class="name">' .. esc(View.actions_name(g.n, not live, g.bad)) .. "</span>" ..
+    (if live and g.hint ~= "" then '<code class="hint">' .. esc(g.hint) .. "</code>" else '<span class="hint"></span>' end) .. "</span>"
 end
 
 --- A closed group row around its boxes.
@@ -1484,14 +1489,16 @@ function View.github(st: View.GithubState, said?: string): string
       elseif reach == "none" or reach == "account" then
         local fix = st.fix or install or "https://github.com/settings/installations"
         sub("The App does not reach <code>" .. esc(repo) .. "</code> yet. " ..
-          link(fix, if reach == "none" then "Install it" else "Add the repository" end) .. ", then check again.")
+            link(fix, if reach == "none" then "Install it" else "Add the repository" end) .. ", then check again.")
         buttons(check, signout)
       else
         sub("Could not check <code>" .. esc(repo) .. "</code>: " .. esc(st.why or "unknown") .. ".")
         buttons(check, signout)
       end
     else
-      if install ~= nil then sub("It reaches only the repositories you " .. link(install, "install the App on") .. ".") end
+      if install ~= nil then
+        sub("It reaches only the repositories you " .. link(install, "install the App on") .. ".")
+      end
       buttons(signout)
     end
   elseif st.state == "waiting" then
