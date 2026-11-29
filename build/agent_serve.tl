@@ -785,6 +785,13 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
   local keyed_set: {string: boolean} = {}
   local keyed_at = -1
+  --- The reader's key bindings ([`build.agent_keys`]): the AGENT_KEYS setting, nil where none.
+  local function keys_value(): string?
+    local value = options.library.value
+    if value == nil then return nil end
+    return value("AGENT_KEYS")
+  end
+
   local function settings_set(): {string: boolean}
     local now = Clock.monotonic_ns()
     if keyed_at < 0 or now - keyed_at > 1500 * 1000 * 1000 then
@@ -1638,7 +1645,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local settings = settings_set()
     return {
       q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
-      times = Cookies.parse(req:header("cookie"))["agent_times"], keys = Cookies.parse(req:header("cookie"))["agent_keys"], clock = prefs_of(req).clock, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
+      times = Cookies.parse(req:header("cookie"))["agent_times"], keys = keys_value(), clock = prefs_of(req).clock, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
       live = live_rows, working = working, asleep = asleep(p), sessions = sessions, shown = viewing(req, lane),
       root = meta, models = options.library.models, projects = shown_projects, can_project = options.library.new_project ~= nil,
       keyed = settings["OPENROUTER_API_KEY"] == true,
@@ -1857,9 +1864,10 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if cmd == "keys" then
         -- "/keys up C-k ArrowUp" binds an action's keys ("/keys up" alone gives back its defaults), "/keys reset [up]"
-        -- gives back one or all. The reader's keys are the page's agent_keys cookie; the page gets the new table now.
+        -- gives back one or all. They are the AGENT_KEYS setting (settings.db), so every browser has them; the page
+        -- gets the new table now.
         local over: mut {string: {string}} = {}
-        for k, list in pairs(Keys.parse(Cookies.parse(req:header("cookie"))["agent_keys"])) do over[k] = list end
+        for k, list in pairs(Keys.parse(keys_value())) do over[k] = list end
         local name, found_rest = given:match("^(%S+)%s*(.-)%s*$")
         local rest = found_rest or ""
         if name == "reset" then
@@ -1875,9 +1883,9 @@ function Serve.build(options: Serve.Options): Serve.Built
           return ui_fail("no action " .. tostring(name))
         end
         local value = Keys.format(over)
+        local ok, trouble = options.library.set("AGENT_KEYS", if value == "" then nil else value end)
+        if not ok then return ui_fail("the key bindings: " .. trouble) end
         local res = ui_html("")
-        local ok, trouble = Cookies.set(res, "agent_keys", value, { secure = secure, same_site = "Strict", path = "/", max_age = (if value == "" then 0 else 400 * 86400 end), http_only = false })
-        if not ok then return ui_fail(tostring(trouble)) end
         local merged = Keys.merged(value)
         local detail: mut {string: Json.Value} = {}
         for k, list in pairs(merged) do
@@ -2299,9 +2307,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
   }
 
-  -- The key table, with the reader's keys from the agent_keys cookie, as a script app.js finds already run.
-  routes[#routes + 1] = Web.get("/keys.js", function(req: Web.Request): Web.Response
-    return Web.text(Keys.script(Cookies.parse(req:header("cookie"))["agent_keys"]),
+  -- The key table, with the reader's keys from the AGENT_KEYS setting, as a script app.js finds already run.
+  routes[#routes + 1] = Web.get("/keys.js", function(_req: Web.Request): Web.Response
+    return Web.text(Keys.script(keys_value()),
       { headers = { ["content-type"] = "text/javascript; charset=utf-8", ["cache-control"] = "no-store" } })
   end)
   for _, one in ipairs(FILES) do

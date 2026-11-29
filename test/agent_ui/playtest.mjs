@@ -900,7 +900,7 @@ if (process.env.SERVE_MATCH) {
   check(/third question/.test((await curOf()).text), "find takes a pattern");
   await p.keyboard.press("Escape");
   check(await curOf() === null && await p.evaluate(() => document.activeElement.id === "text"), "Esc in the log goes back to the line");
-  // /keys: the reader's own keys, kept in a cookie and served in /keys.js; /keys reset gives back the defaults.
+  // /keys: the reader's own keys, kept in settings (AGENT_KEYS) and served in /keys.js; /keys reset gives back the defaults.
   const runLine = async (query, row) => {
     await p.fill("#text", "");
     await p.focus("#text");
@@ -909,7 +909,9 @@ if (process.env.SERVE_MATCH) {
     await p.keyboard.press("Enter");
   };
   await runLine("/keys down C-j ArrowDown", "/keys down C-j ArrowDown");
-  await p.waitForFunction(() => document.cookie.includes("agent_keys=down:C-j"), null, { timeout: 5000 }).catch(() => {});
+  const served = () => p.evaluate(async () => (await fetch("/keys.js", { cache: "no-store" })).text());
+  for (let i = 0; i < 20 && !(await served()).includes('"down":["C-j","ArrowDown"]'); i++) await p.waitForTimeout(100);
+  check((await served()).includes('"down":["C-j","ArrowDown"]') && !(await p.evaluate(() => document.cookie)).includes("keys"), "/keys keeps the binding on the server, not in a cookie");
   const ctrlJ = async () => {
     await p.fill("#text", "");
     await p.focus("#text");
@@ -926,7 +928,7 @@ if (process.env.SERVE_MATCH) {
   await p.waitForSelector("#link.up");
   check(await ctrlJ(), "the reader's keys stay after a reload");
   await runLine("/keys reset", "/keys reset");
-  await p.waitForFunction(() => !document.cookie.includes("agent_keys="), null, { timeout: 5000 }).catch(() => {});
+  for (let i = 0; i < 20 && (await served()).includes("C-j"); i++) await p.waitForTimeout(100);
   check(!(await ctrlJ()), "/keys reset gives back the defaults");
   await p.fill("#text", "");
 

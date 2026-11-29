@@ -1,6 +1,6 @@
 --- The page's key bindings: one table of actions, each with the keys it takes by default, which the reader may
---- change with /keys (kept in the page's agent_keys cookie, as "up:C-k~ArrowUp|copy:y": a cookie holds no spaces). The page reads the table, with the reader's keys
---- in place of the defaults, from /keys.js, loaded before app.js; a /keys change sends it again.
+--- change with /keys (kept as the AGENT_KEYS setting, as "up:C-k~ArrowUp|copy:y"). The page reads the table, with
+--- the reader's keys in place of the defaults, from /keys.js, loaded before app.js; a /keys change sends it again.
 ---
 --- A key is written as the page's KeyboardEvent.key with its modifiers first: "C-" Ctrl, "M-" ⌘ (Meta), "A-"
 --- Alt (⌥), "S-" Shift. A single letter or sign carries its own Shift ("G" is Shift+g), so "S-" goes only on
@@ -17,9 +17,9 @@ local record Keys
     keys: {string}
   end
   ACTIONS: {Keys.Action}
-  --- The reader's keys from the cookie's value: action name to keys. Names not known and keys not valid are left out.
+  --- The reader's keys from the setting's value: action name to keys. Names not known and keys not valid are left out.
   parse: function(cookie?: string): {string: {string}}
-  --- The cookie's value for `over`.
+  --- The setting's value for `over`.
   format: function(over: {string: {string}}): string
   --- Each action's keys: the reader's where given, else the defaults.
   merged: function(cookie?: string): {string: {string}}

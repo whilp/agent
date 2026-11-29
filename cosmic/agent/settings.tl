@@ -36,6 +36,7 @@ Settings.NAMES = {
   OPENROUTER_API_KEY = "the OpenRouter API key, for the models OpenRouter names (openai/gpt-5, say)",
   GITHUB_TOKEN = "a GitHub token the agent pushes and opens pull requests with, in place of signing in",
   GITHUB_CLIENT_ID = "the client ID of the GitHub App to sign in with, in place of the one cosmic ships",
+  AGENT_KEYS = "the page's key bindings that differ from the defaults, as /keys sets them (\"up:C-k~ArrowUp|copy:y\")",
   CONTEXT_TARGET = "the session length to aim for, in tokens (250000 where unset): the page shows the context as a share of it",
 }
 Settings.MAX_VALUE = 4096

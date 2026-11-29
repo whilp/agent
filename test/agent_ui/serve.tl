@@ -14,6 +14,7 @@ local type Sessions = require("cosmic.agent.sessions")
 
 local port = math.tointeger(tonumber(arg[1] or "8099")) or 8099
 local set: mut {string: boolean} = { ANTHROPIC_API_KEY = true }
+local values: mut {string: string} = {}
 -- FAKE_BROKEN=1: the library fails, to see how the page tells it.
 local broken = Env.get("FAKE_BROKEN") == "1"
 
@@ -165,8 +166,10 @@ local library: Serve.Library = {
   set = function(name: string, value?: string): boolean, string
     if broken then return false, "the settings file is read only" end
     set[name] = value ~= nil
+    if value == nil then values[name] = nil else values[name] = value end
     return true, ""
   end,
+  value = function(name: string): string? return values[name] end,
   models = function(): {Json.Value}?, string
     if broken then return nil, "OpenRouter: HTTP 503" end
     return { { id = "openai/gpt-5", name = "GPT-5", prompt = 1.25, completion = 10 },

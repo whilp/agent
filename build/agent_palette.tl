@@ -44,7 +44,7 @@ local record Palette
     --- Whether every message shows its time ("on") or only on hover and on the marked prompt ("off", the default),
     --- from the page's cookie.
     times?: string
-    --- The page's agent_keys cookie: the reader's own keys ([`build.agent_keys`]).
+    --- The AGENT_KEYS setting: the reader's own keys ([`build.agent_keys`]).
     keys?: string
     --- How times are written: "12", "24", or "" (the locale's own), from the page's cookie.
     clock?: string
