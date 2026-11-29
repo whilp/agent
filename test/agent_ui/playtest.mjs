@@ -218,6 +218,32 @@ check(await p.inputValue("#text") === "", "/connect prints into the log, and the
 check(!(await p.textContent("#log")).includes("sk-test-secret"), "the log never shows the key");
 await shot(p, "4-desktop-connect");
 
+// Type: with every fold open, each piece of text is IBM Plex at 16, 14 or 12 px, weight 400 or 600,
+// mono upright (no italic Plex Mono is served), and figures tabular. The stylesheet test checks app.css;
+// this catches what the browser adds (<small> at 83%, <strong> at 700, em sizes compounding).
+{
+  const off = await p.evaluate(() => {
+    const shut = [...document.querySelectorAll("details:not([open])")];
+    shut.forEach((d) => { d.open = true; });
+    const bad = new Set();
+    for (const e of document.querySelectorAll("body *")) {
+      const text = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+      if (!text || !e.getClientRects().length) continue;
+      const cs = getComputedStyle(e), fam = cs.fontFamily.split(",")[0].replace(/"/g, "").trim();
+      const why = [];
+      if (!fam.startsWith("IBM Plex")) why.push(fam);
+      if (!["16px", "14px", "12px"].includes(cs.fontSize)) why.push(cs.fontSize);
+      if (!["400", "600"].includes(cs.fontWeight)) why.push("weight " + cs.fontWeight);
+      if (fam === "IBM Plex Mono" && cs.fontStyle !== "normal") why.push("mono " + cs.fontStyle);
+      if (/\d/.test(text) && !cs.fontVariantNumeric.includes("tabular-nums")) why.push("proportional figures");
+      if (why.length) bad.add(`${e.tagName.toLowerCase()}.${[...e.classList].join(".")} "${text.slice(0, 20)}": ${why.join(", ")}`);
+    }
+    shut.forEach((d) => { d.open = false; });
+    return [...bad];
+  });
+  check(off.length === 0, "all text keeps to the type scale" + (off.length ? ": " + off.slice(0, 5).join(" | ") : ""));
+}
+
 
 // The composer's bar sits under the text, inside its box: the picture button and the model on the
 // left, Send on the right, all on one line, however many lines the text has.

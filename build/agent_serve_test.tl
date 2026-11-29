@@ -323,6 +323,47 @@ local function test_the_script_writes_no_markup_but_the_servers()
   end)
 end
 
+--- The type rules of the page (doc: IBM Plex Sans and Mono served from here; sizes 16/14/12 and weights
+--- 400/600 only; rounded corners): every size, weight, family and corner in app.css is one of these.
+local function test_the_stylesheet_keeps_to_the_type_scale()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local css = get(client, "/app.css").body:gsub("/%*.-%*/", "")
+    local faces = 0
+    for face in css:gmatch("@font%-face%s*(%b{})") do
+      faces = faces + 1
+      assert(face:find('font%-family: "IBM Plex %a+";') ~= nil, face)
+      assert(face:find('src: url%("/plex%-[%w%-]+%.woff2"%)') ~= nil, face)
+    end
+    assert(faces >= 4, tostring(faces))
+    local rest = css:gsub("@font%-face%s*%b{}", "")
+    local sizes: {string: boolean} = { ["var(--t-body)"] = true, ["var(--t-ui)"] = true, ["var(--t-small)"] = true, ["inherit"] = true }
+    for name, px in rest:gmatch("%-%-t%-(%a+):%s*([^;]+);") do
+      assert(({ body = "16px", ui = "14px", small = "12px" })[name] == px, name .. " " .. px)
+    end
+    for prop, raw in rest:gmatch("([%a%-]+)%s*:%s*([^;{}]+)") do
+      local value = raw:gsub("%s*!important", ""):match("^%s*(.-)%s*$")!
+      if prop == "font-size" then
+        assert(sizes[value] == true, "font-size: " .. value)
+      elseif prop == "font-weight" then
+        assert(value == "400" or value == "600", "font-weight: " .. value)
+      elseif prop == "font-family" then
+        assert(value == "var(--sans)" or value == "var(--mono)" or value == "inherit", "font-family: " .. value)
+      elseif prop == "font-style" then
+        error("font-style: " .. value .. " (no italic Plex Mono is served; the faces set the style)")
+      elseif prop == "font" and value ~= "inherit" then
+        local weight, size, family = value:match("^([46]?0?0?)%s*(var%(%-%-t%-%a+%))[/%d.]*%s+(var%(%-%-%a+%))$")
+        assert(size ~= nil and sizes[size] == true and (weight == "" or weight == "400" or weight == "600")
+          and (family == "var(--sans)" or family == "var(--mono)"), "font: " .. value)
+      elseif prop:sub(1, 2) ~= "--" and prop:find("radius$") ~= nil then
+        assert(value:find("^var%(%-%-radius[%a%-]*%)$") ~= nil or value == "0" or value == "999px" or value == "50%"
+          or value == "inherit", prop .. ": " .. value)
+      end
+    end
+  end)
+end
+
 local function test_a_messages_words_are_its_text_blocks()
   assert(Serve.words("plain") == "plain")
   assert(Serve.words(Json.array({ { type = "text", text = "a" }, { type = "tool_use", id = "t" },
