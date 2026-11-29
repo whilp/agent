@@ -1,11 +1,11 @@
 "use strict";
-// The page is htmx: the server renders every message, tool box, status and palette row, and the
+// The page is htmx: the server renders every message, tool box, status and "/" row, and the
 // SSE extension swaps them in. This script does only what htmx does not: the keys of the
-// command palette, keeping the log at its end, the composer's Enter and height, and the reload
+// line's "/" calls, keeping the log at its end, the composer's Enter and height, and the reload
 // when the page's files change.
 const $ = (id) => document.getElementById(id);
-const scroller = $("scroller"), box = $("text"), form = $("form"), palette = $("palette"), q = $("q");
-const results = $("results"), settings = $("settings"), jump = $("jump"), notice = $("notice");
+const scroller = $("scroller"), box = $("text"), form = $("form");
+const settings = $("settings"), jump = $("jump"), notice = $("notice");
 // The composer's text; .typed on its box lights Send.
 const val = () => box.value;
 function typed() { box.closest(".field").classList.toggle("typed", val().trim() !== ""); }
@@ -66,7 +66,7 @@ new ResizeObserver(fit).observe(form);
 // A swipe on what does not scroll (the header, the composer's bar, a short composer) must not drag
 // the whole page: iOS would rubber-band it, and the page would bob while the viewport settles.
 // Only the log, lists, code and a composer with more text than shows may take a swipe.
-const SCROLLS = "#scroller, #past, #results, #chips, #settings-body, pre, .returned, .msg.md table";
+const SCROLLS = "#scroller, #past, #slash, #chips, #settings-body, pre, .returned, .msg.md table";
 // A scroller at its end must not take a swipe further either: iOS would bounce it, and the bounce
 // pulls the visual viewport (and the composer) along. So a swipe past an end is stopped, and on the
 // log, a swipe down with the keyboard up puts the keyboard away, as in Messages.
@@ -326,18 +326,6 @@ form.addEventListener("htmx:afterRequest", (ev) => {
   stuck = true;
 });
 
-// A slash command in the composer is the page's own, not a prompt: "/sessions" (or "/list") opens
-// the session list, whatever the keyboard.
-form.addEventListener("htmx:beforeRequest", (ev) => {
-  if (ev.target !== form) return;
-  const m = val().trim().match(/^\/(sessions|list)$/i);
-  if (!m) return;
-  ev.preventDefault();
-  setVal("");
-  grow();
-  try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
-  openSessions();
-});
 
 // A request that failed with no fragment of its own (the server is down, say) says so.
 document.body.addEventListener("htmx:sendError", () => say("The server did not answer. Is it running?"));
@@ -363,148 +351,22 @@ new MutationObserver(() => {
 }).observe(notice, { childList: true });
 notice.addEventListener("click", dismiss);
 
-// The command palette: ⌘K or Ctrl+K opens it; the server searches; arrows move, Enter runs.
-function items() { return [...results.querySelectorAll(".item:not([disabled])")]; }
-function pick(i) {
-  const all = items();
-  all.forEach((el, j) => el.setAttribute("aria-selected", String(j === i)));
-  if (all[i]) all[i].scrollIntoView({ block: "nearest" });
-}
-function picked() { return items().findIndex((el) => el.getAttribute("aria-selected") === "true"); }
-// `start` is the search it opens on ("session ", "model "): its rows (fetched ahead) are in before the
-// dialog is shown, so the first paint is the picker itself, not the full list and then the scope.
-function openPalette(start = "") {
-  if (palette.open) { palette.close(); return; }
-  if (settings.open) settings.close();
-  q.value = start;
-  waiting = false;
-  // The plain palette is a search: its field takes the keyboard at once. iOS raises the keyboard only for a
-  // focus inside the tap's own handler, so this runs before any await or swap. A scoped list (the model, the
-  // effort, the sessions) is picked by a tap: there the keyboard would cover it, so its field wakes on a tap.
-  const quiet = coarse && start !== "";
-  q.readOnly = quiet;
-  warmed(start);
-  palette.showModal();
-  if (quiet) q.blur(); else q.focus();
-  htmx.trigger(q, "palette");
-}
-$("open-palette").addEventListener("click", () => openPalette());
-modelChip.addEventListener("click", () => openPalette("model "));
-effortChip.addEventListener("click", () => openPalette("effort "));
+// The footer's words and ⌘K put a call in the line ("/" below): the model, the effort, another session.
+$("fn").addEventListener("click", () => line("/"));
+modelChip.addEventListener("click", () => line("/model "));
+effortChip.addEventListener("click", () => line("/effort "));
 // A tap on the meter shows its share in place, and another hides it: no toast.
 meter.addEventListener("click", () => meter.classList.toggle("show"));
-// The session picker: the palette's "session " scope (its rows carry model, size, cost and day; the
-// "All sessions" row there opens the full list page).
-function openSessions() { if (palette.open) palette.close(); openPalette("session "); }
-$("sessions-link").addEventListener("click", openSessions);
-q.addEventListener("click", () => { if (q.readOnly) { q.readOnly = false; q.blur(); q.focus(); } });
 document.addEventListener("keydown", (ev) => {
-  if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); openPalette(); }
+  if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); line("/go "); }
 });
-// The group a row is under: the nearest group title before it.
-function groupOf(el) {
-  for (let at = el && el.previousElementSibling; at; at = at.previousElementSibling) {
-    if (at.classList.contains("group")) return at.textContent.trim();
-  }
-  return "";
-}
-function search(text) { q.value = text; warmed(text); htmx.trigger(q, "palette"); }
-
-// The pickers people open most are fetched ahead, so the palette shows rows at once; the server's
-// fresh answer replaces them a moment later.
-const warm = new Map();
-let shownHtml = null;
-const WARM = ["", "session ", "model ", "effort "];
-function prefetch() {
-  for (const text of WARM) {
-    let base = {};
-    try { base = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { /* none */ }
-    fetch("/ui/palette?q=" + encodeURIComponent(text), { headers: { ...base, "HX-Request": "true", "HX-Current-URL": location.href } })
-      .then((r) => r.ok ? r.text() : null).then((html) => { if (html != null) warm.set(text, html); }).catch(() => {});
-  }
-}
-function warmed(text) {
-  moved = -1;
-  const html = warm.get(text);
-  // Never under a request on its way: htmx would abort it.
-  if (html == null || document.querySelector("#palette .htmx-request")) return;
-  shownHtml = html;
-  // htmx makes the nodes (and wires their attributes): the script writes no markup itself.
-  htmx.swap(results, html, { swapStyle: htmx.config.defaultSwapStyle });
-  pick(0);
-}
-setTimeout(prefetch, 800);
-palette.addEventListener("close", () => setTimeout(prefetch, 300));
-q.addEventListener("keydown", (ev) => {
-  const n = items().length;
-  const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
-  if (ev.key === "Escape") { ev.preventDefault(); palette.close(); }
-  else if (ev.key === "ArrowDown" || (ctrl && ev.key === "n")) { ev.preventDefault(); pick((picked() + 1) % n); moved = picked(); }
-  else if (ev.key === "ArrowUp" || (ctrl && ev.key === "p")) { ev.preventDefault(); pick((picked() - 1 + n) % n); moved = picked(); }
-  else if (ev.key === "Tab" && !ev.shiftKey) {
-    // Tab drills into the picked row's group: the search is then that group's alone.
-    ev.preventDefault();
-    const g = groupOf(items()[Math.max(0, picked())]);
-    if (g && !results.querySelector(".scope")) search(g.toLowerCase() + " ");
-  }
-  else if (ev.key === "Backspace" && results.querySelector(".scope") && /^\s*[a-z]+:?\s+$/i.test(q.value)) {
-    // Backspace on a bare scope leaves it at once.
-    ev.preventDefault(); search("");
-  }
-  else if (ev.key === "Enter") {
-    ev.preventDefault();
-    // Rows for what was typed may still be on their way: run the pick once they are in.
-    if (shownFor !== q.value || results.querySelector(".htmx-added")) {
-      waiting = true;
-      if (asked !== q.value) htmx.trigger(q, "palette");
-    } else runPicked();
-  }
-});
-let asked = null, shownFor = null, waiting = false;
-function runPicked() {
-  const one = items()[Math.max(0, picked())];
-  if (one) one.click();
-}
-q.addEventListener("htmx:configRequest", (ev) => { asked = ev.detail.parameters.q; });
-// A fresh answer keeps a pick the keys moved to (rows shown ahead from the prefetch may have been
-// moved through already); else the first row.
-let moved = -1;
-q.addEventListener("input", () => { moved = -1; });
-results.addEventListener("htmx:afterSwap", () => pick(moved >= 0 ? Math.min(moved, items().length - 1) : 0));
-function settled() {
-  shownFor = asked;
-  if (waiting && shownFor === q.value) { waiting = false; runPicked(); }
-}
-results.addEventListener("htmx:afterSettle", settled);
-// An answer that is the very rows already shown (from the prefetch) swaps nothing: no repaint, no blip.
-results.addEventListener("htmx:beforeSwap", (ev) => {
-  if (ev.detail.target !== results) return;
-  if (ev.detail.serverResponse !== shownHtml) { shownHtml = ev.detail.serverResponse; return; }
-  ev.detail.shouldSwap = false;
-  settled();
-});
-results.addEventListener("pointermove", (ev) => {
-  const el = ev.target.closest(".item");
-  if (el && !el.disabled) pick(items().indexOf(el));
-});
-// A row runs a request: the palette closes once its answer is in, so nothing flashes between the
-// palette and what replaces it (the settings dialog opens first, then the palette goes).
-results.addEventListener("htmx:afterRequest", () => { palette.close(); });
-// A row that only does something (a model, a stop, a resume: it swaps nothing in) closes the palette as it is tapped,
-// not a round trip later. A row that opens a page or settings waits for it, and shows that it is working.
-results.addEventListener("htmx:beforeRequest", (ev) => {
-  const row = ev.detail && ev.detail.elt;
-  if (row && row.matches && row.matches(".item[hx-post]")) palette.close();
-});
-palette.addEventListener("close", () => { if (!settings.open && !coarse) box.focus(); });
-for (const d of [palette, settings]) {
-  d.addEventListener("click", (ev) => { if (ev.target === d) d.close(); });
-}
+settings.addEventListener("close", () => { if (!coarse) box.focus(); });
+settings.addEventListener("click", (ev) => { if (ev.target === settings) settings.close(); });
 // Settings open once their form is in.
 document.body.addEventListener("htmx:afterSwap", (ev) => {
   const t = ev.detail && ev.detail.target;
   if (!t) return;
-  if (t.id === "settings-body" && !settings.open) { settings.showModal(); palette.close(); }
+  if (t.id === "settings-body" && !settings.open) { settings.showModal(); slashClose(); }
   if (t.id === "settings-body") {
     // A picker row names one setting (?at=): show it, and put the cursor in its field.
     const at = t.querySelector(".at");
@@ -666,9 +528,10 @@ document.addEventListener("touchmove", (ev) => {
 }, { passive: true });
 for (const name of ["touchend", "touchcancel"]) document.addEventListener(name, () => clearTimeout(pressTimer), { passive: true });
 
-// "/" in the composer: a line that starts with it shows the palette's rows for the words after it, over
-// the composer. Arrows (or Ctrl+N/P) move, Tab goes into the row's group, Enter runs the row, Esc closes.
-// A line that matches no row is sent as it is.
+// "/" in the composer calls a function: the line grows up into the server's rows (build/agent_line.tl), the
+// functions whose names fit, then once a space follows a name, its argument values. Arrows (or Ctrl+N/P) move,
+// Tab or Enter on a function puts "/name " in the line, Enter on a value runs it, Esc closes (and gives back
+// what the line held before ⌘K or a chip put a call in it). A line that matches no row is sent as it is.
 const slash = document.createElement("div");
 slash.id = "slash";
 slash.setAttribute("role", "listbox");
@@ -686,32 +549,36 @@ function slashQuery() {
   const m = val().match(/^\/([^\n]*)$/);
   return m ? m[1] : null;
 }
-function slashClose() { slash.hidden = true; slash.replaceChildren(); }
+function slashClose() { slash.hidden = true; slash.replaceChildren(); form.classList.remove("picking"); }
+// What the line held before a call was put in it: Esc, or the call's run, gives it back.
+let stash = null;
+function line(text) {
+  if (stash === null && !val().startsWith("/")) stash = val();
+  draft(text);
+  box.focus();
+  caretEnd();
+  slashShow();
+}
+function unstash() { const s = stash; stash = null; draft(s || ""); }
+function fill(row) { draft(row.dataset.fill); box.focus(); caretEnd(); slashShow(); }
 async function slashShow() {
   const query = slashQuery();
-  if (query === null || val() === slashShut || /^(sessions|list)$/i.test(query.trim())) { slashClose(); return; }
+  if (query === null || val() === slashShut) { slashClose(); return; }
   slashShut = "";
   const n = ++slashAsked;
   let base = {};
   try { base = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { /* none */ }
   let html = null;
   try {
-    const res = await fetch("/ui/palette?q=" + encodeURIComponent(query), { headers: { ...base, "HX-Request": "true", "HX-Current-URL": location.href } });
+    const res = await fetch("/ui/line?text=" + encodeURIComponent(query), { headers: { ...base, "HX-Request": "true", "HX-Current-URL": location.href } });
     html = res.ok ? await res.text() : null;
   } catch (err) { /* the server is away */ }
   if (n !== slashAsked || html === null || slashQuery() === null || slash.querySelector(".htmx-request")) return;
+  if (html.trim() === "") { slashClose(); return; }
   htmx.swap(slash, html, { swapStyle: htmx.config.defaultSwapStyle });
-  // A row that makes something of any words (a new child) fits every line: here only when asked for by name,
-  // so a line such as "/etc/hosts is gone" is sent as a prompt.
-  if (!/^\s*(new|child)\b/i.test(query)) {
-    for (const g of slash.querySelectorAll(".group")) {
-      if (g.textContent.trim() !== "New") continue;
-      for (let el = g.nextElementSibling; el && !el.matches(".group"); ) { const next = el.nextElementSibling; el.remove(); el = next; }
-      g.remove();
-    }
-  }
   if (!slashRows().length) { slashClose(); return; }
   slash.hidden = false;
+  form.classList.add("picking");
   slashPick(0);
 }
 box.addEventListener("input", slashShow);
@@ -721,19 +588,30 @@ box.addEventListener("keydown", (ev) => {
   const n = slashRows().length;
   const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
   let used = true;
-  if (ev.key === "Escape") { slashShut = val(); slashClose(); }
+  if (ev.key === "Escape") { if (stash !== null) { unstash(); slashClose(); } else { slashShut = val(); slashClose(); } }
   else if (n && (ev.key === "ArrowDown" || (ctrl && ev.key === "n"))) slashPick((slashPicked() + 1) % n);
   else if (n && (ev.key === "ArrowUp" || (ctrl && ev.key === "p"))) slashPick((slashPicked() - 1 + n) % n);
   else if (ev.key === "Tab" && !ev.shiftKey && n) {
-    const g = groupOf(slashRows()[Math.max(0, slashPicked())]);
-    if (g && !slash.querySelector(".scope")) { draft("/" + g.toLowerCase() + " "); slashShow(); }
+    const row = slashRows()[Math.max(0, slashPicked())];
+    if (row.dataset.fill) fill(row);
   }
   else if (ev.key === "Enter" && !ev.shiftKey && n) slashRows()[Math.max(0, slashPicked())].click();
   else used = false;
   if (used) { ev.preventDefault(); ev.stopImmediatePropagation(); }
 }, true);
-// A row ran: the "/" line was a command, not a prompt.
-slash.addEventListener("htmx:beforeRequest", () => { draft(""); try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
+// A function row fills the line; any other row runs, and the "/" line was a call, not a prompt.
+slash.addEventListener("click", (ev) => {
+  const row = ev.target instanceof Element ? ev.target.closest(".item[data-fill]") : null;
+  if (row) { ev.preventDefault(); fill(row); }
+});
+// Send (a tap on a phone) with rows open runs the picked row, as Enter does: the line is a call.
+form.addEventListener("htmx:beforeRequest", (ev) => {
+  if (ev.target !== form || slash.hidden || !slashRows().length) return;
+  ev.preventDefault();
+  const row = slashRows()[Math.max(0, slashPicked())];
+  setTimeout(() => row.click());
+});
+slash.addEventListener("htmx:beforeRequest", () => { unstash(); if (!val()) try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
 slash.addEventListener("htmx:afterRequest", () => setTimeout(slashClose));
 slash.addEventListener("pointerdown", (ev) => ev.preventDefault());
 slash.addEventListener("pointermove", (ev) => {
@@ -778,7 +656,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
   const t = ev.target;
   if (t instanceof Element && t.closest("input, textarea, select, [contenteditable], dialog")) return;
-  if (palette.open || settings.open || !menu.hidden) return;
+  if (settings.open || !menu.hidden) return;
   const key = ev.key;
   if (key === "j" || key === "k") {
     ev.preventDefault();

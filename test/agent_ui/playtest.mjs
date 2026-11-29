@@ -114,48 +114,48 @@ await p.waitForSelector("#log .msg.bad >> text=429", { timeout: 4000 });
 check(true, "a failed turn shows its error");
 check((await p.getAttribute("#send", "aria-label")) === "Send", "after a failure the composer sends again");
 
-// The palette: ⌘K, server-side search, arrows, Enter.
-await p.keyboard.press("Control+k");
-await p.waitForSelector("#palette[open] #results .item");
-check(await p.locator("#results .item").count() > 3, "⌘K opens the palette with its commands");
+// The line: "/" lists the functions; Tab on one puts its name in the line and lists its values; Enter runs one.
+await p.focus("#text");
+await p.keyboard.type("/");
+await p.waitForSelector("#slash:not([hidden]) .item[data-fill]");
+check(await p.locator("#slash .item").count() > 3, "\"/\" lists the functions over the composer");
 await shot(p, "2-desktop-palette");
+await p.keyboard.type("mo");
+await p.waitForFunction(() => document.querySelector("#slash .item")?.dataset.fill === "/model ");
+await p.keyboard.press("Tab");
+await p.waitForFunction(() => document.getElementById("text").value === "/model " && /Opus/.test(document.getElementById("slash").textContent));
+check(true, "Tab on a function puts its name in the line and lists its values");
 await p.keyboard.type("haiku");
-await p.waitForFunction(() => { const all = document.querySelectorAll("#results .item"); return all.length > 0 && all.length < 4 && all[0].textContent.startsWith("Haiku"); });
-check(true, "the search narrows the rows on the server");
-if (process.env.DEBUG) console.log(await p.locator("#results").innerHTML(), await p.textContent("#send"));
+await p.waitForFunction(() => { const all = [...document.querySelectorAll("#slash .item")]; return all.length > 0 && all.length < 4 && all.some((el) => el.textContent.startsWith("Haiku")); }, null, { timeout: 5000 })
+  .catch(async (e) => { console.log("DBG", await p.locator("#slash").innerHTML()); throw e; });
+check(true, "the values narrow on the server");
 await p.keyboard.press("Enter");
 await p.waitForFunction(() => /haiku/i.test(document.getElementById("model-chip").textContent));
-check(!(await p.locator("#palette").evaluate((d) => d.open)), "running a row closes the palette");
-await p.keyboard.press("Control+k");
-await p.keyboard.type("model openai/gpt-5");
-await p.waitForSelector("#results .item >> text=GPT-5");
+check(await p.isHidden("#slash") && await p.inputValue("#text") === "", "running a value closes the rows and empties the line");
+await p.keyboard.type("/model openai/gpt-5");
+await p.waitForSelector("#slash .item >> text=GPT-5");
 check(true, "an OpenRouter model is found by its name");
 await p.keyboard.press("Escape");
+await p.fill("#text", "");
 
-// Scopes: a first word naming a group searches that group alone; Tab drills in; Backspace leaves.
+// ⌘K puts "/go " in the line: the sessions; Esc gives back what the line held.
+await p.fill("#text", "half a thought");
 await p.keyboard.press("Control+k");
-await p.keyboard.type("session ");
-await p.waitForSelector('#results .scope[data-scope="Session"]');
-check(await p.locator("#results .item").count() === await p.locator("#results .item[hx-push-url^='/s/']").count(), "\"session \" shows only sessions");
+await p.waitForFunction(() => document.getElementById("text").value === "/go " && document.querySelector("#slash:not([hidden]) .item[hx-push-url^='/s/']"));
+check(await p.locator("#slash .item[data-fill]").count() === 0, "⌘K lists the sessions");
 await shot(p, "2b-desktop-scope");
-await p.keyboard.press("Backspace");
-await p.waitForFunction(() => !document.querySelector("#results .scope") && document.getElementById("q").value === "");
-check(true, "Backspace on a bare scope searches all again");
-await p.waitForFunction(() => document.querySelectorAll("#results .item").length > 3);
 await p.keyboard.press("Control+n");
 await p.keyboard.press("Control+n");
 await p.keyboard.press("Control+p");
-check(await p.evaluate(() => [...document.querySelectorAll("#results .item")].findIndex((el) => el.getAttribute("aria-selected") === "true")) === 1, "Ctrl+N and Ctrl+P move the pick");
-await p.keyboard.press("Tab");
-await p.waitForSelector("#results .scope");
-check(/^[a-z]+ $/.test(await p.inputValue("#q")), "Tab drills into the picked row's group");
+check(await p.evaluate(() => [...document.querySelectorAll("#slash .item")].findIndex((el) => el.getAttribute("aria-selected") === "true")) === 1, "Ctrl+N and Ctrl+P move the pick");
 await p.keyboard.press("Escape");
+check(await p.inputValue("#text") === "half a thought" && await p.isHidden("#slash"), "Esc gives back the line's words");
+await p.fill("#text", "");
 
 // Sessions: each has its own URL; Back returns; a direct load of /s/5 shows it.
 await p.keyboard.press("Control+k");
 await p.keyboard.type("flaky");
-if (process.env.DEBUG) { await p.waitForTimeout(500); console.log(await p.locator("#results").innerHTML(), await p.evaluate(() => document.getElementById("palette").open)); }
-await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("#6"));
+await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("#6"));
 await p.keyboard.press("Enter");
 await p.waitForSelector("#pastbar");
 check(new URL(p.url()).pathname === "/s/6", "opening a session pushes its URL");
@@ -187,25 +187,13 @@ await p.waitForSelector("#link.up");
 await p.waitForTimeout(500);
 check(await users() === before, `a reload shows each message once (${before})`);
 
-// Settings: open from the palette, save a value.
-await p.keyboard.press("Control+k");
-await p.keyboard.type("settings");
-await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Settings"));
-// Count the frames where neither dialog is open while the row runs (a flash), over a slow network.
-await p.route("**/ui/settings", async (r) => { await new Promise((ok) => setTimeout(ok, 300)); await r.continue(); });
-await p.evaluate(() => {
-  window.gaps = 0;
-  const tick = () => {
-    const open = (id) => document.getElementById(id).open;
-    if (!open("palette") && !open("settings")) window.gaps++;
-    if (!open("settings")) requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
-});
+// Settings: /settings opens them; save a value.
+await p.focus("#text");
+await p.keyboard.type("/settings");
+await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/settings"));
 await p.keyboard.press("Enter");
 await p.waitForSelector("#settings[open] form");
-check(await p.evaluate(() => window.gaps) === 0, "the palette gives way to the settings with no frame between");
-await p.unroute("**/ui/settings");
+check(await p.inputValue("#text") === "", "/settings opens the settings, and the line is empty after it");
 await p.fill("#settings-body form:nth-of-type(1) input[type=password]", "sk-test");
 await p.click("#settings-body form:nth-of-type(1) button[type=submit]");
 await p.waitForSelector("#settings-body >> text=is saved");
@@ -231,15 +219,15 @@ await p.dispatchEvent("#text", "input");
 check(await aligned(p), "and with one empty line");
 check((await p.textContent("#model-chip")).trim() !== "", "the bar names the model");
 
-// Themes: the main one is GitHub Dark Colorblind; a palette row picks another, and it stays.
+// Themes: the main one is GitHub Dark Colorblind; /theme picks another, and it stays.
 const bg = () => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
 check(await bg() === "rgb(13, 17, 23)", "the main theme is GitHub Dark Colorblind");
-await p.keyboard.press("Control+k");
-await p.keyboard.type("theme light");
-await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.includes("Light Colorblind"));
+await p.focus("#text");
+await p.keyboard.type("/theme light");
+await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.includes("Light Colorblind"));
 await p.keyboard.press("Enter");
 await p.waitForFunction(() => document.documentElement.dataset.theme === "github-light-colorblind");
-await p.waitForFunction(() => !document.getElementById("palette").open);
+await p.waitForFunction(() => document.getElementById("slash").hidden);
 check(await bg() === "rgb(255, 255, 255)", "a Theme row sets the theme");
 check(await p.getAttribute('meta[name="theme-color"]', "content") === "#ffffff", "the bar's color follows the theme");
 await p.reload();
@@ -247,9 +235,9 @@ await p.waitForSelector("#link.up");
 check(await bg() === "rgb(255, 255, 255)", "the theme stays across a reload");
 await shot(p, "7-desktop-light");
 check(await p.evaluate(() => document.documentElement.dataset.theme) === "github-light-colorblind", "the server paints the chosen theme from the first byte");
-await p.keyboard.press("Control+k");
-await p.keyboard.type("theme dark");
-await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.includes("Dark Colorblind"));
+await p.focus("#text");
+await p.keyboard.type("/theme dark");
+await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.includes("Dark Colorblind"));
 await p.keyboard.press("Enter");
 await p.waitForFunction(() => document.documentElement.dataset.theme === "github-dark-colorblind");
 
@@ -269,10 +257,11 @@ await m.waitForTimeout(400);
 const overflow = await m.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 check(overflow <= 0, "no sideways scroll on a phone");
 await shot(m, "5-phone-log");
-await m.tap("#open-palette");
-await m.waitForSelector("#palette[open] #results .item");
+await m.tap("#model-chip");
+await m.waitForSelector("#slash:not([hidden]) .item");
+check(await m.inputValue("#text") === "/model ", "on a phone the model chip puts /model in the line");
 await shot(m, "6-phone-palette");
-await m.locator("#palette").evaluate((d) => d.close());
+await m.fill("#text", "");
 await m.fill("#text", "a line\nanother line");
 await m.dispatchEvent("#text", "input");
 check(await m.evaluate(() => { const f = document.querySelector(".field").getBoundingClientRect(), b = document.getElementById("send").getBoundingClientRect(); return b.right <= f.right && b.bottom <= f.bottom + 1 && b.height >= 44; }), "on a phone the send button sits at the field's bottom right and is 44 px tall");
@@ -293,12 +282,10 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
 {
   await p.goto(origin + "/s/6");
   await p.waitForSelector("#pastbar");
-  await p.keyboard.press("Control+k");
-  await p.keyboard.type("continue");
-  const offered = await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.includes("Continue session #6"), null, { timeout: 8000 }).then(() => true, () => false);
+  const offered = await p.locator("#pastbar button:has-text('Continue')").count() > 0;
   check(offered, "a kept session's page offers to continue it");
   if (offered) {
-    await p.keyboard.press("Enter");
+    await p.click("#pastbar button:has-text('Continue')");
     const live = await p.waitForSelector("#form", { state: "visible", timeout: 10000 }).then(() => true, () => false);
     check(live, "continuing a kept session makes its page live");
     if (live) {
@@ -309,7 +296,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
       check(replied, "a continued session answers a prompt");
       await shot(p, "9-desktop-continued");
     }
-  } else await p.keyboard.press("Escape");
+  }
 }
 
 // A child's page keeps working across a restart of the server under it (the "not live" bug).
@@ -318,21 +305,22 @@ if (process.env.SERVE_MATCH) {
   // `row` is one only the whole query's results have ("Use model opus", not "opus", which the results of
   // "model" have too): Enter on results that a later keystroke is about to replace is lost.
   const run = async (query, row) => {
-    await p.keyboard.press("Control+k");
+    await p.fill("#text", "");
+    await p.focus("#text");
     await p.keyboard.type(query);
-    await p.waitForFunction((r) => document.querySelector("#results .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(async () => console.log("DBG", query, p.url(), await p.locator("#results").innerHTML()));
+    await p.waitForFunction((r) => document.querySelector("#slash .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(async () => console.log("DBG", query, p.url(), await p.locator("#slash").innerHTML()));
     await p.keyboard.press("Enter");
   };
   const note = (text) => p.waitForFunction((t) => new RegExp(t, "i").test(document.getElementById("model-chip").textContent), text, { timeout: 8000 }).then(() => true, () => false);
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
-  await run("fix the bug", "New child");
+  await run("/new fix the bug", "New child");
   await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 });
   await p.waitForSelector("#link.up");
   const childUrl = p.url();
-  await run("model haiku", "Use model haiku");
+  await run("/model haiku", "Use model haiku");
   const first = await note("haiku");
-  await run("model sonnet", "Use model sonnet");
+  await run("/model sonnet", "Use model sonnet");
   check(first && await note("sonnet"), "a child's page switches the model twice");
   const quiet = errors.length;
   try { execSync(`pkill -f "${process.env.SERVE_MATCH}"`); } catch (err) { /* already gone */ }
@@ -344,7 +332,7 @@ if (process.env.SERVE_MATCH) {
   await p.waitForSelector("#link.up", { timeout: 15000 }).catch(() => {});
   check(p.url() === childUrl, "the child's page stays open across the restart");
   errors.length = quiet; // the page saw the server go: those errors are the restart's
-  await run("model opus", "Use model opus");
+  await run("/model opus", "Use model opus");
   const switched = await note("opus");
   const notice = (await p.textContent("#notice")) || "";
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
@@ -464,7 +452,7 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.press("Escape");
   check(await p.isHidden("#menu"), "Esc closes the menu");
 
-  // "/" in the composer: the palette's rows over it; Esc closes them; Enter runs the picked row; a line that
+  // "/" in the composer: the line's rows over it; Esc closes them; Enter runs the picked row; a line that
   // matches none is sent.
   await p.focus("#text");
   await p.keyboard.type("/mode");

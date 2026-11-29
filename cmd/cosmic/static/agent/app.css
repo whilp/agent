@@ -1,5 +1,5 @@
 /* Themes. Every color of the page, syntax colors among them, is one of these tokens, so a theme is
-   one block that sets them all. <html data-theme="..."> picks one (the palette's Theme rows set it,
+   one block that sets them all. <html data-theme="..."> picks one (the /theme rows set it,
    and the browser keeps the choice); with none the page has the main theme, and "system" follows the
    system's light or dark. The main theme is GitHub Dark Colorblind: blue for success and additions, orange for
    failures and deletions. */
@@ -45,7 +45,6 @@
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overscroll-behavior: none; }
 button, summary, a, label { touch-action: manipulation; }
 .touch { display: none; }
-#sessions-link { display: none; }
 :root { --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   /* The type scale, after Butterick: body, controls, captions; code is the mono at the controls' size. */
@@ -64,7 +63,7 @@ kbd { font: var(--t-small) var(--mono); color: var(--dim); }
 [hidden] { display: none !important; }
 ::selection { background: var(--accent-bg); color: var(--on-accent); }
 
-/* header: one quiet line of mono facts; what does not fit is cut, the palette button stays */
+/* header: one quiet line of mono facts; what does not fit is cut */
 header#top { padding: 0 16px; height: 40px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line-muted);
   white-space: nowrap; min-width: 0; font: var(--t-ui) var(--sans); }
 header#top strong { font-weight: 600; }
@@ -75,7 +74,6 @@ header#top #meta { flex: 0 1 auto; }
 #link { margin-left: auto; width: 6px; height: 6px; background: var(--line); flex: none; }
 #link.up { background: var(--ok); }
 #link.down { background: var(--bad); animation: pulse 1s ease-in-out infinite; }
-#open-palette { padding: 2px 6px; background: none; border-color: var(--line-muted); flex: none; }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* Installed desktop app with window-controls-overlay on: the header is the title bar. It sits in the
@@ -253,6 +251,9 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 .bar button { background: none; border: 0; color: var(--dim); font: var(--t-ui) var(--sans); padding: 4px 8px; min-width: 0; }
 .bar button:hover:not(:disabled) { color: var(--fg); }
 #attach { font-size: 18px; line-height: 1; }
+#fn { font: 600 16px var(--mono); line-height: 1; }
+/* On the narrowest phones the effort chip says only its level, so the bar keeps one line. */
+@media (max-width: 360px) { #effort-chip > span { display: none; } }
 #model-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
 #model-chip:empty { display: none; }
 #effort-chip { flex: none; }
@@ -287,29 +288,10 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 #stop i { display: block; width: 8px; height: 8px; background: currentColor; }
 #stop:hover:not(:disabled) { background: var(--bg-inset); }
 
-/* dialogs: the palette and the settings */
+/* dialogs: the settings */
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); color: inherit; padding: 0;
   box-shadow: var(--shadow); width: min(36rem, calc(100vw - 24px)); }
 dialog::backdrop { background: var(--backdrop); }
-dialog#palette { margin-top: 12dvh; max-height: 70dvh; }
-dialog#palette[open] { display: flex; flex-direction: column; }
-#q { font: inherit; font-size: 16px; width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 14px 16px;
-  background: none; color: inherit; outline: none; }
-#results { overflow-y: auto; padding: 4px 0; flex: 1; min-height: 0; }
-#results .group { font: var(--t-small) var(--sans); color: var(--dim); padding: 10px 16px 3px; }
-#results .item { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; border-radius: 0;
-  border-left: 2px solid transparent; background: none; font-size: 14px; padding: 7px 14px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#results .item small { color: var(--dim); margin-left: auto; padding-left: 12px; flex: none; font: var(--t-small) var(--sans); }
-#results .item[aria-selected=true] { background: var(--pick); border-left-color: var(--accent); }
-#results .scope { margin: 6px 16px 2px; display: inline-flex; gap: 8px; align-items: baseline; font: 600 var(--t-small) var(--sans);
-  color: var(--accent); }
-#results .scope small { color: var(--dim); font-weight: 400; }
-#results .scope + .group { display: none; }
-#results .empty { color: var(--dim); padding: 12px 16px; font: var(--t-small) var(--sans); }
-#palette .keys { margin: 0; padding: 6px 16px; border-top: 1px solid var(--line-muted); font: var(--t-small) var(--sans); color: var(--dim);
-  display: flex; gap: 6px; align-items: center; }
-@media (pointer: coarse), (hover: none), (max-width: 600px) { #palette .keys { display: none; } }
 dialog#settings .head { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px;
   border-bottom: 1px solid var(--line); }
 dialog#settings .head button { background: none; border: 0; color: var(--dim); padding: 2px 8px; }
@@ -325,11 +307,9 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   header#top { padding: 0 12px; gap: 10px; }
   header#top #session { display: none; }
   main#scroller, #past { padding: 14px 12px 20px; }
-  dialog#palette { margin-top: 8px; max-height: 60dvh; }
   #form { padding-left: 0; padding-right: 0; padding-top: 0; }
   .tool pre { font-size: var(--t-small); }
 }
-#results .item b { font-weight: 600; color: var(--accent); }
 
 /* Touch screens: every target at least 44 px, text fields 16 px (iOS zooms on focus below that),
    nothing that shows only on hover, the composer a flex row with its buttons at the bottom right. */
@@ -339,16 +319,7 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   header#top { height: calc(var(--tap) + 4px); box-sizing: border-box; }
   /* flat and quiet: no boxes on the header or composer buttons; the glyph sits on the content's
      margin and the touch area reaches past it */
-  #open-palette { padding: 0 12px; margin-right: -12px; height: 100%; border: 0; background: none; color: var(--dim); font: var(--t-ui) var(--sans); }
-  #open-palette kbd { display: none; }
-  #sessions-link { display: inline-flex; align-items: center; height: 100%; padding: 0 12px; color: var(--dim); font: var(--t-ui) var(--sans); flex: none; border: 0; background: none; }
   /* a picker row on a phone: its label wraps whole, its detail columns on a line under it */
-  #results button.item { flex-wrap: wrap; white-space: normal; overflow: visible; row-gap: 2px; }
-  #results button.item .cols { flex: 1 1 100%; min-width: 0; margin-left: 0; justify-content: flex-start; flex-wrap: wrap; gap: 4px 12px; }
-  #results button.item .cols .col { min-width: 0; text-align: left; }
-  #results button.item small { margin-left: auto; }
-  #results button.item .label { flex: 1 1 auto; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-  #open-palette .touch { display: inline; }
   /* the composer reaches the screen's edge; the home indicator's inset is its own padding */
   #form { background: var(--bg-subtle); border-top: 1px solid var(--line-muted); padding: 0 0 env(safe-area-inset-bottom); }
   .field { background: none; border: 0; }
@@ -357,28 +328,22 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   .bar { padding: 0 0 0 0; }
   .bar { gap: 0; }
   .bar button { height: 52px; min-width: 44px; padding: 0 8px; }
-  #attach { font-size: 26px; min-width: 56px; padding: 0 14px; }
+  #attach { font-size: 26px; min-width: 44px; padding: 0 10px; }
+  #fn { font-size: 20px; min-width: 44px; padding: 0 8px; }
   #ctx { min-width: 44px; justify-content: center; }
   #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 16px; }
   #actions { gap: 6px; padding-right: 6px; }
   .unpic { width: 26px; height: 26px; }
   .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }
-  #results .item { min-height: var(--tap); align-items: center; font-size: var(--t-body); -webkit-user-select: none; user-select: none; }
   #pastbar button { min-height: var(--tap); }
   #settings-body input[type=password], #settings-body input[type=text] { font-size: 16px; min-height: var(--tap); }
   dialog#settings .head button { min-height: var(--tap); min-width: var(--tap); }
   a.sref { padding: 6px 8px; margin: -6px 0; }
   .tool pre { max-height: 38dvh; }
   /* with the keyboard up, leave room for the form-accessory bar iOS draws above it */
-  html.kb dialog#palette { max-height: calc(var(--vvh, 100dvh) - 16px - 52px); }
-  dialog#palette { margin-top: 8px; max-height: min(60dvh, calc(var(--vvh, 100dvh) - 16px)); }
 }
 /* Detail columns of a picker row (model price, context ...). */
-#results .item .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#results .item .cols { display: flex; gap: 12px; margin-left: auto; flex: none; font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; color: var(--dim); }
-#results .item .cols .col { min-width: 7ch; text-align: right; white-space: nowrap; }
-#results .item small + .cols { margin-left: 0; }
 
 /* the session list and a session's detail: whole titles, a line of facts, flat rows */
 .flat { background: none; border: 0; color: var(--accent); padding: 0 8px; min-height: 0; min-width: 0; text-decoration: none; font: inherit; cursor: pointer; }
@@ -403,7 +368,6 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
 .msg.md pre, .msg.md table, .tool .changes, .pic img, .chip img { border-radius: var(--radius); }
 .field { border: 1px solid var(--line-muted); border-radius: 12px; }
 dialog { border-radius: 10px; overflow: hidden; }
-#results .item { border-radius: var(--radius); }
 #notice:not(:empty) { border-radius: var(--radius); }
 
 /* A tool box's folded parts are one quiet line of toggles under its head; an open one takes the width. */
@@ -476,8 +440,11 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 .msg.user.held { background: var(--pick); }
 .msg.user { -webkit-touch-callout: none; }
 .msg.user.at::before { content: "▸"; }
-#slash { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 4; max-height: min(18rem, 45dvh); overflow-y: auto;
-  background: var(--bg-subtle); border: 1px solid var(--line); border-bottom: 0; box-shadow: var(--shadow); padding: 4px 0; }
+/* The line grows up into its rows: they are the top of the composer's own box, not a box over it. */
+#slash { max-height: min(18rem, 45dvh); overflow-y: auto; border-bottom: 1px solid var(--line-muted); padding: 4px 0;
+  border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+#form.picking .field { border-color: var(--accent); }
+#slash .item.fn .label { font: var(--t-ui) var(--mono); }
 #slash .group { font: var(--t-small) var(--sans); color: var(--dim); padding: 8px 14px 2px; }
 #slash .item { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; border-radius: 0;
   border-left: 2px solid transparent; background: none; font-size: 14px; padding: 6px 12px; white-space: nowrap; overflow: hidden; }
@@ -498,6 +465,11 @@ details.msg.report.bad > summary .state { color: var(--bad); }
 details.msg.report > summary .gist { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 details.msg.report[open] > summary .gist { display: none; }
 @media (pointer: coarse), (hover: none) { #slash .item { min-height: var(--tap); align-items: center; } #menu button { min-height: var(--tap); } }
+@media (pointer: coarse), (hover: none), (max-width: 600px) {
+  #slash .item { flex-wrap: wrap; white-space: normal; row-gap: 2px; }
+  #slash .item .label { flex: 1 1 auto; white-space: normal; overflow-wrap: anywhere; }
+  #slash .item .cols { flex: 1 1 100%; margin-left: 0; padding-left: 0; flex-wrap: wrap; gap: 4px 12px; }
+}
 /* the events page (/events/view) */
 .evstats h3 { font-size: var(--t-small); font-weight: 600; margin: 14px 0 4px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
 
@@ -505,5 +477,4 @@ details.msg.report[open] > summary .gist { display: none; }
 #settings-body .at { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: var(--radius); }
 
 /* A row that opened a request shows it at once. */
-#results .item.htmx-request { opacity: .6; }
 .msg.sending { opacity: .7; }
