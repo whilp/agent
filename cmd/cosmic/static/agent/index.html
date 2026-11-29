@@ -2,31 +2,53 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="agent">
 <title>cosmic agent</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/app.css">
+<!--htmx-->
+<script src="/app.js" defer></script>
 </head>
-<body>
-<header><strong>cosmic agent</strong> <span id="session"></span><span id="meta"></span><span id="status"></span>
-<button id="sessions" type="button">Sessions</button>
-<button id="config" type="button">Settings</button></header>
-<nav id="list" hidden></nav>
-<section id="settings" hidden></section>
-<main id="log" aria-live="polite"></main>
-<main id="past" hidden></main>
-<form id="form">
+<body hx-headers='{"x-agent-ui": "1"}'>
+<header id="top">
+<strong>agent</strong>
+<span id="session"></span>
+<span id="meta"></span>
+<span id="status"></span>
+<span id="link" title="not connected"></span>
+<button id="open-palette" type="button" aria-keyshortcuts="Meta+K Control+K" title="Commands (⌘K)"><kbd>⌘K</kbd></button>
+</header>
+<div id="notice" aria-live="assertive"></div>
+<section id="past" hx-history-elt><!--past--></section>
+<main id="scroller" hx-ext="sse" sse-connect="/ui/events">
+<div id="log" sse-swap="log" hx-swap="beforeend"></div>
+<div id="live" class="msg assistant live" sse-swap="delta" hx-swap="beforeend"></div>
+<div id="resume"></div>
+<div id="reset" sse-swap="reset" hx-swap="none" hidden></div>
+</main>
+<button id="jump" type="button" hidden>↓ Latest</button>
+<form id="form" hx-post="/ui/send" hx-swap="none" hx-sync="this:drop">
 <div class="field">
-<textarea id="text" rows="3" placeholder="Ask the agent (Enter sends, Shift+Enter adds a line)" autofocus></textarea>
-<div class="row">
-<button id="abort" type="button" hidden>Stop</button>
-<button id="send" type="submit">Send</button>
-</div>
+<textarea id="text" name="text" rows="1" placeholder="Ask the agent" autofocus enterkeyhint="send"></textarea>
+<div id="actions" class="row"><button id="send" type="submit">Send</button></div>
 </div>
 </form>
-<script src="/app.js"></script>
+<dialog id="palette" aria-label="Commands">
+<input id="q" name="q" type="text" role="combobox" aria-expanded="true" placeholder="Search commands, models, sessions" autocomplete="off" spellcheck="false"
+  aria-controls="results" hx-get="/ui/palette" hx-trigger="input changed delay:60ms, palette" hx-target="#results" hx-sync="this:replace">
+<div id="results" role="listbox"></div>
+<p class="keys"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>↵</kbd> run · <kbd>esc</kbd> close</p>
+</dialog>
+<dialog id="settings" aria-label="Settings">
+<form method="dialog" class="head"><strong>Settings</strong><button type="submit" aria-label="Close">✕</button></form>
+<div id="settings-body"></div>
+</dialog>
 </body>
 </html>
