@@ -16,9 +16,14 @@ What you get:
   there is no token and no public port.
 - **A supervised server.** A small loop restarts serve on request, and
   goes back to the last release that worked when a new one fails.
-- **One volume.** The checkout, the credentials, the node state and the
-  releases live in one named volume. You can replace the container and
-  keep all of it.
+- **An almost empty image.** cosmic carries its own git, HTTP, TLS
+  roots and SQLite, so the image is plain `busybox`: a shell and its
+  applets. Nothing is installed at start, and no package mirror is
+  needed.
+- **One volume and one folder.** The credentials, the sessions, the node
+  state and the releases live in one named volume; the checkout is a
+  folder on the Mac, mounted into the container. You can replace the
+  container and keep all of it.
 
 This guide is a recipe, not an image. The first installation seeds the
 volume by hand. Names in angle brackets, such as `<node>`, are yours to
@@ -59,7 +64,7 @@ both out of images, logs and public backups.
 ## the layout
 
 ```text
-container "cosmic-agent" (Ubuntu 24.04)
+container "cosmic-agent" (busybox)
   /work/entrypoint.sh          pid 1, as root
     tailscaled                 root, userspace networking
     /work/serve-loop.sh        user agent (uid 1001), no capabilities
@@ -67,9 +72,13 @@ container "cosmic-agent" (Ubuntu 24.04)
   Tailscale Serve  https :443  ->  /run/cosmic/cosmic.sock  ->  serve
 ```
 
-The volume, `cosmic-work`, is mounted at `/work`:
+The volume, `cosmic-work`, is mounted at `/work`, and the checkout over
+it at `/work/cosmic`:
 
-- `/work/cosmic`: the checkout the agent edits.
+- `/work/cosmic`: the checkout the agent edits, a folder on the Mac
+  (`~/<agent-work>`). The Mac's `git` fetches and moves it; inside, the
+  agent reads and commits it with cosmic's own git, which has no fetch,
+  merge or checkout. Files the agent writes show as yours on the Mac.
 - `/work/home`: the agent's `HOME`. It holds the build cache and
   `settings.db` (the API key, the sign-in cookie) and `sessions.db`.
   Keep it mode 0700.
@@ -91,97 +100,87 @@ container system start
 container volume create -s 40G cosmic-work
 ```
 
-### 2. seed the volume
+### 2. the checkout and the builder
 
-Mount the volume in a throwaway container and put these in it:
-
-1. The repository at `/work/cosmic`.
-2. Your entrypoint and loop at `/work/entrypoint.sh` and
-   `/work/serve-loop.sh`, mode 0755. The repository's `deploy/` directory
-   has working ones, and the next sections show what each must do.
-3. The arm64 `tailscale` and `tailscaled` programs in
-   `/work/tailscale/bin`, from `pkgs.tailscale.com/stable`. Check the
-   tarball's SHA-256 against a trusted value before you unpack it.
-4. `/work/run/login`: your exact tailnet login, one line, mode 0600.
+Clone the repository twice on the Mac: one for the agent to edit, one
+for builds, so a build never reads a file the agent is halfway through:
 
 ```text
-container run --rm -v cosmic-work:/work ubuntu:24.04 sh -c '
-  mkdir -p /work/run /work/releases /work/home /work/tailscale/bin
-  # copy in the files above, then:
-  useradd -u 1001 -d /work/home -s /bin/bash agent
-  chown -R 1001:1001 /work/cosmic /work/releases /work/run /work/home
-  chmod 700 /work/home /work/run'
+git clone -b <branch> <repository> ~/<agent-work>
+git clone -b <branch> <repository> ~/<agent-build>
 ```
 
-How you copy files into the volume depends on your setup. A bind mount
-of a Mac folder (`-v $PWD/seed:/seed`) is the simplest.
-
-### 3. build the first release
-
-Build in a throwaway container with more memory than the long-running
-one. `bin/zig build boot` runs a 3 GB VM out of memory, so give the
-builder 4 GB and 4 CPUs.
-
-First make an image with what the build needs, so that no build waits on
-`apt-get`. Put this in a `Containerfile`:
-
-```text
-FROM ubuntu:24.04
-RUN DEBIAN_FRONTEND=noninteractive apt-get update -qq \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      git curl ca-certificates xz-utils \
- && rm -rf /var/lib/apt/lists/* \
- && git config --system --add safe.directory /src
-WORKDIR /src
-```
-
-and build it once, in the folder that holds it:
-
-```text
-container build -t cosmic-build:24.04 -f Containerfile .
-```
-
-Then make a volume for the builder's caches. It keeps zig's cache and
-cosmic's build directory from one build to the next, so a build after
-the first compiles only what changed. A cold boot takes about 5 minutes;
-a warm one with nothing changed, seconds:
+Builds run in a throwaway container with more memory than the
+long-running one: `bin/zig build boot` runs a 3 GB VM out of memory, so
+give the builder 4 GB and 4 CPUs. [`bin/zig`] needs only a shell, the usual
+tools, `sha256sum` and `wget`, so `busybox` builds it as is. (busybox's
+`wget` does not check TLS certificates; the build checks each download's
+SHA-256 against its pin, which is what matters.) Make a volume for the
+builder's caches, so a build compiles only what changed: a cold boot
+takes about 5 minutes, a warm one with nothing changed, seconds.
 
 ```text
 container volume create -s 20G cosmic-build-cache
 ```
 
-Build the first release into the volume (nothing else has it mounted yet):
+### 3. build the first release
 
 ```text
-container run --rm -c 4 -m 4G -v cosmic-work:/work cosmic-build:24.04 sh -c '
-  setpriv --reuid=1001 --regid=1001 --clear-groups \
-    env HOME=/work/home PATH=/usr/bin:/bin sh -c "
-      umask 077
-      cd /work/cosmic
-      bin/zig build boot
-      out=\$(bin/cosmic-bootstrap --standalone build/paths.tl \$PWD)
-      id=\$(git rev-parse --short HEAD)
-      mkdir -p /work/releases/\$id
-      cp \$out/bin/cosmic /work/releases/\$id/cosmic
-      ln -sfn /work/releases/\$id/cosmic /work/releases/live
-      ln -sfn /work/releases/\$id/cosmic /work/releases/previous"'
+container run --rm -c 4 -m 4G -w /src -v ~/<agent-build>:/src \
+  -v cosmic-build-cache:/root/.cache busybox:musl sh -c '
+    export HOME=/root
+    bin/zig build boot
+    out=$(bin/cosmic-bootstrap --standalone build/paths.tl "$PWD")
+    cp "$out/bin/cosmic" /src/.cosmic-linux'
 ```
 
-Do not point `live` at the checkout's build output. A rebuild can
-replace that file while serve still runs it.
+### 4. seed the volume
 
-### 4. the entrypoint
+Put these in a folder on the Mac, `~/<seed>`:
+
+1. `cosmic`: the tool just built (`~/<agent-build>/.cosmic-linux`).
+2. `entrypoint.sh`, `serve-loop.sh` and `dev-reload.sh`. The repository's
+   `deploy/` directory has working ones, and the next sections show what
+   each must do.
+3. `tailscale` and `tailscaled` for arm64 Linux, from
+   `pkgs.tailscale.com/stable` (they are static). Check the tarball's
+   SHA-256 against a trusted value before you unpack it.
+4. `login`: your exact tailnet login, one line.
+
+Then copy them in, from a container that mounts the volume while nothing
+else does (two VMs writing one ext4 volume corrupt it):
+
+```text
+container run --rm -v cosmic-work:/work -v ~/<seed>:/seed busybox:musl sh -c '
+  set -e
+  id=first
+  mkdir -p /work/run /work/home /work/tailscale/bin /work/releases/$id
+  cp /seed/entrypoint.sh /seed/serve-loop.sh /seed/dev-reload.sh /work/
+  chmod 755 /work/*.sh
+  cp /seed/tailscale /seed/tailscaled /work/tailscale/bin/
+  cp /seed/login /work/run/login
+  cp /seed/cosmic /work/releases/$id/cosmic
+  ln -s /work/releases/$id/cosmic /work/releases/live
+  ln -s /work/releases/$id/cosmic /work/releases/previous
+  chown -R 1001:1001 /work/home /work/run /work/releases
+  chmod -R go-rwx /work/home /work/run /work/releases'
+```
+
+Do not point `live` at a build directory. A rebuild can replace that
+file while serve still runs it.
+
+### 5. the entrypoint
 
 `/work/entrypoint.sh` runs as root and must:
 
 1. unmount the `/proc` masks and `/sys/firmware`
    (`/proc/keys`, `/proc/timer_list`, `/proc/bus`, `/proc/fs`,
    `/proc/irq`, `/proc/sys`);
-2. make the user `agent` (uid 1001) if it is missing, and make
+2. make the user `agent` (uid 1001) if it is missing, since the image's
+   root file system is new in each container
+   (`adduser -D -H -u 1001 -h /work/home -s /bin/sh agent`), and make
    `/run/cosmic` (mode 0700, owned by `agent`);
-3. install `git`, `curl`, `ca-certificates` and `xz-utils` if they are
-   missing;
-4. start `tailscaled` in the background:
+3. start `tailscaled` in the background:
 
 ```text
 mkdir -p /run/tailscale
@@ -190,21 +189,18 @@ mkdir -p /run/tailscale
   >>/work/tailscale/tailscaled.log 2>&1 &
 ```
 
-5. drop to `agent` with no capabilities, and run the loop with a clean
-   environment:
+4. drop to `agent`, and run the loop with a clean environment. busybox's
+   `setpriv` cannot change users, so set no_new_privs with it and change
+   users with `chpst`: a process that is not root holds no capabilities,
+   and no_new_privs keeps it from gaining any back.
 
 ```text
-exec setpriv --reuid=agent --regid=agent --init-groups \
-  --inh-caps=-all --bounding-set=-all \
-  env -i HOME=/work/home USER=agent PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+exec setpriv --nnp chpst -u agent:agent \
+  env -i HOME=/work/home USER=agent PATH=/bin:/usr/bin LANG=C.UTF-8 \
   /work/serve-loop.sh
 ```
 
-The `apt-get` step makes the image depend on the package mirror. For a
-repeatable setup, build your own image with those packages and a pinned
-`tailscale` instead.
-
-### 5. the loop
+### 6. the loop
 
 `/work/serve-loop.sh` runs as `agent`. At its smallest it starts serve
 and starts it again when serve exits:
@@ -247,11 +243,12 @@ listen on a Unix socket and sign in your tailnet login from the header
 Tailscale Serve sets, `--origin` is the address your browser opens, and
 `--assets` makes serve read the page from the checkout on each request.
 
-### 6. start it, and join the tailnet
+### 7. start it, and join the tailnet
 
 ```text
 container run -d --name cosmic-agent --cap-add CAP_SYS_ADMIN -c 2 -m 3G \
-  -v cosmic-work:/work ubuntu:24.04 /work/entrypoint.sh
+  -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic \
+  busybox:musl /work/entrypoint.sh
 ```
 
 On the first start only, sign the container's node in and set up HTTPS:
@@ -272,7 +269,7 @@ the page's settings. It goes to `settings.db` in `/work/home`.
 The node state and the Serve configuration stay on the volume. A
 replaced container with the same volume does not need `up` again.
 
-### 7. start it at login (optional)
+### 8. start it at login (optional)
 
 A LaunchAgent can start the container when you log in. Save this as
 `~/Library/LaunchAgents/<reverse-dns>.cosmic-agent.plist`, with a label
@@ -325,7 +322,7 @@ bin/cosmic fix <changed-paths>
 bin/cosmic test <relevant-test-file>
 out=$(bin/cosmic-bootstrap --standalone build/paths.tl "$PWD")
 "$out/bin/cosmic" --version
-id=$(git rev-parse --short HEAD)    # add a suffix for uncommitted work
+id=$(date -u +%Y%m%dT%H%M%S)        # no git program here: name it by time
 mkdir -p /work/releases/$id
 cp "$out/bin/cosmic" /work/releases/$id/cosmic
 ln -sfn "$(readlink /work/releases/live)" /work/releases/previous.new
@@ -350,16 +347,9 @@ Two rules for every reload:
   `live` to a good release, remove `/work/run/dev`, and touch
   `/work/run/reload`.
 - **Back up first.** Before a reload that changes the database schema,
-  or any risky one, copy `sessions.db` with SQLite's own command, not
-  `cp`, because serve has it open:
-
-```text
-sqlite3 /work/home/.local/share/cosmic/agent/sessions.db \
-  "VACUUM INTO '/work/home/sessions-backup.db'"
-```
-
-Ubuntu's base image has no `sqlite3`; the release itself can run the
-same statement through [`cosmic.sqlite`]:
+  or any risky one, copy `sessions.db` with SQLite's `VACUUM INTO`, not
+  `cp`, because serve has it open. There is no `sqlite3` program; the
+  release runs the statement through [`cosmic.sqlite`]:
 
 ```text
 /work/releases/live -e 'local Sqlite = require("cosmic.sqlite")
@@ -367,47 +357,45 @@ same statement through [`cosmic.sqlite`]:
   assert(db:exec("VACUUM INTO '"'"'/work/home/sessions-backup.db'"'"'"))'
 ```
 
-Do not build in the long-running container. `bin/zig build boot` runs
+## deploying a new release from the Mac
+
+Do not build in the long-running container: `bin/zig build boot` runs
 the 3 GB VM out of memory. And do not mount `cosmic-work` in a second
-container while `cosmic-agent` runs: two VMs writing one ext4 volume
-corrupt it. Instead, build a release from a clone on the Mac, in the
-builder with its cache:
+container while `cosmic-agent` runs. Build on the Mac's side instead:
+
+1. **Build.** `git -C ~/<agent-build> pull --ff-only`, then the builder
+   as in step 3. With a warm cache this takes seconds plus what changed.
+2. **Move the checkout.** Check `git -C ~/<agent-work> status` first:
+   the agent may have left work there. Then fast-forward it to the
+   built commit, so the page's files match the tool. If the agent made
+   commits of its own, keep a branch at them and rebase them onto the
+   new commit.
+3. **Back up `sessions.db`**, as above.
+4. **Pipe the tool in** as `agent`, then flip the links and touch
+   `/work/run/reload` as in the release steps above:
 
 ```text
-git -C ~/agent-build pull --ff-only
-container run --rm -c 4 -m 4G -v ~/agent-build:/src \
-  -v cosmic-build-cache:/root/.cache cosmic-build:24.04 sh -c '
-    bin/zig build boot
-    out=$(bin/cosmic-bootstrap --standalone build/paths.tl "$PWD")
-    cp "$out/bin/cosmic" /src/.cosmic-linux'
-```
-
-Then move the container's checkout to the same commit, so that the
-page's files match the tool (`git status` first: the agent may have left
-work there), and pipe the tool in as `agent`:
-
-```text
-id=$(git -C ~/agent-build rev-parse --short HEAD)
-container exec -i cosmic-agent setpriv --reuid=agent --regid=agent --init-groups \
-  env -i HOME=/work/home PATH=/usr/bin:/bin sh -c "
+id=$(git -C ~/<agent-build> rev-parse --short HEAD)
+container exec -i cosmic-agent setpriv --nnp chpst -u agent:agent sh -c "
     umask 077; mkdir -p /work/releases/$id
     cat > /work/releases/$id/cosmic; chmod 700 /work/releases/$id/cosmic" \
-  < ~/agent-build/.cosmic-linux
+  < ~/<agent-build>/.cosmic-linux
 ```
 
-and flip the links and touch `/work/run/reload` as above. Only one build
-or test run should use a checkout at a time.
+serve waits for the agent's turn to end before it restarts. Only one
+build or test run should use a checkout at a time.
 
 ## replacing the container
 
-The volume holds everything that matters, so recreate the container
-freely:
+The volume and the checkout hold everything that matters, so recreate
+the container freely:
 
 ```text
 container stop cosmic-agent
 container rm cosmic-agent
 container run -d --name cosmic-agent --cap-add CAP_SYS_ADMIN -c 2 -m 3G \
-  -v cosmic-work:/work ubuntu:24.04 /work/entrypoint.sh
+  -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic \
+  busybox:musl /work/entrypoint.sh
 ```
 
 Do not remove the volume. The scripts run from `/work`, so a change to
@@ -421,4 +409,5 @@ volume, so a broken loop does not strand the agent.
 - `cosmic help agent`: the options of `serve`.
 - `cosmic docs cosmic.agent.sessions`: what `sessions.db` keeps.
 
+[`bin/zig`]: ../../bin/zig
 [`cosmic.sqlite`]: ../../cosmic/sqlite.tl
