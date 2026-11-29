@@ -181,8 +181,21 @@ check(await users() === before, `a reload shows each message once (${before})`);
 await p.keyboard.press("Control+k");
 await p.keyboard.type("settings");
 await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.startsWith("Settings"));
+// Count the frames where neither dialog is open while the row runs (a flash), over a slow network.
+await p.route("**/ui/settings", async (r) => { await new Promise((ok) => setTimeout(ok, 300)); await r.continue(); });
+await p.evaluate(() => {
+  window.gaps = 0;
+  const tick = () => {
+    const open = (id) => document.getElementById(id).open;
+    if (!open("palette") && !open("settings")) window.gaps++;
+    if (!open("settings")) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+});
 await p.keyboard.press("Enter");
 await p.waitForSelector("#settings[open] form");
+check(await p.evaluate(() => window.gaps) === 0, "the palette gives way to the settings with no frame between");
+await p.unroute("**/ui/settings");
 await p.fill("#settings-body form:nth-of-type(1) input[type=password]", "sk-test");
 await p.click("#settings-body form:nth-of-type(1) button[type=submit]");
 await p.waitForSelector("#settings-body >> text=is saved");

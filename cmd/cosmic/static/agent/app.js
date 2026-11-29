@@ -183,8 +183,9 @@ results.addEventListener("pointermove", (ev) => {
   const el = ev.target.closest(".item");
   if (el && !el.disabled) pick(items().indexOf(el));
 });
-// A row runs a request: the palette closes as it goes, and the composer has the focus again.
-results.addEventListener("htmx:beforeRequest", () => { palette.close(); });
+// A row runs a request: the palette closes once its answer is in, so nothing flashes between the
+// palette and what replaces it (the settings dialog opens first, then the palette goes).
+results.addEventListener("htmx:afterRequest", () => { palette.close(); });
 palette.addEventListener("close", () => { if (!settings.open) box.focus(); });
 for (const d of [palette, settings]) {
   d.addEventListener("click", (ev) => { if (ev.target === d) d.close(); });
@@ -193,7 +194,7 @@ for (const d of [palette, settings]) {
 document.body.addEventListener("htmx:afterSwap", (ev) => {
   const t = ev.detail && ev.detail.target;
   if (!t) return;
-  if (t.id === "settings-body" && !settings.open) settings.showModal();
+  if (t.id === "settings-body" && !settings.open) { settings.showModal(); palette.close(); }
   if (t.id === "past") { $("past").scrollTop = 0; stuck = true; scroller.scrollTop = scroller.scrollHeight; }
 });
 
