@@ -746,7 +746,8 @@ local function test_the_page_is_sent_its_events_as_html()
     local first = ui_wrote(body, 5)
     assert(first:find('event: log\ndata: <div id="log" hx-swap-oob="innerHTML"></div>', 1, true) ~= nil, first)
     assert(first:find('<span id="session" hx-swap-oob="true"><span class="sid">7</span></span>', 1, true) ~= nil, first)
-    assert(first:find('<div class="msg user" data-turn="1">&lt;i&gt;hi&lt;/i&gt;</div>', 1, true) ~= nil, first)
+    -- Each prompt carries the time it came, which the page writes.
+    assert(first:find('<div class="msg user" data%-turn="1"><time class="ts" datetime="%d%d%d%d%-%d%d%-%d%dT[%d:]+Z"></time>&lt;i&gt;hi&lt;/i&gt;</div>') ~= nil, first)
     assert(first:find("<strong>ok</strong>", 1, true) ~= nil and first:find('id="t-t1"', 1, true) ~= nil, first)
     assert(first:find("event: delta", 1, true) == nil, first)
     -- A delta shows no half-written words: the first marks that words come, and an ended block shows rendered.
@@ -1421,6 +1422,20 @@ local function test_the_reveal_command_sets_a_cookie_the_page_reads()
   end)
 end
 
+--- /times keeps its choice in a cookie the page reads, and tells the open page at once.
+local function test_the_times_command_sets_a_cookie_the_page_reads()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = ui_post(client, "/ui/do", { cmd = "times", arg = "on" })
+    local cookie = res.headers["set-cookie"] or ""
+    assert(res.status == 200 and cookie:find("agent_times=on", 1, true) ~= nil and cookie:find("HttpOnly", 1, true) == nil, cookie)
+    assert((res.headers["hx-trigger"] or ""):find('"on":true', 1, true) ~= nil, tostring(res.headers["hx-trigger"]))
+    assert(ui_post(client, "/ui/do", { cmd = "times", arg = "maybe" }).headers["hx-retarget"] == "#notice")
+    assert(get(client, "/times.js").status == 200)
+  end)
+end
+
 local function test_a_child_page_from_an_index_that_lost_its_marks_is_an_error(tmp: string)
   assert(Fs.write(tmp .. "/index.html", "<body><main></main></body>"))
   local fx = fixture(nil, nil, nil, nil, nil, Assets.directory(tmp))
@@ -1575,7 +1590,10 @@ local function test_an_openrouter_sign_in_outlasts_a_restart()
   local base = keeping(store)
   local library: Serve.Library = { list = base.list, load = base.load, settings = base.settings, set = base.set,
     held = function(name: string): string? return held[name] end,
-    hold = function(name: string, value?: string): boolean, string if value == nil then held[name] = nil else held[name] = value end; return true, "" end }
+    hold = function(name: string, value?: string): boolean, string
+      if value == nil then held[name] = nil else held[name] = value end
+      return true, ""
+    end }
   Web.with_client(fixture(library).built.app, function(client: Web.TestClient)
     signed_in(client)
     assert(get(client, "/ui/openrouter/start").status == 302)
@@ -1646,7 +1664,9 @@ local function test_a_fresh_page_gets_the_saved_messages_then_the_events_after()
     signed_in(client)
     -- The session starts again: its history, then more kept events than the limit holds.
     fx.built.feed('{"type":"session","id":4,"model":"m"}')
-    for _ = 1, Serve.KEPT + 5 do fx.built.feed('{"type":"request","request":{"input_tokens":10,"output_tokens":1}}') end
+    for _ = 1, Serve.KEPT + 5 do
+      fx.built.feed('{"type":"request","request":{"input_tokens":10,"output_tokens":1}}')
+    end
     local first = assert(get(client, "/ui/events", { stream = true }).stream)
     local before = read_until(first, 'id="meta"')
     assert(count(before, "<strong>earlier</strong>") == 1 and before:find(">hi<", 1, true) ~= nil, before)
@@ -1666,7 +1686,9 @@ local function test_a_fresh_page_gets_the_saved_messages_then_the_events_after()
     -- A turn whose events go past the limits: they start over, the saved messages give the rest, and its open group
     -- of runs has its live id, so its result (after) finds it.
     said({ role = "assistant", content = { { type = "tool_use", id = "t9", name = "run", input = { code = "1" } } } })
-    for _ = 1, Serve.KEPT + 5 do fx.built.feed('{"type":"request","request":{"input_tokens":10,"output_tokens":1}}') end
+    for _ = 1, Serve.KEPT + 5 do
+      fx.built.feed('{"type":"request","request":{"input_tokens":10,"output_tokens":1}}')
+    end
     said({ role = "user", content = { { type = "tool_result", tool_use_id = "t9", content = "done" } } })
     local third = assert(get(client, "/ui/events", { stream = true }).stream)
     local turn = read_until(third, 'id="g-1-sum" hx-swap-oob')

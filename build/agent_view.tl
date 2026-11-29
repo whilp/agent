@@ -18,6 +18,7 @@ local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
 local Highlight = require("build.agent_highlight")
 local Show = require("cosmic.agent.show")
+local Time = require("cosmic.time")
 local plural = require("build.plural")
 local human = require("build.human")
 
@@ -61,6 +62,8 @@ local record View
     groups: mut {integer: View.Group}
     owner: mut {string: integer}
     slot: mut {string: integer}
+    --- When the line being drawn came (Unix time, seconds), 0 where it is not known: the stamp on prompts and replies.
+    mut now: integer
   end
 
   --- A group of run calls (snippets): how many, how many have answered, how many failed, the newest one's first line.
@@ -162,11 +165,15 @@ local record View
   --- The palette's Theme rows, `current` marked.
   theme_items: function(current: string): {View.Item}
   --- A kept session, read only; `html` holds each assistant message's rendered words, by its index.
-  past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string): string
+  past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
+    ats?: {integer}): string
+  --- `html` with a stamp for Unix time `at` (seconds) in its first message: an empty `<time class="ts">` the page
+  --- fills in and shows on hover, on the marked prompt, or always after /time. Left as it is for `at` 0 or no message.
+  stamp: function(html: string, at: integer): string
   --- A kept session's messages as the live log draws them, with no bar.
-  history: function(id: integer, messages: {Json.Value}, html: {Json.Value}): string
+  history: function(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): string
   --- The same, its top-level parts one by one.
-  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer): {string}
+  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}): {string}
   --- The session list.
   sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer): string
   --- One session's detail view, with what may be done with it.
@@ -249,7 +256,7 @@ View.LIMIT = 8000
 
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
-    changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {} }
+    changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {}, now = 0 }
 end
 
 function View.escape(text: string): string
@@ -338,6 +345,22 @@ function View.turn(html: string, attrs: string): string
   end
   if html:sub(at, at + 20) ~= '<div class="msg user"' then return html end
   return html:sub(1, at - 1) .. '<div class="msg user" ' .. attrs .. html:sub(at + 21)
+end
+
+function View.stamp(html: string, at: integer): string
+  if at <= 0 then return html end
+  local from = html:find('<div class="msg ', 1, true)
+  local report = html:find('<details class="msg ', 1, true)
+  local close: integer? = nil
+  if report ~= nil and (from == nil or report < from) then
+    local _, e = html:find("<summary>", report, true)
+    close = e
+  elseif from ~= nil then
+    close = html:find(">", from, true)
+  end
+  if close == nil then return html end
+  local tag = '<time class="ts" datetime="' .. Time.format_rfc3339(at * 1000000000) .. '"></time>'
+  return html:sub(1, close) .. tag .. html:sub(close + 1)
 end
 
 --- `text` cut to at most `limit` bytes, at a character's edge.
@@ -762,12 +785,12 @@ end
 
 --- The assistant's message as parts: its words as markdown, then a box for each tool call.
 local function assistant_items(object: {string: Json.Value}, message: {string: Json.Value}, results?: {string: {string: Json.Value}},
-                               state?: View.State): {Item}
+                               state?: View.State, at?: integer): {Item}
   local parts: mut {Item} = {}
   local text = words(message["content"])
   if text ~= "" then
     local html = Json.string_of(object["html"])
-    parts[#parts + 1] = { html = '<div class="msg assistant md">' .. Highlight.markdown(html or Html.raw(Markdown.html(text))) .. "</div>",
+    parts[#parts + 1] = { html = View.stamp('<div class="msg assistant md">' .. Highlight.markdown(html or Html.raw(Markdown.html(text))) .. "</div>", at or 0),
       run = false, id = "", failed = false, done = false, hint = "" }
   end
   local blocks = Json.array_of(message["content"])
@@ -795,7 +818,7 @@ end
 --- A live assistant message: a run call joins the group open, or opens one; anything else closes it.
 local function assistant(object: {string: Json.Value}, message: {string: Json.Value}, state: View.State): string
   local out: mut {string} = {}
-  for _, item in ipairs(assistant_items(object, message, nil, state)) do
+  for _, item in ipairs(assistant_items(object, message, nil, state, state.now)) do
     if not item.run then
       state.open = 0
       out[#out + 1] = item.html
@@ -961,7 +984,7 @@ function View.render(state: View.State, line: string): {View.Out}
       if steered:match("%S") ~= nil then
         local bubble = View.user(steered, pictures_of(message["content"], state.session))
         bubble = bubble:gsub('<div class="msg user"', '<div class="msg user steer"', 1)
-        results[#results + 1] = bubble
+        results[#results + 1] = View.stamp(bubble, state.now)
       end
       return log(table.concat(results))
     end
@@ -970,8 +993,8 @@ function View.render(state: View.State, line: string): {View.Out}
     state.replied = false
     state.unfinished = false
     state.prompts = state.prompts + 1
-    local said = View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.session)),
-      'data-turn="' .. tostring(state.prompts) .. '"')
+    local said = View.stamp(View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.session)),
+      'data-turn="' .. tostring(state.prompts) .. '"'), state.now)
     return log(said .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
@@ -1347,14 +1370,14 @@ function View.info(r: View.Row): string
 end
 
 --- A kept session's messages as the live log draws them, with each tool's result in its box.
-function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}): string
-  return table.concat(View.history_parts(id, messages, html))
+function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): string
+  return table.concat(View.history_parts(id, messages, html, nil, ats))
 end
 
 --- As [`View.history`], its top-level parts one by one, so a long session can be sent in pieces. Where `open` is
 --- given, a group of runs at the very end is drawn with that id, as the live log's open group, so the events that
---- come after (more runs, their results) find it.
-function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer): {string}
+--- come after (more runs, their results) find it. `ats` holds each message's time (Unix seconds, 0 where not known).
+function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}): {string}
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
     local message = Json.object_of(one)
@@ -1388,8 +1411,9 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
     local message = Json.object_of(one)
     if message ~= nil then
       local role = Json.string_of(message["role"])
+      local at = if ats ~= nil then ats[i] or 0 else 0 end
       if role == "assistant" then
-        for _, item in ipairs(assistant_items({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results)) do
+        for _, item in ipairs(assistant_items({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results, nil, at)) do
           if item.run then
             boxes[#boxes + 1] = item.html
             group.bad = group.bad + (if item.failed then 1 else 0 end)
@@ -1406,7 +1430,8 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
         if text ~= "" or pics ~= "" then
           flush()
           local turn = View.turn(View.user(text, pics), 'data-session="' .. tostring(id) .. '" data-seq="' .. tostring(i) .. '"')
-          parts[#parts + 1] = turn
+          local stamped = View.stamp(turn, at)
+          parts[#parts + 1] = stamped
         end
       end
     end
@@ -1418,7 +1443,8 @@ end
 --- A kept session, read only: its bar, then its messages.
 --- The bar carries the session's own model and effort (`effort` "" for the default), which the composer bar shows
 --- on this page in place of the live session's.
-function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string): string
+function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
+                   ats?: {integer}): string
   -- One bar of flat buttons: what this is, then what can be done from here.
   -- One bar: what this is, then Info. The line under it talks to this session: /continue makes it live.
   local kept = if can_continue == true then ' data-kept="' .. tostring(id) .. '"' else "" end
@@ -1428,7 +1454,7 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
     (if model ~= "" then " · " .. esc(model_name(model)) else "" end) .. "</span>" ..
     ' <button type="button" class="flat" hx-get="/ui/info/' .. tostring(id) ..
     '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button></div>'
-  return bar .. View.history(id, messages, html)
+  return bar .. View.history(id, messages, html, ats)
 end
 
 --- What a page that connects afresh is sent first, before the kept events: an empty log, so a

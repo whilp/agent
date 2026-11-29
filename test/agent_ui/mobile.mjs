@@ -388,7 +388,9 @@ async function portrait(name) {
       check(mb.x >= 0 && mb.x + mb.width <= dev.viewport.width, "the menu fits the screen");
       await shot("prompt-menu");
       await p.tap("#menu button:has-text('Edit and resend')");
-      check(await p.inputValue("#text") === (await said.textContent()).trim(), "Edit and resend puts the prompt in the composer");
+      // The prompt's words, not its time stamp.
+      const words = await said.evaluate((el) => { const c = el.cloneNode(true); for (const t of c.querySelectorAll("time.ts")) t.remove(); return c.textContent.trim(); });
+      check(await p.inputValue("#text") === words, "Edit and resend puts the prompt in the composer");
       await p.fill("#text", "");
       await p.dispatchEvent("#text", "input");
     }

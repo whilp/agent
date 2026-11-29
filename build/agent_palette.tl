@@ -31,6 +31,9 @@ local record Palette
     theme: string
     --- Whether replies show word by word ("on", the default) or in whole blocks ("off"), from the page's cookie.
     reveal?: string
+    --- Whether every message shows its time ("on") or only on hover and on the marked prompt ("off", the default),
+    --- from the page's cookie.
+    times?: string
     --- The page's live session.
     view: View.State
     --- Whether the page's live session may be put to sleep (any but the meta session).
@@ -257,6 +260,11 @@ function Palette.items(input: Palette.Input): {View.Item}
     words = "on reveal words stream animation motion", method = "post", cmd = "reveal", arg = "on" })
   add({ group = "Reveal", label = "Reveal: whole blocks", hint = if whole then "current" else nil end,
     words = "off reveal blocks stream animation motion", method = "post", cmd = "reveal", arg = "off" })
+  local always = input.times == "on"
+  add({ group = "Times", label = "Times: always shown", hint = if always then "current" else nil end,
+    words = "on times timestamps clock dates", method = "post", cmd = "times", arg = "on" })
+  add({ group = "Times", label = "Times: hover to see", hint = if always then nil else "current" end,
+    words = "off times timestamps dates hover hide", method = "post", cmd = "times", arg = "off" })
   -- Last, so that Enter on a search that names something else does that: a session with the search as its task.
   local task = q:match("^%s*(.-)%s*$") or ""
   local new_name = task:match("^[Rr]ename%s+(.-)$")

@@ -467,3 +467,32 @@ local function test_github_signed_out_says_why_the_last_sign_in_ended()
   local signed = View.github({ state = "in", login = "w", why = "x" })
   assert(signed:find('class="note"', 1, true) == nil, signed)
 end
+
+--- A prompt and a reply carry the time their line came, for the page to write; a line with no time has none.
+local function test_a_live_prompt_and_reply_are_stamped_with_their_time()
+  local state = View.new()
+  state.now = 1795990740
+  local said = View.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')[1]!.data
+  assert(said:find('<div class="msg user" data-turn="1"><time class="ts" datetime="2026-11-29T22:19:00Z"></time>go', 1, true) ~= nil, said)
+  state.now = 1795990800
+  local reply = View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}')[1]!.data
+  assert(reply:find('<div class="msg assistant md"><time class="ts" datetime="2026-11-29T22:20:00Z"></time>', 1, true) ~= nil, reply)
+  local none = View.new()
+  local plain = View.render(none, '{"type":"message","message":{"role":"user","content":"go"}}')[1]!.data
+  assert(plain:find("<time", 1, true) == nil, plain)
+end
+
+--- A kept session's messages carry the times they were kept; a child's report is stamped in its summary.
+local function test_history_stamps_each_message_with_its_kept_time()
+  local messages: {Json.Value} = {
+    { role = "user", content = "hi" },
+    { role = "assistant", content = { { type = "text", text = "hello" } } },
+    { role = "user", content = "next" },
+  }
+  local html = View.history(3, messages, {}, { 1795990740, 1795990800, 0 })
+  assert(html:find('data-seq="1"><time class="ts" datetime="2026-11-29T22:19:00Z"></time>hi', 1, true) ~= nil, html)
+  assert(html:find('<div class="msg assistant md"><time class="ts" datetime="2026-11-29T22:20:00Z"></time>', 1, true) ~= nil, html)
+  assert(select(2, html:gsub("<time ", "")) == 2, "a message with no time has no stamp")
+  local report = View.stamp(View.user("[child #9 · lint] finished its turn. Its last words:\n\nall good"), 1795990740)
+  assert(report:find("<summary><time ", 1, true) ~= nil, report)
+end

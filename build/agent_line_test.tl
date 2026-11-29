@@ -113,8 +113,20 @@ local function test_reveal_offers_on_and_off_and_marks_the_current_one()
   local rows = Line.items(input(), "reveal ").items
   assert(#rows == 2 and rows[1].complete == "/reveal on" and rows[2].complete == "/reveal off" and rows[1].hint == "current")
   local marked: mut {string: string} = {}
-  for _, one in ipairs(Line.items(input(nil, nil, nil, "off"), "reveal ").items) do marked[one.arg or ""] = one.hint or "" end
+  for _, one in ipairs(Line.items(input(nil, nil, nil, "off"), "reveal ").items) do
+    marked[one.arg or ""] = one.hint or ""
+  end
   assert(marked["off"] == "current" and marked["on"] == "", "the off row is the current one")
+end
+
+--- /times shows every message's time or only on hover; "off" is the default.
+local function test_times_offers_on_and_off_with_off_the_default()
+  local marked: mut {string: string} = {}
+  local rows = Line.items(input(), "times ").items
+  for _, one in ipairs(rows) do marked[one.arg or ""] = one.hint or "" end
+  assert(#rows == 2 and marked["off"] == "current" and marked["on"] == "", "off is the current one")
+  local on = Line.items(input(), "times on").items
+  assert(#on >= 1 and on[1]!.arg == "on", "\"/times on\" picks the on row first")
 end
 
 local function test_the_empty_line_offers_the_tutorial()

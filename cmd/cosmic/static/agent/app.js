@@ -611,7 +611,10 @@ let menuFor = null;
 const promptOf = (el) => el instanceof Element ? el.closest("#log .msg.user, #past .msg.user") : null;
 function promptText(el) {
   const said = el.querySelector(".said");
-  return (said || el).textContent.trim();
+  // Its words only: not its time stamp (times.js).
+  const copy = (said || el).cloneNode(true);
+  for (const t of copy.querySelectorAll("time.ts")) t.remove();
+  return copy.textContent.trim();
 }
 function menuItem(label, run) {
   const b = document.createElement("button");
@@ -1130,12 +1133,12 @@ function mdOf(node) {
   return block(node).replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }
 const BLOCK = /^(P|H[1-6]|PRE|UL|OL|LI|BLOCKQUOTE|TABLE|HR|SUMMARY|DIV|DETAILS|SECTION)$/;
-const SKIP = /^(BUTTON|INPUT|TEMPLATE|SCRIPT|STYLE|SVG|svg)$/;
+const SKIP = /^(BUTTON|INPUT|TEMPLATE|SCRIPT|STYLE|SVG|svg|TIME)$/;
 // The cell's HTML for a rich paste: its boxes open, no buttons or ids, the live classes kept for any styles.
 function htmlOf(el) {
   const c = el.cloneNode(true);
   for (const d of [c, ...c.querySelectorAll("details")]) if (d.tagName === "DETAILS") d.setAttribute("open", "");
-  for (const one of c.querySelectorAll("button, input, template, script")) one.remove();
+  for (const one of c.querySelectorAll("button, input, template, script, time.ts")) one.remove();
   for (const one of [c, ...c.querySelectorAll("[id], [tabindex], [hx-swap-oob]")]) { one.removeAttribute("id"); one.removeAttribute("tabindex"); one.removeAttribute("hx-swap-oob"); }
   c.classList.remove("cur", "hit");
   // Read out, never written in: XMLSerializer gives the markup (the page itself takes markup from the server only).
@@ -1189,7 +1192,12 @@ function place(bar, el) {
   bar.style.top = Math.max(r.top, view.top) + 4 + "px";
   bar.style.right = Math.max(4, innerWidth - r.right) + 4 + "px";
 }
-function cellBar(el) { barCell = el; if (el) place(cellbar, el); else cellbar.hidden = true; }
+function cellBar(el) {
+  barCell = el;
+  if (el) place(cellbar, el); else cellbar.hidden = true;
+  // times.js puts the cell's time on the bar.
+  document.dispatchEvent(new CustomEvent("cellbar", { detail: { bar: cellbar, cell: el } }));
+}
 function codeBar(pre) { barPre = pre; if (pre) place(codebar, pre); else codebar.hidden = true; }
 const fine = matchMedia("(hover: hover) and (pointer: fine)");
 function cellUnder(t) {

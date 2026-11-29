@@ -332,6 +332,7 @@ local FILES <const>: {{string}} = {
   { "/app.js", "app.js", "text/javascript; charset=utf-8" },
   { "/events.js", "events.js", "text/javascript; charset=utf-8" },
   { "/reveal.js", "reveal.js", "text/javascript; charset=utf-8" },
+  { "/times.js", "times.js", "text/javascript; charset=utf-8" },
   { "/app.css", "app.css", "text/css; charset=utf-8" },
   { "/sw.js", "sw.js", "text/javascript; charset=utf-8" },
   { "/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json" },
@@ -808,6 +809,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local before = lane.view.session
     local was_busy = lane.view.busy
     local open = lane.view.open
+    lane.view.now = Clock.now_ns() // 1000000000
     local outs = View.render(lane.view, line)
     local cut = lane.cut
     for _, out in ipairs(outs) do ui_publish(lane, out) end
@@ -1309,7 +1311,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local config, _ = lookup(id)
       if config ~= nil then effort = config.effort or "" end
     end
-    return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html, options.wake ~= nil and live(id) == nil, effort),
+    return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html, options.wake ~= nil and live(id) == nil, effort, loaded.ats),
       known, root.view.session), ""
   end
 
@@ -1319,7 +1321,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     remember_pictures(loaded.messages)
     local html: mut {Json.Value} = {}
     for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
-    return View.history(id, loaded.messages, html)
+    return View.history(id, loaded.messages, html, loaded.ats)
   end
 
   --- What a page that loads afresh is given ahead of its lane's kept events: the session's saved messages up to
@@ -1356,7 +1358,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         chunk, size = {}, 0
       end
       local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-      for _, part in ipairs(View.history_parts(id, slice, html, open)) do
+      for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end)) do
         if #chunk > 0 and size + #part > Serve.MAX_EVENT // 2 then emit() end
         chunk[#chunk + 1] = part
         size = size + #part
@@ -1420,7 +1422,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     local sessions = listed()
     local settings = settings_set()
     return {
-      q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"], view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
+      q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
+      times = Cookies.parse(req:header("cookie"))["agent_times"], view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
       live = live_rows, working = working, asleep = asleep(), sessions = sessions, shown = viewing(req, lane),
       root = root.view.session, models = options.library.models,
       keyed = settings["OPENROUTER_API_KEY"] == true,
@@ -1601,11 +1604,25 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if cmd == "reveal" then
         -- A reply's words one by one ("on"), or whole blocks ("off"); reveal.js reads the cookie as the page loads.
-        if given ~= "on" and given ~= "off" then return ui_fail("reveal is on or off, not " .. given) end
+        if given ~= "on" and given ~= "off" then
+          return ui_fail("reveal is on or off, not " .. given)
+        end
         local res = ui_html("")
         local ok, trouble = Cookies.set(res, "agent_reveal", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = false })
         if not ok then return ui_fail(tostring(trouble)) end
         local applied, bad = Htmx.apply(res, { trigger = { { name = "reveal", detail = { mode = if given == "on" then "words" else "off" end } } } })
+        if applied == nil then return ui_fail(tostring(bad)) end
+        return applied
+      end
+      if cmd == "times" then
+        -- Every message's time shown ("on"), or only on hover and on the marked prompt ("off"); times.js reads the cookie.
+        if given ~= "on" and given ~= "off" then
+          return ui_fail("times is on or off, not " .. given)
+        end
+        local res = ui_html("")
+        local ok, trouble = Cookies.set(res, "agent_times", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = false })
+        if not ok then return ui_fail(tostring(trouble)) end
+        local applied, bad = Htmx.apply(res, { trigger = { { name = "times", detail = { on = given == "on" } } } })
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end

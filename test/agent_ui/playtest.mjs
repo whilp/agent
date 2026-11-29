@@ -125,6 +125,43 @@ const essay = async () => {
   await p.emulateMedia({ reducedMotion: null });
 }
 
+// Times (times.js): each prompt and reply has a stamp, hidden until hover; /times on shows them all, and keeps it.
+{
+  const prompt = p.locator("#log > .msg.user").last(), stamp = prompt.locator("time.ts");
+  check(await p.locator("#log > .msg.md time.ts").count() > 0 && await stamp.count() === 1, "prompts and replies carry a stamp");
+  await p.mouse.move(5, 5);
+  check(!(await stamp.isVisible()), "a stamp is hidden until hover");
+  await prompt.hover();
+  const when = p.locator("#cellbar .when");
+  await when.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
+  check(await when.isVisible() && /^\d\d:\d\d · (now|\d+m ago)$/.test(await when.textContent()), `hovering a prompt shows its time on its copy bar (${await when.textContent()})`);
+  check(/^\d\d:\d\d · \+\d+s$/.test(await p.locator("#log > .msg.md time.ts").last().textContent()), "a reply's stamp says how long after its prompt it came");
+  check(/\d{4}/.test(await stamp.getAttribute("title")), "a stamp's title is its full date");
+  await p.mouse.move(5, 5);
+  // T, on a current cell, shows them all for the page, and again hides them.
+  await p.focus("#text");
+  await p.keyboard.press("ArrowUp");
+  await p.waitForSelector("#log .cur");
+  await p.keyboard.press("t");
+  check(await p.evaluate(() => document.documentElement.classList.contains("times")) && await stamp.isVisible(), "T on a current cell shows every stamp");
+  await p.keyboard.press("t");
+  check(!(await stamp.isVisible()) && await p.inputValue("#text") === "", "T again hides them, and types nothing");
+  await p.keyboard.press("Escape");
+  await p.fill("#text", "/times on");
+  await p.waitForSelector('#slash .item[data-complete="/times on"]');
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.documentElement.classList.contains("times"));
+  check(await stamp.isVisible() && /agent_times=on/.test(await p.evaluate(() => document.cookie)), "/times on shows every stamp and keeps it in a cookie");
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#log > .msg.user time.ts");
+  check(await p.locator("#log > .msg.user time.ts").last().isVisible(), "a reload keeps /times on and the stamps it replays");
+  await p.fill("#text", "/times off");
+  await p.waitForSelector('#slash .item[data-complete="/times off"]');
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => !document.documentElement.classList.contains("times"));
+}
+
 // Tools: a box per call, its result in it, a failure marked.
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");
@@ -179,7 +216,7 @@ await p.keyboard.press("Enter");
 await p.waitForSelector("#stop");
 await p.fill("#text", "and also this");
 await p.keyboard.press("Enter");
-await p.waitForFunction(() => [...document.querySelectorAll("#log .msg.user")].some((e) => e.textContent === "and also this"));
+await p.waitForFunction(() => [...document.querySelectorAll("#log .msg.user")].some((e) => [...e.childNodes].filter((n) => n.nodeName !== "TIME").map((n) => n.textContent).join("") === "and also this"));
 check(true, "a message during a turn steers it");
 await p.click("#stop");
 await p.waitForSelector("#stop", { state: "detached", timeout: 4000 });

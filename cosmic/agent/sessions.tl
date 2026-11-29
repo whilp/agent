@@ -132,6 +132,8 @@ local record Sessions
     restarts: integer
     --- Whether its last turn ended for good.
     ended: boolean
+    --- When each message was kept (Unix time, seconds), by its index: 0 where it is not known.
+    ats?: {integer}
   end
 
   --- One piece of a message: a block of text, the model's thinking, a tool call or a tool's result.
@@ -554,8 +556,13 @@ function Sessions.load(db: Sqlite.Handle, id: integer): Sessions.Loaded?, string
   if found == nil then return nil, tostring(why) end
   local row = found[1]
   if row == nil then return nil, "no session " .. tostring(id) end
-  local texts, rows_why = db:map("SELECT message FROM messages WHERE session = ?1 ORDER BY seq",
-    { { integer = id } }, function(r: Sqlite.Row): string return r:text(1) end)
+  local ats: mut {integer} = {}
+  local texts, rows_why = db:map("SELECT message, coalesce(at, 0) FROM messages WHERE session = ?1 ORDER BY seq",
+    { { integer = id } }, function(r: Sqlite.Row): string
+      local at = r:integer(2)
+      ats[#ats + 1] = at
+      return r:text(1)
+    end)
   if texts == nil then return nil, tostring(rows_why) end
   local out: mut {Json.Value} = {}
   for _, t in ipairs(texts) do
@@ -563,7 +570,7 @@ function Sessions.load(db: Sqlite.Handle, id: integer): Sessions.Loaded?, string
     if m == nil then return nil, "session " .. tostring(id) .. ": " .. tostring(bad) end
     out[#out + 1] = m
   end
-  return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0 }, ""
+  return { messages = out, model = row:text(1), restarts = row:integer(2), ended = row:integer(3) ~= 0, ats = ats }, ""
 end
 
 --- Keeps the whole output of a tool's call in session `id`: its id,
