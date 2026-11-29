@@ -200,11 +200,16 @@ html.times time.ts { display: inline; }
 .msg.md td { border-bottom: 1px solid var(--line-muted); }
 .msg.md hr { border: 0; border-top: 1px solid var(--line-muted); }
 .msg.md a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
-/* a message from another session of the tree (Host.session_send): not the person's, so not styled as theirs */
-.msg.peer { white-space: normal; margin-top: 10px; padding: 4px 0 4px 12px; border-left: 2px solid var(--accent-muted); }
-.msg.peer > .from { color: var(--dim); font: var(--t-small)/1.5 var(--sans); }
-.msg.peer > .md > :first-child { margin-top: 0; }
-.msg.peer > .md > :last-child { margin-bottom: 0; }
+/* a message from another session of the tree (Host.session_send), and a child's report: shut rows like a group of
+   actions, their words inside; the who and how in the row, never the words */
+.runs.msg { white-space: normal; }
+.runs .gs.peer .st { color: var(--accent-muted); }
+.runs .gs .task, .runs .gs .state { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.runs .gs .task { flex: 0 1 auto; }
+.runs .gs .state { flex: 0 1 auto; }
+.runs.msg .runbody.md { display: block; padding: 4px 0 4px 32px; }
+.runs.msg .runbody.md > :first-child { margin-top: 0; }
+.runs.msg .runbody.md > :last-child { margin-bottom: 0; }
 /* a child session's report to the root: one line that folds open to the child's last words */
 .msg.proposal { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
 .msg.proposal .head { margin-bottom: 4px; }
@@ -215,14 +220,6 @@ html.times time.ts { display: inline; }
 .msg.proposal .row { display: flex; gap: 8px; margin-top: 8px; }
 .msg.proposal.done { color: var(--dim); border-style: dashed; }
 .msg.proposal.done.bad { border-color: var(--bad); }
-details.msg.report { border-left: 2px solid var(--ok); padding: 4px 0 4px 12px; color: var(--dim); }
-details.msg.report.bad { border-left-color: var(--bad); }
-details.msg.report > summary { cursor: pointer; list-style: none; }
-details.msg.report > summary::-webkit-details-marker { display: none; }
-details.msg.report > summary::before { content: "▸ "; }
-details.msg.report[open] > summary::before { content: "▾ "; }
-details.msg.report[open] { color: var(--fg); }
-details.msg.report > .md { margin-top: 8px; }
 /* a reference to a session (#123), which the server links: a chip that opens its page */
 a.sref, .msg.md a.sref { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px;
   color: var(--accent-muted); background: var(--pick); font: 600 var(--t-ui) var(--sans); text-decoration: none;
@@ -245,13 +242,12 @@ a.sref:hover { border-color: var(--accent-muted); }
 .runs > summary { position: sticky; top: calc(-1 * var(--pad-top, 20px)); z-index: 2; min-height: 30px; background: var(--bg); }
 .runs[open] > summary { box-shadow: 0 1px 0 var(--line-muted); }
 .runs .gs.running .st { color: transparent; }
-.runs:has(.gs.running) > summary::before { content: ""; position: absolute; left: 17px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px;
+/* Its center is the status column's: the summary's 12px padding and half of the 1em column; its size is the ✓'s. */
+.runs:has(.gs.running) > summary::before { content: ""; position: absolute; left: calc(12px + .5em - 4px); top: 50%; width: 8px; height: 8px; margin-top: -4px;
   border-radius: 50%; background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 .runs .gs .name { font-weight: 600; flex: none; }
 .runs .gs .hint { min-height: 1.4em; color: var(--dim); font: var(--t-ui) var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .runs .gs .meta { color: var(--dim); flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
-.runs:not([open]) > summary::after { content: "▸"; color: var(--dim); margin-left: 8px; }
-.runs[open] > summary::after { content: "▾"; color: var(--dim); margin-left: 8px; }
 .runs > summary { display: flex; align-items: center; }
 .runs > summary .gs { flex: 1; }
 .runs .runbody { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 4px 12px; }
@@ -418,7 +414,7 @@ dialog::backdrop { background: var(--backdrop); }
   #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 14px; border-radius: var(--radius-ctl); }
   #actions { gap: 6px; padding-right: 0; }
   .unpic { width: 26px; height: 26px; }
-  .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
+  .tool details > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }
   #pastbar button { min-height: var(--tap); }
   .settings-box input[type=password], .settings-box input[type=text] { font-size: var(--t-body); min-height: var(--tap); }
@@ -560,13 +556,6 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #slash .scope small { color: var(--dim); font-weight: 400; }
 #slash .scope + .group { display: none; }
 #slash .empty { color: var(--dim); padding: 8px 14px; font: var(--t-small) var(--sans); }
-details.msg.report > summary { display: flex; gap: 8px; align-items: baseline; min-width: 0; white-space: nowrap; }
-details.msg.report > summary .who { font: 600 var(--t-small) var(--sans); flex: none; }
-details.msg.report > summary .task { color: var(--fg); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
-details.msg.report > summary .state { font: var(--t-small) var(--sans); flex: none; color: var(--ok); }
-details.msg.report.bad > summary .state { color: var(--bad); }
-details.msg.report > summary .gist { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-details.msg.report[open] > summary .gist { display: none; }
 @media (pointer: coarse), (hover: none) { #slash .item { min-height: var(--tap); align-items: center; } #menu button { min-height: var(--tap); } }
 @media (pointer: coarse), (hover: none), (max-width: 600px) {
   #slash .item { flex-wrap: wrap; white-space: normal; row-gap: 2px; }
@@ -589,7 +578,7 @@ details.msg.report[open] > summary .gist { display: none; }
 .runs.by-user > summary { background: var(--bg-subtle); border-radius: var(--radius); }
 .runs.by-user[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .runs .gs.user .st { color: var(--accent); }
-.runs.by-user .gs .name { font-family: var(--mono); font-size: var(--t-small); font-weight: 400; }
+.runs.by-user .gs .fname { font-family: var(--mono); font-size: var(--t-small); font-weight: 400; }
 .msg.fn .fnbody { border-left: 2px solid var(--line-muted); padding-left: 12px; margin: 6px 0 0 12px; }
 .flist { display: flex; flex-direction: column; }
 .frow { display: flex; gap: 10px; align-items: baseline; padding: 3px 6px; border-radius: var(--radius); color: var(--fg); text-decoration: none; min-width: 0; font-size: var(--t-ui); }

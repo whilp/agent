@@ -235,7 +235,7 @@ async function portrait(name) {
   await p.locator("#slash .item").first().tap();
   await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/connect"));
   await p.locator("#slash .item").first().tap();
-  await p.waitForSelector("#log .msg.fn .connections");
+  await p.waitForSelector("#log > .msg.fn[open] .connections"); // the newest function shows open; earlier ones fold
   check(true, "/connect prints the connections into the log by touch");
   await shot("connect");
 

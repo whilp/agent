@@ -349,12 +349,25 @@ await p.waitForSelector("#log .msg.fn .connections >> text=is saved");
 check(await p.inputValue("#text") === "", "/connect prints into the log, and the line is empty after it");
 check(!(await p.textContent("#log")).includes("sk-test-secret"), "the log never shows the key");
 await shot(p, "4-desktop-connect");
-// The functions you ran before a prompt are one shut row of actions above it, marked as yours, not a list of commands.
+// Functions run in a row: the newest shows open, the ones before fold into one shut "Ran N actions" row, yours.
+for (const n of [1, 2]) {
+  const lists = await p.locator("#log .msg.fn[open] .flist").count();
+  await p.fill("#text", "/sessions");
+  await p.dispatchEvent("#text", "input");
+  await p.waitForSelector("#slash:not([hidden]) .item");
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(([k, n]) => document.querySelectorAll("#log details.fns").length === (n > 1 ? 1 : 0) || document.querySelectorAll("#log .msg.fn[open] .flist").length > k, [lists, n], { timeout: 5000 });
+  await p.waitForTimeout(300);
+}
+const fold = p.locator("#log details.fns.by-user").last();
+check((await fold.locator(":scope > summary .name").textContent()) === "Ran 2 actions", "functions run in a row fold into one row: Ran 2 actions (/connect, then the first /sessions)");
+check(!(await fold.evaluate((d) => d.open)) && await p.locator("#log > details.msg.fn[open]").count() === 1, "the folded row is shut, the newest function shows open");
+await shot(p, "fn-fold");
+// A prompt after them does not show those functions again.
 await p.fill("#text", "connected now");
 await p.keyboard.press("Enter");
-await p.waitForSelector("#log details.calls.by-user");
-check((await p.locator("#log details.calls.by-user summary .name").last().textContent()) === "Ran 1 action", "functions you ran show as one row: Ran 1 action");
-check(!(await p.locator("#log details.calls.by-user").last().evaluate((d) => d.open)), "the row of your actions is shut");
+await p.waitForFunction(() => [...document.querySelectorAll("#log .msg.user")].some((e) => e.textContent.includes("connected now")));
+check(!(await p.locator("#log details.calls.by-user").last().textContent().catch(() => "")).includes("/sessions"), "a prompt does not show the functions the log shows already");
 await p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
 
 // Type: with every fold open, each piece of text is IBM Plex at 16, 14 or 12 px, weight 400 or 600,
@@ -798,16 +811,16 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.press("ArrowUp");
   await p.keyboard.press("/");
   check(await p.isVisible("#find") && await p.evaluate(() => document.activeElement.id === "find-q"), "/ in the log opens find");
-  await p.keyboard.type("snippet");
+  await p.keyboard.type("1 failed"); // a group of the agent's actions: "Ran 2 actions (1 failed)"
   const found = await curOf();
-  check(!!found && /snippet/i.test(found.text) && /\bruns\b/.test(found.cls), "find goes to a matching cell as words are typed");
+  check(!!found && /1 failed/i.test(found.text) && /\bruns\b/.test(found.cls), "find goes to a matching cell as words are typed");
   check(/\d/.test(await p.textContent("#find .count")), "find counts its matches");
   await p.keyboard.press("Enter");
   check(await p.isHidden("#find") && (await curOf())?.focused, "Enter keeps the match and the keys go back to the log");
   const hits = await p.locator("#log .hit").count();
   await p.keyboard.press("n");
   const next = await curOf();
-  check(/snippet/i.test(next.text) && (hits === 1 || next.i !== found.i), `n goes to the match above (${hits} matches)`);
+  check(/1 failed/i.test(next.text) && (hits === 1 || next.i !== found.i), `n goes to the match above (${hits} matches)`);
   await p.keyboard.press("N");
   check((await curOf()).i === found.i, "N goes back down to it");
   // Space opens a group; its snippets are cells; Space on one opens its boxes; Enter shuts the group.

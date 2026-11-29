@@ -831,6 +831,9 @@ local function test_the_line_lists_functions_then_their_values()
     assert(listed:find('class="msg fn runs by-user"', 1, true) ~= nil and listed:find('href="/s/4"', 1, true) ~= nil, listed)
     local set = ui_post(client, "/ui/do", { cmd = "connect", arg = "" }).body
     assert(set:find('class="connections"', 1, true) ~= nil and set:find('class="msg fn runs by-user"', 1, true) ~= nil, set)
+    -- Functions in a row: the one before folds into a shut "Ran 1 action" row in its place; the newest shows open.
+    assert(set:find('id="fg-2" hx-swap-oob="outerHTML:#fn-1"', 1, true) ~= nil and set:find(">Ran 1 action<", 1, true) ~= nil, set)
+    assert(set:find('id="fn-2" open', 1, true) ~= nil, set)
     -- The calls ran since the last prompt open the next one.
     assert(ui_post(client, "/ui/do", { cmd = "effort", arg = "high" }).status == 204)
     assert(ui_post(client, "/ui/send", { text = "hi" }).status == 204)

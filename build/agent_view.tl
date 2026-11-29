@@ -64,6 +64,16 @@ local record View
     slot: mut {string: integer}
     --- When the line being drawn came (Unix time, seconds), 0 where it is not known: the stamp on prompts and replies.
     mut now: integer
+    --- Functions you run in a row are one group ([`View.fn_add`]): the newest shows open as its own row (id
+    --- `fn-N`, 0 for none), the ones before it are folded into one shut "Ran N actions" row (`fg-N`, 0 for
+    --- none). A row of the log from the session ends the run. The last id used, and how many are folded.
+    mut fn_seq: integer
+    mut fn_prev: integer
+    mut fn_prev_shut: string
+    mut fn_group: integer
+    mut fn_n: integer
+    --- The calls the page ran that printed a function row, so the prompt after them does not show them again.
+    shown: mut {string: boolean}
   end
 
   --- A group of run calls (snippets): how many, how many have answered, how many failed, the newest one's first line.
@@ -154,7 +164,7 @@ local record View
   --- The palette's rows that fit `query`, best first, under their groups' titles (at most 40).
   palette: function(items: {View.Item}, query: string): string
   --- A function's result as the log shows it ([`View.fn`]), and `/sessions`'s list.
-  fn: function(name: string, body: string): string
+  fn: function(name: string, body: string, id?: integer, shut?: boolean): string
   fn_sessions: function(rows: {View.Row}, now?: integer): string
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
@@ -224,7 +234,7 @@ local record View
   render: function(state: View.State, line: string): {View.Out}
   --- A person's message, escaped; a child session's report to the root ("[child #9 · task] finished its turn. Its
   --- last words:" and them, as serve sends it) is a card that folds: its first line, and its words as markdown.
-  user: function(text: string, pictures?: string): string
+  user: function(text: string, pictures?: string, shown?: {string: boolean}): string
   --- A child session's report as one line ("#9 count · done" and the gist of its words) that folds open to them.
   report: function(head: string, rest: string): string
   proposal: function(object: {string: Json.Value}): string
@@ -246,6 +256,9 @@ local record View
   --- How long ago a UTC time ("2026-11-28 18:00:00") was, from `now` (Unix time): "5 min ago", "3 h ago", "2 d ago",
   --- else its day; "" for "".
   ago: function(started: string, now: integer): string
+  --- A function's result added to the log: the newest of a run of them shows open, the ones before fold into one
+  --- shut "Ran N actions" row (hx-swap-oob parts move them).
+  fn_add: function(state: View.State, name: string, body: string): string
   --- A group of actions as its row says it: "Running 3 actions", "Ran 3 actions", "Ran 3 actions (1 failed)".
   actions_name: function(n: integer, done: boolean, failures?: integer): string
   --- The send and stop buttons and the status line; `live` is false once the session has ended.
@@ -256,7 +269,8 @@ View.LIMIT = 8000
 
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
-    changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {}, now = 0 }
+    changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {}, now = 0,
+    fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {} }
 end
 
 function View.escape(text: string): string
@@ -264,14 +278,15 @@ function View.escape(text: string): string
 end
 local esc = View.escape
 
-function View.user(text: string, pictures?: string): string
-  -- The calls the page ran before this prompt ("[you ran /model haiku]" lines, from serve): each a quiet line above it.
+function View.user(text: string, pictures?: string, shown?: {string: boolean}): string
+  -- The calls the page ran before this prompt ("[you ran /model haiku]" lines, from serve): each a quiet line above it,
+  -- but those the log shows already as function rows (`shown`).
   local calls: mut {string} = {}
   local left = text
   while true do
     local call, after = left:match("^%[you ran ([^\n]-)%]\n(.*)$")
     if call == nil or after == nil then break end
-    calls[#calls + 1] = call
+    if shown == nil or shown[call] ~= true then calls[#calls + 1] = call end
     left = after
   end
   -- The same shut row as the agent's snippets, "Ran 2 actions"; that you ran them shows in its look (the row of your prompts' color).
@@ -282,16 +297,18 @@ function View.user(text: string, pictures?: string): string
       esc(View.actions_name(#calls, true)) .. '</span></span></summary><div class="runbody">' .. table.concat(lines) ..
       "</div></details>" .. View.user(left, pictures)
   end
+  if left ~= text then return View.user(left, pictures) end
   -- The page's start of a role's session ("[begin]", as /tutorial sends it): the session looks empty until it answers.
   if text == "[begin]" then return "" end
   if pictures ~= nil and pictures ~= "" then
     return '<div class="msg user">' .. pictures .. (if text ~= "" then '<div class="said">' .. esc(text) .. "</div>" else "" end) .. "</div>"
   end
-  -- A message from another session of the tree (Host.session_send): who sent it, then its words.
+  -- A message from another session of the tree (Host.session_send): a shut row like a group of actions, "Message from
+  -- #9"; its words show when it is opened.
   local from, said = text:match("^%[from #(%d+)%] (.*)$")
   if from ~= nil and said ~= nil then
-    return '<div class="msg peer"><div class="from">from #' .. from .. '</div><div class="md">' ..
-      Highlight.markdown(Html.raw(Markdown.html(said))) .. "</div></div>"
+    return '<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span><span class="name">Message from #' ..
+      from .. '</span></span></summary><div class="runbody md">' .. Highlight.markdown(Html.raw(Markdown.html(said))) .. "</div></details>"
   end
   local head, rest = text:match("^(%[child #%d+[^\n]*)\n\n(.*)$")
   if head == nil and text:match("^%[child #%d+") ~= nil and text:find("\n", 1, true) == nil then
@@ -317,23 +334,13 @@ function View.report(head: string, rest: string): string
     state = state:gsub(" It said nothing%.$", "")
   end
   state = state:gsub(" Its last words:$", "")
-  -- The gist: the first line of its words that says something, its Markdown marks dropped.
-  local gist = ""
-  for line in (rest .. "\n"):gmatch("([^\n]*)\n") do
-    local plain = line:gsub("[*_`#>|]", "")
-    plain = plain:gsub("^%s*[-+]%s+", "")
-    plain = plain:match("^%s*(.-)%s*$") or ""
-    if plain ~= "" then
-      gist = plain
-      break
-    end
-  end
-  local summary = '<span class="who">#' .. (id or "?") .. "</span>" ..
-    (if name ~= nil and name ~= "" then ' <span class="task">' .. esc(name) .. "</span>" else "" end) ..
-    ' <span class="state">' .. esc(state) .. "</span>" ..
-    (if gist ~= "" then ' <span class="gist">' .. esc(View.cut(gist, 200)) .. "</span>" else "" end)
-  local body = if rest ~= "" then '<div class="md">' .. Highlight.markdown(Html.raw(Markdown.html(rest))) .. "</div>" else "" end
-  return '<details class="msg report' .. (if ok then "" else " bad" end) .. '"><summary>' .. summary .. "</summary>" ..
+  -- A shut row like a group of actions: who, its task and how it ended; its words show when it is opened.
+  local summary = '<span class="gs ' .. (if ok then "ok" else "bad" end) .. '"><span class="st">' .. (if ok then "✓" else "✗" end) ..
+    '</span><span class="name">Report from #' .. (id or "?") .. "</span>" ..
+    (if name ~= nil and name ~= "" then '<span class="task">' .. esc(name) .. "</span>" else "" end) ..
+    '<span class="state">' .. esc(state) .. "</span></span>"
+  local body = if rest ~= "" then '<div class="runbody md">' .. Highlight.markdown(Html.raw(Markdown.html(rest))) .. "</div>" else "" end
+  return '<details class="runs msg report' .. (if ok then "" else " bad" end) .. '"><summary>' .. summary .. "</summary>" ..
     body .. "</details>"
 end
 
@@ -350,7 +357,8 @@ end
 function View.stamp(html: string, at: integer): string
   if at <= 0 then return html end
   local from = html:find('<div class="msg ', 1, true)
-  local report = html:find('<details class="msg ', 1, true)
+  -- A report or another session's message is a shut row ("runs msg"): its stamp goes in the row.
+  local report = html:find('<details class="msg ', 1, true) or html:find('<details class="runs msg ', 1, true)
   local close: integer? = nil
   if report ~= nil and (from == nil or report < from) then
     local _, e = html:find("<summary>", report, true)
@@ -764,15 +772,15 @@ function View.actions_name(n: integer, done: boolean, failures?: integer): strin
     (if done and failed > 0 then " (" .. tostring(failed) .. " failed)" else "" end)
 end
 
---- A group's summary line, with a pulse until every one has answered, then ✓ (or ✗).
+--- A group's summary line, with a pulse until every one has answered, then ✓ (or ✗). It names no action's code:
+--- the row opens to show them.
 --- It is the span `g-N-sum`, swapped in place as results come, so the group's open or shut state stays.
 local function group_head(id: integer, g: View.Group, oob?: boolean): string
   local live = g.done < g.n
   local state = if live then "running" elseif g.bad > 0 then "bad" else "ok" end
   local status = if live then "…" elseif g.bad > 0 then "✗" else "✓" end
   return '<span class="gs ' .. state .. '" id="g-' .. tostring(id) .. '-sum"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. '><span class="st">' .. status .. '</span>' ..
-    '<span class="name">' .. esc(View.actions_name(g.n, not live, g.bad)) .. "</span>" ..
-    (if live and g.hint ~= "" then '<code class="hint">' .. esc(g.hint) .. "</code>" else '<span class="hint"></span>' end) .. "</span>"
+    '<span class="name">' .. esc(View.actions_name(g.n, not live, g.bad)) .. "</span></span>"
 end
 
 --- A closed group row around its boxes.
@@ -892,10 +900,17 @@ function View.proposal_done(object: {string: Json.Value}): string
     "</span>" .. (if answer ~= "" then ' <span class="gist">' .. esc(answer) .. "</span>" else "" end) .. "</div>"
 end
 
+--- The rpc events that add a row to the log, so end a run of function rows.
+local ROWS: {string: boolean} = { message = true, request = true, blocked = true, error = true, large = true, propose = true,
+  proposal = true, exit = true }
+
 function View.render(state: View.State, line: string): {View.Out}
   local object, _ = Json.decode_object(line)
   if object == nil then return {} end
   local kind = Json.string_of(object["type"]) or ""
+  if ROWS[kind] == true then
+    state.fn_prev, state.fn_prev_shut, state.fn_group, state.fn_n = 0, "", 0, 0
+  end
   local function log(html: string): {View.Out}
     return { { event = "log", data = html, keep = true } }
   end
@@ -982,7 +997,7 @@ function View.render(state: View.State, line: string): {View.Out}
       -- What the user sent while the model worked rides after the results (a steer): shown here, where the model reads it.
       local steered = words(message["content"])
       if steered:match("%S") ~= nil then
-        local bubble = View.user(steered, pictures_of(message["content"], state.session))
+        local bubble = View.user(steered, pictures_of(message["content"], state.session), state.shown)
         bubble = bubble:gsub('<div class="msg user"', '<div class="msg user steer"', 1)
         results[#results + 1] = View.stamp(bubble, state.now)
       end
@@ -993,8 +1008,10 @@ function View.render(state: View.State, line: string): {View.Out}
     state.replied = false
     state.unfinished = false
     state.prompts = state.prompts + 1
-    local said = View.stamp(View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.session)),
+    local said = View.stamp(View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.session), state.shown),
       'data-turn="' .. tostring(state.prompts) .. '"'), state.now)
+    -- That prompt named the calls before it: the next one names its own.
+    for call in pairs(state.shown) do state.shown[call] = nil end
     return log(said .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
@@ -1577,10 +1594,40 @@ function View.out_link(url: string, text: string): string
 end
 
 --- A function's result as the log shows it: "you ran /name", then what it gave.
-function View.fn(name: string, body: string): string
+function View.fn(name: string, body: string, id?: integer, shut?: boolean): string
   -- A row like a group of snippets', open: what was asked for shows, and the row shuts it. Yours: by-user.
-  return '<details class="msg fn runs by-user" open><summary><span class="gs user"><span class="st">›</span><span class="name fname">/' ..
+  return '<details class="msg fn runs by-user"' .. (if id ~= nil then ' id="fn-' .. tostring(id) .. '"' else "" end) ..
+    (if shut == true then "" else " open" end) .. '><summary><span class="gs user"><span class="st">›</span><span class="name fname">/' ..
     esc(name) .. '</span></span></summary><div class="fnbody">' .. body .. "</div></details>"
+end
+
+--- The head of a group of function rows: "Ran 2 actions", yours.
+local function fn_group_head(id: integer, n: integer, oob: boolean): string
+  return '<span class="gs user" id="fg-' .. tostring(id) .. '-sum"' .. (if oob then ' hx-swap-oob="outerHTML"' else "" end) ..
+    '><span class="st">›</span><span class="name">' .. esc(View.actions_name(n, true)) .. "</span></span>"
+end
+
+function View.fn_add(state: View.State, name: string, body: string): string
+  state.fn_seq = state.fn_seq + 1
+  local id = state.fn_seq
+  local row = View.fn(name, body, id)
+  local shut = View.fn(name, body, nil, true)
+  local prev, prev_shut = state.fn_prev, state.fn_prev_shut
+  state.fn_prev, state.fn_prev_shut = id, shut
+  if prev == 0 then return row end
+  local at = "#fn-" .. tostring(prev)
+  if state.fn_group == 0 then
+    -- The second in a row: the first folds into a new shut group, in its place.
+    state.fn_group, state.fn_n = id, 1
+    local g = tostring(id)
+    return '<details class="runs fns by-user" id="fg-' .. g .. '" hx-swap-oob="outerHTML:' .. at .. '"><summary>' ..
+      fn_group_head(id, 1, false) .. '</summary><div class="runbody" id="fg-' .. g .. '-body">' .. prev_shut .. "</div></details>" .. row
+  end
+  -- Later ones: the one before folds into the group, which counts it.
+  state.fn_n = state.fn_n + 1
+  local g = tostring(state.fn_group)
+  return '<div hx-swap-oob="delete:' .. at .. '"></div><div hx-swap-oob="beforeend:#fg-' .. g .. '-body">' .. prev_shut .. "</div>" ..
+    fn_group_head(state.fn_group, state.fn_n, true) .. row
 end
 
 --- The sessions as `/sessions` prints them into the log: one line each, the live first, a link to its page.

@@ -671,6 +671,10 @@ function Serve.build(options: Serve.Options): Serve.Built
     --- The calls the page ran in this session since its last prompt ("/model haiku"): the next prompt opens with
     --- them, a "[you ran ...]" line each, so the session sees what was done on the page.
     mut ran: mut {string}
+    --- The request that ran the newest of them, and that call: a function row the same request prints shows it, so
+    --- the next prompt does not show it again ([`View.fn_add`]).
+    mut ran_req?: Web.Request
+    mut ran_call: string
     --- What a page that loads afresh is shown first ("Context cleared."): "" for nothing.
     mut intro: string
     --- How many of the session's messages are saved, as of the line being fed; how many of them a page that loads
@@ -687,7 +691,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     made_lanes = made_lanes + 1
     local lane: Lane = { view = View.new(), kept = new_kept(), seq = 0,
       topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
-      parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {}, intro = "",
+      parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {}, ran_call = "", intro = "",
       saved = 0, cut = 0, cut_open = 0 }
     lanes[#lanes + 1] = lane
     return lane
@@ -905,7 +909,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     local lane = lane_of(req)
     if lane == nil then return end
     if #lane.ran >= 20 then table.remove(lane.ran, 1) end
-    table.insert(lane.ran, (call:gsub("[%c%]]", " ")))
+    local said = call:gsub("[%c%]]", " ")
+    table.insert(lane.ran, said)
+    lane.ran_req, lane.ran_call = req, said
   end
 
   --- A lane's line of the page's tree of live sessions: its state, in words.
@@ -1130,21 +1136,23 @@ function Serve.build(options: Serve.Options): Serve.Built
   --- A function's result as the log shows it, kept with the lane's events so a page that loads afresh shows it too.
   --- No secret is kept or shown: the saved ones (/connect's) are cut out of it, whatever made it.
   local function fn_html(req: Web.Request, name: string, body: string): string
-    local html = View.fn(name, body)
     local value = options.library.value
     if value ~= nil then
       for _, spec in pairs(CONNECT) do
         local secret = value(spec[1]!)
         if secret ~= nil and #secret >= 8 then
-          local at = html:find(secret, 1, true)
+          local at = body:find(secret, 1, true)
           while at ~= nil do
-            html = html:sub(1, at - 1) .. "(a secret)" .. html:sub(at + #secret)
-            at = html:find(secret, at, true)
+            body = body:sub(1, at - 1) .. "(a secret)" .. body:sub(at + #secret)
+            at = body:find(secret, at, true)
           end
         end
       end
     end
+    -- The lane's view keeps the run of function rows: the newest open, the ones before it folded.
     local lane = lane_of(req)
+    local html = if lane ~= nil then View.fn_add(lane.view, name, body) else View.fn(name, body) end
+    if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
     if lane ~= nil then
       -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.
       if #lane.kept.events >= Serve.KEPT or lane.kept.total + #html > Serve.KEPT_BYTES then

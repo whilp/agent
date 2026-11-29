@@ -133,7 +133,7 @@ local function test_consecutive_runs_are_one_group_live()
   local second = View.render(state, run_call("b", "return 2"))[1]!.data
   -- The second joins the first's group: its box is appended to the body, the summary swapped.
   assert(second:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and second:find('<details class="runs"', 1, true) == nil, second)
-  assert(second:find(">Running 2 actions<", 1, true) ~= nil and second:find('<code class="hint">return 2</code>', 1, true) ~= nil, second)
+  assert(second:find(">Running 2 actions<", 1, true) ~= nil and second:find('<span class="name">Running 2 actions</span></span>', 1, true) ~= nil, second)
   -- A third is appended to the body, the summary swapped.
   local third = View.render(state, run_call("t", "return 9"))[1]!.data
   assert(third:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and third:find(">Running 3 actions<", 1, true) ~= nil, third)
@@ -282,25 +282,26 @@ local function test_a_first_word_naming_a_group_scopes_the_palette()
   assert(scoped:find("#2 fix", 1, true) ~= nil and scoped:find("opus", 1, true) == nil, scoped)
 end
 
---- A child's report to the root is one line that folds: who, its task, how it ended and the gist of its words;
---- open, its words are markdown. Any other message is text.
+--- A child's report to the root is a shut row like a group of actions: who, its task and how it ended, never its
+--- words; open, its words are markdown. Any other message is text.
 local function test_a_childs_report_is_a_card_that_folds()
   local card = View.user("[child #9 · count] finished its turn. Its last words:\n\n## Sum\n\nThere are **3** <b>.")
-  assert(card:find('<details class="msg report"><summary><span class="who">#9</span> <span class="task">count</span> ' ..
-      '<span class="state">done</span> <span class="gist">Sum</span></summary>', 1, true) ~= nil, card)
+  assert(card:find('<details class="runs msg report"><summary><span class="gs ok"><span class="st">✓</span><span class="name">Report from #9</span>' ..
+      '<span class="task">count</span><span class="state">done</span></span></summary>', 1, true) == 1, card)
+  assert(card:find("open", 1, true) == nil, card)
   assert(card:find("<strong>3</strong>", 1, true) ~= nil and card:find("<b>", 1, true) == nil, card)
   local bad = View.user("[child #9] ended its turn early: HTTP 500. It said nothing.")
-  assert(bad:find('class="msg report bad"', 1, true) ~= nil and bad:find('class="md"', 1, true) == nil, bad)
-  assert(bad:find('<span class="who">#9</span> <span class="state">stopped: HTTP 500.</span></summary>', 1, true) ~= nil, bad)
+  assert(bad:find('class="runs msg report bad"', 1, true) ~= nil and bad:find('md"', 1, true) == nil, bad)
+  assert(bad:find('<span class="name">Report from #9</span><span class="state">stopped: HTTP 500.</span></span></summary>', 1, true) ~= nil, bad)
   local odd = View.user("[child #9] did not start: no key")
   assert(odd:find('<span class="state">did not start: no key</span>', 1, true) ~= nil, odd)
   assert(View.user("[child me] <i>") == '<div class="msg user">[child me] &lt;i&gt;</div>', View.user("[child me] <i>"))
 end
 
---- A message from another session of the tree is not the person's: it names who sent it, and its words are markdown.
+--- A message from another session of the tree is not the person's: a shut row names who sent it; open, its words are markdown.
 local function test_a_message_from_another_session_names_it()
   local peer = View.user("[from #9] half **done** <b>")
-  assert(peer:find('<div class="msg peer"><div class="from">from #9</div>', 1, true) ~= nil, peer)
+  assert(peer:find('<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span><span class="name">Message from #9</span></span></summary>', 1, true) == 1, peer)
   assert(peer:find("<strong>done</strong>", 1, true) ~= nil and peer:find("<b>", 1, true) == nil, peer)
   assert(View.user("[from me] x"):find('class="msg user"', 1, true) ~= nil)
 end
@@ -426,6 +427,33 @@ local function test_a_prompt_shows_the_calls_ran_before_it_as_quiet_lines()
   assert(html:find('<p class="call ran">/model haiku</p>', 1, true) ~= nil and html:find("you ran", 1, true) == nil, html)
   assert(html:find('<details class="runs calls by-user">', 1, true) == 1 and html:find(">Ran 2 actions<", 1, true) ~= nil and html:find(" · ", 1, true) == nil, html)
   assert(html:find("/go 7", 1, true) ~= nil and html:find('<div class="msg user">hello</div>', 1, true) ~= nil, html)
+end
+
+--- Functions you run in a row: the newest shows open; the ones before fold into one shut "Ran N actions" row.
+local function test_function_rows_in_a_row_fold_into_one_group()
+  local state = View.new()
+  local one = View.fn_add(state, "connect", "<p>a</p>")
+  assert(one:find('<details class="msg fn runs by-user" id="fn-1" open>', 1, true) == 1, one)
+  local two = View.fn_add(state, "sessions", "<p>b</p>")
+  assert(two:find('<details class="runs fns by-user" id="fg-2" hx-swap-oob="outerHTML:#fn-1">', 1, true) == 1, two)
+  assert(two:find(">Ran 1 action<", 1, true) ~= nil and two:find('<details class="msg fn runs by-user"><summary>', 1, true) ~= nil, two)
+  assert(two:find('id="fn-2" open', 1, true) ~= nil, two)
+  local three = View.fn_add(state, "usage", "<p>c</p>")
+  assert(three:find('hx-swap-oob="delete:#fn-2"', 1, true) ~= nil and three:find('hx-swap-oob="beforeend:#fg-2-body"', 1, true) ~= nil, three)
+  assert(three:find('id="fg-2-sum" hx-swap-oob="outerHTML"', 1, true) ~= nil and three:find(">Ran 2 actions<", 1, true) ~= nil, three)
+  -- A row of the session ends the run: the next function starts alone.
+  View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"hm"}]}}')
+  local four = View.fn_add(state, "connect", "<p>d</p>")
+  assert(four:find("hx-swap-oob", 1, true) == nil and four:find('id="fn-4" open', 1, true) ~= nil, four)
+end
+
+--- A call the log shows as a function row is not shown again above the prompt that names it.
+local function test_a_prompt_leaves_out_the_calls_shown_as_rows()
+  local html = View.user("[you ran /connect]\n[you ran /model haiku]\nhello", nil, { ["/connect"] = true })
+  assert(html:find(">Ran 1 action<", 1, true) ~= nil and html:find('<p class="call ran">/model haiku</p>', 1, true) ~= nil, html)
+  assert(html:find("/connect", 1, true) == nil, html)
+  local alone = View.user("[you ran /connect]\nhello", nil, { ["/connect"] = true })
+  assert(alone == '<div class="msg user">hello</div>', alone)
 end
 
 local function test_a_turn_with_calls_before_it_marks_the_prompt()
