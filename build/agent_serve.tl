@@ -118,23 +118,13 @@ local record Serve
   end
 
   --- Where the GitHub sign-in stands, as the settings show it ([`View.github`]).
-  record GithubState
-    --- "none" (no App to sign in with), "out", "waiting" (a code is shown) or "in".
-    state: string
-    --- Who is signed in, where "in".
-    login?: string
-    --- The code to enter and where, and how often to ask, where "waiting".
-    code?: string
-    uri?: string
-    interval?: integer
-    --- Where to install the App on repositories.
-    install?: string
-  end
+  type GithubState = View.GithubState
 
   --- The GitHub sign-in by the device flow ([`cosmic.github_device`]): the token is kept in settings.db and never
   --- reaches the page.
   record GithubSignIn
-    state: function(): Serve.GithubState
+    --- Where things stand; `fresh` asks GitHub again in place of a recent answer.
+    state: function(fresh?: boolean): Serve.GithubState
     --- Starts a sign-in: a code to show, or nil and why.
     start: function(): Serve.GithubState?, string
     --- Asks GitHub once whether the code was entered (no more often than it allows): where things stand, or nil
@@ -1071,7 +1061,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local github: string? = nil
     if sign_in ~= nil then
       local st = sign_in.state()
-      github = View.github(st.state, st.login, st.code, st.uri, st.interval, nil, st.install)
+      github = View.github(st)
     end
     return View.settings(items, note, at, github), ""
   end
@@ -1079,8 +1069,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local sign_in = options.library.github
     if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
     local shown = st or sign_in.state()
-    return ui_html(View.github(shown.state, shown.login, shown.code, shown.uri, shown.interval,
-      if st == nil then why else nil end, shown.install))
+    return ui_html(View.github(shown, if st == nil then why else nil end))
   end
   local function ui_settings(text: string, at?: string): Web.Response
     local html, why = settings_html(text, at)
@@ -1644,6 +1633,12 @@ function Serve.build(options: Serve.Options): Serve.Built
         if changed ~= nil then changed() end
       end
       return ui_github(st, why)
+    end),
+    Web.post("/ui/github/check", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("a GitHub check") end
+      local sign_in = options.library.github
+      if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
+      return ui_github(sign_in.state(true))
     end),
     Web.post("/ui/github/logout", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a GitHub sign-out") end

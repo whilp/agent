@@ -106,6 +106,8 @@ local Child = require("cosmic.child")
 local Verb = require("cosmic.cli.agent")
 local Clock = require("cosmic.clock")
 local GithubDevice = require("cosmic.github_device")
+local Git = require("cosmic.git")
+local Github = require("cosmic.github")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Config = require("cosmic.agent.config")
@@ -1921,11 +1923,48 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     if user == nil then return nil end
     return name or "?"
   end
-  local function github_state(): Serve.GithubState
+  -- Whether the App reaches the checkout's origin, asked of GitHub at most once a minute unless asked afresh.
+  local reach_kept: Serve.GithubState? = nil
+  local reach_at = 0
+  local device_opts: GithubDevice.Options = { timeout_ns = Clock.seconds(30) }
+  local function with_reach(st: Serve.GithubState, fresh: boolean): Serve.GithubState
+    local kept = reach_kept
+    local repo_name, reach, fix, why_not: string?, string?, string?, string? = nil, nil, nil, nil
+    if not fresh and kept ~= nil and Clock.monotonic_ns() - reach_at < Clock.minutes(1) then
+      repo_name, reach, fix, why_not = kept.repo, kept.reach, kept.fix, kept.why
+    else
+      local checkout, _ = Git.open(here)
+      local url = if checkout ~= nil then checkout:remote_url("origin") else nil end
+      local remote = if url ~= nil then Github.repository(url) else nil end
+      if remote == nil then return st end
+      repo_name = remote.owner .. "/" .. remote.name
+      local source = github_user(r, env_of(r))
+      local token: string? = nil
+      local token_why: Failure? = nil
+      if source ~= nil then token, token_why = source() end
+      if token == nil then
+        reach, why_not = "unknown", if token_why ~= nil then tostring(token_why) else "not signed in" end
+      else
+        local found, found_why = GithubDevice.reach(token, remote.owner, remote.name, st.install or AgentGithub.INSTALL,
+          device_opts)
+        if found == nil then
+          reach, why_not = "unknown", tostring(found_why)
+        else
+          reach, fix = found.state, found.fix
+        end
+      end
+      reach_kept, reach_at = { state = st.state, repo = repo_name, reach = reach, fix = fix, why = why_not }, Clock.monotonic_ns()
+    end
+    return { state = st.state, login = st.login, install = st.install, repo = repo_name, reach = reach, fix = fix, why = why_not }
+  end
+  local function github_state(fresh?: boolean): Serve.GithubState
     local who = kept_login()
     if who ~= nil then
       local own = (env_of(r)("GITHUB_CLIENT_ID") or "") == ""
-      return { state = "in", login = who, install = if own then AgentGithub.INSTALL else nil end }
+      local st: Serve.GithubState = { state = "in", login = who, install = if own then AgentGithub.INSTALL else nil end }
+      -- Only the App cosmic ships has an install page this knows: another's reach is not asked.
+      if own then return with_reach(st, fresh == true) end
+      return st
     end
     local code = gh_pending
     if code ~= nil and Clock.monotonic_ns() < pending_until then
@@ -1935,7 +1974,6 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     if AgentGithub.client_id(env_of(r)) == nil then return { state = "none" } end
     return { state = "out" }
   end
-  local device_opts: GithubDevice.Options = { timeout_ns = Clock.seconds(30) }
   local github: Serve.GithubSignIn = {
     state = github_state,
     start = function(): Serve.GithubState?, string
@@ -1977,7 +2015,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       if ok then ok, put_why = Settings.keep(db, SIGNED_IN_LOGIN, who) end
       local _, _ = db:close()
       if not ok then return nil, put_why end
-      return github_state(), ""
+      return github_state(true), ""
     end,
     logout = function(): boolean, string
       gh_pending = nil

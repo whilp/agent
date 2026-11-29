@@ -178,8 +178,28 @@ local record View
   info: function(row: View.Row): string
   --- The settings dialog's forms, with `note` over them. The one named `at` (a key's name) is marked for the page
   --- to scroll to.
+  --- Where the GitHub sign-in stands, as [`View.github`] shows it.
+  record GithubState
+    --- "none" (no App to sign in with), "out", "waiting" (a code is shown) or "in".
+    state: string
+    --- Who is signed in, where "in".
+    login?: string
+    --- The code to enter and where, and how often to ask, where "waiting".
+    code?: string
+    uri?: string
+    interval?: integer
+    --- Where to install the App on repositories.
+    install?: string
+    --- The checkout's repository (`owner/name`), whether the App reaches it ([`GithubDevice.Reach`] state, or
+    --- "unknown" with why in `why`), and where to fix it.
+    repo?: string
+    reach?: string
+    fix?: string
+    why?: string
+  end
+
   settings: function(items: {View.Setting}, note: string, at?: string, github?: string): string
-  github: function(state: string, login?: string, code?: string, uri?: string, interval?: integer, said?: string, install?: string): string
+  github: function(st: View.GithubState, said?: string): string
   --- An error for the page's #notice.
   notice: function(text: string): string
   --- What a page that connects afresh is sent first: an empty log and status.
@@ -1429,25 +1449,41 @@ function View.settings(items: {View.Setting}, text: string, at?: string, github?
   return table.concat(out)
 end
 
---- The GitHub sign-in at the top of the settings: who is signed in, the code to enter while a sign-in waits, or a
---- button to start one. `state` is "none" (no App to sign in with), "out", "waiting" or "in".
-function View.github(state: string, login?: string, code?: string, uri?: string, interval?: integer, said?: string,
-                     install?: string): string
+--- The GitHub sign-in at the top of the settings: who is signed in and whether the App reaches the checkout's
+--- repository, the code to enter while a sign-in waits, or a button to start one. `said` is a note over it.
+function View.github(st: View.GithubState, said?: string): string
   local out: mut {string} = { '<div class="github" id="github">' }
   out[#out + 1] = "<label>GitHub</label>"
   if said ~= nil and said ~= "" then out[#out + 1] = '<p class="note">' .. esc(said) .. "</p>" end
-  if state == "in" then
-    out[#out + 1] = "<p>Signed in as <code>" .. esc(login or "?") .. "</code>. The agent pushes and opens pull requests as you.</p>" ..
-      (if install ~= nil then '<small>It reaches only the repositories you <a href="' .. Html.raw_attr(Html.escape_attr(install)) ..
-        '" target="_blank" rel="noopener">install the App on</a>.</small>' else "" end) ..
-      '<button type="button" hx-post="/ui/github/logout" hx-target="#github" hx-swap="outerHTML">Sign out</button>'
-  elseif state == "waiting" then
-    local link = uri or "https://github.com/login/device"
-    out[#out + 1] = "<p>Enter <code>" .. esc(code or "") .. '</code> at <a href="' .. Html.raw_attr(Html.escape_attr(link)) ..
-      '" target="_blank" rel="noopener">' .. esc((link:gsub("^https://", ""))) .. "</a>.</p>" ..
-      '<span hx-post="/ui/github/poll" hx-trigger="every ' .. tostring(interval or 5) .. 's" hx-target="#github" hx-swap="outerHTML"></span>' ..
+  local function link(url: string, text: string): string
+    return '<a href="' .. Html.raw_attr(Html.escape_attr(url)) .. '" target="_blank" rel="noopener">' .. esc(text) .. "</a>"
+  end
+  local check = '<button type="button" hx-post="/ui/github/check" hx-target="#github" hx-swap="outerHTML">Check again</button>'
+  if st.state == "in" then
+    out[#out + 1] = "<p>Signed in as <code>" .. esc(st.login or "?") .. "</code>. The agent pushes and opens pull requests as you.</p>"
+    local repo, reach, install = st.repo, st.reach, st.install
+    if repo ~= nil and reach ~= nil then
+      if reach == "yes" then
+        out[#out + 1] = "<small>The App reaches <code>" .. esc(repo) .. "</code>.</small>"
+      elseif reach == "added" then
+        out[#out + 1] = "<small>Added <code>" .. esc(repo) .. "</code> to the App's repositories.</small>"
+      elseif reach == "none" or reach == "account" then
+        local fix = st.fix or install or "https://github.com/settings/installations"
+        out[#out + 1] = "<p>The App does not reach <code>" .. esc(repo) .. "</code> yet. " ..
+          link(fix, if reach == "none" then "Install it" else "Add the repository" end) .. ", then check again.</p>" .. check
+      else
+        out[#out + 1] = "<small>Could not check <code>" .. esc(repo) .. "</code>: " .. esc(st.why or "unknown") .. "</small>" .. check
+      end
+    elseif install ~= nil then
+      out[#out + 1] = "<small>It reaches only the repositories you " .. link(install, "install the App on") .. ".</small>"
+    end
+    out[#out + 1] = '<button type="button" hx-post="/ui/github/logout" hx-target="#github" hx-swap="outerHTML">Sign out</button>'
+  elseif st.state == "waiting" then
+    local uri = st.uri or "https://github.com/login/device"
+    out[#out + 1] = "<p>Enter <code>" .. esc(st.code or "") .. "</code> at " .. link(uri, (uri:gsub("^https://", ""))) .. ".</p>" ..
+      '<span hx-post="/ui/github/poll" hx-trigger="every ' .. tostring(st.interval or 5) .. 's" hx-target="#github" hx-swap="outerHTML"></span>' ..
       '<button type="button" hx-post="/ui/github/logout" hx-target="#github" hx-swap="outerHTML">Cancel</button>'
-  elseif state == "out" then
+  elseif st.state == "out" then
     out[#out + 1] = "<small>Sign in so the agent can push and open pull requests as you.</small>" ..
       '<button type="button" hx-post="/ui/github/start" hx-target="#github" hx-swap="outerHTML">Sign in to GitHub</button>'
   else
