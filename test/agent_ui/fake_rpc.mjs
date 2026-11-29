@@ -6,6 +6,7 @@
 // FAKE_SESSIONS=<file> keeps the children and names there, one JSON line each, for test/agent_ui/serve.tl's library.
 import readline from "node:readline";
 import { appendFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 
 const speed = +(process.env.FAKE_SPEED || 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
@@ -105,7 +106,7 @@ const SCRIPTS = {
   async fail() { await sleep(200); throw new Error("the model is not available"); },
   async big() { emit({ type: "large", of: "message", bytes: 2400000 }); say("A large event was cut."); },
   async blocked() { emit({ type: "blocked", name: "bash", reason: "the sandbox refuses network access" }); say("I could not run it."); },
-  async echo(text) { const t = `You said: ${text}`; if (await stream(t)) say(t); },
+  async echo(text) { const t = `You said: ${text}` + (pictures ? ` (${pictures} ${pictures === 1 ? "picture" : "pictures"})` : ""); if (await stream(t)) say(t); },
 };
 
 async function run(text) {
@@ -133,6 +134,13 @@ let named = false;
 const argAfter = (name) => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const sessionId = +(argAfter("--session") || (argAfter("--parent") ? 100 + (process.pid % 900) : 7));
 if (argAfter("--parent")) keep({ id: sessionId, parent: +argAfter("--parent"), first: "" });
+// As the real rpc shows a message with pictures: each image block keeps its type and media, its bytes give way to their sha.
+let pictures = 0;
+const userContent = (c) => (c.images || []).length === 0 ? c.text : [
+  ...c.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.media_type, sha: createHash("sha256").update(Buffer.from(i.data, "base64")).digest("hex") } })),
+  ...(c.text ? [{ type: "text", text: c.text }] : []),
+];
+
 emit({ type: "session", id: sessionId, model, unfinished: process.env.FAKE_UNFINISHED === "1" });
 let firstKept = false;
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
@@ -142,9 +150,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     // As the real rpc does, a prompt that comes during a turn waits for it to end.
     if (argAfter("--parent") && !firstKept) { firstKept = true; keep({ id: sessionId, first: c.text }); }
     if (turn) { waiting.push(c.text); return; }
-    emit({ type: "message", message: { role: "user", content: c.text } });
+    emit({ type: "message", message: { role: "user", content: userContent(c) } });
+    pictures = (c.images || []).length;
     run(c.text);
-  } else if (c.type === "steer") emit({ type: "message", message: { role: "user", content: c.text } });
+  } else if (c.type === "steer") emit({ type: "message", message: { role: "user", content: userContent(c) } });
   else if (c.type === "abort") { if (turn) turn.aborted = true; }
   else if (c.type === "model") { model = c.text; emit({ type: "model", model }); }
   else if (c.type === "resume") { emit({ type: "message", message: { role: "user", content: "(resume)" } }); run("resume"); }

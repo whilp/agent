@@ -875,10 +875,35 @@ local function laid_out(code: string): string?
   return (laid:gsub("\n+$", ""))
 end
 
-local function prompting(text: string): Go
+local function prompting(text: string, images?: {Json.Value}): Go
   return function(s: Agent.Session): boolean, string
-    return s:prompt(text)
+    return s:prompt(text, images)
   end
+end
+
+local IMAGE_TYPES <const>: {string: boolean} = { ["image/jpeg"] = true, ["image/png"] = true, ["image/gif"] = true,
+  ["image/webp"] = true }
+
+--- The image blocks of a command's `images` (each `{media_type, data}`, the data base64), or nil and why.
+local function image_blocks(given?: Json.Value): {Json.Value}?, string
+  if given == nil then return {}, "" end
+  local list = Json.array_of(given)
+  if list == nil then return nil, "images is a list" end
+  local out: mut {Json.Value} = {}
+  for _, one in ipairs(list) do
+    local item = Json.object_of(one)
+    local media = if item ~= nil then Json.string_of(item["media_type"]) else nil end
+    local data = if item ~= nil then Json.string_of(item["data"]) else nil end
+    if media == nil or data == nil or data == "" then
+      return nil, "an image has a media_type and base64 data"
+    end
+    if IMAGE_TYPES[media] ~= true then
+      return nil, "an image is jpeg, png, gif or webp, not " .. media
+    end
+    if data:find("[^%w+/=]") ~= nil then return nil, "an image's data is base64" end
+    out[#out + 1] = { type = "image", source = { type = "base64", media_type = media, data = data } }
+  end
+  return out, ""
 end
 
 local function ask(r: Run, got: Flags.Parsed): integer
@@ -1117,7 +1142,7 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         if line == nil then return stopping end
         local c = command(line)
         local text = c and c["text"]
-        if c ~= nil and c["type"] == "steer" and text is string then
+        if c ~= nil and c["type"] == "steer" and text is string and c["images"] == nil then
           steers[#steers + 1] = text
         elseif c ~= nil and c["type"] == "abort" then
           stopping = true
@@ -1150,9 +1175,14 @@ local function rpc(r: Run, got: Flags.Parsed): integer
       if c ~= nil then
         local kind, text = c["type"], c["text"]
         local go: Go? = nil
-        if (kind == "prompt" or kind == "steer" or kind == "follow_up") and text is string and
-            not text:match("^%s*$") then
-          go = prompting(text)
+        local pictures, bad_images = image_blocks(c["images"])
+        local said = if text is string then text else "" end
+        if pictures == nil then
+          emit(r, { type = "error", error = bad_images })
+          kind = "refused"
+        elseif (kind == "prompt" or kind == "steer" or kind == "follow_up") and
+            (not said:match("^%s*$") or #pictures > 0) then
+          go = prompting(said, pictures)
         elseif kind == "resume" then
           go = resuming
         end
@@ -1164,6 +1194,8 @@ local function rpc(r: Run, got: Flags.Parsed): integer
           else
             emit(r, { type = "error", error = why })
           end
+        elseif kind == "refused" then
+          -- Its images were refused above.
         elseif go == nil then
           emit(r, { type = "error", error = "not a command: prompt, steer, follow_up, model (each with text), " ..
               "abort or resume" })

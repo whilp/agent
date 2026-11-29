@@ -38,6 +38,7 @@
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overscroll-behavior: none; }
 button, summary, a, label { touch-action: manipulation; }
 .touch { display: none; }
+#sessions-link { display: none; }
 :root { --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; --radius: 3px; --col: 50rem; }
 html, body { height: 100%; }
 body { margin: 0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg);
@@ -190,8 +191,23 @@ pre { margin: 8px 0; overflow-x: auto; font: 12.5px/1.5 var(--mono); white-space
 #form { padding: 10px max(16px, calc((100% - var(--col)) / 2)) calc(12px + env(safe-area-inset-bottom)); }
 .field { position: relative; background: var(--bg-subtle); border-top: 1px solid var(--line-muted); }
 #form textarea { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none !important; caret-color: var(--accent);
-  padding: 12px 14px; padding-right: 130px; resize: none; display: block; min-height: 48px; }
+  padding: 12px 14px; padding-right: 200px; resize: none; display: block; min-height: 48px; }
 /* The buttons sit on the text's last line: as tall as a line, their bottom at the textarea's bottom padding. */
+/* Pictures: the composer's chips (a thumbnail each, with its remove button), the attach button beside Send, and the pictures of a message. */
+#chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#chips:not(:empty) { padding: 0 0 8px; }
+.chip { position: relative; display: inline-block; }
+.chip img { display: block; height: 56px; max-width: 120px; object-fit: cover; border: 1px solid var(--line); }
+.chip.busy { opacity: .5; min-width: 56px; height: 56px; border: 1px dashed var(--line); }
+.unpic { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; line-height: 20px; font-size: 12px;
+  color: var(--fg); background: var(--bg); border: 1px solid var(--line); }
+#attach { position: absolute; right: 78px; bottom: 12px; height: 1.6em; line-height: calc(1.6em - 2px); padding: 0 10px; font-size: 15px;
+  background: none; color: var(--dim); border-color: var(--line); font-family: var(--mono); font-weight: 400; }
+#attach:hover { color: var(--fg); border-color: var(--dim); }
+#form.drop .field { outline: 1px dashed var(--accent); outline-offset: -3px; }
+.pics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.pic { display: block; line-height: 0; }
+.pic img { max-width: min(100%, 360px); max-height: 240px; object-fit: contain; border: 1px solid var(--line); }
 .row { position: absolute; right: 10px; bottom: 12px; display: flex; gap: 6px; align-items: flex-end; }
 .row button { height: 1.6em; line-height: calc(1.6em - 2px); padding: 0 10px; font-size: 15px; }
 #send { background: none; border-color: var(--line); color: var(--dim); font-family: var(--mono); font-weight: 400; }
@@ -254,6 +270,7 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   button { border-radius: 0; }
   #open-palette { padding: 0 12px; margin-right: -12px; height: 100%; border: 0; background: none; color: var(--dim); font: 13px var(--mono); }
   #open-palette kbd { display: none; }
+  #sessions-link { display: inline-flex; align-items: center; height: 100%; padding: 0 12px; color: var(--dim); font: 13px var(--mono); text-decoration: none; flex: none; }
   #open-palette .touch { display: inline; }
   #jump { bottom: calc(var(--form-h, 96px) + 12px); }
   /* the composer is one bar down to the screen's edge; the home indicator's inset is its own padding */
@@ -262,6 +279,8 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   #form textarea { font-size: 16px; line-height: 24px; padding: 12px 8px 12px 12px; min-height: 48px; width: auto; flex: 1 1 0; min-width: 0; }
   html.kb #form { padding-bottom: 0; }
   .row { position: static; padding: 0; align-self: flex-end; }
+  #attach { position: static; height: 48px; min-width: 52px; line-height: 48px; padding: 0 8px; border: 0; font-size: 18px; align-self: flex-end; }
+  #chips:not(:empty) { padding: 8px 12px 0; }
   .row button { height: 48px; min-width: 52px; line-height: 48px; padding: 0 12px 0 8px; border: 0; background: none; font-size: 18px; color: var(--dim); }
   #send, #stop { border: 0; }
   #text:not(:placeholder-shown) ~ .row #send { color: var(--accent); }
@@ -283,3 +302,21 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
 #results .item .cols { display: flex; gap: 12px; margin-left: auto; flex: none; font: 11px var(--mono); color: var(--dim); }
 #results .item .cols .col { min-width: 7ch; text-align: right; white-space: nowrap; }
 #results .item small + .cols { margin-left: 0; }
+
+/* the session list and a session's detail: whole titles, a line of facts, flat rows */
+.flat { background: none; border: 0; color: var(--accent); padding: 0 8px; min-height: 0; min-width: 0; text-decoration: none; font: inherit; cursor: pointer; }
+.slist { display: flex; flex-direction: column; }
+.srow { display: block; padding: 10px 0; border-bottom: 1px solid var(--line-muted); color: inherit; text-decoration: none; min-height: 44px; }
+.srow .stitle { display: block; overflow-wrap: anywhere; }
+.srow .stitle b { font: 700 13px var(--mono); color: var(--accent); }
+.srow .smeta { display: block; font: 12px var(--mono); color: var(--dim); margin-top: 2px; overflow-wrap: anywhere; }
+.srow.live .stitle b { color: var(--ok); }
+.srow.archived { opacity: .6; }
+.sinfo h2 { font-size: 1.1em; margin: 6px 0 10px; overflow-wrap: anywhere; line-height: 1.35; }
+.sinfo dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; font: 13px var(--mono); }
+.sinfo dt { color: var(--dim); }
+.sinfo dd { margin: 0; overflow-wrap: anywhere; }
+.sinfo .sfirst { white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: 12px; color: var(--dim); margin-bottom: 16px; }
+.sinfo .sacts { display: flex; gap: 8px; flex-wrap: wrap; }
+.sinfo .sacts button { border: 0; border-radius: 0; background: var(--bg-subtle); }
+.sinfo .sacts button.quiet { background: none; color: var(--dim); }

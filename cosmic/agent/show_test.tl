@@ -49,6 +49,16 @@ local function test_json_writes_a_line_an_event_but_text()
   assert(lines[4] == '{"message":{"content":"go","role":"user"},"type":"message"}', lines[4])
 end
 
+local function test_a_picture_in_a_message_is_its_sha_in_an_event()
+  local lines: mut {string} = {}
+  local json = Show.json(function(line: string) lines[#lines + 1] = line end)
+  local message = assert(Json.decode_object('{"role":"user","content":[{"type":"image","source":{"type":"base64",' ..
+      '"media_type":"image/png","data":"QUJD"}},{"type":"text","text":"x"}]}'))
+  json({ kind = "message", message = message })
+  assert(#lines == 1 and not lines[1]:find("QUJD", 1, true), lines[1])
+  assert(lines[1]:find('"sha":"b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78"', 1, true), lines[1])
+end
+
 local function test_a_delta_is_a_json_line_and_not_shown_at_a_terminal()
   local lines: mut {string} = {}
   Show.json(function(line: string) lines[#lines + 1] = line end)({ kind = "delta", text = "hé \"x\"", index = 0 })

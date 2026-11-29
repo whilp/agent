@@ -125,3 +125,14 @@ local function test_the_words_stream_to_on_before_the_whole_text()
   assert(table.concat(order, ",") == "delta,delta,text", table.concat(order, ","))
   assert(table.concat(pieces) == "hello there", table.concat(pieces, "|"))
 end
+
+local function test_a_prompt_of_a_picture_is_kept_with_it()
+  local s = kept({ text_reply("ok") })
+  local picture: Json.Value = { type = "image", source = { type = "base64", media_type = "image/png", data = "QUJD" } }
+  assert(s:prompt("", { picture }))
+  local first = assert(Json.object_of(s.messages[1]))
+  local blocks = assert(Json.array_of(first["content"]))
+  assert(#blocks == 1 and (assert(Json.object_of(blocks[1])))["type"] == "image")
+  local blank, why = s:prompt("  ")
+  assert(not blank and why == "the prompt is blank", why)
+end

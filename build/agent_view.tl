@@ -10,6 +10,8 @@
 --- All text that came from the model, a tool or a person is escaped here; the one markup that is
 --- not is [`cosmic.markdown`]'s, which keeps raw HTML in the text as text.
 
+local Codec = require("cosmic.codec")
+local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
@@ -80,6 +82,29 @@ local record View
     disabled?: boolean
   end
 
+  --- One session in the session list or its detail view.
+  record Row
+    id: integer
+    --- Its name, or its first prompt.
+    title: string
+    --- "live" (with `state`), "asleep", "archived", or "" for a kept session.
+    kind: string
+    --- For a live one: working, idle, ended, starting.
+    state: string
+    started: string
+    model: string
+    messages: integer
+    cost: number
+    context: integer
+    --- Its first prompt, whole.
+    first: string
+    parent?: integer
+    --- What its detail view offers: continue, archive, unarchive.
+    can_continue: boolean
+    can_archive: boolean
+    here: boolean
+  end
+
   --- A setting as the page shows it: its name, what it is for, whether it has a value.
   record Setting
     name: string
@@ -95,13 +120,15 @@ local record View
   theme: function(given?: string): string
   theme_items: function(current: string): {View.Item}
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
+  sessions: function(rows: {View.Row}, archived_too: boolean): string
+  info: function(row: View.Row): string
   settings: function(items: {View.Setting}, note: string): string
   notice: function(text: string): string
   clear: function(): string
   render: function(state: View.State, line: string): {View.Out}
   --- A person's message, escaped; a child session's report to the root ("[child #9 · task] finished its turn. Its
   --- last words:" and them, as serve sends it) is a card that folds: its first line, and its words as markdown.
-  user: function(text: string): string
+  user: function(text: string, pictures?: string): string
   escape: function(text: string): string
   cut: function(text: string, limit: integer): string
   --- The most bytes of a tool's output shown.
@@ -122,7 +149,10 @@ function View.escape(text: string): string
 end
 local esc = View.escape
 
-function View.user(text: string): string
+function View.user(text: string, pictures?: string): string
+  if pictures ~= nil and pictures ~= "" then
+    return '<div class="msg user">' .. pictures .. (if text ~= "" then '<div class="said">' .. esc(text) .. "</div>" else "" end) .. "</div>"
+  end
   -- A message from another session of the tree (Host.session_send): who sent it, then its words.
   local from, said = text:match("^%[from #(%d+)%] (.*)$")
   if from ~= nil and said ~= nil then
@@ -166,6 +196,29 @@ local function words(content?: Json.Value): string
     end
   end
   return table.concat(out, "\n\n")
+end
+
+--- The pictures of a message's content as HTML: each a thumbnail that opens the picture. The sha is the event's own, or of
+--- the bytes where a kept session gives them; `session` tells the server where to read one it no longer holds.
+local function pictures_of(content?: Json.Value, session?: integer): string
+  local blocks = Json.array_of(content)
+  if blocks == nil then return "" end
+  local out: mut {string} = {}
+  for _, one in ipairs(blocks) do
+    local block = Json.object_of(one)
+    local source = if block ~= nil then Json.object_of(block["source"]) else nil end
+    if block ~= nil and block["type"] == "image" and source ~= nil then
+      local sha = Json.string_of(source["sha"])
+      local data = Json.string_of(source["data"])
+      if sha == nil and data ~= nil then sha = Hash.hex_sha256((Codec.unbase64(data)) or data) end
+      if sha ~= nil and sha:match("^%x+$") ~= nil then
+        local url = "/ui/img/" .. sha .. (if session ~= nil and session > 0 then "?s=" .. tostring(session) else "" end)
+        out[#out + 1] = '<a class="pic" href="' .. url .. '" target="_blank"><img src="' .. url .. '" alt="a picture" loading="lazy"></a>'
+      end
+    end
+  end
+  if #out == 0 then return "" end
+  return '<div class="pics">' .. table.concat(out) .. "</div>"
 end
 
 local function safe_id(id: string): string
@@ -544,7 +597,7 @@ function View.render(state: View.State, line: string): {View.Out}
     end
     state.busy = true
     state.unfinished = false
-    return log(View.user(words(message["content"])) .. clear_resume() .. View.actions(state, true))
+    return log(View.user(words(message["content"]), pictures_of(message["content"], state.session)) .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
     state.model = model
@@ -795,6 +848,74 @@ function View.palette(items: {View.Item}, query: string): string
 end
 
 --- A kept session, read only: its messages as the live log draws them, with each tool's result in its box.
+local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Live session</button>'
+
+local function row_meta(r: View.Row): string
+  local bits: mut {string} = {}
+  if r.kind == "live" then bits[#bits + 1] = "live · " .. r.state
+  elseif r.kind == "asleep" then bits[#bits + 1] = "asleep"
+  elseif r.kind == "archived" then bits[#bits + 1] = "archived" end
+  if r.model ~= "" then bits[#bits + 1] = r.model end
+  bits[#bits + 1] = tostring(r.messages) .. " msgs"
+  if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
+  if r.started ~= "" then bits[#bits + 1] = r.started end
+  return table.concat(bits, " · ")
+end
+
+--- The sessions as a list a thumb can read: each a row of its id and title (wrapped, not cut) over a line of facts.
+function View.sessions(rows: {View.Row}, archived_too: boolean): string
+  local out: mut {string} = {}
+  table.insert(out, '<div class="note" id="pastbar">sessions ' .. BACK .. "</div>")
+  table.insert(out, '<div class="slist">')
+  for _, r in ipairs(rows) do
+    local url = "/info/" .. tostring(r.id)
+    table.insert(out, '<a class="srow ' .. r.kind .. '" href="' .. url .. '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
+      url .. '"><span class="stitle"><b>#' .. tostring(r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
+      '</span><span class="smeta">' .. esc(row_meta(r)) .. "</span></a>")
+  end
+  if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
+  table.insert(out, "</div>")
+  table.insert(out, '<div class="note"><a class="flat" href="/list' .. (if archived_too then "" else "?archived=1" end) .. '" hx-get="/ui/sessions' ..
+    (if archived_too then "" else "?archived=1" end) .. '" hx-target="#past" hx-swap="innerHTML">' ..
+    (if archived_too then "hide archived" else "show archived" end) .. "</a></div>")
+  return table.concat(out)
+end
+
+--- One session's detail: everything about it, whole, and what can be done with it.
+function View.info(r: View.Row): string
+  local out: mut {string} = {}
+  table.insert(out, '<div class="note" id="pastbar">session ' .. tostring(r.id) .. ' <a class="flat" href="/list" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</a> ' .. BACK .. "</div>")
+  table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
+  local function fact(k: string, val: string)
+    if val ~= "" then table.insert(out, "<dt>" .. k .. "</dt><dd>" .. esc(val) .. "</dd>") end
+  end
+  fact("state", if r.kind == "live" then "live · " .. r.state elseif r.kind == "" then "kept" else r.kind end)
+  fact("model", r.model)
+  fact("started", r.started)
+  fact("messages", tostring(r.messages))
+  fact("cost", if r.cost > 0 then string.format("$%.2f", r.cost) else "" end)
+  fact("context", if r.context > 0 then tostring(r.context) .. " tokens" else "" end)
+  fact("under", if r.parent ~= nil then "#" .. tostring(r.parent) else "" end)
+  table.insert(out, "</dl>")
+  if r.first ~= "" then table.insert(out, '<div class="sfirst">' .. esc(r.first) .. "</div>") end
+  table.insert(out, '<div class="sacts">')
+  if r.kind == "live" then
+    table.insert(out, '<button type="button" hx-get="/ui/go/' .. tostring(r.id) .. '" hx-target="#past" hx-swap="innerHTML">' .. (if r.here then "Back to it" else "Go to it" end) .. "</button>")
+  else
+    table.insert(out, '<button type="button" hx-get="/ui/past/' .. tostring(r.id) .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/s/' .. tostring(r.id) .. '">Read it</button>')
+  end
+  if r.can_continue then
+    table.insert(out, '<button type="button" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"continue","arg":"' .. tostring(r.id) .. '"}\'>Continue</button>')
+  end
+  if r.can_archive then
+    local cmd = if r.kind == "archived" then "unarchive" else "archive" end
+    table.insert(out, '<button type="button" class="quiet" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"' .. cmd .. '","arg":"' .. tostring(r.id) .. '"}\'>' ..
+      (if r.kind == "archived" then "Unarchive" else "Archive" end) .. "</button>")
+  end
+  table.insert(out, "</div></div>")
+  return table.concat(out)
+end
+
 function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}): string
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
@@ -820,7 +941,8 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
         parts[#parts + 1] = assistant({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results)
       else
         local text = words(message["content"])
-        if text ~= "" then parts[#parts + 1] = View.user(text) end
+        local pics = pictures_of(message["content"], id)
+        if text ~= "" or pics ~= "" then parts[#parts + 1] = View.user(text, pics) end
       end
     end
   end
