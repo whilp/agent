@@ -57,7 +57,7 @@
 ---   page comes back, so a restart opens no new tab. In a container
 ---   whose port the host publishes (at its own 127.0.0.1), `--bind
 ---   0.0.0.0` binds the port where the published port reaches it.
----   `cosmic docs agent-container` sets serve up in a container on a Mac,
+---   `cosmic docs doc.guides.agent-container` sets serve up in a container on a Mac,
 ---   behind its own Tailscale node.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
