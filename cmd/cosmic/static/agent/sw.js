@@ -3,7 +3,7 @@
 // server is not running. It asks the network first, so a page never runs an old script while
 // the server is up. htmx, under /_web/ at a path that names its version, is kept as it is first
 // fetched. Events, commands, fragments and sessions always go to the network.
-const CACHE = "cosmic-agent-v4";
+const CACHE = "cosmic-agent-v5";
 const SHELL = ["/", "/app.js", "/events.js", "/app.css", "/icon.svg", "/icon-192.png", "/manifest.webmanifest",
   "/plex-sans-400.woff2", "/plex-sans-400i.woff2", "/plex-sans-600.woff2", "/plex-mono-400.woff2", "/plex-mono-600.woff2"];
 
