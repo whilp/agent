@@ -315,6 +315,8 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
 // A child's page keeps working across a restart of the server under it (the "not live" bug).
 if (process.env.SERVE_MATCH) {
   const { execSync } = await import("node:child_process");
+  // `row` is one only the whole query's results have ("Use model opus", not "opus", which the results of
+  // "model" have too): Enter on results that a later keystroke is about to replace is lost.
   const run = async (query, row) => {
     await p.keyboard.press("Control+k");
     await p.keyboard.type(query);
@@ -328,9 +330,9 @@ if (process.env.SERVE_MATCH) {
   await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 });
   await p.waitForSelector("#link.up");
   const childUrl = p.url();
-  await run("model haiku", "haiku");
+  await run("model haiku", "Use model haiku");
   const first = await note("the next turn uses haiku");
-  await run("model sonnet", "sonnet");
+  await run("model sonnet", "Use model sonnet");
   check(first && await note("the next turn uses sonnet"), "a child's page switches the model twice");
   const quiet = errors.length;
   try { execSync(`pkill -f "${process.env.SERVE_MATCH}"`); } catch (err) { /* already gone */ }
@@ -342,7 +344,7 @@ if (process.env.SERVE_MATCH) {
   await p.waitForSelector("#link.up", { timeout: 15000 }).catch(() => {});
   check(p.url() === childUrl, "the child's page stays open across the restart");
   errors.length = quiet; // the page saw the server go: those errors are the restart's
-  await run("model opus", "opus");
+  await run("model opus", "Use model opus");
   const switched = await note("the next turn uses opus");
   const notice = (await p.textContent("#notice")) || "";
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
