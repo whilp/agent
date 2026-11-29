@@ -2,11 +2,15 @@
 // (one JSON object a line) on stdin and writes scripted events on stdout, as the real child does.
 // A prompt's words pick the turn: markdown | tools | edit | refused | diff | error | long | slow | fail | big | blocked | (else: an echo).
 // FAKE_SPEED=4 runs the scripts four times as fast; FAKE_UNFINISHED=1 starts with an unfinished turn.
+// "rename as <name>" names the session (a name event); "tell root <text>" sends the root (#7) a prompt (a tell event).
+// FAKE_SESSIONS=<file> keeps the children and names there, one JSON line each, for test/agent_ui/serve.tl's library.
 import readline from "node:readline";
+import { appendFileSync } from "node:fs";
 
 const speed = +(process.env.FAKE_SPEED || 1);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
 const emit = (ev) => process.stdout.write(JSON.stringify(ev) + "\n");
+const keep = (row) => { if (process.env.FAKE_SESSIONS) appendFileSync(process.env.FAKE_SESSIONS, JSON.stringify(row) + "\n"); };
 let model = "claude-sonnet-4-5";
 let turn = null;
 let toolN = 0;
@@ -44,10 +48,22 @@ const SCRIPTS = {
   async split() {
     say("I'll split this across two children.");
     let next = 200 + (process.pid % 50) * 2;
-    emit({ type: "spawn", id: next, task: "count the files under src" });
-    emit({ type: "spawn", id: next + 1, task: "list the TODOs under src" });
+    for (const [id, task] of [[next, "count the files under src"], [next + 1, "list the TODOs under src"]]) {
+      keep({ id, parent: sessionId, first: task });
+      emit({ type: "spawn", id, task });
+    }
     await sleep(300);
     say("Started children #" + next + " and #" + (next + 1) + "; their reports will come when they finish.");
+  },
+  async "rename as"(text) {
+    const name = text.replace(/^.*rename as\s*/is, "").trim();
+    keep({ id: sessionId, name });
+    emit({ type: "name", id: sessionId, name });
+    say(`I am called **${name}** now.`);
+  },
+  async "tell root"(text) {
+    emit({ type: "tell", id: 7, from: sessionId, text: text.replace(/^.*tell root\s*/is, "") });
+    say("I told #7.");
   },
   async markdown() { if (await stream(MD)) say(MD); },
   async tools() {
@@ -108,12 +124,15 @@ const waiting = [];
 // A child session (serve's --new --parent <id>, or --session <id>) names an id of its own.
 const argAfter = (name) => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
 const sessionId = +(argAfter("--session") || (argAfter("--parent") ? 100 + (process.pid % 900) : 7));
+if (argAfter("--parent")) keep({ id: sessionId, parent: +argAfter("--parent"), first: "" });
 emit({ type: "session", id: sessionId, model, unfinished: process.env.FAKE_UNFINISHED === "1" });
+let firstKept = false;
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   let c;
   try { c = JSON.parse(line); } catch { emit({ type: "error", error: "not JSON: " + line }); return; }
   if (c.type === "prompt" || c.type === "follow_up") {
     // As the real rpc does, a prompt that comes during a turn waits for it to end.
+    if (argAfter("--parent") && !firstKept) { firstKept = true; keep({ id: sessionId, first: c.text }); }
     if (turn) { waiting.push(c.text); return; }
     emit({ type: "message", message: { role: "user", content: c.text } });
     run(c.text);

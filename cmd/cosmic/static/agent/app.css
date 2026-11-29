@@ -115,6 +115,11 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 .msg.md td { border-bottom: 1px solid var(--line-muted); }
 .msg.md hr { border: 0; border-top: 1px solid var(--line-muted); }
 .msg.md a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+/* a message from another session of the tree (Host.session_send): not the person's, so not styled as theirs */
+.msg.peer { white-space: normal; margin-top: 10px; padding: 4px 0 4px 12px; border-left: 2px solid var(--accent); }
+.msg.peer > .from { color: var(--dim); font: 12px/1.6 var(--mono); }
+.msg.peer > .md > :first-child { margin-top: 0; }
+.msg.peer > .md > :last-child { margin-bottom: 0; }
 /* a child session's report to the root: one line that folds open to the child's last words */
 details.msg.report { border-left: 2px solid var(--ok); padding: 4px 0 4px 12px; color: var(--dim); }
 details.msg.report.bad { border-left-color: var(--bad); }

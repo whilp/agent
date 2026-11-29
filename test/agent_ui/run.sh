@@ -7,9 +7,9 @@ port=${PORT:-8199}
 log=$(mktemp)
 # The server runs again whenever it stops, so the playtest can restart it under an open page
 # (it kills the serve process); the loop ends when the playtest is done.
-( while [ ! -e "$log.done" ]; do FAKE_SPEED=${FAKE_SPEED:-3} bin/cosmic test/agent_ui/serve.tl "$port" 2>>"$log" || true; done ) &
+( while [ ! -e "$log.done" ]; do FAKE_SESSIONS="$log.sessions" FAKE_SPEED=${FAKE_SPEED:-3} bin/cosmic test/agent_ui/serve.tl "$port" 2>>"$log" || true; done ) &
 pid=$!
-trap 'touch "$log.done"; pkill -f "test/agent_ui/serve.tl $port" 2>/dev/null; kill $pid 2>/dev/null; rm -f "$log" "$log.done"' EXIT
+trap 'touch "$log.done"; pkill -f "test/agent_ui/serve.tl $port" 2>/dev/null; kill $pid 2>/dev/null; rm -f "$log" "$log.done" "$log.sessions"' EXIT
 for _ in $(seq 1 240); do grep -q "serve: open" "$log" && break; sleep 0.5; done
 url=$(grep -o 'http://[^ ]*' "$log" | head -1)
 [ -n "$url" ] || { cat "$log"; exit 1; }

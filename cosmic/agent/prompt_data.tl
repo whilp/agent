@@ -50,6 +50,8 @@ local record PromptData
     github?: string
     --- Whether this is the root of a tree of sessions, which starts and messages child sessions, where run is offered.
     children: boolean
+    --- The root of the tree this session is a child of; nil for the root.
+    root?: integer
     --- The project's instructions.
     instructions?: {Instructions}
     --- The cosmic.* modules a snippet may require, a line each ([`Host.modules`]); nil where run is not offered.

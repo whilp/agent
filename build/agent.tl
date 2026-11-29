@@ -65,8 +65,11 @@
 ---     {"type":"spawn","id":9,"task":"..."} rpc --children: a snippet made
 ---                                          child session 9 (Host.session_start);
 ---                                          the reader runs it (serve does)
----     {"type":"tell","id":9,"text":"..."}  rpc --children: a prompt for
----                                          child session 9 (Host.session_send)
+---     {"type":"tell","id":9,"from":7,"text":"..."}  rpc --children or --root:
+---                                          a prompt for session 9 of the tree
+---                                          (Host.session_send)
+---     {"type":"name","id":7,"name":"..."}  rpc --children or --root: this
+---                                          session named itself (Host.session_rename)
 ---
 --- rpc reads commands, one JSON object a line, until standard input ends:
 ---
@@ -626,10 +629,15 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     r.io.err("cosmic: agent: going on with session " .. tostring(id) .. " (" .. String.counted(#held, "message") ..
         ", " .. model .. unfinished .. "); --new starts a fresh one")
   end
+  local root_arg = got.values["--root"]
+  local root_id: integer? = nil
+  if root_arg ~= nil then
+    root_id = Number.integer(root_arg)
+  end
   local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base, cwd = here,
     send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
-        children = got.set["--children"] == true }),
+        children = got.set["--children"] == true or root_arg ~= nil, root = root_id }),
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end,
     mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
@@ -939,21 +947,36 @@ local function switch(r: Run, s: Agent.Session, name: string): boolean, string
   return true, ""
 end
 
---- What serves session `s`'s session.start and session.send under `rpc --children`: a child session is made here,
---- in sessions.db, and the program that reads the events (serve) runs it, told by a `spawn` event
---- (`{"type":"spawn","id":9,"task":"..."}`); a prompt to a child is a `tell` event (`{"type":"tell","id":9,"text":"..."}`).
-local function children(r: Run, s: Agent.Session): function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+--- What serves session `s`'s session.start, session.send and session.rename under `rpc --children` (the root of a
+--- tree of sessions: `root` nil) or `rpc --root <id>` (a session of the tree whose root is `root`). A session it
+--- starts is made here, in sessions.db, as a child of the root, and the program that reads the events (serve) runs
+--- it, told by a `spawn` event (`{"type":"spawn","id":9,"task":"..."}`); a prompt to another session of the tree
+--- is a `tell` event (`{"type":"tell","id":9,"from":7,"text":"..."}`); a new name is a `name` event
+--- (`{"type":"name","id":7,"name":"..."}`).
+local function children(r: Run, s: Agent.Session, root?: integer):
+    function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
   return function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-    local db, parent = s.db, s.id
-    if db == nil or parent == nil then
+    local db, own = s.db, s.id
+    if db == nil or own == nil then
       return nil, Failure.new(name .. ": this session is kept nowhere")
+    end
+    local top = root or own
+    if name == "session.rename" then
+      local given = args["name"]
+      if not (given is string) then
+        return nil, Failure.new("session.rename: the call has no name")
+      end
+      local ok, why = Sessions.rename(db, own, given)
+      if not ok then return nil, Failure.new("session.rename: " .. why) end
+      emit(r, { type = "name", id = own, name = (given:gsub("%s+", " "):match("^%s*(.-)%s*$") or "") })
+      return true
     end
     if name == "session.start" then
       local task = args["task"]
       if not (task is string) or task:match("^%s*$") ~= nil then
         return nil, Failure.new("session.start: the call has no task")
       end
-      local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1), parent)
+      local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1), top)
       if id == nil then return nil, Failure.new("session.start: " .. why) end
       emit(r, { type = "spawn", id = id, task = task })
       return { id = id }
@@ -964,13 +987,16 @@ local function children(r: Run, s: Agent.Session): function(name: string, args: 
     if not (text is string) or text:match("^%s*$") ~= nil then
       return nil, Failure.new("session.send: the call has no text")
     end
-    local rows, why = db:rows("SELECT parent FROM sessions WHERE id = ?1", { { integer = id } })
-    if rows == nil then return nil, Failure.new("session.send: " .. tostring(why)) end
-    local row = rows[1]
-    if row == nil or row:is_null(1) or row:integer(1) ~= parent then
-      return nil, Failure.new("session.send: session " .. tostring(id) .. " is no child of this session")
+    if id == own then return nil, Failure.new("session.send: that is this session") end
+    if id ~= top then
+      local rows, why = db:rows("SELECT parent FROM sessions WHERE id = ?1", { { integer = id } })
+      if rows == nil then return nil, Failure.new("session.send: " .. tostring(why)) end
+      local row = rows[1]
+      if row == nil or row:is_null(1) or row:integer(1) ~= top then
+        return nil, Failure.new("session.send: session " .. tostring(id) .. " is not of this tree of sessions")
+      end
     end
-    emit(r, { type = "tell", id = id, text = text })
+    emit(r, { type = "tell", id = id, from = own, text = text })
     return true
   end
 end
@@ -1014,7 +1040,17 @@ local function rpc(r: Run, got: Flags.Parsed): integer
         end
       end
     end
-    if got.set["--children"] == true then s.sessions = children(r, s) end
+    local tree_root = got.values["--root"]
+    if tree_root ~= nil then
+      local n, _ = Number.integer(tree_root)
+      if n == nil then
+        r.complain("rpc: --root takes a session's id")
+        return bare.refused
+      end
+      s.sessions = children(r, s, n)
+    elseif got.set["--children"] == true then
+      s.sessions = children(r, s)
+    end
     emit(r, { type = "session", id = s.id or 0, unfinished = s:unfinished(), model = s.model })
     while true do
       local c = table.remove(queue, 1)
@@ -1082,7 +1118,8 @@ local function sessions(r: Run, got: Flags.Parsed): integer
     "first prompt"))
   for _, e in ipairs(list) do
     r.io.out(string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s", e.id, e.started, e.model, e.messages,
-      tokens(e.context), string.format("$%.3f", e.cost), Show.brief(e.first)))
+      tokens(e.context), string.format("$%.3f", e.cost),
+      Show.brief(if e.name ~= nil then "[" .. e.name .. "] " .. e.first else e.first end)))
   end
   return bare.ok
 end
@@ -1567,6 +1604,14 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       local ok, archive_why = Sessions.archive(db, id, on)
       local _, _ = db:close()
       if not ok then return false, archive_why end
+      return true, ""
+    end,
+    rename = function(id: integer, name: string): boolean, string
+      local db, why = store(r)
+      if db == nil then return false, why end
+      local ok, rename_why = Sessions.rename(db, id, name)
+      local _, _ = db:close()
+      if not ok then return false, rename_why end
       return true, ""
     end,
     load = function(id: integer): Sessions.Loaded?, string

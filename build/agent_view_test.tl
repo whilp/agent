@@ -188,6 +188,14 @@ local function test_a_childs_report_is_a_card_that_folds()
   assert(View.user("[child me] <i>") == '<div class="msg user">[child me] &lt;i&gt;</div>', View.user("[child me] <i>"))
 end
 
+--- A message from another session of the tree is not the person's: it names who sent it, and its words are markdown.
+local function test_a_message_from_another_session_names_it()
+  local peer = View.user("[from #9] half **done** <b>")
+  assert(peer:find('<div class="msg peer"><div class="from">from #9</div>', 1, true) ~= nil, peer)
+  assert(peer:find("<strong>done</strong>", 1, true) ~= nil and peer:find("<b>", 1, true) == nil, peer)
+  assert(View.user("[from me] x"):find('class="msg user"', 1, true) ~= nil)
+end
+
 local function test_a_theme_is_one_the_page_has_and_the_palette_offers_them()
   assert(View.theme("github-light-colorblind") == "github-light-colorblind")
   assert(View.theme('x" onload="') == "github-dark-colorblind" and View.theme(nil) == "github-dark-colorblind")

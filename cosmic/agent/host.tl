@@ -835,10 +835,10 @@ function Host.git_push(branch: string): Host.Pushed
   return { branch = name, oid = oid }
 end
 
---- Starts a child session with `task` as its first prompt: its session's id. The child is a session of its own,
---- which the person may open and talk to; when each of its turns ends, its last words come to this session as a
---- prompt that begins "[child #id". Only the root session of `cosmic agent serve` starts children; elsewhere it
---- raises.
+--- Starts a session with `task` as its first prompt, a child of the root of this tree of sessions: its id. It is a
+--- session of its own, which the person may open and talk to; when each of its turns ends, its last words come to
+--- the root as a prompt that begins "[child #id". Only the sessions of `cosmic agent serve` start sessions;
+--- elsewhere it raises.
 function Host.session_start(task: string): integer
   local got, why = Host.call("session.start", { task = task })
   local fields, _ = Json.to_object(got)
@@ -850,8 +850,16 @@ function Host.session_start(task: string): integer
   return id
 end
 
---- Sends `text` to child session `id` as its next prompt: at once where it is idle, after its turn where it is
---- working, started again where it ended. Raises where `id` is no child of this session.
+--- Names this session `name` (at most 120 bytes; blank lets its name go), as the person sees it in the page and its
+--- palette. Raises outside a tree of sessions.
+function Host.session_rename(name: string)
+  local _, why = Host.call("session.rename", { name = name })
+  if why ~= nil then error("host: session_rename: " .. tostring(why), 2) end
+end
+
+--- Sends `text` to session `id` of this tree (the root or one of its children) as its next prompt, which begins
+--- "[from #<this session>]": at once where it is idle, after its turn where it is working, started again where it
+--- ended. Raises where `id` is not of this tree.
 function Host.session_send(id: integer, text: string)
   local _, why = Host.call("session.send", { id = id, text = text })
   if why ~= nil then error("host: session_send: " .. tostring(why), 2) end

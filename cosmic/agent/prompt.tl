@@ -46,6 +46,8 @@ local record Prompt
     --- Whether this is the root of a tree of sessions, whose snippets start and message child sessions
     --- ([`Host.session_start`]): the prompt then says how. False where nil.
     children?: boolean
+    --- The root of the tree this session is a child of, where it is one (with `children`); nil for the root itself.
+    root?: integer
   end
 end
 
@@ -152,6 +154,7 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
     modules = modules,
     github = if run and options ~= nil then options.github else nil end,
     children = run and options ~= nil and options.children == true,
+    root = if run and options ~= nil then options.root else nil end,
   })
 end
 

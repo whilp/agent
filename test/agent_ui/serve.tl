@@ -18,14 +18,59 @@ local broken = Env.get("FAKE_BROKEN") == "1"
 
 local function text(t: string): Json.Value return { { type = "text", text = t } } end
 
+-- FAKE_SESSIONS=<file>: the children and names the fake rpc kept (fake_rpc.mjs), so a server that starts again
+-- knows them, as the real library does. Each line is a JSON object; a later line's fields win.
+local kept_at = Env.get("FAKE_SESSIONS")
+local function kept_sessions(): mut {Sessions.Summary}
+  local out: mut {Sessions.Summary} = {}
+  if kept_at == nil then return out end
+  local body, _ = Fs.read(kept_at)
+  if body == nil then return out end
+  local ids: mut {integer} = {}
+  local parents: mut {integer: integer} = {}
+  local firsts: mut {integer: string} = {}
+  local names: mut {integer: string} = {}
+  for line in body:gmatch("[^\n]+") do
+    local row, _ = Json.decode_object(line)
+    local id = if row ~= nil then Json.integer_of(row["id"]) else nil end
+    if row ~= nil and id ~= nil then
+      if firsts[id] == nil then
+        ids[#ids + 1] = id
+        firsts[id] = ""
+      end
+      local parent, first, name = Json.integer_of(row["parent"]), Json.string_of(row["first"]), Json.string_of(row["name"])
+      if parent ~= nil then parents[id] = parent end
+      if first ~= nil and first ~= "" then firsts[id] = first end
+      if name ~= nil then names[id] = name end
+    end
+  end
+  table.sort(ids, function(a: integer, b: integer): boolean return a > b end)
+  for _, id in ipairs(ids) do
+    local name = names[id]
+    out[#out + 1] = { id = id, started = "2026-11-29 00:00:00", model = "claude-sonnet-4-5", messages = 0,
+      first = firsts[id] or "", cost = 0, context = 0, parent = parents[id],
+      name = if name ~= nil and name ~= "" then name else nil end }
+  end
+  return out
+end
+
 local library: Serve.Library = {
   list = function(): {Sessions.Summary}?, string
     if broken then return nil, "the sessions store is locked" end
-    return {
+    local out: mut {Sessions.Summary} = kept_sessions()
+    local fixed: {Sessions.Summary} = {
       { id = 6, started = "2026-11-28 20:10:00", model = "claude-opus-4-5", messages = 4, first = "Fix the flaky retry test in the http client", cost = 0.41, context = 9000 },
       { id = 5, started = "2026-11-28 18:02:00", model = "claude-sonnet-4-5", messages = 2, first = "Explain how the overlay reload works", cost = 0.08, context = 3000 },
       { id = 4, started = "2026-11-27 09:30:00", model = "claude-haiku-4-5", messages = 0, first = "", cost = 0, context = 0 },
-    }, ""
+    }
+    for _, one in ipairs(fixed) do out[#out + 1] = one end
+    return out, ""
+  end,
+  rename = function(id: integer, name: string): boolean, string
+    if kept_at == nil then return false, "set FAKE_SESSIONS to keep names" end
+    local ok, why = Fs.append(kept_at, assert(Json.encode({ id = id, name = name })) .. "\n")
+    if ok == nil then return false, tostring(why) end
+    return true, ""
   end,
   load = function(id: integer): Sessions.Loaded?, string
     if id < 4 or id > 6 then return nil, "no session " .. tostring(id) end

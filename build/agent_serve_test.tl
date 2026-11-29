@@ -1027,3 +1027,50 @@ local function test_a_kept_session_is_continued_and_archived()
     assert(ui_post(client, "/ui/do", { cmd = "archive", arg = "7" }, page).headers["hx-retarget"] == "#notice")
   end)
 end
+
+--- A session's name shows in its header and the palette: one it had (a child that starts again), one it gives
+--- itself (a `name` event), and one the page gives it (cmd-k "rename ...").
+local function test_a_session_is_named_by_itself_and_by_the_page()
+  local names: mut {integer: string} = { [8] = "counter" }
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return {
+        { id = 7, started = "2026-11-28 18:00:00", model = "m", messages = 1, first = "root", cost = 0, context = 0,
+          name = names[7] },
+        { id = 8, started = "2026-11-28 18:00:00", model = "m", messages = 1, first = "count", cost = 0, context = 0,
+          parent = 7, name = names[8] },
+      }, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+    rename = function(id: integer, name: string): boolean, string
+      names[id] = name
+      return true, ""
+    end,
+  }
+  local fx = Serve.build{ token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end }
+  fx.feed('{"type":"session","id":7}')
+  local lane = fx.lane(function(_line: string): boolean, string return true, "" end, 7, "count")
+  lane.feed('{"type":"session","id":8}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = get(client, "/ui/events", { query = { s = "8" }, stream = true })
+    local body = assert(res.stream)
+    local had = ui_wrote(body, 2)
+    assert(had:find("session 8 · counter · child of", 1, true) ~= nil, had)
+    assert(body:close())
+    lane.feed('{"type":"name","id":8,"name":"lines <b>"}')
+    local tree = get(client, "/ui/palette").body:gsub("</?b>", "")
+    assert(tree:find("Child #8 lines &lt;", 1, true) ~= nil, tree)
+    local offered = get(client, "/ui/palette", { query = { q = "rename tidy up" } }).body:gsub("</?b>", "")
+    assert(offered:find("Rename session #7 to tidy up", 1, true) ~= nil, offered)
+    assert(ui_post(client, "/ui/do", { cmd = "rename", arg = "7 tidy up" }).status == 204 and names[7] == "tidy up")
+    local root = get(client, "/ui/palette").body:gsub("</?b>", "")
+    assert(root:find("Root #7 tidy up", 1, true) ~= nil, root)
+    local again = get(client, "/ui/events", { stream = true })
+    local root_body = assert(again.stream)
+    local shown = ui_wrote(root_body, 2)
+    assert(shown:find("session 7 · tidy up", 1, true) ~= nil, shown)
+    assert(root_body:close())
+  end)
+end

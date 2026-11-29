@@ -120,6 +120,12 @@ end
 local esc = View.escape
 
 function View.user(text: string): string
+  -- A message from another session of the tree (Host.session_send): who sent it, then its words.
+  local from, said = text:match("^%[from #(%d+)%] (.*)$")
+  if from ~= nil and said ~= nil then
+    return '<div class="msg peer"><div class="from">from #' .. from .. '</div><div class="md">' ..
+      Highlight.markdown(Html.raw(Markdown.html(said))) .. "</div></div>"
+  end
   local head, rest = text:match("^(%[child #%d+[^\n]*)\n\n(.*)$")
   if head == nil and text:match("^%[child #%d+") ~= nil and text:find("\n", 1, true) == nil then
     head, rest = text, ""

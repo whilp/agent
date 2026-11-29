@@ -112,6 +112,8 @@ local record Serve
     models?: function(): {Json.Value}?, string
     --- Archives session `id`, or unarchives it where `on` is false: true, or false and why. Nil where none may be.
     archive?: function(id: integer, on: boolean): boolean, string
+    --- Names session `id` `name` ("" lets its name go): true, or false and why. Nil where none may be.
+    rename?: function(id: integer, name: string): boolean, string
   end
 
   --- What [`Serve.main`] takes.
@@ -537,13 +539,15 @@ function Serve.build(options: Serve.Options): Serve.Built
     mut ended: boolean
     parent: integer
     task: string
+    --- What the session is called ([`Sessions.rename`]): "" for no name.
+    mut name: string
     close?: function()
   end
   local lanes: mut {Lane} = {}
   local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Lane
     local lane: Lane = { view = View.new(), kept = {}, sizes = {}, total = 0, seq = 0,
       topic = if #lanes == 0 then "ui" else "ui:" .. tostring(#lanes + 1) end, send = send, ended = false,
-      parent = parent, task = task, close = close }
+      parent = parent, task = task, name = "", close = close }
     lanes[#lanes + 1] = lane
     return lane
   end
@@ -588,8 +592,45 @@ function Serve.build(options: Serve.Options): Serve.Built
     hub:publish(lane.topic, ev)
   end
 
+  --- Shows a lane's header: its session, its name, and its parent where it has one.
+  local function header(lane: Lane)
+    local id = lane.view.session
+    if id <= 0 then return end
+    local text = "session " .. tostring(id)
+    if lane.name ~= "" then text = text .. " · " .. lane.name end
+    if lane.parent ~= 0 then text = text .. " · child of #" .. tostring(lane.parent) end
+    ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true">' ..
+        View.escape(text) .. "</span>" })
+  end
+
   local function ui_feed(lane: Lane, line: string)
+    local before = lane.view.session
     for _, out in ipairs(View.render(lane.view, line)) do ui_publish(lane, out) end
+    if line:find('"session"', 1, true) == nil and line:find('"name"', 1, true) == nil then
+      return
+    end
+    local object, _ = Json.decode_object(line)
+    local kind = if object ~= nil then object["type"] else nil end
+    if object ~= nil and kind == "name" then
+      local given = object["name"]
+      lane.name = if given is string then given else "" end
+      header(lane)
+    elseif kind == "session" and lane.view.session > 0 then
+      if before == 0 then
+        -- A session that starts again has the name it was given before.
+        local list, _ = options.library.list()
+        for _, one in ipairs(list or {}) do
+          if one.id == lane.view.session and one.name ~= nil then lane.name = assert(one.name) end
+        end
+      end
+      if lane.name ~= "" or lane.parent ~= 0 then header(lane) end
+    end
+  end
+
+  --- What a session is called in the palette: its name, else what it was asked first.
+  local function called(name?: string, first: string): string
+    if name ~= nil and name ~= "" then return name end
+    return first
   end
 
   --- The live session of id `n`; nil where none is.
@@ -653,6 +694,13 @@ function Serve.build(options: Serve.Options): Serve.Built
     if given == nil or given:match("^%d+$") == nil then return nil end
     local n = math.tointeger(tonumber(given))
     if n == nil then return nil end
+    -- A server that just started knows its root's children once the root names its session: a page that comes
+    -- back at once (its events, after a restart) waits for that, as a 404 would end its event stream for good.
+    local waited = 0
+    while root.view.session == 0 and not root.ended and waited < Serve.START_NS do
+      local _, _ = Clock.sleep(50 * 1000 * 1000)
+      waited = waited + 50 * 1000 * 1000
+    end
     for _, one in ipairs(asleep()) do
       if one.id == n then
         local ok, _ = wake(n, root.view.session)
@@ -840,14 +888,15 @@ function Serve.build(options: Serve.Options): Serve.Built
     for i, one in ipairs(lanes) do
       local id = one.view.session
       if id > 0 then
-        local name = if i == 1 then "Root #" .. tostring(id) else "  Child #" .. tostring(id) .. " " .. one.task end
+        local name = if i == 1 then ("Root #" .. tostring(id) .. (if one.name ~= "" then " " .. one.name else "" end))
+          else "  Child #" .. tostring(id) .. " " .. called(one.name, one.task) end
         items[#items + 1] = { group = "Live", label = name, hint = state_of(one) .. (if one == lane then " · here" else "" end),
           words = "live tree session go switch " .. (if i == 1 then "root" else "child" end), method = "get",
           url = "/ui/go/" .. tostring(id), target = "#past" }
       end
     end
     for _, one in ipairs(asleep()) do
-      items[#items + 1] = { group = "Live", label = "  Child #" .. tostring(one.id) .. " " .. one.first, hint = "asleep",
+      items[#items + 1] = { group = "Live", label = "  Child #" .. tostring(one.id) .. " " .. called(one.name, one.first), hint = "asleep",
         words = "live tree session go switch child wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" }
     end
     -- An archived session is found only by a search that says so.
@@ -855,7 +904,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     for _, one in ipairs(sessions or {}) do
       if live(one.id) == nil and (one.parent == nil or one.parent ~= root.view.session) and
           (one.archived ~= true or archived_too) then
-        items[#items + 1] = { group = "Session", label = "#" .. tostring(one.id) .. " " .. (if one.first ~= "" then one.first else "(no prompt)" end) ..
+        items[#items + 1] = { group = "Session", label = "#" .. tostring(one.id) .. " " .. called(one.name, if one.first ~= "" then one.first else "(no prompt)" end) ..
             (if one.archived == true then " (archived)" else "" end),
           hint = one.started, words = "open switch session read " .. one.model, method = "get", url = "/s/" .. tostring(one.id), target = "#past", push = "/s/" .. tostring(one.id) }
       end
@@ -864,6 +913,11 @@ function Serve.build(options: Serve.Options): Serve.Built
     for _, t in ipairs(View.theme_items(theme)) do items[#items + 1] = t end
     -- Last, so that Enter on a search that names something else does that: a child with the search as its task.
     local task = q:match("^%s*(.-)%s*$") or ""
+    local new_name = task:match("^[Rr]ename%s+(.-)$")
+    if options.library.rename ~= nil and shown_id > 0 and new_name ~= nil and new_name ~= "" then
+      items[#items + 1] = { group = "Session", label = "Rename session #" .. tostring(shown_id) .. " to " .. new_name,
+        words = "rename name call title", method = "post", cmd = "rename", arg = tostring(shown_id) .. " " .. new_name }
+    end
     if options.spawn ~= nil and #task >= 3 and root.view.session > 0 then
       items[#items + 1] = { group = "New", label = "New child: " .. task, hint = "under #" .. tostring(root.view.session),
         words = "new child session task spawn start", method = "post", cmd = "child", arg = task }
@@ -1011,6 +1065,10 @@ function Serve.build(options: Serve.Options): Serve.Built
       local initial: {Sse.Event} = {}
       local lane = lane_for(req)
       if lane == nil then return Web.text("no such live session\n", { status = 404 }) end
+      -- An id past the lane's last is a server's that ran before this one (or a lane's that ended): the page
+      -- starts again from what is kept, or it would skip this server's first events.
+      local last = if after ~= nil then math.tointeger(tonumber(after)) else nil end
+      if last ~= nil and last > lane.seq then after = nil end
       if after == nil then
         local copy: mut {Sse.Event} = { { event = "log", data = View.clear() } }
         for _, ev in ipairs(lane.kept) do copy[#copy + 1] = ev end
@@ -1067,6 +1125,21 @@ function Serve.build(options: Serve.Options): Serve.Built
         local applied, bad = Htmx.apply(res, { trigger = { { name = "theme", detail = { name = given } } } })
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
+      end
+      if cmd == "rename" then
+        local id_text, wanted = given:match("^(%d+)%s+(.-)%s*$")
+        local n = if id_text ~= nil then math.tointeger(tonumber(id_text)) else nil end
+        local rename = options.library.rename
+        if rename == nil then return ui_fail("sessions are not named here") end
+        if n == nil or wanted == nil then return ui_fail("name a session, then its new name") end
+        local ok, why = rename(n, wanted)
+        if not ok then return ui_fail(why) end
+        local open = if n == root.view.session then root else live(n) end
+        if open ~= nil then
+          open.name = (wanted:gsub("%s+", " "))
+          header(open)
+        end
+        return Web.empty(204)
       end
       local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
@@ -1271,13 +1344,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       return {
         feed = function(line: string)
           if line:match("^%s*$") then return end
-          local before = lane.view.session
           ui_feed(lane, if #line > Serve.MAX_EVENT then stub(line) else line end)
-          if before == 0 and lane.view.session > 0 and parent ~= 0 then
-            -- A child's header names its parent, which links to the root's page.
-            ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true">session ' ..
-                tostring(lane.view.session) .. " · child of #" .. tostring(parent) .. "</span>" })
-          end
         end,
         finish = function(why: string)
           if lane.ended then return end
@@ -1382,6 +1449,10 @@ function Serve.main(setup: Serve.Setup): integer
     local last = ""
     for line in lines:each() do
       lane.feed(line)
+      if (line:find('"spawn"', 1, true) ~= nil or line:find('"tell"', 1, true) ~= nil) then
+        local kind = kind_of(line)
+        if kind == "spawn" or kind == "tell" then Poll.spawn(function() on_asked(line) end) end
+      end
       if line:find('"assistant"', 1, true) ~= nil or line:find('"end"', 1, true) ~= nil then
         local object, _ = Json.decode_object(line)
         local kind = if object ~= nil then object["type"] else nil end
@@ -1426,6 +1497,11 @@ function Serve.main(setup: Serve.Setup): integer
     end
     argv[#argv + 1] = if id ~= nil then "--session" else "--parent" end
     argv[#argv + 1] = tostring(id or parent)
+    -- A child of the root is of its tree: it may start sessions, tell them things, and name itself.
+    if parent ~= 0 and parent == built.root() then
+      argv[#argv + 1] = "--root"
+      argv[#argv + 1] = tostring(parent)
+    end
     local started, why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
     if started == nil then return nil, tostring(why) end
     local running = started
@@ -1465,17 +1541,39 @@ function Serve.main(setup: Serve.Setup): integer
     return start_child(task, parent)
   end
 
-  --- What the root's `spawn` and `tell` events ask: a child started, or a prompt sent to one.
+  --- Passes one line to the root's child.
+  local function send_root(line: string): boolean, string
+    local running = child
+    if running == nil then return false, "it has not started: set the API key under Settings" end
+    if over then return false, "its process ended" end
+    local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
+    if ok == nil then return false, tostring(trouble) end
+    if kind_of(line) ~= "abort" then busy = true end
+    return true, ""
+  end
+
+  --- What a `spawn` or `tell` event of a session of the tree asks: a child of the root started, or a prompt sent
+  --- to the root or a child, which begins "[from #<id>]" to name the session that sent it.
   local function asked(line: string)
     local object, _ = Json.decode_object(line)
     if object == nil then return end
-    local kind, given = object["type"], object["id"]
-    local text = if object["task"] ~= nil then object["task"] else object["text"] end
+    local kind, given, sender = object["type"], object["id"], object["from"]
+    local said = if object["task"] ~= nil then object["task"] else object["text"] end
     local id = if given is number then math.tointeger(given) else nil end
-    if id == nil or not (text is string) then return end
+    local from = if sender is number then math.tointeger(sender) else nil end
+    if id == nil or not (said is string) then return end
+    local text = said
+    if kind == "tell" and from ~= nil then text = "[from #" .. tostring(from) .. "] " .. said end
     local b = made
     if b == nil then return end
     local parent = b.root()
+    if kind == "tell" and id == parent then
+      local ok, trouble = send_root(assert(Json.encode({ type = "prompt", text = text })))
+      if not ok then
+        say("serve: a message from #" .. tostring(from or 0) .. " did not reach the root: " .. trouble)
+      end
+      return
+    end
     if kind == "spawn" then
       local _, why = start_child(text, parent, id)
       if why ~= "" then report("[child #" .. tostring(id) .. "] did not start: " .. why) end
@@ -1493,17 +1591,6 @@ function Serve.main(setup: Serve.Setup): integer
   end
 
   on_asked = asked
-
-  --- Passes one line to the root's child.
-  local function send_root(line: string): boolean, string
-    local running = child
-    if running == nil then return false, "it has not started: set the API key under Settings" end
-    if over then return false, "its process ended" end
-    local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
-    if ok == nil then return false, tostring(trouble) end
-    if kind_of(line) ~= "abort" then busy = true end
-    return true, ""
-  end
 
   local built = Serve.build{
     spawn = if setup.child ~= nil then spawn else nil end,

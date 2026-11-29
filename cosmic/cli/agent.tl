@@ -222,7 +222,9 @@ end
 --- rpc's: a waiting session's, and whether it is the root of a tree of sessions, as serve runs it.
 local rpc_spec = waiting_spec()
 rpc_spec["--children"] = { about = "let snippets start and message child sessions (Host.session_start, " ..
-    "Host.session_send), which the program that reads the events runs, as serve does" }
+    "Host.session_send) and name this one (Host.session_rename), which the program that reads the events runs, as serve does" }
+rpc_spec["--root"] = { value = "id", about = "as --children, for a session of the tree whose root is this id: " ..
+    "the sessions it starts are the root's children" }
 
 local ask_spec = session_spec()
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
