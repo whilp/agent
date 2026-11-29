@@ -476,7 +476,9 @@ details.msg.report[open] > summary .gist { display: none; }
 /* A row that opened a request shows it at once. */
 .msg.sending { opacity: .7; }
 
-/* a function's result in the log: "you ran /sessions", then its rows */
+/* a function's result in the log: "you ran /sessions", then its rows; the calls ran before a prompt */
+.call.ran { margin: 0 0 2px; font: var(--t-small) var(--mono); color: var(--dim); }
+.call.ran .who { color: var(--ok); }
 .msg.fn .call { margin: 0 0 4px; font: var(--t-small) var(--mono); color: var(--dim); }
 .msg.fn .call .who { color: var(--ok); }
 .msg.fn .call .fname { color: var(--fg); }

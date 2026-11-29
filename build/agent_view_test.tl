@@ -403,3 +403,14 @@ local function test_a_proposal_shows_a_card_and_its_answer_replaces_it()
   local new = View.render(state, '{"type":"propose","id":5,"kind":"new","target":0,"task":"fix it","reason":"","lines":[],"wider":[]}')[1]!.data
   assert(new:find("start a session", 1, true) ~= nil and new:find("fix it", 1, true) ~= nil and new:find("wider than", 1, true) == nil, new)
 end
+
+local function test_a_prompt_shows_the_calls_ran_before_it_as_quiet_lines()
+  local html = View.user("[you ran /model haiku]\n[you ran /go 7]\nhello")
+  assert(html:find('<p class="call ran"><span class="who">you</span> ran /model haiku</p>', 1, true) ~= nil, html)
+  assert(html:find("/go 7", 1, true) ~= nil and html:find('<div class="msg user">hello</div>', 1, true) ~= nil, html)
+end
+
+local function test_a_turn_with_calls_before_it_marks_the_prompt()
+  local html = View.turn(View.user("[you ran /go 7]\nhello"), 'data-seq="3"')
+  assert(html:find('<div class="msg user" data-seq="3">hello</div>', 1, true) ~= nil, html)
+end

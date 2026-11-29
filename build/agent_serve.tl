@@ -623,6 +623,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     mut sent_at: integer
     mut turn_at: integer
     mut first: boolean
+    --- The calls the page ran in this session since its last prompt ("/model haiku"): the next prompt opens with
+    --- them, a "[you ran ...]" line each, so the session sees what was done on the page.
+    mut ran: mut {string}
   end
   local lanes: mut {Lane} = {}
   -- How many lanes were made: each lane's topic is its own number, never reused, as an ended child leaves `lanes`.
@@ -631,7 +634,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     made_lanes = made_lanes + 1
     local lane: Lane = { view = View.new(), kept = new_kept(), seq = 0,
       topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
-      parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false }
+      parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {} }
     lanes[#lanes + 1] = lane
     return lane
   end
@@ -800,6 +803,14 @@ function Serve.build(options: Serve.Options): Serve.Built
     if n == nil then return nil end
     if n == root.view.session then return root end
     return live(n)
+  end
+
+  --- Notes that the page ran `call` in the session of `req`, for its next prompt (its `ran`); at most 20 kept.
+  local function ran(req: Web.Request, call: string)
+    local lane = lane_of(req)
+    if lane == nil then return end
+    if #lane.ran >= 20 then table.remove(lane.ran, 1) end
+    table.insert(lane.ran, (call:gsub("[%c%]]", " ")))
   end
 
   --- A lane's line of the page's tree of live sessions: its state, in words.
@@ -1221,6 +1232,12 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
+      if #lane.ran > 0 then
+        local lines: mut {string} = {}
+        for _, call in ipairs(lane.ran) do lines[#lines + 1] = "[you ran " .. call .. "]" end
+        text = table.concat(lines, "\n") .. "\n" .. text
+        lane.ran = {}
+      end
       return ui_send(lane, if lane.view.busy then "steer" else "prompt" end, text, images)
     end),
     -- A picture for the composer: its bytes as the body, its type from its first bytes. The answer is its sha, which the page makes a chip of.
@@ -1312,10 +1329,12 @@ function Serve.build(options: Serve.Options): Serve.Built
       if cmd == "model" then
         if given:match("^%s*$") then return ui_fail("name a model") end
         if lane.view.busy then return ui_fail("wait for the turn to end to change the model") end
+        ran(req, "/model " .. given)
         return ui_send(lane, "model", given)
       end
       if cmd == "effort" then
         if lane.view.busy then return ui_fail("wait for the turn to end to change the effort") end
+        ran(req, "/effort " .. given)
         return ui_send(lane, "effort", given)
       end
       if cmd == "continue" or cmd == "archive" or cmd == "unarchive" then
@@ -1388,8 +1407,10 @@ function Serve.build(options: Serve.Options): Serve.Built
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no child session") end
         if root.view.session == 0 then return ui_fail("the root session has not started") end
-        local id, why = spawn(given:match("^%s*(.-)%s*$") or "", root.view.session)
+        local task = given:match("^%s*(.-)%s*$") or ""
+        local id, why = spawn(task, root.view.session)
         if id == nil then return ui_fail("the child session: " .. why) end
+        ran(req, "/new " .. task .. " (started #" .. tostring(id) .. ")")
         return go_to(req, "/s/" .. tostring(id))
       end
       return ui_fail("not a command: " .. cmd)
@@ -1397,6 +1418,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     -- A function's result, for the page to add to its log: `/sessions`, `/settings`, `/events`.
     Web.get("/ui/fn/:name", function(req: Web.Request): Web.Response
       local name = req.params["name"] or ""
+      if name == "sessions" or name == "settings" or name == "events" then ran(req, "/" .. name) end
       if name == "sessions" then
         return ui_html(View.fn(name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000)))
       elseif name == "settings" then
@@ -1472,6 +1494,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/go/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
       local target = if given == tostring(root.view.session) then "/" else "/s/" .. given end
+      ran(req, "/go " .. given)
       return go_to(req, target)
     end),
     -- A session's own URL: a live child's page, or a kept session's, the whole page with it shown, or for htmx the
