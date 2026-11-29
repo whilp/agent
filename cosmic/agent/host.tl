@@ -1169,6 +1169,15 @@ function Host.brief(s: Host.Session): string
   return History.line(s)
 end
 
+--- The projects, the first first (those archived too where `all`): {id, name, archived, sessions, active?, here}, here
+--- true for this session's. A typed history call reads this session's project alone unless q names another
+--- (`{project = id}`), `{everywhere = true}`, or a session, tree or parent.
+---
+---     for _, p in ipairs(Host.projects()) do print(p.id, p.name, p.sessions) end
+function Host.projects(all?: boolean): {History.Project}
+  return History.projects(history_run, all)
+end
+
 --- The children of session `id` (by default the root of this session's tree), archived or not, newest first.
 function Host.children(id?: integer, q?: Host.Query): History.Sessions
   return History.children(history_run, id, q)
