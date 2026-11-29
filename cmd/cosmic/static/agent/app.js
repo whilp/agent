@@ -305,15 +305,15 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
   try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
   stuck = true;
 });
-// The server's message is in the log after the pending one: the pending one goes (in the same paint).
-document.body.addEventListener("htmx:afterSwap", (ev) => {
-  if (!ev.detail || ev.detail.target !== log) return;
+// The server's message is in the log after the pending one: the pending one goes. (Watched in the DOM: the SSE
+// extension swaps without an afterSwap event on the log.)
+new MutationObserver(() => {
   for (const p of log.querySelectorAll(".msg.sending")) {
     let n = p.nextElementSibling;
     while (n && !n.matches(".msg.user")) n = n.nextElementSibling;
     if (n) p.remove();
   }
-});
+}).observe(log, { childList: true });
 form.addEventListener("htmx:afterRequest", (ev) => {
   if (ev.target !== form) return;
   if (!ev.detail.successful) {

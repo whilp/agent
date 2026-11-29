@@ -187,6 +187,18 @@ await p.waitForSelector("#link.up");
 await p.waitForTimeout(500);
 check(await users() === before, `a reload shows each message once (${before})`);
 
+// A sent prompt shows once: the pending copy goes when the server's arrives, and a reload keeps one.
+const once = () => p.locator("#log .msg.user, #log .msg.sending").filter({ hasText: "once only please" }).count();
+await p.fill("#text", "once only please");
+await p.press("#text", "Enter");
+await p.waitForFunction(() => document.querySelector("#log .msg.user")?.parentElement.textContent.includes("once only please"));
+await p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
+check(await once() === 1, "a sent prompt shows once");
+await p.reload();
+await p.waitForSelector("#link.up");
+await p.waitForTimeout(500);
+check(await once() === 1, "and once after a reload");
+
 // Settings: open from the palette, save a value.
 await p.keyboard.press("Control+k");
 await p.keyboard.type("settings");
