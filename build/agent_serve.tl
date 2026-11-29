@@ -281,6 +281,11 @@ local FILES <const>: {{string}} = {
   { "/icon-maskable.png", "icon-maskable.png", "image/png" },
   { "/apple-touch-icon.png", "apple-touch-icon.png", "image/png" },
   { "/editors.html", "editors.html", "text/html; charset=utf-8" },
+  { "/plex-sans-400.woff2", "plex-sans-400.woff2", "font/woff2" },
+  { "/plex-sans-400i.woff2", "plex-sans-400i.woff2", "font/woff2" },
+  { "/plex-sans-600.woff2", "plex-sans-600.woff2", "font/woff2" },
+  { "/plex-mono-400.woff2", "plex-mono-400.woff2", "font/woff2" },
+  { "/plex-mono-600.woff2", "plex-mono-600.woff2", "font/woff2" },
 }
 
 --- The paths a request without the cookie may have: the login, and the
