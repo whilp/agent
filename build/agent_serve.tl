@@ -158,8 +158,8 @@ local record Serve
     --- How many pages are reading the events now.
     watchers: function(): integer
     --- Adds a live child session, whose commands go to `send`: what takes its lines. `parent` is the session that
-    --- started it and `task` what it was asked first.
-    lane: function(send: function(line: string): boolean, string, parent: integer, task: string): Serve.Feed
+    --- started it and `task` what it was asked first; `close` ends its process, which puts it to sleep.
+    lane: function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
     --- Whether a turn is on in any live session.
     busy: function(): boolean
     --- The root session's id, 0 until its child names it.
@@ -533,12 +533,13 @@ function Serve.build(options: Serve.Options): Serve.Built
     mut ended: boolean
     parent: integer
     task: string
+    close?: function()
   end
   local lanes: mut {Lane} = {}
-  local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string): Lane
+  local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Lane
     local lane: Lane = { view = View.new(), kept = {}, sizes = {}, total = 0, seq = 0,
       topic = if #lanes == 0 then "ui" else "ui:" .. tostring(#lanes + 1) end, send = send, ended = false,
-      parent = parent, task = task }
+      parent = parent, task = task, close = close }
     lanes[#lanes + 1] = lane
     return lane
   end
@@ -753,6 +754,18 @@ function Serve.build(options: Serve.Options): Serve.Built
             words = (if m ~= nil then Json.string_of(m["name"]) or "" else "" end) .. " openrouter", method = "post", cmd = "model", arg = id, disabled = view.busy }
         end
       end
+    end
+    local working = 0
+    for i, one in ipairs(lanes) do
+      if i > 1 and one.view.busy and not one.ended then working = working + 1 end
+    end
+    if working > 0 then
+      items[#items + 1] = { group = "Live", label = "Stop every child's turn", hint = tostring(working) .. " working",
+        words = "abort cancel children all", method = "post", cmd = "stop-children" }
+    end
+    if lane ~= root and not lane.ended and lane.close ~= nil then
+      items[#items + 1] = { group = "Live", label = "Put this child to sleep", hint = "ends its process; it wakes when opened",
+        words = "close end quit sleep free memory", method = "post", cmd = "sleep" }
     end
     -- The tree of live sessions: the root, then each child.
     for i, one in ipairs(lanes) do
@@ -981,6 +994,23 @@ function Serve.build(options: Serve.Options): Serve.Built
         if lane.view.busy then return ui_fail("wait for the turn to end to change the model") end
         return ui_send(lane, "model", given)
       end
+      if cmd == "stop-children" then
+        for i, one in ipairs(lanes) do
+          if i > 1 and one.view.busy and not one.ended then
+            local _, _ = one.send('{"type":"abort"}')
+          end
+        end
+        return Web.empty(204)
+      end
+      if cmd == "sleep" then
+        local close = lane.close
+        if lane == root or close == nil then return ui_fail("only a child session sleeps") end
+        if lane.view.busy then return ui_fail("stop its turn first") end
+        close()
+        local res, bad = Htmx.redirect_to(req, "/")
+        if res == nil then return ui_fail(tostring(bad)) end
+        return res
+      end
       if cmd == "child" then
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no child session") end
@@ -1115,8 +1145,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     end,
     kept = function(): integer return #kept end,
     watchers = function(): integer return hub:subscribers(TOPIC) end,
-    lane = function(send: function(line: string): boolean, string, parent: integer, task: string): Serve.Feed
-      local lane = new_lane(send, parent, task)
+    lane = function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
+      local lane = new_lane(send, parent, task, close)
       return {
         feed = function(line: string)
           if line:match("^%s*$") then return end
@@ -1133,6 +1163,13 @@ function Serve.build(options: Serve.Options): Serve.Built
           lane.ended = true
           local text, _ = Json.encode({ type = "exit", why = why })
           ui_feed(lane, text or '{"type":"exit"}')
+          -- An ended child is asleep: it leaves the live ones, so its page starts it again.
+          for i, one in ipairs(lanes) do
+            if one == lane then
+              table.remove(lanes, i)
+              break
+            end
+          end
         end,
         session = function(): integer return lane.view.session end,
       }
@@ -1275,7 +1312,10 @@ function Serve.main(setup: Serve.Setup): integer
       if ok == nil then return false, tostring(trouble) end
       return true, ""
     end
-    local lane = built.lane(send, parent, task)
+    local lane = built.lane(send, parent, task, function()
+      local stdin = running.stdin_stream
+      if stdin ~= nil then local _, _ = stdin:close() end
+    end)
     Poll.spawn(function()
       child_pump(running, lane, task)
       gone = true

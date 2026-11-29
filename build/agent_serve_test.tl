@@ -838,6 +838,7 @@ end
 --- palette lists the live tree.
 local function test_a_child_session_has_its_own_live_page_events_and_commands()
   local child_sent: mut {string} = {}
+  local closed = 0
   local asked: mut {string} = {}
   local built: Serve.Built? = nil
   local feed: Serve.Feed? = nil
@@ -856,7 +857,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
       local lane = assert(built).lane(function(line: string): boolean, string
         child_sent[#child_sent + 1] = line
         return true, ""
-      end, parent, task)
+      end, parent, task, function() closed = closed + 1 end)
       lane.feed('{"type":"session","id":8,"model":"m"}')
       feed = lane
       return lane.session(), ""
@@ -895,8 +896,19 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     assert(tree:find('hx-get="/ui/go/8"', 1, true) ~= nil, tree)
     local go = get(client, "/ui/go/7", { headers = { ["hx-request"] = "true" } })
     assert(go.headers["hx-redirect"] == "/", tostring(go.status))
+    -- A child at work can be stopped from any page; an idle one is put to sleep from its own.
+    local stops = get(client, "/ui/palette").body
+    assert(stops:find("Stop every child", 1, true) ~= nil, stops)
+    assert(ui_post(client, "/ui/do", { cmd = "stop-children" }).status == 204)
+    assert(child_sent[#child_sent] == '{"type":"abort"}', tostring(child_sent[#child_sent]))
+    lane.feed('{"type":"end","ok":false,"error":"stopped"}')
+    local mine: {string: string} = { ["x-agent-ui"] = "1", origin = ORIGIN, ["x-agent-session"] = "8", ["hx-request"] = "true" }
+    assert(get(client, "/ui/palette", { headers = mine }).body:find("Put this child to sleep", 1, true) ~= nil)
+    assert(get(client, "/ui/palette").body:find("Put this child to sleep", 1, true) == nil)
+    local slept = ui_post(client, "/ui/do", { cmd = "sleep" }, mine)
+    assert(slept.headers["hx-redirect"] == "/" and closed == 1, slept.body)
     lane.finish("done")
-    assert(get(client, "/ui/palette").body:find("ended", 1, true) ~= nil)
+    assert(get(client, "/ui/events", { query = { s = "8" } }).status == 404)
   end)
 end
 
