@@ -745,7 +745,7 @@ local function test_the_page_is_sent_its_events_as_html()
     fx.built.feed('{"type":"delta","text":"<b>"}')
     local delta = ui_wrote(body, 1)
     assert(delta:find("event: delta\n", 1, true) ~= nil and delta:find("&lt;b&gt;", 1, true) == nil and
-      delta:find('<span class="typing"></span>', 1, true) ~= nil, delta)
+        delta:find('<span class="typing"></span>', 1, true) ~= nil, delta)
     fx.built.feed('{"type":"delta","text":" **x**\\n\\n"}')
     local block = ui_wrote(body, 1)
     assert(block:find("&lt;b&gt; <strong>x</strong>", 1, true) ~= nil, block)
@@ -1096,5 +1096,46 @@ local function test_a_session_is_named_by_itself_and_by_the_page()
     local shown = ui_wrote(root_body, 2)
     assert(shown:find("session 7 · tidy up", 1, true) ~= nil, shown)
     assert(root_body:close())
+  end)
+end
+
+local function test_an_htmx_page_is_counted_as_a_watcher()
+  -- `serve --open` opens no tab after a restart while a page reads /ui/events.
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(fx.built.watchers() == 0)
+    local res = get(client, "/ui/events", { stream = true })
+    local body = assert(res.stream)
+    local _ = ui_wrote(body, 1)
+    assert(fx.built.watchers() == 1, tostring(fx.built.watchers()))
+    assert(body:close())
+  end)
+end
+
+local function test_a_new_child_does_not_take_the_topic_of_a_live_one()
+  local fx = Serve.build{ token = TOKEN, port = 8765, library = LIBRARY,
+    send = function(_line: string): boolean, string return true, "" end }
+  fx.feed('{"type":"session","id":7}')
+  local function child(id: integer): Serve.Feed
+    local lane = fx.lane(function(_line: string): boolean, string return true, "" end, 7, "")
+    lane.feed('{"type":"session","id":' .. tostring(id) .. '}')
+    return lane
+  end
+  local first, second = child(8), child(9)
+  -- The first child ends and leaves the live ones; the next one must not share the second's events.
+  first.finish("done")
+  local third = child(10)
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = get(client, "/ui/events", { query = { s = "10" }, stream = true })
+    local body = assert(res.stream)
+    local _ = ui_wrote(body, 2)
+    -- The second child's words go to its page alone: the next event of the third's page is its own.
+    second.feed('{"type":"error","error":"from nine"}')
+    third.feed('{"type":"error","error":"from ten"}')
+    local next_one = ui_wrote(body, 1)
+    assert(next_one:find("from ten", 1, true) ~= nil and next_one:find("from nine", 1, true) == nil, next_one)
+    assert(body:close())
   end)
 end

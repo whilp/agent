@@ -161,7 +161,7 @@ local record Serve
     finish: function(why: string)
     --- How many events are kept for a page that loads.
     kept: function(): integer
-    --- How many pages are reading the events now.
+    --- How many pages are reading the events now, of any live session.
     watchers: function(): integer
     --- Adds a live child session, whose commands go to `send`: what takes its lines. `parent` is the session that
     --- started it and `task` what it was asked first; `close` ends its process, which puts it to sleep.
@@ -564,9 +564,12 @@ function Serve.build(options: Serve.Options): Serve.Built
     close?: function()
   end
   local lanes: mut {Lane} = {}
+  -- How many lanes were made: each lane's topic is its own number, never reused, as an ended child leaves `lanes`.
+  local made_lanes = 0
   local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Lane
+    made_lanes = made_lanes + 1
     local lane: Lane = { view = View.new(), kept = {}, sizes = {}, total = 0, seq = 0,
-      topic = if #lanes == 0 then "ui" else "ui:" .. tostring(#lanes + 1) end, send = send, ended = false,
+      topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
       parent = parent, task = task, name = "", close = close }
     lanes[#lanes + 1] = lane
     return lane
@@ -1543,7 +1546,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       ui_feed(root, text or '{"type":"exit"}')
     end,
     kept = function(): integer return #kept end,
-    watchers = function(): integer return hub:subscribers(TOPIC) end,
+    -- Every topic: the JSON page's events and the htmx page's (one topic a live session).
+    watchers = function(): integer return hub:subscribers() end,
     lane = function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
       local lane = new_lane(send, parent, task, close)
       return {
