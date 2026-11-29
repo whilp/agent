@@ -837,6 +837,40 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.press("ArrowUp");
   await p.keyboard.press("Enter");
   check(await p.evaluate(() => document.querySelector("#log .cur").open === false), "Enter shuts the group");
+  // Levels: Shift+Space opens the cell a level at a time (the group, then its actions' boxes), then shuts it all.
+  const cellLevels = () => p.evaluate(() => {
+    const g = document.querySelector("#log .cur"), inner = [...g.querySelectorAll(".runbody details")];
+    return { group: g.open, inner: inner.length, open: inner.filter((d) => d.open).length };
+  });
+  await p.keyboard.press("Shift+Space");
+  const l1 = await cellLevels();
+  check(l1.group && l1.open === 0, "Shift+Space opens the group, its actions' boxes shut " + JSON.stringify(l1));
+  await p.keyboard.press("Shift+Space");
+  const l2 = await cellLevels();
+  check(l2.group && l2.inner > 0 && l2.open === l2.inner, "Shift+Space again opens its actions' boxes " + JSON.stringify(l2));
+  await p.keyboard.press("Shift+Space");
+  const l0 = await cellLevels();
+  check(!l0.group && l0.open === 0, "Shift+Space after the deepest level shuts it all " + JSON.stringify(l0));
+  // z does the same for the whole log, Z goes back a level.
+  const logLevels = () => p.evaluate(() => {
+    const groups = [...document.querySelectorAll("#log details.runs:not(.by-user)")];
+    const boxes = groups.flatMap((g) => [...g.querySelectorAll(".runbody details")]);
+    return { groups: groups.length, gopen: groups.filter((d) => d.open).length, boxes: boxes.length, bopen: boxes.filter((d) => d.open).length };
+  });
+  let lv = await logLevels();
+  for (let i = 0; i < 4 && !(lv.gopen === 0 && lv.bopen === 0); i++) { await p.keyboard.press("z"); lv = await logLevels(); }
+  check(lv.gopen === 0 && lv.bopen === 0, "z comes round to every group shut " + JSON.stringify(lv));
+  await p.keyboard.press("z");
+  lv = await logLevels();
+  check(lv.groups > 0 && lv.gopen === lv.groups && lv.bopen === 0, "z opens every group, the boxes shut " + JSON.stringify(lv));
+  await p.keyboard.press("z");
+  lv = await logLevels();
+  check(lv.gopen === lv.groups && lv.bopen === lv.boxes, "z again opens every box " + JSON.stringify(lv));
+  await p.keyboard.press("Shift+Z");
+  lv = await logLevels();
+  check(lv.gopen === lv.groups && lv.bopen === 0, "Z goes back a level " + JSON.stringify(lv));
+  await p.keyboard.press("Shift+Z");
+  check((await logLevels()).gopen === 0 && (await curOf())?.focused, "Z again shuts the groups, and a cell stays current");
   await p.keyboard.press("/");
   await p.keyboard.type("third quest");
   await p.keyboard.press("Escape");

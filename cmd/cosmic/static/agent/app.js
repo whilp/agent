@@ -796,6 +796,8 @@ slash.addEventListener("pointermove", (ev) => {
 //   g, G (Home, End)                     the first, the last cell
 //   j, k                                 the next, the last prompt
 //   Space, Enter                         open or shut the cell (a group, a report, a snippet's boxes)
+//   Shift+Space                          the cell's next level open: a group, then its actions' boxes, then shut
+//   z, Z                                 the whole log's next (previous) level open, the same way
 //   o                                    open or shut every tool box of the cell's turn
 //   /                                    find cells by words or a pattern; then n goes to the match above, N below
 //   Esc, e                               back to the line; any other key types in the line
@@ -848,6 +850,38 @@ function step(d) {
 }
 // A cell's own boxes: the details in it that sit in no other details in it.
 function ownBoxes(el) { return [...el.querySelectorAll("details")].filter((d) => { const up = d.parentElement.closest("details"); return !up || !el.contains(up); }); }
+// Levels: a box's level is 1 and one more for each box it sits in (a group, then an action's code or output).
+// Open to level k: every box of level k or less is open, every deeper one shut. The level open now is the
+// deepest k whose boxes, and all above them, are open; the next is k + 1, and after the deepest, all shut.
+function levels(root, own) {
+  const out = [];
+  for (const d of root.querySelectorAll("details")) {
+    let k = 1;
+    for (let up = d.parentElement.closest("details"); up && root.contains(up); up = up.parentElement.closest("details")) k++;
+    out.push([d, k]);
+  }
+  if (own && root.matches("details")) { for (const one of out) one[1]++; out.unshift([root, 1]); }
+  return out;
+}
+function cycle(boxes, dir) {
+  if (!boxes.length) return;
+  const deepest = Math.max(...boxes.map(([, k]) => k));
+  let at = 0;
+  while (at < deepest && boxes.every(([d, k]) => k > at + 1 || d.open)) at++;
+  const to = dir > 0 ? (at >= deepest ? 0 : at + 1) : (at <= 0 ? deepest : at - 1);
+  for (const [d, k] of boxes) d.open = k <= to;
+  return to;
+}
+function cycleCell(el) { cycle(levels(el, true), 1); }
+function cycleLog(dir) {
+  const log = shownLog();
+  cycle(levels(log, false).filter(([d]) => d.closest(".tool, .runs, .msg.report")), dir);
+  const el = cur();
+  if (el && el.isConnected) {
+    if (!el.getClientRects().length) { const group = el.closest("details.runs"); if (group) mark(group); }
+    else el.scrollIntoView({ block: "nearest" });
+  }
+}
 function toggle(el) {
   if (el.matches("details")) { el.open = !el.open; return; }
   const boxes = ownBoxes(el);
@@ -1011,7 +1045,9 @@ document.addEventListener("keydown", (ev) => {
     else if (key === "ArrowDown") step(1);
     else if (key === "g" || key === "Home") mark(cells()[0]);
     else if (key === "G" || key === "End") { const all = cells(); mark(all[all.length - 1]); }
+    else if (key === " " && ev.shiftKey) cycleCell(el);
     else if (key === " " || key === "Enter") toggle(el);
+    else if (key === "z" || key === "Z") cycleLog(key === "z" ? 1 : -1);
     else if (key === "Escape" || key === "e") toLine();
     else if (key === "/") findOpen();
     else if ((key === "n" || key === "N") && findRe) findGo(key === "n" ? -1 : 1, curIndex(cells()) + (key === "n" ? -1 : 1));
