@@ -207,6 +207,10 @@ local record Serve
   report: function(id: integer, task: string, ok: boolean, trouble: string, words: string): string
   --- The most bytes of a child's last words a report holds.
   REPORT: integer
+  --- `html` with each `#123` of its text that `known` takes as a session made a link to that session's page (the
+  --- root's is `/`, which `root` names): `<a class="sref" href="/s/123">#123</a>`. Text in a tag, an entity, a
+  --- word (`a#1`), code, pre or a link is left as it is.
+  link_sessions: function(html: string, known: function(id: integer): boolean, root: integer): string
   --- `line` with an `html` member where it is an assistant's message with words, else as it is.
   with_html: function(line: string): string
   --- The models of OpenRouter's /v1/models reply `body` that take tools, each as {id, name, context, prompt,
@@ -393,6 +397,46 @@ end
 
 Serve.REPORT = 8000
 
+--- The elements whose text is never linked: code, a link already, and what is not text.
+local UNLINKED <const>: {string: boolean} = { code = true, pre = true, a = true, textarea = true, script = true,
+  style = true, kbd = true }
+
+function Serve.link_sessions(html: string, known: function(id: integer): boolean, root: integer): string
+  if html:find("#", 1, true) == nil then return html end
+  local out: mut {string} = {}
+  local skip = 0
+  local function text(t: string): string
+    if skip > 0 or t:find("#", 1, true) == nil then return t end
+    return (t:gsub("()#(%d+)()", function(at: integer, digits: string, after: integer): string
+      local before = if at > 1 then t:sub(at - 1, at - 1) else "" end
+      local following = t:sub(after, after)
+      local id = math.tointeger(tonumber(digits))
+      if before:match("[%w&#/;_]") ~= nil or following:match("[%w_]") ~= nil or id == nil or not known(id) then
+        return "#" .. digits
+      end
+      local href = if id == root then "/" else "/s/" .. digits end
+      return '<a class="sref" href="' .. href .. '">#' .. digits .. "</a>"
+    end))
+  end
+  local at = 1
+  while at <= #html do
+    local open, close = html:find("<[^>]*>", at)
+    if open == nil or close == nil then
+      out[#out + 1] = text(html:sub(at))
+      break
+    end
+    out[#out + 1] = text(html:sub(at, open - 1))
+    local tag = html:sub(open, close)
+    local ending, name = tag:match("^<(/?)([%w]+)")
+    if name ~= nil and UNLINKED[name:lower()] == true and tag:sub(-2) ~= "/>" then
+      skip = if ending == "/" then math.max(0, skip - 1) else skip + 1 end
+    end
+    out[#out + 1] = tag
+    at = close + 1
+  end
+  return table.concat(out)
+end
+
 function Serve.report(id: integer, task: string, ok: boolean, trouble: string, words: string): string
   local name = task:gsub("%s+", " ")
   if #name > 80 then name = View.cut(name, 77) .. "..." end
@@ -500,9 +544,28 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
   local root = new_lane(options.send, 0, "")
 
+  -- The ids of the sessions a page may link to: the live ones and the kept ones of this directory, read again at
+  -- most once a second.
+  local known_ids: {integer: boolean} = {}
+  local known_at = -1
+  local function known(id: integer): boolean
+    local now = Clock.monotonic_ns()
+    if known_at < 0 or now - known_at > 1000 * 1000 * 1000 then
+      local ids: mut {integer: boolean} = {}
+      local list, _ = options.library.list()
+      for _, one in ipairs(list or {}) do ids[one.id] = true end
+      known_ids, known_at = ids, now
+    end
+    if known_ids[id] == true then return true end
+    for _, lane in ipairs(lanes) do
+      if lane.view.session == id then return true end
+    end
+    return false
+  end
+
   local function ui_publish(lane: Lane, out: View.Out)
     lane.seq = lane.seq + 1
-    local data = out.data
+    local data = if out.event == "log" then Serve.link_sessions(out.data, known, root.view.session) else out.data end
     if #data > Serve.MAX_EVENT then
       data = '<div class="note">(a part of ' .. tostring(#data // 1024) .. ' KiB was too long to show)</div>'
     end
@@ -650,7 +713,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if loaded == nil then return nil, why end
     local html: mut {Json.Value} = {}
     for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
-    return View.past(id, loaded.model, loaded.messages, html), ""
+    return Serve.link_sessions(View.past(id, loaded.model, loaded.messages, html), known, root.view.session), ""
   end
 
   --- What the palette offers now, in the order it shows it; the search is View.palette's.
@@ -1057,7 +1120,13 @@ function Serve.build(options: Serve.Options): Serve.Built
       return {
         feed = function(line: string)
           if line:match("^%s*$") then return end
+          local before = lane.view.session
           ui_feed(lane, if #line > Serve.MAX_EVENT then stub(line) else line end)
+          if before == 0 and lane.view.session > 0 then
+            -- A child's header names its parent, which links to the root's page.
+            ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true">session ' ..
+                tostring(lane.view.session) .. " · child of #" .. tostring(parent) .. "</span>" })
+          end
         end,
         finish = function(why: string)
           if lane.ended then return end

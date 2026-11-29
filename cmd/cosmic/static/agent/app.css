@@ -113,6 +113,12 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #form, bo
 .msg.md td { border-bottom: 1px solid var(--line-muted); }
 .msg.md hr { border: 0; border-top: 1px solid var(--line-muted); }
 .msg.md a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+/* a reference to a session (#123), which the server links: a chip that opens its page */
+a.sref, .msg.md a.sref { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--accent); background: var(--pick); font: 600 0.9em ui-monospace, monospace; text-decoration: none;
+  line-height: 1.5; vertical-align: baseline; }
+a.sref:hover { border-color: var(--accent); }
+.msg.user a.sref { background: transparent; }
 
 /* a tool call: a mono head line, then its parts on an inset ground behind one status rule */
 .tool { width: 100%; border-left: 2px solid var(--line); padding-left: 0; }

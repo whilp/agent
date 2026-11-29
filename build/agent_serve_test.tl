@@ -880,6 +880,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     local body = assert(res.stream)
     local first = ui_wrote(body, 3)
     assert(first:find("child words", 1, true) ~= nil and first:find("session 8", 1, true) ~= nil, first)
+    assert(first:find('child of <a class="sref" href="/">#7</a>', 1, true) ~= nil, first)
     assert(body:close())
     assert(get(client, "/ui/events", { query = { s = "99" } }).status == 404)
     assert(ui_post(client, "/ui/send", { text = "go on" }, { ["x-agent-ui"] = "1", origin = ORIGIN,
@@ -940,4 +941,16 @@ local function test_an_asleep_child_shows_and_its_page_wakes_it()
     local page = get(client, "/s/12").body
     assert(woken[1] == "12@7" and page:find('sse-connect="/ui/events?s=12"', 1, true) ~= nil, page)
   end)
+end
+
+--- A `#123` that names a session links to its page; one in code, a tag, an entity or a word, or naming no
+--- session, stays text.
+local function test_a_session_reference_links_to_its_page()
+  local function known(id: integer): boolean return id == 7 or id == 9 end
+  local html = '<p>see #9, root #7 and #8; a#9 &#9; <code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>'
+  local got = Serve.link_sessions(html, known, 7)
+  assert(got == '<p>see <a class="sref" href="/s/9">#9</a>, root <a class="sref" href="/">#7</a> and #8; a#9 &#9; ' ..
+      '<code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>', got)
+  assert(Serve.link_sessions("no refs", known, 7) == "no refs")
+  assert(Serve.link_sessions("[child #9 · x] done", known, 7) == '[child <a class="sref" href="/s/9">#9</a> · x] done')
 end
