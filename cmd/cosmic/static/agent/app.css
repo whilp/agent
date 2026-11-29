@@ -261,13 +261,13 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 #effort-chip { color: var(--fg); }
 /* the footer's indicators: ctx, cache and budget, in percent; warm from the limit (orange), nothing where unknown */
 #stats { flex: none; display: inline-flex; gap: 8px; padding: 4px 6px; color: var(--dim); font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
-#stats > [hidden] { display: none; }
+#stats[hidden], #stats > [hidden] { display: none; }
 #stats .warn { color: var(--bad); }
 table.usage { border-collapse: collapse; width: 100%; }
 table.usage th { text-align: left; font-weight: 600; padding: 4px 10px 4px 0; white-space: nowrap; }
 table.usage td { padding: 4px 10px 4px 0; font-variant-numeric: tabular-nums; }
 table.usage td:last-child { color: var(--dim); }
-@media (max-width: 380px) { #st-cache { display: none; } }
+@media (max-width: 480px) { #st-cache, #st-budget { display: none; } }
 /* Pictures: the composer's chips, one row of same-size thumbnails that scrolls sideways, so adding one never moves the text. */
 #chips { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; }
 #chips:not(:empty) { padding: 10px 14px 0; }
