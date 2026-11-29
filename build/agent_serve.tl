@@ -91,6 +91,9 @@ local record Serve
     assets?: Assets.Source
     --- As in [`Web.TailnetOptions`]: a test's stand-in for the daemon.
     whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
+    --- Starts a child session of session `parent` and gives it `task` as its first prompt ("" for none): its
+    --- session's id, or nil and why. Nil where the page may start none.
+    spawn?: function(task: string, parent: integer): integer?, string
   end
 
   --- What the page reads of the kept sessions: the newest of this
@@ -110,6 +113,9 @@ local record Serve
   record Setup
     --- `cosmic agent rpc ...`, run as the child that holds the session.
     command: {string}
+    --- `cosmic agent rpc ... --new`, run for each child session the page starts, with `--parent <id>` after it.
+    --- Nil where the page starts none.
+    child?: {string}
     port: integer
     --- Writes a line to the person.
     say: function(line: string)
@@ -148,6 +154,21 @@ local record Serve
     kept: function(): integer
     --- How many pages are reading the events now.
     watchers: function(): integer
+    --- Adds a live child session, whose commands go to `send`: what takes its lines. `parent` is the session that
+    --- started it and `task` what it was asked first.
+    lane: function(send: function(line: string): boolean, string, parent: integer, task: string): Serve.Feed
+    --- Whether a turn is on in any live session.
+    busy: function(): boolean
+  end
+
+  --- What takes the lines of one live child session.
+  record Feed
+    --- Takes one line of the child's standard output.
+    feed: function(line: string)
+    --- Tells the page that the child ended, and with what text.
+    finish: function(why: string)
+    --- The child's session id, 0 until it names it.
+    session: function(): integer
   end
 
   --- The commands a page may send, and whether each takes text.
@@ -164,6 +185,8 @@ local record Serve
   OPEN_WAIT_NS: integer
   --- How long a signal waits for the turn in progress to end before the server stops.
   DRAIN_NS: integer
+  --- How long a child session the page starts has to name its session.
+  START_NS: integer
   --- Waits while `still()` is true, for at most `limit_ns`: true where it ended, false where the time ran out.
   drain: function(still: function(): boolean, limit_ns: integer): boolean
 
@@ -195,6 +218,7 @@ Serve.MAX_EVENT = 1024 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
 Serve.OPEN_WAIT_NS = 3 * 1000 * 1000 * 1000
 Serve.DRAIN_NS = 10 * 60 * 1000 * 1000 * 1000
+Serve.START_NS = 30 * 1000 * 1000 * 1000
 
 --- How often a drain looks again for the turn's end.
 local DRAIN_STEP_NS <const> = 100 * 1000 * 1000
@@ -259,7 +283,7 @@ end
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
-local function page(source: Assets.Source, name: string, content_type: string, past?: string): Web.Response
+local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -272,6 +296,12 @@ local function page(source: Assets.Source, name: string, content_type: string, p
     end
     put("<!--htmx-->", Html.raw(Htmx.head{ sse = true }))
     put("<!--past-->", past or "")
+    if live ~= nil then
+      -- A child session's own page: its events and its commands name it, so they reach its child.
+      local n = tostring(live)
+      put([[hx-headers='{"x-agent-ui": "1"}']], [[hx-headers='{"x-agent-ui": "1", "x-agent-session": "]] .. n .. [["}' data-session="]] .. n .. '"')
+      put('sse-connect="/ui/events"', 'sse-connect="/ui/events?s=' .. n .. '"')
+    end
   end
   return Web.text(data, { headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
 end
@@ -420,34 +450,84 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
   end
 
-  -- The page's own events: HTML fragments (build.agent_view) of the same lines, kept the same way.
-  local view = View.new()
-  local ui_kept: mut {Sse.Event} = {}
-  local ui_sizes: mut {integer} = {}
-  local ui_total = 0
-  local ui_seq = 0
+  -- The page's own events: HTML fragments (build.agent_view) of the same lines, kept the same way, one lane a
+  -- live session. The first lane is the root session, which the command line started; each other is a child.
+  local record Lane
+    view: View.State
+    kept: mut {Sse.Event}
+    sizes: mut {integer}
+    mut total: integer
+    mut seq: integer
+    topic: string
+    send: function(line: string): boolean, string
+    mut ended: boolean
+    parent: integer
+    task: string
+  end
+  local lanes: mut {Lane} = {}
+  local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string): Lane
+    local lane: Lane = { view = View.new(), kept = {}, sizes = {}, total = 0, seq = 0,
+      topic = if #lanes == 0 then "ui" else "ui:" .. tostring(#lanes + 1) end, send = send, ended = false,
+      parent = parent, task = task }
+    lanes[#lanes + 1] = lane
+    return lane
+  end
+  local root = new_lane(options.send, 0, "")
 
-  local function ui_publish(out: View.Out)
-    ui_seq = ui_seq + 1
+  local function ui_publish(lane: Lane, out: View.Out)
+    lane.seq = lane.seq + 1
     local data = out.data
     if #data > Serve.MAX_EVENT then
       data = '<div class="note">(a part of ' .. tostring(#data // 1024) .. ' KiB was too long to show)</div>'
     end
-    local ev: Sse.Event = { id = tostring(ui_seq), event = out.event, data = data }
+    local ev: Sse.Event = { id = tostring(lane.seq), event = out.event, data = data }
     if out.keep then
-      ui_kept[#ui_kept + 1] = ev
-      ui_sizes[#ui_sizes + 1] = #data
-      ui_total = ui_total + #data
-      while #ui_kept > Serve.KEPT or ui_total > Serve.KEPT_BYTES do
-        table.remove(ui_kept, 1)
-        ui_total = ui_total - (table.remove(ui_sizes, 1) or 0)
+      local kept_events, kept_sizes = lane.kept, lane.sizes
+      kept_events[#kept_events + 1] = ev
+      kept_sizes[#kept_sizes + 1] = #data
+      lane.total = lane.total + #data
+      while #kept_events > Serve.KEPT or lane.total > Serve.KEPT_BYTES do
+        table.remove(kept_events, 1)
+        lane.total = lane.total - (table.remove(kept_sizes, 1) or 0)
       end
     end
-    hub:publish("ui", ev)
+    hub:publish(lane.topic, ev)
   end
 
-  local function ui_feed(line: string)
-    for _, out in ipairs(View.render(view, line)) do ui_publish(out) end
+  local function ui_feed(lane: Lane, line: string)
+    for _, out in ipairs(View.render(lane.view, line)) do ui_publish(lane, out) end
+  end
+
+  --- The live session of id `n`; nil where none is.
+  local function live(n: integer): Lane?
+    if n <= 0 then return nil end
+    for _, lane in ipairs(lanes) do
+      if lane.view.session == n then return lane end
+    end
+    return nil
+  end
+
+  --- The live session a request is for: the one its `x-agent-session` header or `s` query names, else the
+  --- root. Nil where it names one that is not live.
+  local function lane_of(req: Web.Request): Lane?
+    local given = req:header("x-agent-session")
+    if given == nil then
+      local query, _ = req:query()
+      if query ~= nil then given = Url.query_first(query, "s") end
+    end
+    if given == nil or given == "" then return root end
+    local n = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+    if n == nil then return nil end
+    if n == root.view.session then return root end
+    return live(n)
+  end
+
+  --- A lane's line of the page's tree of live sessions: its state, in words.
+  local function state_of(lane: Lane): string
+    if lane.ended then return "ended" end
+    if lane.view.busy then return "working" end
+    if lane.view.session == 0 then return "starting" end
+    return "idle"
   end
 
   local function publish(data: string, kept_too?: boolean)
@@ -500,9 +580,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     return form
   end
 
-  local function ui_send(kind: string, text?: string): Web.Response
+  local function ui_send(lane: Lane, kind: string, text?: string): Web.Response
     local line = if text ~= nil then Json.encode({ type = kind, text = text }) else Json.encode({ type = kind }) end
-    local ok, trouble = options.send(assert(line))
+    local ok, trouble = lane.send(assert(line))
     if not ok then return ui_fail("the session: " .. trouble) end
     return Web.empty(204)
   end
@@ -536,7 +616,8 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What the palette offers now, in the order it shows it; the search is View.palette's.
-  local function palette_items(q: string): {View.Item}
+  local function palette_items(q: string, lane: Lane): {View.Item}
+    local view = lane.view
     local items: mut {View.Item} = {}
     if view.busy then
       items[#items + 1] = { group = "Turn", label = "Stop the turn", words = "abort cancel", method = "post", cmd = "stop" }
@@ -572,11 +653,24 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
       end
     end
-    items[#items + 1] = { group = "Session", label = "Live session" .. (if view.session > 0 then " #" .. tostring(view.session) else "" end),
-      words = "back current", method = "get", url = "/ui/past/0", target = "#past", push = "/" }
+    -- The tree of live sessions: the root, then each child; a child starts with a task the search names.
+    local task = q:match("^%s*(.-)%s*$") or ""
+    if options.spawn ~= nil and #task >= 3 and root.view.session > 0 then
+      items[#items + 1] = { group = "Live", label = "New child: " .. task, hint = "under #" .. tostring(root.view.session),
+        words = "new child session task spawn start", method = "post", cmd = "child", arg = task }
+    end
+    for i, one in ipairs(lanes) do
+      local id = one.view.session
+      if id > 0 then
+        local name = if i == 1 then "Root #" .. tostring(id) else "  Child #" .. tostring(id) .. " " .. one.task end
+        items[#items + 1] = { group = "Live", label = name, hint = state_of(one) .. (if one == lane then " · here" else "" end),
+          words = "live tree session go switch " .. (if i == 1 then "root" else "child" end), method = "get",
+          url = "/ui/go/" .. tostring(id), target = "#past" }
+      end
+    end
     local sessions, _ = options.library.list()
     for _, one in ipairs(sessions or {}) do
-      if one.id ~= view.session then
+      if live(one.id) == nil then
         items[#items + 1] = { group = "Session", label = "#" .. tostring(one.id) .. " " .. (if one.first ~= "" then one.first else "(no prompt)" end),
           hint = one.started, words = "open switch session read " .. one.model, method = "get", url = "/s/" .. tostring(one.id), target = "#past", push = "/s/" .. tostring(one.id) }
       end
@@ -723,12 +817,14 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
       local initial: {Sse.Event} = {}
+      local lane = lane_of(req)
+      if lane == nil then return Web.text("no such live session\n", { status = 404 }) end
       if after == nil then
         local copy: mut {Sse.Event} = { { event = "log", data = View.clear() } }
-        for _, ev in ipairs(ui_kept) do copy[#copy + 1] = ev end
+        for _, ev in ipairs(lane.kept) do copy[#copy + 1] = ev end
         initial = copy
       end
-      local sub, why = hub:subscribe({ "ui" }, { after = after })
+      local sub, why = hub:subscribe({ lane.topic }, { after = after })
       if sub == nil then
         return Web.text(tostring(why), { status = 503, headers = { ["Retry-After"] = "5" } })
       end
@@ -743,19 +839,25 @@ function Serve.build(options: Serve.Options): Serve.Built
       local text = Url.query_first(form, "text") or ""
       if text:match("^%s*$") then return Web.empty(204) end
       if #text > MAX_COMMAND then return ui_fail("that command is too long") end
-      return ui_send(if view.busy then "steer" else "prompt" end, text)
+      local lane = lane_of(req)
+      if lane == nil then return ui_fail("that session is not live") end
+      return ui_send(lane, if lane.view.busy then "steer" else "prompt" end, text)
     end),
     Web.post("/ui/stop", function(req: Web.Request): Web.Response
       if not from_page(req) then
         return Web.text("a command comes from the page\n", { status = 403 })
       end
-      return ui_send("abort")
+      local lane = lane_of(req)
+      if lane == nil then return ui_fail("that session is not live") end
+      return ui_send(lane, "abort")
     end),
     Web.post("/ui/resume", function(req: Web.Request): Web.Response
       if not from_page(req) then
         return Web.text("a command comes from the page\n", { status = 403 })
       end
-      return ui_send("resume")
+      local lane = lane_of(req)
+      if lane == nil then return ui_fail("that session is not live") end
+      return ui_send(lane, "resume")
     end),
     Web.post("/ui/do", function(req: Web.Request): Web.Response
       if not from_page(req) then
@@ -764,19 +866,31 @@ function Serve.build(options: Serve.Options): Serve.Built
       local form = ui_form(req)
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
-      if cmd == "stop" then return ui_send("abort") end
-      if cmd == "resume" then return ui_send("resume") end
+      local lane = lane_of(req)
+      if lane == nil then return ui_fail("that session is not live") end
+      if cmd == "stop" then return ui_send(lane, "abort") end
+      if cmd == "resume" then return ui_send(lane, "resume") end
       if cmd == "model" then
         if given:match("^%s*$") then return ui_fail("name a model") end
-        if view.busy then return ui_fail("wait for the turn to end to change the model") end
-        return ui_send("model", given)
+        if lane.view.busy then return ui_fail("wait for the turn to end to change the model") end
+        return ui_send(lane, "model", given)
+      end
+      if cmd == "child" then
+        local spawn = options.spawn
+        if spawn == nil then return ui_fail("this page starts no child session") end
+        if root.view.session == 0 then return ui_fail("the root session has not started") end
+        local id, why = spawn(given:match("^%s*(.-)%s*$") or "", root.view.session)
+        if id == nil then return ui_fail("the child session: " .. why) end
+        local res, bad = Htmx.redirect_to(req, "/s/" .. tostring(id))
+        if res == nil then return ui_fail(tostring(bad)) end
+        return res
       end
       return ui_fail("not a command: " .. cmd)
     end),
     Web.get("/ui/palette", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
-      return ui_html(View.palette(palette_items(q), q))
+      return ui_html(View.palette(palette_items(q, lane_of(req) or root), q))
     end),
     Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
@@ -785,10 +899,23 @@ function Serve.build(options: Serve.Options): Serve.Built
       if html == nil then return ui_fail(why) end
       return ui_html(html)
     end),
-    -- A kept session's own URL: the whole page with the session shown, or for htmx the view alone.
+    -- To a live session's own page, as a whole page: its events are another stream.
+    Web.get("/ui/go/:id", function(req: Web.Request): Web.Response
+      local given = req.params["id"] or ""
+      local target = if given == tostring(root.view.session) then "/" else "/s/" .. given end
+      local res, bad = Htmx.redirect_to(req, target)
+      if res == nil then return ui_fail(tostring(bad)) end
+      return res
+    end),
+    -- A session's own URL: a live child's page, or a kept session's, the whole page with it shown, or for htmx the
+    -- kept view alone.
     Web.get("/s/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
-      if given == tostring(view.session) then return Web.redirect("/") end
+      if given == tostring(root.view.session) then return Web.redirect("/") end
+      local n = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+      if n ~= nil and live(n) ~= nil and not Htmx.partial(req) then
+        return page(files, "index.html", "text/html; charset=utf-8", nil, n)
+      end
       local html, why = past_view(given)
       if html == nil then return Web.text(why .. "\n", { status = 404 }) end
       if Htmx.partial(req) then return ui_html(html) end
@@ -845,29 +972,52 @@ function Serve.build(options: Serve.Options): Serve.Built
       if #line > Serve.MAX_EVENT then
         local small = stub(line)
         publish(small)
-        ui_feed(small)
+        ui_feed(root, small)
         return
       end
       -- A delta is told and let go: the message it is part of is kept, and many deltas would push older events out.
       local object, _ = Json.decode_object(line)
       if object ~= nil and object["type"] == "delta" then
         publish(line, false)
-        ui_feed(line)
+        ui_feed(root, line)
         return
       end
       local shown = Serve.with_html(line)
       publish(if #shown > Serve.MAX_EVENT then line else shown end)
-      ui_feed(line)
+      ui_feed(root, line)
     end,
     finish = function(why: string)
       if ended then return end
       ended = true
+      root.ended = true
       local text, _ = Json.encode({ type = "exit", why = why })
       publish(text or '{"type":"exit"}')
-      ui_feed(text or '{"type":"exit"}')
+      ui_feed(root, text or '{"type":"exit"}')
     end,
     kept = function(): integer return #kept end,
     watchers = function(): integer return hub:subscribers(TOPIC) end,
+    lane = function(send: function(line: string): boolean, string, parent: integer, task: string): Serve.Feed
+      local lane = new_lane(send, parent, task)
+      return {
+        feed = function(line: string)
+          if line:match("^%s*$") then return end
+          ui_feed(lane, if #line > Serve.MAX_EVENT then stub(line) else line end)
+        end,
+        finish = function(why: string)
+          if lane.ended then return end
+          lane.ended = true
+          local text, _ = Json.encode({ type = "exit", why = why })
+          ui_feed(lane, text or '{"type":"exit"}')
+        end,
+        session = function(): integer return lane.view.session end,
+      }
+    end,
+    busy = function(): boolean
+      for _, lane in ipairs(lanes) do
+        if lane.view.busy and not lane.ended then return true end
+      end
+      return false
+    end,
   }
 end
 
@@ -926,7 +1076,64 @@ function Serve.main(setup: Serve.Setup): integer
     return true, ""
   end
 
+  -- The child sessions the page started, each its own rpc child: they end with the server.
+  local children: mut {Child.Handle} = {}
+
+  --- The pump of a child session's lines to its lane, until it ends; the server stays.
+  local function child_pump(running: Child.Handle, lane: Serve.Feed)
+    local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
+    for line in lines:each() do lane.feed(line) end
+    local cut = lines:failure()
+    if cut ~= "" then local _, _ = running:stop() end
+    local result = running:wait()
+    local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
+    lane.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
+  end
+
+  -- TODO: a server that starts again (deploy/neo/dev-reload.sh) leaves its children ended; start the root's
+  -- children again with --session, as the root goes on with its own.
+  local function spawn(task: string, parent: integer): integer?, string
+    local built = made
+    local child_command = setup.child
+    if built == nil or over then return nil, "the server is stopping" end
+    if child_command == nil then return nil, "this server starts no child session" end
+    local argv: mut {string} = {}
+    for i, word in ipairs(child_command) do argv[i] = word end
+    argv[#argv + 1] = "--parent"
+    argv[#argv + 1] = tostring(parent)
+    local started, why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
+    if started == nil then return nil, tostring(why) end
+    local running = started
+    children[#children + 1] = running
+    local gone = false
+    local lane = built.lane(function(line: string): boolean, string
+      if gone then return false, "its process ended" end
+      local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
+      if ok == nil then return false, tostring(trouble) end
+      return true, ""
+    end, parent, task)
+    Poll.spawn(function()
+      child_pump(running, lane)
+      gone = true
+    end)
+    -- Its first event names its session, which is the page's address of it.
+    local waited = 0
+    while lane.session() == 0 and not gone do
+      if waited >= Serve.START_NS then return nil, "it named no session in time" end
+      local _, _ = Clock.sleep(DRAIN_STEP_NS)
+      waited = waited + DRAIN_STEP_NS
+    end
+    if lane.session() == 0 then return nil, "its process ended before it started" end
+    if task ~= "" then
+      local line = assert(Json.encode({ type = "prompt", text = task }))
+      local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
+      if ok == nil then return nil, "its first prompt: " .. tostring(trouble) end
+    end
+    return lane.session(), ""
+  end
+
   local built = Serve.build{
+    spawn = if setup.child ~= nil then spawn else nil end,
     token = token,
     port = port,
     library = setup.library,
@@ -1003,9 +1210,9 @@ function Serve.main(setup: Serve.Setup): integer
             signalled = taken
             -- A signal during a turn (the agent's own restart, say) waits for the turn to end, so
             -- its last reply is kept, and the next run goes on with the session.
-            if busy and not over then
+            if (busy or built.busy()) and not over then
               say("serve: a signal came during a turn; the server stops when the turn ends")
-              if not Serve.drain(function(): boolean return busy and not over end, Serve.DRAIN_NS) then
+              if not Serve.drain(function(): boolean return (busy or built.busy()) and not over end, Serve.DRAIN_NS) then
                 say("serve: the turn did not end in time; stopping anyway")
               end
             end
@@ -1021,6 +1228,11 @@ function Serve.main(setup: Serve.Setup): integer
     local stdin = running.stdin_stream
     if stdin ~= nil then local _, _ = stdin:close() end
     local _, _ = running:close()
+  end
+  for _, one in ipairs(children) do
+    local stdin = one.stdin_stream
+    if stdin ~= nil then local _, _ = stdin:close() end
+    local _, _ = one:close()
   end
   if guard ~= nil then local _, _ = guard:release() end
   if failed ~= "" then

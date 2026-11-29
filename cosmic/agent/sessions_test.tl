@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 2)
+  assert(version:integer(1) == 3)
   assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
   assert(assert(Fs.stat(tmp .. "/data")).mode & 0x1ff == 0x1c0)
   assert(db:close())
@@ -41,13 +41,26 @@ local function test_a_version_1_database_gains_what_version_2_adds(tmp: string)
   local path = tmp .. "/old.db"
   local db = assert(Sessions.open(path))
   local id = assert(Sessions.start(db, "/", "m", 0))
-  assert(db:exec("DROP TABLE kept; PRAGMA user_version = 1"))
+  assert(db:exec("DROP TABLE kept; ALTER TABLE sessions DROP COLUMN parent; PRAGMA user_version = 1"))
   assert(db:close())
   local again = assert(Sessions.open(path))
-  assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 2)
+  assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 3)
   assert(assert(Sessions.load(again, id)).model == "m")
   assert(Sessions.keep(again, id, "k", "1"))
   assert(again:close())
+end
+
+--- A child session names its parent, and the newest session to go on with is never a child.
+local function test_a_child_names_its_parent_and_is_never_the_latest()
+  local db = assert(Sessions.open(":memory:"))
+  local root = assert(Sessions.start(db, "/a", "m", 0))
+  assert(Sessions.add(db, root, { role = "user", content = "root" }, "m"))
+  local child = assert(Sessions.start(db, "/a", "m", 1, root))
+  assert(Sessions.add(db, child, { role = "user", content = "child" }, "m"))
+  assert(Sessions.latest(db, "/a") == root)
+  local list = assert(Sessions.list(db, "/a", 10))
+  assert(#list == 2 and list[1].id == child and list[1].parent == root and list[2].parent == nil)
+  assert(db:close())
 end
 
 --- What a session keeps under a key is its own, in place of what was there, let go with no value, and held to 256KB a

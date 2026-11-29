@@ -170,6 +170,7 @@ local new: Flags.Option = { about = "start a fresh session, not the newest one h
 local fork: Flags.Option = { about = "copy the newest session here, or --session's, " ..
     "and go on in the copy" }
 local session: Flags.Option = { value = "id", about = "go on with the session of this id" }
+local parent: Flags.Option = { value = "id", about = "with --new: start the session as a child of the session of this id" }
 local sandbox: Flags.Option = { value = "mode", about = "what the tools may change",
   choices = { "write", "read", "off" }, default = "write" }
 local network: Flags.Option = { about = "let snippets (Host.fetch, cosmic.http) and their programs reach the network" }
@@ -191,7 +192,7 @@ local mcp: Flags.Option = { value = "file",
 local function session_spec(): mut {string: Flags.Option}
   return {
     ["--model"] = model, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
-    ["--new"] = new, ["--fork"] = fork,
+    ["--new"] = new, ["--fork"] = fork, ["--parent"] = parent,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget,
   }

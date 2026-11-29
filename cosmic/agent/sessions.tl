@@ -14,7 +14,8 @@
 --- model's thinking and the tool results included.
 ---
 ---     sessions      id, cwd, started (Unix time), model (the last used),
----                   restarts and ended (of the last turn)
+---                   restarts and ended (of the last turn), parent (the
+---                   session that started it as a child, or NULL)
 ---     messages      session, seq (from 1), message (JSON)
 ---     outputs       id, session, tool, input (JSON), text (the whole
 ---                   output), is_error, call (the tool_use id), shown
@@ -60,7 +61,7 @@
 ---                   store), which a resumed session reads again; the
 ---                   history call reads every session's
 ---
---- A database of version 1 is made version 2 as it opens. There is no
+--- A database of version 1 or 2 is made version 3 as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
 ---
 --- Ask and chat go on with the newest session in the working directory
@@ -93,6 +94,8 @@ local record Sessions
     cost: number
     --- The input tokens of its last request.
     context: integer
+    --- The session that started it as a child; nil for none.
+    parent?: integer
   end
 
   --- A session as it was left: its messages, the model it used last,
@@ -257,6 +260,11 @@ CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT N
   PRIMARY KEY (session, key));
 ]]
 
+--- What version 3 adds: the session a child session was started by ([`Sessions.start`]'s `parent`).
+local PARENT <const> = [[
+ALTER TABLE sessions ADD COLUMN parent INTEGER REFERENCES sessions (id);
+]]
+
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -327,7 +335,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT })
   if migrated == nil then return refused(tostring(migrate_why)) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -336,11 +344,11 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   return db, ""
 end
 
---- A new session in `cwd` with `model`, begun at `seconds` (Unix time):
+--- A new session in `cwd` with `model`, begun at `seconds` (Unix time), a child of session `parent` where given:
 --- its id, or nil and why.
-function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer): integer?, string
-  local ok, why = db:run("INSERT INTO sessions (cwd, started, model) VALUES (?1, ?2, ?3)",
-    { { text = cwd }, { integer = seconds }, { text = model } })
+function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: integer, parent?: integer): integer?, string
+  local ok, why = db:run("INSERT INTO sessions (cwd, started, model, parent) VALUES (?1, ?2, ?3, ?4)",
+    { { text = cwd }, { integer = seconds }, { text = model }, if parent ~= nil then { integer = parent } else Sqlite.NULL end })
   if not ok then return nil, tostring(why) end
   return db:last_insert_rowid(), ""
 end
@@ -390,10 +398,10 @@ function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model
   return true, ""
 end
 
---- The newest session in `cwd` that holds a message, or nil where it
---- has none (why is "" then).
+--- The newest session in `cwd` that holds a message and is no child ([`Sessions.start`]'s `parent`), or nil where
+--- it has none (why is "" then).
 function Sessions.latest(db: Sqlite.Handle, cwd: string): integer?, string
-  local rows, why = db:rows([[SELECT id FROM sessions s WHERE cwd = ?1
+  local rows, why = db:rows([[SELECT id FROM sessions s WHERE cwd = ?1 AND parent IS NULL
     AND EXISTS (SELECT 1 FROM messages m WHERE m.session = s.id) ORDER BY id DESC LIMIT 1]], { { text = cwd } })
   if rows == nil then return nil, tostring(why) end
   local row = rows[1]
@@ -561,11 +569,13 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
       coalesce((SELECT message FROM messages m WHERE m.session = s.id AND m.seq = 1), '{}'),
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0),
       coalesce((SELECT context FROM requests r WHERE r.session = s.id AND context IS NOT NULL
-        ORDER BY id DESC LIMIT 1), 0)
+        ORDER BY id DESC LIMIT 1), 0),
+      s.parent
     FROM sessions s WHERE s.cwd = ?1 ORDER BY s.id DESC LIMIT ?2]],
     { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
       return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
-        first = words(r:text(5)), cost = r:number(6), context = r:integer(7) }
+        first = words(r:text(5)), cost = r:number(6), context = r:integer(7),
+        parent = if r:is_null(8) then nil else r:integer(8) end }
     end)
   if not answered then return nil, tostring(answer_why) end
   return answered, ""

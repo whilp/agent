@@ -524,6 +524,14 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   if fresh and (newest or fork or got.set["--continue"] == true or got.values["--session"] ~= nil) then
     return nil, "--new starts a session, so it takes no --continue, --session or --fork, and resume none"
   end
+  local parent: integer? = nil
+  local named = got.values["--parent"]
+  if named ~= nil then
+    if not fresh then return nil, "--parent names the parent of a new session: it takes --new" end
+    local n, _ = Number.integer(named)
+    if n == nil then return nil, "--parent takes a session's id" end
+    parent = n
+  end
   -- Only the default goes past a session another run holds; a session asked for by name or flag is refused.
   local asked = got.values["--session"] ~= nil or got.set["--continue"] == true or newest or fork
   local id: integer? = nil
@@ -586,7 +594,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     if forked ~= nil then
       started, why = Sessions.fork(db, forked, here, model, now)
     else
-      started, why = Sessions.start(db, here, model, now)
+      started, why = Sessions.start(db, here, model, now, parent)
     end
     if started == nil then return refused(why) end
     id = started
@@ -1479,6 +1487,20 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       command[#command + 1] = word
     end
   end
+  -- A child session's command: the root's, less what names the session it goes on with; serve adds --parent.
+  local child: mut {string} = {}
+  local j = 1
+  while j <= #command do
+    local word = command[j] or ""
+    j = j + 1
+    local name = word:match("^(%-%-[%w-]+)=") or word
+    if name == word and (word == "--session" or word == "--parent") then
+      j = j + 1
+    elseif name ~= "--session" and name ~= "--parent" and name ~= "--continue" and name ~= "--fork" and name ~= "--new" then
+      child[#child + 1] = word
+    end
+  end
+  child[#child + 1] = "--new"
   -- Each read opens the store and closes it again, so the page holds no handle while the child writes.
   local here = cwd(r)
   local Page = require("build.agent_serve")
@@ -1569,7 +1591,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   return Page.main{
-    command = command, port = port, say = r.complain, library = library, origin = origin,
+    command = command, child = child, port = port, say = r.complain, library = library, origin = origin,
     socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"], assets = got.values["--assets"],
     ready = function(): boolean
       local env = env_of(r)

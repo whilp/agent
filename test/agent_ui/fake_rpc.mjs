@@ -91,7 +91,10 @@ async function run(text) {
   turn = null;
 }
 
-emit({ type: "session", id: 7, model, unfinished: process.env.FAKE_UNFINISHED === "1" });
+// A child session (serve's --new --parent <id>, or --session <id>) names an id of its own.
+const argAfter = (name) => { const i = process.argv.indexOf(name); return i < 0 ? null : process.argv[i + 1]; };
+const sessionId = +(argAfter("--session") || (argAfter("--parent") ? 100 + (process.pid % 900) : 7));
+emit({ type: "session", id: sessionId, model, unfinished: process.env.FAKE_UNFINISHED === "1" });
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   let c;
   try { c = JSON.parse(line); } catch { emit({ type: "error", error: "not JSON: " + line }); return; }

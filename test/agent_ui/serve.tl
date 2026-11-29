@@ -56,6 +56,7 @@ local library: Serve.Library = {
 
 Proc.exit(Serve.main{
   command = { "/usr/bin/env", "node", "test/agent_ui/fake_rpc.mjs" },
+  child = { "/usr/bin/env", "node", "test/agent_ui/fake_rpc.mjs", "--new" },
   port = port,
   say = function(line: string) local _, _ = Fs.put(Fs.stderr, line .. "\n") end,
   library = library,
