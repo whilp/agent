@@ -191,11 +191,11 @@ function showStats() {
   if (stats.hidden !== none) stats.hidden = none;
 }
 document.body.addEventListener("htmx:afterSwap", (ev) => { if (ev.target && ev.target.id === "st-load") showStats(); });
-// A phone's composer bar has no room for them: there the indicators sit in the header, before the connection dot.
+// A phone's composer bar has no room for them: there the indicators sit at the header's right end.
 const phone = matchMedia("(pointer: coarse), (hover: none), (max-width: 600px)");
 function placeStats() {
   const home = phone.matches ? $("top") : document.querySelector("#form .bar");
-  const before = phone.matches ? $("link") : $("file");
+  const before = phone.matches ? null : $("file");
   if (stats.parentElement !== home || stats.nextElementSibling !== before) home.insertBefore(stats, before);
 }
 phone.addEventListener("change", placeStats);
@@ -206,8 +206,8 @@ showModel();
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
 const link = $("link");
-document.body.addEventListener("htmx:sseOpen", () => { link.className = "up"; link.title = "connected"; });
-document.body.addEventListener("htmx:sseError", () => { link.className = "down"; link.title = "reconnecting…"; });
+document.body.addEventListener("htmx:sseOpen", () => { link.className = "up"; link.title = "connected"; link.textContent = ""; });
+document.body.addEventListener("htmx:sseError", () => { link.className = "down"; link.title = "reconnecting…"; link.textContent = "offline"; });
 // A phone that slept or lost its network often holds a dead event stream: when the page is back
 // or the network is, and the stream is not up a moment later, reload (the draft is kept).
 let wakeTimer = 0;

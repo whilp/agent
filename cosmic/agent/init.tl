@@ -1054,7 +1054,7 @@ local function warm(s: Agent.Session): boolean, string
 end
 
 local TITLE_SYSTEM <const> = "You name coding sessions. Read the conversation and answer with its name alone: " ..
-  "2 to 5 plain words that say what the work is (\"fix the flaky retry test\", \"htmx session palette\"), " ..
+  "2 to 4 plain words that say what the work is (\"fix flaky retry test\", \"htmx session palette\"), " ..
   "lower case, no quotes, no final period."
 --- The most bytes of a conversation's words the namer reads.
 local TITLE_READS <const> = 6000

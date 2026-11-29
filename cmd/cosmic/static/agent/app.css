@@ -75,9 +75,12 @@ header#top > span { color: var(--dim); overflow: hidden; text-overflow: ellipsis
 header#top #meta { flex: 0 1 auto; }
 #status.busy::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px;
   background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
-#link { margin-left: auto; width: 6px; height: 6px; background: var(--line); flex: none; }
-#link.up { background: var(--ok); }
-#link.down { background: var(--bad); animation: pulse 1s ease-in-out infinite; }
+/* The connection, first: a dot, and a word only while it is not up ("offline"). Then the short facts, and
+   the session's name last, where it is cut. */
+#link { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--bad); font: var(--t-small) var(--sans); }
+#link::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--line); flex: none; }
+#link.up::before { background: var(--ok); }
+#link.down::before { background: var(--bad); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* Installed desktop app with window-controls-overlay on: the header is the title bar. It sits in the
@@ -88,7 +91,6 @@ header#top #meta { flex: 0 1 auto; }
     padding-left: calc(env(titlebar-area-x, 0px) + 12px);
     padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 16px); }
   header#top > * { line-height: 1; }
-  header#top #link { margin-right: 4px; }
   header#top button, header#top a { app-region: no-drag; -webkit-app-region: no-drag; }
 }
 
@@ -370,7 +372,6 @@ dialog::backdrop { background: var(--backdrop); }
   #actions:has(#stop) #send .ico { width: 18px; height: 18px; color: var(--fg); }
   /* the indicators in the header (app.js moves them there): to the right, before the dot */
   header#top #stats { margin-left: auto; min-height: 0; height: 100%; padding: 0 4px; gap: 12px; background: none; border: 0; box-shadow: none; border-radius: 0; }
-  header#top #stats:not([hidden]) + #link { margin-left: 0; }
   #actions button { min-width: 72px; font-size: var(--t-body); height: 44px; min-height: 44px; padding: 0 14px; border-radius: 10px; }
   #actions { gap: 6px; padding-right: 0; }
   .unpic { width: 26px; height: 26px; }
@@ -425,7 +426,7 @@ header#top #session { color: var(--fg); font: var(--t-ui) var(--sans); flex: 0 1
 .sid { color: var(--dim); font-variant-numeric: tabular-nums; }
 header#top #meta { font-variant-numeric: tabular-nums; }
 .sid::before { content: "#"; }
-#link { width: 8px; height: 8px; border-radius: 50%; }
+#link::before { width: 8px; height: 8px; }
 
 /* Notes that come one after another read as one block. */
 #log > .note + .note { margin-top: -10px; }

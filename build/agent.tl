@@ -129,6 +129,7 @@ local Rand = require("cosmic.rand")
 local Prompt = require("cosmic.agent.prompt")
 local Tutorial = require("build.agent_tutorial")
 local Models = require("build.agent_models")
+local Name = require("build.agent_name")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local type Serve = require("build.agent_serve")
@@ -1169,7 +1170,20 @@ local function name_session(r: Run, s: Agent.Session)
   if rows == nil then return end
   local row = rows[1]
   if row == nil or not row:is_null(1) then return end
-  local name, _ = s:title()
+  -- The namer's answer where it is a short title; else the first prompt's first words; else none yet.
+  local said, _ = s:title()
+  local name: string? = nil
+  if said ~= nil and Name.ok(said) then name = said:match("^%s*(.-)%s*$") end
+  if name == nil then
+    for _, m in ipairs(s.messages) do
+      local message, _ = Json.to_object(m)
+      local content = if message ~= nil and message["role"] == "user" then message["content"] else nil end
+      if content is string then
+        name = Name.from_prompt(content)
+        break
+      end
+    end
+  end
   if name == nil then return end
   local ok, _ = Sessions.rename(db, id, name)
   if ok then emit(r, { type = "name", id = id, name = name }) end
@@ -1596,7 +1610,9 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   local via = target_of(OpenRouter.base_url(env_of(r)))
   if via ~= nil then connect[#connect + 1] = via end
   local genv = env_of(r)
-  for _, target in ipairs(AgentGithub.reaches(genv, github_user(r, genv) ~= nil)) do connect[#connect + 1] = target end
+  for _, target in ipairs(AgentGithub.reaches(genv, github_user(r, genv) ~= nil)) do
+    connect[#connect + 1] = target
+  end
   local held_servers: mut {Sandbox.Policy} = {}
   for _, server in ipairs(servers) do
     local url, server_policy = server.url, server.policy
