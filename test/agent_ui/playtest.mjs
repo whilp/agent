@@ -673,7 +673,7 @@ if (process.env.SERVE_MATCH) {
   // Esc on the empty line browses the log: j, k, o and e.
   await p.focus("#text");
   await p.keyboard.press("Escape");
-  const at = () => p.evaluate(() => [...document.querySelectorAll("#log > .msg.user")].findIndex((el) => el.classList.contains("at")));
+  const at = () => p.evaluate(() => [...document.querySelectorAll("#log > .msg.user")].findIndex((el) => el.classList.contains("cur")));
   const count = await users();
   await p.keyboard.press("k");
   const one = await at();
@@ -703,6 +703,119 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.type("k");
   check(await p.inputValue("#text") === "k", "after e, k types in the line again");
   await p.fill("#text", "");
+
+  // Cells: ArrowUp (Ctrl+P) from the line goes into the log, cell by cell; down past the last comes back.
+  await p.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  const curOf = () => p.evaluate(() => {
+    const el = document.querySelector("#log .cur, #live.cur");
+    const all = [...document.querySelectorAll("#log > *")].filter((e) => e.getClientRects().length);
+    return el ? { i: all.indexOf(el), n: all.length, focused: document.activeElement === el, cls: el.className, text: el.textContent } : null;
+  });
+  await p.focus("#text");
+  await p.keyboard.press("ArrowUp");
+  const last = await curOf();
+  check(!!last && last.i === last.n - 1 && last.focused, "ArrowUp on the empty line goes to the last cell, with the focus");
+  check(await p.evaluate(() => getComputedStyle(document.querySelector("#log .cur")).outlineStyle === "solid"), "the current cell shows an outline");
+  await p.keyboard.press("ArrowUp");
+  check((await curOf()).i === last.i - 1, "ArrowUp goes up a cell");
+  await p.keyboard.press("Control+n");
+  check((await curOf()).i === last.i, "Ctrl+N goes down a cell");
+  await p.keyboard.press("Control+p");
+  check((await curOf()).i === last.i - 1, "Ctrl+P goes up a cell");
+  await p.keyboard.press("ArrowDown");
+  await p.keyboard.press("ArrowDown");
+  check(await curOf() === null && await p.evaluate(() => document.activeElement.id === "text"), "down past the last cell is the line again");
+  await p.fill("#text", "words");
+  await p.keyboard.press("End");
+  await p.keyboard.press("ArrowUp");
+  check(await p.evaluate(() => document.activeElement.id === "text") && await curOf() === null, "ArrowUp with the caret after words stays in the line");
+  await p.fill("#text", "");
+  await p.keyboard.press("Control+p");
+  check((await curOf())?.i === last.i, "Ctrl+P on the empty line goes to the last cell");
+  await p.keyboard.press("x");
+  check(await curOf() === null && await p.inputValue("#text") === "x", "a key typed in the log types in the line");
+  await p.fill("#text", "");
+
+  // Find: "/" in the log, words or a pattern; Enter keeps the match; n and N go on; Esc goes back.
+  await p.keyboard.press("ArrowUp");
+  await p.keyboard.press("/");
+  check(await p.isVisible("#find") && await p.evaluate(() => document.activeElement.id === "find-q"), "/ in the log opens find");
+  await p.keyboard.type("snippet");
+  const found = await curOf();
+  check(!!found && /snippet/i.test(found.text) && /\bruns\b/.test(found.cls), "find goes to a matching cell as words are typed");
+  check(/\d/.test(await p.textContent("#find .count")), "find counts its matches");
+  await p.keyboard.press("Enter");
+  check(await p.isHidden("#find") && (await curOf())?.focused, "Enter keeps the match and the keys go back to the log");
+  const hits = await p.locator("#log .hit").count();
+  await p.keyboard.press("n");
+  const next = await curOf();
+  check(/snippet/i.test(next.text) && (hits === 1 || next.i !== found.i), `n goes to the match above (${hits} matches)`);
+  await p.keyboard.press("N");
+  check((await curOf()).i === found.i, "N goes back down to it");
+  // Space opens a group; its snippets are cells; Space on one opens its boxes; Enter shuts the group.
+  await p.keyboard.press(" ");
+  check(await p.evaluate(() => document.querySelector("#log .cur").open === true), "Space opens the group");
+  await p.keyboard.press("ArrowDown");
+  check(/\btool\b/.test((await curOf()).cls ?? "") || await p.evaluate(() => !!document.querySelector("#log .runbody > .tool.cur")), "ArrowDown goes into the open group's first snippet");
+  const boxesOpen = () => p.evaluate(() => [...document.querySelectorAll(".tool.cur details")].map((d) => d.open));
+  const boxesBefore = await boxesOpen();
+  await p.keyboard.press(" ");
+  const after = await boxesOpen();
+  check(after.length === 0 || after.some((o, k) => o !== boxesBefore[k]), "Space opens or shuts the snippet's boxes");
+  await p.keyboard.press("ArrowUp");
+  await p.keyboard.press("Enter");
+  check(await p.evaluate(() => document.querySelector("#log .cur").open === false), "Enter shuts the group");
+  await p.keyboard.press("/");
+  await p.keyboard.type("third quest");
+  await p.keyboard.press("Escape");
+  check((await curOf()).i === found.i && await p.isHidden("#find"), "Esc in find goes back to where the find began");
+  await p.keyboard.press("/");
+  await p.keyboard.type("t[h]ird q.estion");
+  await p.keyboard.press("Enter");
+  check(/third question/.test((await curOf()).text), "find takes a pattern");
+  await p.keyboard.press("Escape");
+  check(await curOf() === null && await p.evaluate(() => document.activeElement.id === "text"), "Esc in the log goes back to the line");
+
+  // Copy: c a cell as Markdown, C as rich text; the bar over a hovered cell; "copy" over a code block.
+  await p.fill("#text", "show me markdown");
+  await p.keyboard.press("Enter");
+  await p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
+  const md = p.locator("#log > .msg.assistant.md", { has: p.locator("pre") }).last();
+  await md.waitFor({ timeout: 5000 });
+  await p.focus("#text");
+  await p.evaluate(() => navigator.clipboard.writeText(""));
+  await p.keyboard.press("ArrowUp");
+  const onCode = () => p.evaluate(() => !!document.querySelector("#log > .msg.assistant.cur pre"));
+  for (let i = 0; i < 80 && !(await onCode()); i++) await p.keyboard.press("ArrowUp");
+  check(await onCode(), "ArrowUp reaches an answer with code");
+  await p.keyboard.press("c");
+  const copied = await p.evaluate(() => navigator.clipboard.readText());
+  check(/```\w*\n/.test(copied) && !/<pre/.test(copied), "c copies the cell as Markdown, code as a fence");
+  check(await p.isVisible("#cellbar"), "the current cell shows its copy bar");
+  await p.keyboard.press("Shift+C");
+  const rich = await p.evaluate(async () => { const [item] = await navigator.clipboard.read(); return item.types.includes("text/html") ? await (await item.getType("text/html")).text() : ""; });
+  check(/<pre/.test(rich) && !/ class="[^"]*\bcur\b/.test(rich), "C copies the cell as rich text");
+  await p.keyboard.press("Escape");
+  await p.fill("#text", "");
+  await md.scrollIntoViewIfNeeded();
+  await md.locator("p").first().hover();
+  check(await p.isVisible("#cellbar") && await p.locator("#cellbar button").count() === 2, "a hovered cell shows md and html");
+  await shot(p, "cellbar");
+  await p.evaluate(() => navigator.clipboard.writeText(""));
+  const bar = await p.locator("#cellbar").boundingBox();
+  await p.mouse.move(bar.x + 4, bar.y + bar.height / 2, { steps: 2 });
+  await p.click("#cellbar .md");
+  const barMd = await p.evaluate(() => navigator.clipboard.readText());
+  check(barMd.includes("```"), "md on the bar copies the cell as Markdown: " + JSON.stringify(barMd.slice(0, 80)));
+  const pre = md.locator("pre").first();
+  await pre.hover();
+  check(await p.isVisible("#codebar"), "a code block in an answer shows copy");
+  const cbox = await p.locator("#codebar").boundingBox();
+  await p.mouse.move(cbox.x + 4, cbox.y + cbox.height / 2, { steps: 2 });
+  await p.click("#codebar button");
+  const code = await p.evaluate(() => navigator.clipboard.readText());
+  check(code.length > 0 && code === (await pre.textContent()).replace(/\n$/, ""), "copy over a code block copies its code alone");
+  await p.focus("#text");
 
   // The prompt menu: a right click on a prompt offers copy, edit and resend, and fork.
   const third = p.locator("#log > .msg.user", { hasText: "third question" }).last();

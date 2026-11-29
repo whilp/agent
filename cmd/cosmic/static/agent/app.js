@@ -785,32 +785,86 @@ slash.addEventListener("pointermove", (ev) => {
   if (el && !el.disabled) slashPick(slashRows().indexOf(el));
 });
 
-// Keys on a desktop, where no field has the focus: j and k go to the next and the last prompt, o opens (or
-// closes) the tool boxes of the turn shown, e goes to the composer.
+// Keys in the log. The log is a column of cells: each prompt, answer, run group (and, while a group is open,
+// each of its snippets), report and result, and the live answer. One cell at a time is the current one: it
+// has the focus and a muted outline (class "cur"). From the line, ArrowUp (or Ctrl+P) with the caret at the
+// start goes to the last cell; Esc on an empty line goes to the prompt at the top of the view. In the log:
+//   ArrowUp, ArrowDown (Ctrl+P, Ctrl+N)  the cell above, below; below the last is the line again
+//   g, G (Home, End)                     the first, the last cell
+//   j, k                                 the next, the last prompt
+//   Space, Enter                         open or shut the cell (a group, a report, a snippet's boxes)
+//   o                                    open or shut every tool box of the cell's turn
+//   /                                    find cells by words or a pattern; then n goes to the match above, N below
+//   Esc, e                               back to the line; any other key types in the line
 const shownLog = () => ($("past").childElementCount ? $("past") : $("log"));
 const scrolls = () => ($("past").childElementCount ? $("past") : scroller);
 function turns() { return [...shownLog().querySelectorAll(":scope > .msg.user")]; }
-// The turn the keys went to while its prompt shows (near the end, a prompt cannot scroll to the top); else
-// the turn at the top of the view: the last prompt at or above it.
-function turnAt() {
-  const all = turns(), view = scrolls().getBoundingClientRect(), top = view.top + 4;
-  const marked = all.findIndex((el) => el.classList.contains("at"));
-  if (marked >= 0) {
-    const r = all[marked].getBoundingClientRect();
-    if (r.top >= view.top - 2 && r.top < view.bottom - 20) return marked;
+function cells() {
+  const log = shownLog(), out = [];
+  for (const el of log.children) {
+    if (!el.getClientRects().length) continue;
+    out.push(el);
+    if (el.matches("details.runs[open]")) out.push(...el.querySelectorAll(":scope > .runbody > .tool"));
   }
+  const live = $("live");
+  if (log.id === "log" && live.childNodes.length && live.getClientRects().length) out.push(live);
+  return out;
+}
+const cur = () => document.querySelector("#log .cur, #past .cur, #live.cur");
+function unmark() { for (const el of document.querySelectorAll(".cur, .hit")) el.classList.remove("cur", "hit"); }
+function mark(el, keep) {
+  if (!el) return;
+  for (const one of document.querySelectorAll(".cur")) if (one !== el) one.classList.remove("cur");
+  el.classList.add("cur");
+  if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
+  if (!keep) el.focus({ preventScroll: true });
+  el.scrollIntoView({ block: "nearest" });
+  if (scrolls() === scroller) { stuck = atEnd(); jump.hidden = stuck; }
+}
+// The current cell's place among the cells; a snippet of a group shut since is at its group.
+function curIndex(all) {
+  const el = cur();
+  if (!el) return -1;
+  const i = all.indexOf(el);
+  if (i >= 0) return i;
+  const group = el.closest("details.runs");
+  return group ? all.indexOf(group) : all.length;
+}
+function toLine() {
+  findClose();
+  unmark();
+  findRe = null;
+  box.focus();
+}
+function step(d) {
+  const all = cells();
+  if (!all.length) return;
+  const i = curIndex(all);
+  if (i + d >= all.length) { toLine(); if (scrolls() === scroller) { scroller.scrollTop = scroller.scrollHeight; stuck = true; jump.hidden = true; } return; }
+  mark(all[Math.max(0, Math.min(i + d, all.length - 1))]);
+}
+// A cell's own boxes: the details in it that sit in no other details in it.
+function ownBoxes(el) { return [...el.querySelectorAll("details")].filter((d) => { const up = d.parentElement.closest("details"); return !up || !el.contains(up); }); }
+function toggle(el) {
+  if (el.matches("details")) { el.open = !el.open; return; }
+  const boxes = ownBoxes(el);
+  const open = boxes.some((d) => !d.open);
+  for (const d of boxes) d.open = open;
+}
+// The turn a cell is in: the last prompt at or above it.
+function turnOf(el) {
+  const top = el && el.id !== "live" ? el.closest("#log > *, #past > *") : null, all = turns();
+  if (!top) return all.length - 1;
+  let at = -1;
+  all.forEach((p, k) => { if (p === top || (p.compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING)) at = k; });
+  return at;
+}
+// The prompt at the top of the view: the last prompt at or above it.
+function turnAt() {
+  const all = turns(), top = scrolls().getBoundingClientRect().top + 4;
   let at = -1;
   all.forEach((el, i) => { if (el.getBoundingClientRect().top <= top + 1) at = i; });
   return at;
-}
-function goTurn(i) {
-  const all = turns();
-  if (!all.length) return;
-  const el = all[Math.max(0, Math.min(i, all.length - 1))];
-  for (const one of shownLog().querySelectorAll(".msg.user.at")) one.classList.remove("at");
-  el.classList.add("at");
-  el.scrollIntoView({ block: "start" });
-  if (scrolls() === scroller) { stuck = atEnd(); jump.hidden = stuck; }
 }
 // What a turn holds: what comes after its prompt, up to the next.
 function turnParts(i) {
@@ -838,6 +892,83 @@ document.addEventListener("selectionchange", () => {
   sel.removeAllRanges();
   sel.addRange(was);
 });
+
+// Find: "/" in the log opens a field over the line. Its words are a pattern (a JavaScript regular expression;
+// words that are none are found as they are), with no capitals in it, of either case. Each key goes to the
+// nearest matching cell at or above where the find began; ArrowUp and ArrowDown (Ctrl+P, Ctrl+N) go to the
+// match above and below. Enter keeps the match and gives the keys back to the log, where n and N go on; Esc
+// goes back to where the find began.
+const finder = document.createElement("div");
+finder.id = "find";
+finder.hidden = true;
+const findLabel = document.createElement("span");
+findLabel.className = "lbl";
+findLabel.textContent = "find";
+const findBox = document.createElement("input");
+findBox.type = "text";
+findBox.id = "find-q";
+findBox.autocomplete = "off";
+findBox.spellcheck = false;
+findBox.setAttribute("aria-label", "Find in the log");
+findBox.placeholder = "words or a pattern · ↑↓ matches · Enter keeps · Esc";
+const findCount = document.createElement("span");
+findCount.className = "count";
+finder.append(findLabel, findBox, findCount);
+form.querySelector(".field").prepend(finder);
+let findRe = null, findFrom = null;
+function pattern(q) {
+  if (!q) return null;
+  const flags = q === q.toLowerCase() ? "i" : "";
+  try { return new RegExp(q, flags); } catch (err) { return new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags); }
+}
+// An open group's words are its row's: its snippets are cells of their own.
+function cellText(el) { return el.matches("details.runs[open]") ? el.querySelector(":scope > summary").textContent : el.textContent; }
+function findShow() {
+  for (const el of document.querySelectorAll(".hit")) el.classList.remove("hit");
+  if (!findRe) { findCount.textContent = ""; return; }
+  const all = cells().filter((el) => findRe.test(cellText(el)));
+  for (const el of all) el.classList.add("hit");
+  const at = all.indexOf(cur());
+  findCount.textContent = all.length ? (at >= 0 ? at + 1 + "/" : "") + all.length : "none";
+}
+// The first match from cell `from` on, going `dir` (-1 up, 1 down), round the ends.
+function findGo(dir, from, keep) {
+  if (!findRe) return false;
+  const all = cells(), n = all.length;
+  for (let k = 0; k < n; k++) {
+    const i = (((from + dir * k) % n) + n) % n;
+    if (findRe.test(cellText(all[i]))) { mark(all[i], keep); findShow(); return true; }
+  }
+  findShow();
+  return false;
+}
+function findOpen() {
+  findFrom = cur();
+  finder.hidden = false;
+  form.classList.add("finding");
+  findBox.value = "";
+  findCount.textContent = "";
+  findBox.focus();
+}
+function findClose() { finder.hidden = true; form.classList.remove("finding"); }
+findBox.addEventListener("input", () => {
+  findRe = pattern(findBox.value);
+  const all = cells(), from = findFrom ? all.indexOf(findFrom) : all.length - 1;
+  if (!findGo(-1, from < 0 ? all.length - 1 : from, true) && findFrom) mark(findFrom, true);
+});
+findBox.addEventListener("keydown", (ev) => {
+  if (ev.isComposing) return;
+  const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
+  let used = true;
+  if (ev.key === "Enter") { findClose(); const el = cur(); if (el) mark(el); else toLine(); }
+  else if (ev.key === "Escape") { findClose(); findRe = null; findShow(); if (findFrom) mark(findFrom); else toLine(); }
+  else if (ev.key === "ArrowUp" || (ctrl && ev.key === "p")) findGo(-1, curIndex(cells()) - 1, true);
+  else if (ev.key === "ArrowDown" || (ctrl && ev.key === "n")) findGo(1, curIndex(cells()) + 1, true);
+  else used = false;
+  if (used) { ev.preventDefault(); ev.stopPropagation(); }
+});
+findBox.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== findBox) findClose(); }, 0));
+
 // ⌘A (Ctrl+A) selects the transcript, not the header or the line. A field with words in it keeps its own
 // select-all. The line lets go of the focus so ⌘C copies the log; the next key typed goes back to the line.
 document.addEventListener("keydown", (ev) => {
@@ -857,54 +988,236 @@ document.addEventListener("keydown", (ev) => {
   sel.removeAllRanges();
   sel.addRange(range);
 });
+// Keys off the line: in the log when a cell is current (above), else any printable key types in the line.
+const MOVES = ["ArrowUp", "ArrowDown", "j", "k", "n", "N"];
 document.addEventListener("keydown", (ev) => {
-  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
+  if (ev.metaKey || ev.altKey) return;
   const t = ev.target;
   if (t instanceof Element && t.closest("input, textarea, select, [contenteditable], dialog")) return;
   if (!menu.hidden) return;
-  const key = ev.key;
-  // Browsing (a prompt is marked: Esc on an empty line marks one) gives j, k, o and e to the log. Any other
-  // printable key, and every one when not browsing, goes to the line: typing anywhere types there.
-  const browsing = !!shownLog().querySelector(".msg.user.at");
-  if (key === " " && t instanceof Element && t.closest("button, a, summary")) return; // Space presses what has the focus
-  if (key.length === 1 && !(browsing && "jkoe".includes(key))) {
+  const key = ev.key, el = cur();
+  if (ev.ctrlKey) {
+    if (el && !ev.shiftKey && (key === "p" || key === "n")) { ev.preventDefault(); step(key === "n" ? 1 : -1); }
+    return;
+  }
+  if (ev.repeat && !(el && MOVES.includes(key))) return;
+  if (key === " " && !el && t instanceof Element && t.closest("button, a, summary")) return; // Space presses what has the focus
+  if (el) {
+    let used = true;
+    if (key === "ArrowUp") step(-1);
+    else if (key === "ArrowDown") step(1);
+    else if (key === "g" || key === "Home") mark(cells()[0]);
+    else if (key === "G" || key === "End") { const all = cells(); mark(all[all.length - 1]); }
+    else if (key === " " || key === "Enter") toggle(el);
+    else if (key === "Escape" || key === "e") toLine();
+    else if (key === "/") findOpen();
+    else if ((key === "n" || key === "N") && findRe) findGo(key === "n" ? -1 : 1, curIndex(cells()) + (key === "n" ? -1 : 1));
+    else if (key === "c" || key === "C") copyCell(el, key === "C");
+    else if (key === "j" || key === "k") {
+      const all = turns(), at = turnOf(el), here = el === all[at];
+      if (key === "k") mark(all[Math.max(0, here ? at - 1 : at)]);
+      else if (at + 1 < all.length) mark(all[at + 1]);
+      else { const every = cells(); mark(every[every.length - 1]); }
+    } else if (key === "o") {
+      const boxes = turnParts(Math.max(0, turnOf(el))).flatMap((one) => [...(one.matches("details") ? [one] : []), ...one.querySelectorAll("details")])
+        .filter((d) => d.closest(".tool, .runs, .msg.report"));
+      const open = boxes.some((d) => !d.open);
+      for (const d of boxes) d.open = open;
+    } else used = false;
+    if (used) { ev.preventDefault(); return; }
+  }
+  if (key.length === 1) {
     ev.preventDefault();
-    for (const one of shownLog().querySelectorAll(".msg.user.at")) one.classList.remove("at");
+    unmark();
+    findRe = null;
     box.focus();
     const at = box.value.length;
     box.setRangeText(key, at, at, "end");
     box.dispatchEvent(new Event("input", { bubbles: true }));
-    return;
-  }
-  if (!browsing) return;
-  if (key === "j" || key === "k") {
-    ev.preventDefault();
-    const at = turnAt(), all = turns();
-    // On the last prompt's turn, j goes to the end.
-    if (key === "j" && at >= all.length - 1 && scrolls() === scroller) { scroller.scrollTop = scroller.scrollHeight; stuck = true; jump.hidden = true; return; }
-    goTurn(key === "j" ? at + 1 : (at < 0 ? 0 : (all[at] && all[at].getBoundingClientRect().top < scrolls().getBoundingClientRect().top - 2 ? at : at - 1)));
-  } else if (key === "o") {
-    ev.preventDefault();
-    const boxes = turnParts(Math.max(0, turnAt())).flatMap((el) => [...(el.matches("details") ? [el] : []), ...el.querySelectorAll("details")])
-      .filter((d) => d.closest(".tool, .runs, .msg.report"));
-    const open = boxes.some((d) => !d.open);
-    for (const d of boxes) d.open = open;
-  } else if (key === "e") {
-    ev.preventDefault();
-    for (const one of shownLog().querySelectorAll(".msg.user.at")) one.classList.remove("at");
-    box.focus();
   }
 });
-// Esc on an empty line (no rows, no OK?) leaves it to browse the log: the prompt at the top is marked, and j, k,
-// o and e work until a key types into the line again.
+// From the line into the log: ArrowUp (or Ctrl+P) with the caret at the start (so a long line still moves
+// its caret up) goes to the last cell; Esc on an empty line (no rows, no OK?) to the prompt at the top.
+box.addEventListener("keydown", (ev) => {
+  if (ev.defaultPrevented || ev.isComposing || !slash.hidden || ev.metaKey || ev.altKey || ev.shiftKey) return;
+  const up = (ev.key === "ArrowUp" && !ev.ctrlKey) || (ev.ctrlKey && ev.key === "p");
+  if (!up || box.selectionStart !== 0 || box.selectionEnd !== 0) return;
+  const all = cells();
+  if (!all.length) return;
+  ev.preventDefault();
+  mark(all[all.length - 1]);
+});
 box.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape" || ev.defaultPrevented || val() !== "" || !slash.hidden || asking) return;
   const all = turns();
   if (!all.length) return;
-  box.blur();
   const at = turnAt();
-  goTurn(at < 0 ? all.length - 1 : at);
+  mark(all[at < 0 ? all.length - 1 : at]);
 });
+// A click or a tap lets go of the current cell.
+document.addEventListener("pointerdown", (ev) => {
+  if (!(ev.target instanceof Element) || ev.target.closest("#find, #cellbar")) return;
+  const el = cur();
+  if (el && !el.contains(ev.target)) unmark();
+}, true);
+
+// Copy a cell: as Markdown (c, or "md" on the bar a hovered cell shows) or as rich text (C, or "html"), which
+// puts the cell's HTML and its Markdown both on the clipboard, so a rich editor takes the one, a plain field
+// the other. A code block in an answer shows "copy" for its code alone. The Markdown is made here from what
+// the cell shows: headings, lists, quotes, tables, links, emphasis, and code as fences with their language.
+function mdOf(node) {
+  const inline = (n) => [...n.childNodes].map(mdInline).join("");
+  function mdInline(n) {
+    if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, " ");
+    if (n.nodeType !== 1 || SKIP.test(n.tagName)) return "";
+    const tag = n.tagName.toLowerCase(), inner = () => inline(n);
+    if (tag === "br") return "  \n";
+    if (tag === "strong" || tag === "b") return "**" + inner().trim() + "**";
+    if (tag === "em" || tag === "i") return "*" + inner().trim() + "*";
+    if (tag === "del" || tag === "s") return "~~" + inner().trim() + "~~";
+    if (tag === "code") { const c = n.textContent; return c.includes("`") ? "`` " + c + " ``" : "`" + c + "`"; }
+    if (tag === "a") { const h = n.getAttribute("href") || ""; return h && !h.startsWith("#") ? "[" + inner().trim() + "](" + h + ")" : inner(); }
+    if (tag === "img") return "![" + (n.getAttribute("alt") || "") + "](" + (n.getAttribute("src") || "") + ")";
+    if (BLOCK.test(n.tagName)) return " " + block(n).trim() + " ";
+    return inner();
+  }
+  function fence(pre) {
+    const code = pre.querySelector("code"), m = /language-([\w+-]+)/.exec(code ? code.className : "");
+    const text = pre.textContent.replace(/\n$/, "");
+    const ticks = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((x) => x[0].length + 1)));
+    return ticks + (m ? m[1] : "") + "\n" + text + "\n" + ticks;
+  }
+  function list(n, ordered, depth) {
+    let i = Number(n.getAttribute("start") || 1);
+    return [...n.children].filter((li) => li.tagName === "LI").map((li) => {
+      const mark = ordered ? i++ + ". " : "- ", pad = " ".repeat(mark.length);
+      const body = blocks(li, depth + 1).trim().split("\n").join("\n" + pad);
+      return mark + body;
+    }).join("\n");
+  }
+  function table(n) {
+    const rows = [...n.querySelectorAll("tr")].map((tr) => [...tr.children].map((c) => inline(c).trim().replace(/\|/g, "\\|")));
+    if (!rows.length) return "";
+    const width = Math.max(...rows.map((r) => r.length)), line = (r) => "| " + Array.from({ length: width }, (_, k) => r[k] || "").join(" | ") + " |";
+    return [line(rows[0]), "|" + " --- |".repeat(width), ...rows.slice(1).map(line)].join("\n");
+  }
+  function block(n, depth = 0) {
+    const tag = n.tagName.toLowerCase();
+    const h = /^h([1-6])$/.exec(tag);
+    if (h) return "#".repeat(Number(h[1])) + " " + inline(n).trim();
+    if (tag === "pre") return fence(n);
+    if (tag === "ul" || tag === "ol") return list(n, tag === "ol", depth);
+    if (tag === "blockquote") return blocks(n, depth).trim().split("\n").map((l) => (l ? "> " + l : ">")).join("\n");
+    if (tag === "table") return table(n);
+    if (tag === "hr") return "---";
+    if (tag === "summary") return inline(n).trim();
+    if (tag === "p") return inline(n).trim();
+    return blocks(n, depth);
+  }
+  // A run of inline nodes is one paragraph; each block child is its own, a blank line between.
+  function blocks(n, depth = 0) {
+    const out = [];
+    let run = "";
+    const flush = () => { if (run.trim()) out.push(run.trim()); run = ""; };
+    for (const c of n.childNodes) {
+      if (c.nodeType === 1 && SKIP.test(c.tagName)) continue;
+      if (c.nodeType === 1 && (BLOCK.test(c.tagName) || c.tagName === "DIV" || c.tagName === "DETAILS")) { flush(); const b = block(c, depth); if (b.trim()) out.push(b.replace(/\s+$/, "")); }
+      else run += mdInline(c);
+    }
+    flush();
+    return out.join(depth ? "\n" : "\n\n");
+  }
+  return block(node).replace(/\n{3,}/g, "\n\n").trim() + "\n";
+}
+const BLOCK = /^(P|H[1-6]|PRE|UL|OL|LI|BLOCKQUOTE|TABLE|HR|SUMMARY|DIV|DETAILS|SECTION)$/;
+const SKIP = /^(BUTTON|INPUT|TEMPLATE|SCRIPT|STYLE|SVG|svg)$/;
+// The cell's HTML for a rich paste: its boxes open, no buttons or ids, the live classes kept for any styles.
+function htmlOf(el) {
+  const c = el.cloneNode(true);
+  for (const d of [c, ...c.querySelectorAll("details")]) if (d.tagName === "DETAILS") d.setAttribute("open", "");
+  for (const one of c.querySelectorAll("button, input, template, script")) one.remove();
+  for (const one of [c, ...c.querySelectorAll("[id], [tabindex], [hx-swap-oob]")]) { one.removeAttribute("id"); one.removeAttribute("tabindex"); one.removeAttribute("hx-swap-oob"); }
+  c.classList.remove("cur", "hit");
+  // Read out, never written in: XMLSerializer gives the markup (the page itself takes markup from the server only).
+  return new XMLSerializer().serializeToString(c).replace(/ xmlns="http:\/\/www\.w3\.org\/1999\/xhtml"/g, "");
+}
+// The copy event writes what is asked (any page, http too, in a key's or a click's turn); else the async API.
+async function clip(plain, html) {
+  let done = false;
+  const on = (ev) => { ev.preventDefault(); ev.clipboardData.setData("text/plain", plain); if (html) ev.clipboardData.setData("text/html", html); done = true; };
+  document.addEventListener("copy", on);
+  try { document.execCommand("copy"); } catch (err) { /* none */ }
+  document.removeEventListener("copy", on);
+  if (done) return true;
+  try {
+    if (html && window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([plain], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })]);
+    else await navigator.clipboard.writeText(plain);
+    return true;
+  } catch (err) { say("The clipboard said no: " + err.message); return false; }
+}
+function flash(el, text) {
+  if (!el) return;
+  if (!el.dataset.label) el.dataset.label = el.textContent;
+  el.textContent = text;
+  el.classList.add("done");
+  clearTimeout(el.flashTimer);
+  el.flashTimer = setTimeout(() => { el.textContent = el.dataset.label; el.classList.remove("done"); }, 900);
+}
+async function copyCell(el, rich, button) {
+  const ok = await clip(mdOf(el), rich ? htmlOf(el) : null);
+  if (!ok) return;
+  if (button) flash(button, "copied");
+  else { cellBar(el); flash(cellbar.querySelector(rich ? ".html" : ".md"), "copied"); }
+}
+// The bars: one for the cell under the pointer (or the current cell), one for a code block under it. They sit
+// over the page, not in the cell, so a find or a select-all of the log does not take their words.
+function barButton(cls, text, title) { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = text; b.title = title; return b; }
+const cellbar = document.createElement("div");
+cellbar.id = "cellbar";
+cellbar.hidden = true;
+cellbar.append(barButton("md", "md", "Copy as Markdown (c)"), barButton("html", "html", "Copy as rich text (C)"));
+const codebar = document.createElement("div");
+codebar.id = "codebar";
+codebar.hidden = true;
+codebar.append(barButton("code", "copy", "Copy the code"));
+document.body.append(cellbar, codebar);
+let barCell = null, barPre = null;
+function place(bar, el) {
+  const r = el.getBoundingClientRect(), view = scrolls().getBoundingClientRect();
+  if (r.bottom < view.top + 8 || r.top > view.bottom - 8) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.style.top = Math.max(r.top, view.top) + 4 + "px";
+  bar.style.right = Math.max(4, innerWidth - r.right) + 4 + "px";
+}
+function cellBar(el) { barCell = el; if (el) place(cellbar, el); else cellbar.hidden = true; }
+function codeBar(pre) { barPre = pre; if (pre) place(codebar, pre); else codebar.hidden = true; }
+const fine = matchMedia("(hover: hover) and (pointer: fine)");
+function cellUnder(t) {
+  if (!(t instanceof Element) || t.closest("#cellbar, #codebar")) return undefined;
+  const all = cells();
+  for (let el = t; el && el !== document.body; el = el.parentElement) if (all.includes(el)) return el;
+  return null;
+}
+document.addEventListener("pointerover", (ev) => {
+  if (!fine.matches) return;
+  const el = cellUnder(ev.target);
+  if (el === undefined) return;
+  if (el !== barCell) cellBar(el || cur());
+  const pre = ev.target.closest(".md pre");
+  if (pre !== barPre) codeBar(pre);
+});
+for (const t of [scroller, $("past")]) t.addEventListener("scroll", () => { if (barCell) place(cellbar, barCell); if (barPre) place(codebar, barPre); }, { passive: true });
+cellbar.addEventListener("click", (ev) => {
+  const b = ev.target instanceof Element ? ev.target.closest("button") : null;
+  if (b && barCell) copyCell(barCell, b.classList.contains("html"), b);
+});
+codebar.addEventListener("click", async () => {
+  if (barPre && await clip(barPre.textContent.replace(/\n$/, ""), null)) flash(codebar.firstElementChild, "copied");
+});
+for (const b of [cellbar, codebar]) b.addEventListener("pointerdown", (ev) => ev.preventDefault());
+// The current cell shows its bar too, so the keys' copy has a place to say "copied".
+new MutationObserver(() => { const el = cur(); if (el && el !== barCell) cellBar(el); else if (!el && barCell && !barCell.matches(":hover") && !cellbar.matches(":hover")) cellBar(null); })
+  .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
 // Pictures anywhere on the page: a paste where no field has the focus, or a drop off the composer, adds them
 // as the composer's own paste and drop do.
