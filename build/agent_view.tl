@@ -19,6 +19,7 @@ local Markdown = require("cosmic.markdown")
 local Highlight = require("build.agent_highlight")
 local Show = require("cosmic.agent.show")
 local plural = require("build.plural")
+local human = require("build.human")
 
 local record View
   --- What the fragments show across events: totals, the model, whether a turn is on.
@@ -407,7 +408,7 @@ end
 function View.meta(state: View.State): string
   local parts: mut {string} = {}
   if state.tokens > 0 then
-    parts[#parts + 1] = plural.count(state.tokens, "token")
+    parts[#parts + 1] = human.count(state.tokens, "token")
     parts[#parts + 1] = string.format("$%.4f", state.cost)
   end
   -- The composer's model chip reads these: the context used against the model's window, and the effort.
@@ -415,7 +416,8 @@ function View.meta(state: View.State): string
   local window = if state.model:find("[1m]", 1, true) ~= nil then 1000000 else 200000 end
   return '<span id="meta" hx-swap-oob="true" data-context="' .. tostring(state.context) .. '" data-window="' .. tostring(window) .. '" data-cache="' .. hit ..
     '" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) ..
-    '" data-model="' .. Html.raw_attr(Html.escape_attr(state.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.model))) .. '">' .. esc(table.concat(parts, " · ")) .. "</span>"
+    '" data-model="' .. Html.raw_attr(Html.escape_attr(state.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.model))) ..
+    '"' .. (if state.tokens > 0 then ' title="' .. human.exact(state.tokens) .. " " .. plural.noun(state.tokens, "token") .. '"' else "" end) .. '>' .. esc(table.concat(parts, " · ")) .. "</span>"
 end
 
 --- The send and stop buttons and the status line, by whether a turn is on; `live` is false once
@@ -468,7 +470,7 @@ end
 local function cut_note(text: string, limit: integer): string, string
   local shown = View.cut(text, limit)
   local left = #text - #shown
-  return shown, (if left > 0 then '<span class="more">… and ' .. plural.count(left, "byte") .. " more</span>" else "" end)
+  return shown, (if left > 0 then '<span class="more">… and ' .. human.count(left, "byte") .. " more</span>" else "" end)
 end
 
 --- The first line of code worth reading in a summary: not blank, not a comment.
@@ -546,12 +548,12 @@ local function changes_html(changes?: {Json.Value}): string
       local edits = Json.array_of(c["edits"])
       local more = Json.integer_of(c["more"])
       if more ~= nil then
-        out[#out + 1] = '<div class="change note">… and ' .. plural.count(more, "more change") .. "</div>"
+        out[#out + 1] = '<div class="change note">… and ' .. human.count(more, "more change") .. "</div>"
       elseif edits ~= nil then
         out[#out + 1] = change_html(path, edits)
       else
         out[#out + 1] = '<div class="change"><span class="path">' .. esc(path) .. '</span> <span class="note">written, ' ..
-          plural.count(Json.integer_of(c["lines"]) or 0, "line") .. "</span></div>"
+          human.count(Json.integer_of(c["lines"]) or 0, "line") .. "</span></div>"
       end
     end
   end
@@ -595,7 +597,7 @@ local function run_output(text: string, failed: boolean): string, string
   if rest == "(no output)" then rest = "" end
   if rest ~= "" then
     local shown, more = cut_note(rest, View.LIMIT)
-    meta = plural.count(count_lines(rest), "line")
+    meta = human.count(count_lines(rest), "line")
     -- What it printed is folded, its size in the summary; errors and the returned value stay open. The notes before
     -- it (the output was cut, say) are about it, so they fold with it, and the summary says it was cut.
     local cut = table.concat(notes):find("cut", 1, true) ~= nil
@@ -635,7 +637,7 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
     local shown, more = cut_note(code, View.LIMIT)
     local n = count_lines(code)
     body = '<details class="code"' .. (if result == nil and n <= 12 then " open" else "" end) .. '><summary>code · ' ..
-      plural.count(n, "line") .. '</summary><pre class="hl">' .. Highlight.code("teal", shown) .. more .. "</pre></details>"
+      human.count(n, "line") .. '</summary><pre class="hl">' .. Highlight.code("teal", shown) .. more .. "</pre></details>"
   elseif command ~= nil then
     hint = first_line(command)
     body = '<pre class="cmd hl">' .. Highlight.code("console", "$ " .. command) .. "</pre>"
@@ -661,7 +663,7 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
     elseif text ~= "" then
       local shown, more = cut_note(text, View.LIMIT)
       out = '<pre class="' .. (if failed then "err" else "out" end) .. '">' .. esc(shown) .. more .. "</pre>"
-      meta = plural.count(count_lines(text), "line")
+      meta = human.count(count_lines(text), "line")
     end
   end
   local status = if result == nil then "…" elseif failed then "✗" else "✓" end
@@ -1203,7 +1205,7 @@ local function row_meta(r: View.Row, now: integer): string
     bits[#bits + 1] = "archived"
   end
   if r.model ~= "" then bits[#bits + 1] = model_name(r.model) end
-  bits[#bits + 1] = plural.count(r.messages, "msg")
+  bits[#bits + 1] = human.count(r.messages, "msg")
   if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
   if r.started ~= "" then bits[#bits + 1] = View.ago(r.started, now) end
   return table.concat(bits, " · ")
@@ -1248,15 +1250,15 @@ function View.info(r: View.Row): string
   local out: mut {string} = {}
   table.insert(out, '<div class="note" id="pastbar"><span class="where"><span class="sid">' .. tostring(r.id) .. '</span></span> <button type="button" class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>')
   table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
-  local function fact(k: string, val: string)
-    if val ~= "" then table.insert(out, "<dt>" .. k .. "</dt><dd>" .. esc(val) .. "</dd>") end
+  local function fact(k: string, val: string, exact?: string)
+    if val ~= "" then table.insert(out, "<dt>" .. k .. "</dt><dd" .. (if exact ~= nil then ' title="' .. esc(exact) .. '"' else "" end) .. ">" .. esc(val) .. "</dd>") end
   end
   fact("state", if r.kind == "live" then "live · " .. r.state elseif r.kind == "" then "saved" else r.kind end)
   fact("model", if r.model ~= "" and model_name(r.model) ~= r.model then model_name(r.model) .. " (" .. r.model .. ")" else r.model end)
   fact("started", r.started)
-  fact("messages", tostring(r.messages))
+  fact("messages", human.number(r.messages), tostring(r.messages))
   fact("cost", if r.cost > 0 then string.format("$%.2f", r.cost) else "" end)
-  fact("context", if r.context > 0 then plural.count(r.context, "token") else "" end)
+  fact("context", if r.context > 0 then human.count(r.context, "token") else "" end, plural.count(r.context, "token"))
   fact("under", if r.parent ~= nil then "#" .. tostring(r.parent) else "" end)
   table.insert(out, "</dl>")
   if r.first ~= "" then table.insert(out, '<div class="sfirst">' .. esc(r.first) .. "</div>") end

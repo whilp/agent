@@ -8,6 +8,7 @@ local Json = require("cosmic.json")
 local Models = require("build.agent_models")
 local View = require("build.agent_view")
 local plural = require("build.plural")
+local human = require("build.human")
 local type Sessions = require("cosmic.agent.sessions")
 
 local record Palette
@@ -74,7 +75,7 @@ local called = Palette.called
 local function session_cols(one: Sessions.Summary): {string}
   local cols: mut {string} = {}
   if one.model ~= "" then cols[#cols + 1] = View.model_name(one.model) end
-  table.insert(cols, plural.count(one.messages, "msg"))
+  table.insert(cols, human.count(one.messages, "msg"))
   if one.cost > 0 then cols[#cols + 1] = string.format("$%.2f", one.cost) end
   if one.started ~= "" then cols[#cols + 1] = one.started:sub(1, 10) end -- TODO: View.ago once Palette.Input carries the time
   return cols

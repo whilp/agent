@@ -170,7 +170,7 @@ local function test_the_totals_add_up()
   View.render(state, '{"type":"request","request":{"model":"m","input_tokens":10,"output_tokens":5,"cost":0.5}}')
   local second = View.render(state, '{"type":"request","request":{"input_tokens":1,"output_tokens":0,"cost":0.25}}')
   assert(second[1]!.data == '<span id="meta" hx-swap-oob="true" data-context="1" data-window="200000" data-cache="0" data-effort="" data-model="m" ' ..
-      'data-name="m">16 tokens · $0.7500</span>', second[1]!.data)
+      'data-name="m" title="16 tokens">16 tokens · $0.7500</span>', second[1]!.data)
 end
 
 local function test_the_cache_hit_rate_is_the_share_of_input_read_from_the_cache()
@@ -319,7 +319,7 @@ end
 
 local function test_a_sessions_detail_offers_what_may_be_done_with_it()
   local kept = View.info(ROW)
-  assert(kept:find("<dt>under</dt><dd>#3</dd>", 1, true) ~= nil and kept:find("<dt>context</dt><dd>1 token</dd>", 1, true) ~= nil, kept)
+  assert(kept:find("<dt>under</dt><dd>#3</dd>", 1, true) ~= nil and kept:find("<dt>context</dt><dd title=\"1 token\">1 token</dd>", 1, true) ~= nil, kept)
   assert(kept:find("Read it", 1, true) ~= nil and kept:find("Continue", 1, true) ~= nil and kept:find(">Archive<", 1, true) ~= nil, kept)
   assert(kept:find("fix &lt;it&gt; now", 1, true) ~= nil and kept:find("<it>", 1, true) == nil, kept)
   local live: View.Row = { id = 7, title = "x", kind = "live", state = "idle", started = "", model = "", messages = 0, cost = 0,
@@ -348,9 +348,16 @@ local function test_settings_say_whether_each_is_set_and_never_a_value()
   assert(View.settings({}, "saved <x>"):find("saved &lt;x&gt;", 1, true) ~= nil)
 end
 
+local function test_the_header_shows_big_counts_short_and_exact_on_hover()
+  local state = View.new()
+  state.tokens, state.cost = 16934, 0.5
+  local meta = View.meta(state)
+  assert(meta:find('title="16,934 tokens">17k tokens · $0.5000<', 1, true) ~= nil, meta)
+end
+
 local function test_the_header_and_the_buttons_follow_the_state()
   local state = View.new()
-  assert(View.meta(state):find('data-name=""></span>', 1, true) ~= nil, View.meta(state))
+  assert(View.meta(state):find('data-name=""', 1, true) ~= nil, View.meta(state))
   state.model, state.tokens, state.cost = "m<", 1, 0.5
   assert(View.meta(state):find('data-model="m&lt;"', 1, true) ~= nil and View.meta(state):find(">1 token · $0.5000<", 1, true) ~= nil, View.meta(state))
   local idle = View.actions(state, true)
