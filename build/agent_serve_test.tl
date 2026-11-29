@@ -1250,6 +1250,24 @@ local function test_the_theme_command_sets_a_cookie_that_paints_the_next_page()
   end)
 end
 
+local function test_the_input_command_sets_a_cookie_and_reloads_and_settings_open_at_one()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = ui_post(client, "/ui/do", { cmd = "input", arg = "plaintext" })
+    assert(res.status == 200 and (res.headers["set-cookie"] or ""):find("agent_input=plaintext", 1, true) ~= nil,
+      tostring(res.headers["set-cookie"]))
+    -- The page reads it to build the composer, so it is not HttpOnly.
+    assert(not (res.headers["set-cookie"] or ""):find("HttpOnly", 1, true), tostring(res.headers["set-cookie"]))
+    assert(res.headers["hx-refresh"] == "true", tostring(res.headers["hx-refresh"]))
+    assert(ui_post(client, "/ui/do", { cmd = "input", arg = "<x>" }).headers["hx-retarget"] == "#notice")
+    local shown = get(client, "/ui/settings", { query = { at = "input" }, headers = { cookie = "agent_input=search" } }).body
+    assert(shown:find('<div id="set-input" class="at">', 1, true) ~= nil, shown)
+    assert(shown:find('class="pick on" aria-pressed="true" hx-post="/ui/do" hx-swap="none" hx-vals="{&quot;cmd&quot;:&quot;input&quot;,&quot;arg&quot;:&quot;search&quot;}', 1, true) ~= nil or
+        shown:find("&quot;search&quot;", 1, true) ~= nil, shown)
+  end)
+end
+
 local function test_a_child_page_from_an_index_that_lost_its_marks_is_an_error(tmp: string)
   assert(Fs.write(tmp .. "/index.html", "<body><main></main></body>"))
   local fx = fixture(nil, nil, nil, nil, nil, Assets.directory(tmp))

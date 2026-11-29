@@ -4,8 +4,61 @@
 // command palette, keeping the log at its end, the composer's Enter and height, and the reload
 // when the page's files change.
 const $ = (id) => document.getElementById(id);
+// The composer's element, as the settings chose it (a cookie, so it is this browser's): iOS treats each its own
+// way, the bar over the keyboard among them. The page has a text area; another kind takes its place here.
+(function chooseInput() {
+  const m = document.cookie.match(/(?:^|;\s*)agent_input=([^;]*)/);
+  const kind = m ? decodeURIComponent(m[1]) : "textarea";
+  const old = document.getElementById("text");
+  document.documentElement.dataset.input = kind;
+  if (!old || kind === "textarea") return;
+  if (kind === "textarea-plain") {
+    for (const [k, v] of [["autocomplete", "off"], ["autocorrect", "off"], ["autocapitalize", "off"], ["spellcheck", "false"]]) old.setAttribute(k, v);
+    return;
+  }
+  let el = null;
+  if (kind === "plaintext" || kind === "rich") {
+    el = document.createElement("div");
+    el.setAttribute("contenteditable", kind === "rich" ? "true" : "plaintext-only");
+    el.setAttribute("role", "textbox");
+    el.setAttribute("aria-multiline", "true");
+    el.setAttribute("aria-label", old.placeholder);
+    el.dataset.placeholder = old.placeholder;
+  } else if (kind === "search" || kind === "text") {
+    el = document.createElement("input");
+    el.type = kind;
+    el.name = "text";
+    el.placeholder = old.placeholder;
+    el.autocomplete = "off";
+    el.setAttribute("enterkeyhint", "send");
+  }
+  if (!el) return;
+  el.id = "text";
+  old.replaceWith(el);
+})();
 const scroller = $("scroller"), box = $("text"), form = $("form"), palette = $("palette"), q = $("q");
 const results = $("results"), settings = $("settings"), jump = $("jump"), notice = $("notice");
+// The composer's text, whatever its element: an editable div has no value.
+const editable = !("value" in box);
+const val = () => editable ? box.innerText.replace(/\n$/, "") : box.value;
+function typed() {
+  if (editable && box.textContent === "") box.replaceChildren();
+  box.closest(".field").classList.toggle("typed", val().trim() !== "");
+}
+function setVal(text) {
+  if (editable) box.textContent = text; else box.value = text;
+  typed();
+}
+// The caret to the end of the text.
+function caretEnd() {
+  if (!editable) { box.setSelectionRange(box.value.length, box.value.length); return; }
+  const range = document.createRange();
+  range.selectNodeContents(box);
+  range.collapse(false);
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
 const coarse = matchMedia("(pointer: coarse), (hover: none)").matches || navigator.maxTouchPoints > 0;
 
 // Themes: the page's colors are tokens of app.css, one block a theme. The server sets
@@ -46,7 +99,7 @@ function fit() {
   document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
   // With the keyboard up there is no home indicator under the composer, so no inset under it. iOS may shrink
   // innerHeight with the keyboard too, so the test is against the tallest the viewport has been.
-  const typing = document.activeElement && document.activeElement.matches("textarea, input");
+  const typing = document.activeElement && document.activeElement.matches("textarea, input, [contenteditable]");
   if (vv) tallest = typing ? Math.max(tallest, Math.round(vv.height)) : Math.round(vv.height);
   document.documentElement.classList.toggle("kb", !!vv && Math.max(tallest, innerHeight) - vv.height > 120);
   if (stuck) scroller.scrollTop = scroller.scrollHeight;
@@ -154,20 +207,22 @@ addEventListener("pageshow", (ev) => { if (ev.persisted) { fit(); location.reloa
 // The composer: Enter sends (Shift+Enter, or any Enter on a touch screen, adds a line); it grows
 // with its text, and keeps a draft across reloads.
 function grow() {
+  if (box.tagName !== "TEXTAREA") return; // an editable div grows by itself; a field is one line
   box.style.height = "auto";
   box.style.height = Math.min(box.scrollHeight, innerHeight * 0.4) + "px";
 }
 const DRAFT = "agent-draft";
-try { box.value = localStorage.getItem(DRAFT) || ""; } catch (err) { /* no storage */ }
+try { setVal(localStorage.getItem(DRAFT) || ""); } catch (err) { /* no storage */ }
 grow();
 box.addEventListener("input", () => {
   grow();
-  try { localStorage.setItem(DRAFT, box.value); } catch (err) { /* no storage */ }
+  typed();
+  try { localStorage.setItem(DRAFT, val()); } catch (err) { /* no storage */ }
 });
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && !coarse) {
     ev.preventDefault();
-    if (box.value.trim() || chips.childElementCount) htmx.trigger(form, "submit");
+    if (val().trim() || chips.childElementCount) htmx.trigger(form, "submit");
   }
 });
 
@@ -243,6 +298,12 @@ box.addEventListener("paste", (ev) => {
   const data = ev.clipboardData;
   if (!data) return;
   const pics = [...data.files].filter((f) => f.type.startsWith("image/"));
+  // An editable div takes what is pasted as text, never as markup.
+  if (box.getAttribute("contenteditable") === "true" && !pics.length) {
+    ev.preventDefault();
+    document.execCommand("insertText", false, data.getData("text/plain"));
+    return;
+  }
   // Text that comes with a picture (copied from a page) is what the person pastes; a screenshot has none.
   if (!pics.length || data.getData("text/plain")) return;
   ev.preventDefault();
@@ -274,7 +335,7 @@ form.addEventListener("htmx:confirm", (ev) => {
 });
 form.addEventListener("htmx:afterRequest", (ev) => {
   if (ev.target !== form || !ev.detail.successful) return;
-  box.value = "";
+  setVal("");
   grow();
   try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
   chips.replaceChildren();
@@ -282,14 +343,17 @@ form.addEventListener("htmx:afterRequest", (ev) => {
   stuck = true;
 });
 
+// The form sends the composer's text whatever its element (an editable div is no form field).
+form.addEventListener("htmx:configRequest", (ev) => { if (ev.target === form) ev.detail.parameters.text = val(); });
+
 // A slash command in the composer is the page's own, not a prompt: "/sessions" (or "/list") opens
 // the session list, whatever the keyboard.
 form.addEventListener("htmx:beforeRequest", (ev) => {
   if (ev.target !== form) return;
-  const m = box.value.trim().match(/^\/(sessions|list)$/i);
+  const m = val().trim().match(/^\/(sessions|list)$/i);
   if (!m) return;
   ev.preventDefault();
-  box.value = "";
+  setVal("");
   grow();
   try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
   openSessions();
@@ -452,6 +516,15 @@ document.body.addEventListener("htmx:afterSwap", (ev) => {
   const t = ev.detail && ev.detail.target;
   if (!t) return;
   if (t.id === "settings-body" && !settings.open) { settings.showModal(); palette.close(); }
+  if (t.id === "settings-body") {
+    // A picker row names one setting (?at=): show it, and put the cursor in its field.
+    const at = t.querySelector(".at");
+    if (at) {
+      at.scrollIntoView({ block: "center" });
+      const f = at.querySelector("input:not([type=hidden]), .pick.on, button");
+      if (f && !coarse) f.focus();
+    }
+  }
   if (t.id === "past") { $("past").scrollTop = 0; stuck = true; scroller.scrollTop = scroller.scrollHeight; }
 });
 
@@ -505,7 +578,7 @@ function tell(text) {
   notice.replaceChildren(d);
 }
 function draft(text) {
-  box.value = text;
+  setVal(text);
   grow();
   try { localStorage.setItem(DRAFT, text); } catch (err) { /* no storage */ }
 }
@@ -556,7 +629,7 @@ function openMenu(el, x, y) {
       }
       tell("Copied.");
     }),
-    menuItem("Edit and resend", (at) => { draft(promptText(at)); box.focus(); box.setSelectionRange(box.value.length, box.value.length); }),
+    menuItem("Edit and resend", (at) => { draft(promptText(at)); box.focus(); caretEnd(); }),
   ];
   if (forkArg(el)) {
     items.push(menuItem("Fork from here", (at) => {
@@ -621,13 +694,13 @@ function slashPick(i) {
 }
 const slashPicked = () => slashRows().findIndex((el) => el.getAttribute("aria-selected") === "true");
 function slashQuery() {
-  const m = box.value.match(/^\/([^\n]*)$/);
+  const m = val().match(/^\/([^\n]*)$/);
   return m ? m[1] : null;
 }
 function slashClose() { slash.hidden = true; slash.replaceChildren(); }
 async function slashShow() {
   const query = slashQuery();
-  if (query === null || box.value === slashShut || /^(sessions|list)$/i.test(query.trim())) { slashClose(); return; }
+  if (query === null || val() === slashShut || /^(sessions|list)$/i.test(query.trim())) { slashClose(); return; }
   slashShut = "";
   const n = ++slashAsked;
   let base = {};
@@ -659,7 +732,7 @@ box.addEventListener("keydown", (ev) => {
   const n = slashRows().length;
   const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
   let used = true;
-  if (ev.key === "Escape") { slashShut = box.value; slashClose(); }
+  if (ev.key === "Escape") { slashShut = val(); slashClose(); }
   else if (n && (ev.key === "ArrowDown" || (ctrl && ev.key === "n"))) slashPick((slashPicked() + 1) % n);
   else if (n && (ev.key === "ArrowUp" || (ctrl && ev.key === "p"))) slashPick((slashPicked() - 1 + n) % n);
   else if (ev.key === "Tab" && !ev.shiftKey && n) {

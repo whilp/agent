@@ -136,6 +136,12 @@ local record View
   theme: function(given?: string): string
   --- The palette's Theme rows, `current` marked.
   theme_items: function(current: string): {View.Item}
+  --- The elements the composer can be (iOS treats each its own way, the keyboard's bar among them); the first is the main one.
+  INPUTS: {View.Theme}
+  --- `given` where it names a composer element, else the main one's name.
+  input: function(given?: string): string
+  --- The palette's composer-element rows, `current` marked.
+  input_items: function(current: string): {View.Item}
   --- A kept session, read only; `html` holds each assistant message's rendered words, by its index.
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean): string
   --- A kept session's messages as the live log draws them, with no bar.
@@ -145,7 +151,9 @@ local record View
   --- One session's detail view, with what may be done with it.
   info: function(row: View.Row): string
   --- The settings dialog's forms, with `note` over them.
-  settings: function(items: {View.Setting}, note: string): string
+  --- The settings dialog's forms, with `note` over them: each key, then the composer's element (`input`, the current
+  --- one). The one named `at` (a key's name, or "input") is marked for the page to scroll to.
+  settings: function(items: {View.Setting}, note: string, input?: string, at?: string): string
   --- An error for the page's #notice.
   notice: function(text: string): string
   --- What a page that connects afresh is sent first: an empty log and status.
@@ -893,6 +901,31 @@ function View.theme_items(current: string): {View.Item}
   return items
 end
 
+View.INPUTS = {
+  { name = "textarea", label = "Text area" },
+  { name = "textarea-plain", label = "Text area, no autocorrect" },
+  { name = "plaintext", label = "Editable text (plain)" },
+  { name = "rich", label = "Editable text" },
+  { name = "search", label = "Search field (one line)" },
+  { name = "text", label = "Text field (one line)" },
+}
+
+function View.input(given?: string): string
+  for _, t in ipairs(View.INPUTS) do
+    if t.name == given then return t.name end
+  end
+  return View.INPUTS[1]!.name
+end
+
+function View.input_items(current: string): {View.Item}
+  local items: mut {View.Item} = {}
+  for _, t in ipairs(View.INPUTS) do
+    table.insert(items, { group = "Input", label = "Input: " .. t.label, hint = if t.name == current then "current" else nil end,
+      words = "composer element field textarea contenteditable keyboard bar setting", method = "post", cmd = "input", arg = t.name })
+  end
+  return items
+end
+
 --- The group a query's first word names, and the rest of the query: "session flaky" or "ses: flaky"
 --- searches only sessions; no scope is "". The word is a group's name, its plural, or the start of one name only
 --- (two letters or more); it scopes once a space follows it, so a word still being typed searches all.
@@ -1156,19 +1189,35 @@ local function setting_label(name: string): string
   return (VENDORS[vendor] or (vendor:sub(1, 1) .. vendor:sub(2):lower())) .. " API key"
 end
 
-function View.settings(items: {View.Setting}, text: string): string
+function View.settings(items: {View.Setting}, text: string, input?: string, at?: string): string
   local out: mut {string} = {}
+  local function anchor(name: string): string
+    return ' id="set-' .. Html.raw_attr(Html.escape_attr(name)) .. '"' .. (if name == at then ' class="at"' else "" end)
+  end
   out[#out + 1] = '<p class="note">' .. esc(if text ~= "" then text else "A new value is used by the next session." end) .. "</p>"
   for _, one in ipairs(items) do
-    out[#out + 1] = '<form hx-post="/ui/settings" hx-target="#settings-body" hx-swap="innerHTML"><label>' .. esc(setting_label(one.name)) ..
-      ' <span class="tag' .. (if one.set then " set" else "" end) .. '">' .. (if one.set then "set" else "not set" end) .. "</span>" ..
-      '<code class="env">' .. esc(one.name) .. "</code></label><small>" .. esc(one.about) .. "</small>" ..
-      '<input type="hidden" name="name" value="' .. Html.raw_attr(Html.escape_attr(one.name)) .. '">' ..
-      '<input type="password" name="value" autocomplete="off" placeholder="paste a key">' ..
-      '<button type="submit">Save</button>' ..
-      (if one.set then '<button type="submit" name="forget" value="1" formnovalidate>Forget</button>' else "" end) ..
-      "</form>"
+    table.insert(out, "<form" .. anchor(one.name) .. ' hx-post="/ui/settings" hx-target="#settings-body" hx-swap="innerHTML"><label>' ..
+        esc(setting_label(one.name)) ..
+        ' <span class="tag' .. (if one.set then " set" else "" end) .. '">' .. (if one.set then "set" else "not set" end) .. "</span>" ..
+        '<code class="env">' .. esc(one.name) .. "</code></label><small>" .. esc(one.about) .. "</small>" ..
+        '<input type="hidden" name="name" value="' .. Html.raw_attr(Html.escape_attr(one.name)) .. '">' ..
+        '<input type="password" name="value" autocomplete="off" placeholder="paste a key">' ..
+        '<button type="submit">Save</button>' ..
+        (if one.set then '<button type="submit" name="forget" value="1" formnovalidate>Forget</button>' else "" end) ..
+        "</form>")
   end
+  -- The composer's element: this browser's (a cookie); a pick reloads the page with it.
+  local current = View.input(input)
+  local picks: mut {string} = {}
+  for _, t in ipairs(View.INPUTS) do
+    local vals = Json.encode({ cmd = "input", arg = t.name }) or "{}"
+    table.insert(picks, '<button type="button" class="pick' .. (if t.name == current then " on" else "" end) ..
+        '" aria-pressed="' .. (if t.name == current then "true" else "false" end) .. '" hx-post="/ui/do" hx-swap="none" hx-vals="' ..
+        Html.raw_attr(Html.escape_attr(vals)) .. '">' .. esc(t.label) .. "</button>")
+  end
+  table.insert(out, "<div" .. anchor("input") .. '><label>Composer input</label><small>The element you type into. iOS treats each one ' ..
+      "its own way (the bar over the keyboard among them). A pick reloads the page; it holds for this browser only.</small>" ..
+      '<div class="picks">' .. table.concat(picks) .. "</div></div>")
   return table.concat(out)
 end
 

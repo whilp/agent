@@ -28,6 +28,8 @@ local record Palette
     q: string
     --- The page's theme, which the Theme rows mark.
     theme: string
+    --- The composer's element, which the Input rows mark.
+    input?: string
     --- The page's live session.
     view: View.State
     --- Whether the page's live session is a child that may be put to sleep.
@@ -243,6 +245,14 @@ function Palette.items(input: Palette.Input): {View.Item}
   end
   add({ group = "Settings", label = "Settings", words = "api key openrouter credentials", method = "get",
     url = "/ui/settings", target = "#settings-body" })
+  -- Each setting is a row of its own: it opens the settings at it.
+  for _, s in ipairs({ { at = "ANTHROPIC_API_KEY", label = "Anthropic API key", words = "anthropic api key" },
+      { at = "OPENROUTER_API_KEY", label = "OpenRouter API key", words = "openrouter api key" },
+      { at = "input", label = "Composer input", words = "composer input element textarea keyboard" } }) do
+    add({ group = "Settings", label = "Settings: " .. s.label, words = "setting " .. s.words, method = "get",
+      url = "/ui/settings?at=" .. s.at, target = "#settings-body" })
+  end
+  for _, t in ipairs(View.input_items(View.input(input.input))) do add(t) end
   for _, t in ipairs(View.theme_items(input.theme)) do add(t) end
   -- Last, so that Enter on a search that names something else does that: a child with the search as its task.
   local task = q:match("^%s*(.-)%s*$") or ""

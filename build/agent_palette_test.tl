@@ -15,6 +15,7 @@ local record Over
   sessions?: {Sessions.Summary}
   shown?: integer
   keyed?: boolean
+  input?: string
   models?: function(): {Json.Value}?, string
 end
 
@@ -25,7 +26,7 @@ local function input(over?: Over): Palette.Input
   return { q = o.q or "", theme = "system", view = view, can_sleep = false,
     live = o.live or { { id = 7, name = "", task = "", state = "idle" } }, working = o.working or 0, asleep = o.asleep or {},
     sessions = o.sessions or {}, shown = o.shown or 7, root = 7, models = o.models, keyed = o.keyed == true,
-    can_wake = true, can_archive = true, can_rename = true, can_spawn = true }
+    can_wake = true, can_archive = true, can_rename = true, can_spawn = true, input = o.input }
 end
 
 local function labels(items: {View.Item}): {string: View.Item}
@@ -40,6 +41,15 @@ local function test_a_turn_offers_stop_and_an_idle_root_does_not()
   assert(busy["Stop the turn"] ~= nil)
   -- A model is not changed during a turn.
   assert(busy["Haiku"] ~= nil and busy["Haiku"]!.disabled == true)
+end
+
+local function test_each_setting_is_a_row_and_the_composer_inputs_mark_the_current()
+  local rows = labels(Palette.items(input()))
+  assert(rows["Settings: Anthropic API key"] ~= nil and rows["Settings: Anthropic API key"]!.url == "/ui/settings?at=ANTHROPIC_API_KEY")
+  assert(rows["Settings: Composer input"]!.url == "/ui/settings?at=input")
+  assert(rows["Input: Text area"]!.hint == "current" and rows["Input: Editable text"]!.cmd == "input")
+  local picked = labels(Palette.items(input({ input = "rich" })))
+  assert(picked["Input: Editable text"]!.hint == "current" and picked["Input: Text area"]!.hint == nil)
 end
 
 local function test_the_model_rows_say_which_is_current_and_what_needs_a_key()

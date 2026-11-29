@@ -280,7 +280,6 @@ local FILES <const>: {{string}} = {
   { "/icon-512.png", "icon-512.png", "image/png" },
   { "/icon-maskable.png", "icon-maskable.png", "image/png" },
   { "/apple-touch-icon.png", "apple-touch-icon.png", "image/png" },
-  { "/editors.html", "editors.html", "text/html; charset=utf-8" },
   { "/plex-sans-400.woff2", "plex-sans-400.woff2", "font/woff2" },
   { "/plex-sans-400i.woff2", "plex-sans-400i.woff2", "font/woff2" },
   { "/plex-sans-600.woff2", "plex-sans-600.woff2", "font/woff2" },
@@ -836,6 +835,11 @@ function Serve.build(options: Serve.Options): Serve.Built
     return View.theme(Cookies.parse(req:header("cookie"))["agent_theme"])
   end
 
+  --- The composer's element, from its cookie (this browser's choice).
+  local function input_of(req: Web.Request): string
+    return View.input(Cookies.parse(req:header("cookie"))["agent_input"])
+  end
+
   local function ui_html(body: string): Web.Response
     return Web.html(Html.trust(body), { headers = { ["cache-control"] = "no-store" } })
   end
@@ -959,7 +963,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return Web.empty(204)
   end
 
-  local function ui_settings(text: string): Web.Response
+  local function ui_settings(text: string, req: Web.Request, at?: string): Web.Response
     local set, why = options.library.settings()
     if set == nil then return ui_fail("the settings: " .. why) end
     local names: mut {string} = {}
@@ -973,7 +977,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if note == "" and options.started ~= nil and not options.started() then
       note = "The session starts once the API key is set."
     end
-    return ui_html(View.settings(items, note))
+    return ui_html(View.settings(items, note, input_of(req), at))
   end
 
   --- A kept session as the page shows it, read only, by its id as the URL gives it.
@@ -1049,7 +1053,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local sessions, _ = options.library.list()
     local settings, _ = options.library.settings()
     return Palette.items{
-      q = q, theme = theme, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
+      q = q, theme = theme, input = input_of(req), view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
       live = live_rows, working = working, asleep = asleep(), sessions = sessions or {}, shown = viewing(req, lane),
       root = root.view.session, models = options.library.models,
       keyed = settings ~= nil and settings["OPENROUTER_API_KEY"] == true,
@@ -1214,6 +1218,16 @@ function Serve.build(options: Serve.Options): Serve.Built
         if not ok then return ui_fail(tostring(trouble)) end
         -- The page sets <html data-theme> on this event; the next load has it from the cookie.
         local applied, bad = Htmx.apply(res, { trigger = { { name = "theme", detail = { name = given } } } })
+        if applied == nil then return ui_fail(tostring(bad)) end
+        return applied
+      end
+      if cmd == "input" then
+        -- The composer's element is the browser's: a cookie the page reads (so not HttpOnly; it holds no secret), and the page loads again to build it.
+        if View.input(given) ~= given then return ui_fail("not a composer input: " .. given) end
+        local res = ui_html("")
+        local ok, trouble = Cookies.set(res, "agent_input", given, { http_only = false, secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400 })
+        if not ok then return ui_fail(tostring(trouble)) end
+        local applied, bad = Htmx.apply(res, { refresh = true })
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end
@@ -1413,8 +1427,10 @@ function Serve.build(options: Serve.Options): Serve.Built
       return Web.text(Events.json(Events.recent(store, n or 200, kind)),
         { headers = { ["content-type"] = "application/json", ["cache-control"] = "no-store" } })
     end),
-    Web.get("/ui/settings", function(_req: Web.Request): Web.Response
-      return ui_settings("")
+    Web.get("/ui/settings", function(req: Web.Request): Web.Response
+      -- ?at=NAME marks one setting for the page to scroll to: the palette's row for it.
+      local query, _ = req:query()
+      return ui_settings("", req, if query ~= nil then Url.query_first(query, "at") else nil end)
     end),
     Web.post("/ui/settings", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a setting") end
@@ -1425,12 +1441,12 @@ function Serve.build(options: Serve.Options): Serve.Built
       local forget = Url.query_first(form, "forget") == "1"
       if Settings.NAMES[name] == nil then return ui_fail("not a setting: " .. name) end
       if #value > Settings.MAX_VALUE then return ui_fail("that setting is too long") end
-      if not forget and value:match("^%s*$") ~= nil then return ui_settings("") end
+      if not forget and value:match("^%s*$") ~= nil then return ui_settings("", req) end
       local ok, trouble = options.library.set(name, if forget then nil else (value:match("^%s*(.-)%s*$") or value) end)
       if not ok then return ui_fail(trouble) end
       local changed = options.changed
       if changed ~= nil then changed() end
-      return ui_settings(if forget then name .. " is forgotten." else name .. " is saved." end)
+      return ui_settings(if forget then name .. " is forgotten." else name .. " is saved." end, req)
     end),
   }
 
