@@ -96,3 +96,45 @@ local function test_login_names_the_user()
   assert(got == nil and tostring(why):find("401", 1, true) ~= nil and tostring(why):find("ghu_abc", 1, true) == nil)
 end
 
+
+local INSTALL <const> = "https://github.com/apps/a-cosmic-agent/installations/new"
+local REPO_REPLY <const> = '{"id":7,"owner":{"id":42,"login":"whilp","type":"User"}}'
+
+local function test_reach_finds_an_install_on_all_repositories()
+  local sent: mut {Sent} = {}
+  local opts = fake({ { status = 200, body = REPO_REPLY },
+    { status = 200, body = '{"installations":[{"id":9,"account":{"id":42},"repository_selection":"all"}]}' } }, sent)
+  local got = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, opts))
+  assert(got.state == "yes" and got.installation == 9 and got.fix == nil)
+  assert(sent[1]!.url == "https://api.github.com/repos/whilp/agent")
+  assert(sent[2]!.url == "https://api.github.com/user/installations?per_page=100&page=1", sent[2]!.url)
+end
+
+local function test_reach_links_the_install_page_where_the_owner_has_none()
+  local opts = fake({ { status = 200, body = REPO_REPLY },
+    { status = 200, body = '{"installations":[{"id":9,"account":{"id":5},"repository_selection":"all"}]}' } }, {})
+  local got = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, opts))
+  assert(got.state == "none" and got.fix == INSTALL .. "/permissions?target_id=42", tostring(got.fix))
+end
+
+local function test_reach_adds_a_missing_repository_or_links_the_installation()
+  local sent: mut {Sent} = {}
+  local selected = '{"installations":[{"id":9,"account":{"id":42},"repository_selection":"selected"}]}'
+  local opts = fake({ { status = 200, body = REPO_REPLY }, { status = 200, body = selected },
+    { status = 200, body = '{"repositories":[{"id":8}]}' }, { status = 204, body = "" } }, sent)
+  local got = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, opts))
+  assert(got.state == "added" and got.installation == 9)
+  assert(sent[4]!.method == "PUT" and sent[4]!.url == "https://api.github.com/user/installations/9/repositories/7")
+  local refused = fake({ { status = 200, body = REPO_REPLY }, { status = 200, body = selected },
+    { status = 200, body = '{"repositories":[]}' }, { status = 403, body = '{"message":"Resource not accessible"}' } }, {})
+  local linked = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, refused))
+  assert(linked.state == "account" and linked.fix == "https://github.com/settings/installations/9", tostring(linked.fix))
+end
+
+local function test_reach_finds_a_selected_repository()
+  local opts = fake({ { status = 200, body = REPO_REPLY },
+    { status = 200, body = '{"installations":[{"id":9,"account":{"id":42},"repository_selection":"selected"}]}' },
+    { status = 200, body = '{"repositories":[{"id":7}]}' } }, {})
+  local got = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, opts))
+  assert(got.state == "yes")
+end

@@ -62,6 +62,18 @@ local record GithubDevice
     refresh_expires_at?: integer
   end
 
+  --- Whether a user token reaches a repository through the App, as [`GithubDevice.reach`] finds it.
+  record Reach
+    --- "yes" (the App is installed on it), "added" (it was not, and was just added), "account" (the App is installed
+    --- on its owner, but not on it) or "none" (not installed on its owner).
+    state: string
+    --- The installation on its owner, where there is one.
+    installation?: integer
+    --- Where the person fixes it on github.com: the installation's settings, or the App's install page with the owner
+    --- chosen. Nil where state is "yes" or "added".
+    fix?: string
+  end
+
   --- What a poll gives: a token once the person entered the code, else nothing yet, with a longer interval where
   --- GitHub asked to slow down.
   record Poll
@@ -178,6 +190,85 @@ function GithubDevice.login(token: string, opts: GithubDevice.Options): (string)
   local login = if object ~= nil then Json.string_of(object["login"]) else nil end
   if login == nil then return refuse("GET /user: the reply has no login") end
   return login
+end
+
+--- Sends `method` to `path` of the API with `token`: the reply's JSON object, or nil and why. `want` is the status taken (200).
+local function api(method: string, path: string, token: string, opts: GithubDevice.Options, want?: integer):
+    ({string: Json.Value}) | (nil, Failure)
+  local send: Github.Request = opts.request or Http.request
+  local root = ((opts.api or "https://api.github.com"):gsub("/+$", ""))
+  local response, trouble = send(method, root .. path, { timeout_ns = opts.timeout_ns, follow = false, headers = {
+    Authorization = "Bearer " .. token, Accept = "application/vnd.github+json", ["User-Agent"] = "cosmic",
+    ["X-GitHub-Api-Version"] = "2022-11-28" } })
+  if response == nil then
+    local text = tostring(trouble)
+    local at, to = text:find(token, 1, true)
+    if at ~= nil and to ~= nil then text = text:sub(1, at - 1) .. "<token>" .. text:sub(to + 1) end
+    return refuse(method .. " " .. path .. ": " .. text)
+  end
+  if response.status ~= (want or 200) then return refuse(method .. " " .. path .. ": status " .. tostring(response.status)) end
+  if response.status == 204 then return {} end
+  local object = Json.decode_object(response.body)
+  if object == nil then return refuse(method .. " " .. path .. ": the reply is not a JSON object") end
+  return object
+end
+
+--- Each object of the array `field` of every page of `path` (100 a page, at most 10 pages).
+local function pages(path: string, field: string, token: string, opts: GithubDevice.Options):
+    ({{string: Json.Value}}) | (nil, Failure)
+  local out: mut {{string: Json.Value}} = {}
+  for page = 1, 10 do
+    local got, why = api("GET", path .. "?per_page=100&page=" .. tostring(page), token, opts)
+    if got == nil then return nil, why end
+    local list = Json.array_of(got[field]) or {}
+    for _, v in ipairs(list) do
+      local object = Json.object_of(v)
+      if object ~= nil then out[#out + 1] = object end
+    end
+    if #list < 100 then break end
+  end
+  return out
+end
+
+--- Whether `token`, a user token of the App whose install page is `install`
+--- (`https://github.com/apps/<slug>/installations/new`), reaches `owner/name`. Where the App is installed on the
+--- owner but not on the repository, it is added where GitHub lets the person (an admin of it) do so; else `fix` says
+--- where the person does it.
+function GithubDevice.reach(token: string, owner: string, name: string, install: string, opts: GithubDevice.Options):
+    (GithubDevice.Reach) | (nil, Failure)
+  local repo, repo_why = api("GET", "/repos/" .. owner .. "/" .. name, token, opts)
+  if repo == nil then return nil, repo_why end
+  local repo_id = Json.integer_of(repo["id"])
+  local owner_object = Json.object_of(repo["owner"]) or {}
+  local owner_id, owner_type = Json.integer_of(owner_object["id"]), Json.string_of(owner_object["type"])
+  if repo_id == nil or owner_id == nil then return refuse("the repository reply has no id") end
+  local installs, why = pages("/user/installations", "installations", token, opts)
+  if installs == nil then return nil, why end
+  local found: integer? = nil
+  local all = false
+  for _, one in ipairs(installs) do
+    local account = Json.object_of(one["account"]) or {}
+    if Json.integer_of(account["id"]) == owner_id then
+      found = Json.integer_of(one["id"])
+      all = Json.string_of(one["repository_selection"]) == "all"
+    end
+  end
+  if found == nil then
+    return { state = "none", fix = install .. "/permissions?target_id=" .. tostring(owner_id) }
+  end
+  if all then return { state = "yes", installation = found } end
+  local repos, repos_why = pages("/user/installations/" .. tostring(found) .. "/repositories", "repositories", token, opts)
+  if repos == nil then return nil, repos_why end
+  for _, one in ipairs(repos) do
+    if Json.integer_of(one["id"]) == repo_id then return { state = "yes", installation = found } end
+  end
+  local added, _ = api("PUT", "/user/installations/" .. tostring(found) .. "/repositories/" .. tostring(repo_id), token,
+    opts, 204)
+  if added ~= nil then return { state = "added", installation = found } end
+  local settings = if owner_type == "Organization" then
+      "https://github.com/organizations/" .. owner .. "/settings/installations/" .. tostring(found)
+    else "https://github.com/settings/installations/" .. tostring(found) end
+  return { state = "account", installation = found, fix = settings }
 end
 
 --- Whether `token` stops working within `margin` seconds of `now`: one that never expires never does.
