@@ -198,20 +198,22 @@ await shot(p, "4-desktop-settings");
 await p.keyboard.press("Escape");
 
 
-// The send button sits on the text's last line, however many lines there are.
+// The composer's bar sits under the text, inside its box: the picture button and the model on the
+// left, Send on the right, all on one line, however many lines the text has.
 const aligned = (page) => page.evaluate(() => {
-  const t = document.getElementById("text"), b = document.getElementById("send");
-  const tr = t.getBoundingClientRect(), br = b.getBoundingClientRect();
-  const lineBottom = tr.bottom - parseFloat(getComputedStyle(t).paddingBottom);
-  return Math.abs(br.bottom - lineBottom) <= 1;
+  const r = (id) => document.getElementById(id).getBoundingClientRect();
+  const t = r("text"), s = r("send"), a = r("attach"), f = document.querySelector(".field").getBoundingClientRect();
+  const mid = (x) => (x.top + x.bottom) / 2;
+  return s.top >= t.bottom - 1 && Math.abs(mid(s) - mid(a)) <= 1 && a.left < s.left && s.right <= f.right + 0.5 && s.bottom <= f.bottom + 0.5;
 });
 await p.fill("#text", "foor\nbar\nbaz");
 await p.dispatchEvent("#text", "input");
-check(await aligned(p), "the send button lines up with the text's last line");
+check(await aligned(p), "the composer's bar sits under the text: picture and Send on one line");
 await shot(p, "8-desktop-composer");
 await p.fill("#text", "");
 await p.dispatchEvent("#text", "input");
 check(await aligned(p), "and with one empty line");
+check((await p.textContent("#model-chip")).trim() !== "", "the bar names the model");
 
 // Themes: the main one is GitHub Dark Colorblind; a palette row picks another, and it stays.
 const bg = () => p.evaluate(() => getComputedStyle(document.body).backgroundColor);

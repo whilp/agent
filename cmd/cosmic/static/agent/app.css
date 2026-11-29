@@ -187,33 +187,34 @@ pre.diff span.del > .mk { color: var(--del-fg); }
 .hl .p { color: var(--hl-p); } .hl .add { color: var(--add-fg); } .hl .del { color: var(--del-fg); }
 pre { margin: 8px 0; overflow-x: auto; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; }
 
-/* the composer: an inset strip across the column, with a rule that lights on focus */
+/* the composer: one box across the column. The pictures, then the text, then a bar inside the box:
+   the picture button and the model on the left, Stop and Send on the right. */
 #form { padding: 10px max(16px, calc((100% - var(--col)) / 2)) calc(12px + env(safe-area-inset-bottom)); }
-.field { position: relative; background: var(--bg-subtle); border-top: 1px solid var(--line-muted); }
+.field { position: relative; background: var(--bg-subtle); border-top: 1px solid var(--line-muted); display: flex; flex-direction: column; min-width: 0; }
 #form textarea { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none !important; caret-color: var(--accent);
-  padding: 12px 14px; padding-right: 200px; resize: none; display: block; min-height: 48px; }
-/* The buttons sit on the text's last line: as tall as a line, their bottom at the textarea's bottom padding. */
-/* Pictures: the composer's chips (a thumbnail each, with its remove button), the attach button beside Send, and the pictures of a message. */
-#chips { display: flex; flex-wrap: wrap; gap: 6px; }
-#chips:not(:empty) { padding: 0 0 8px; }
-.chip { position: relative; display: inline-block; }
-.chip img { display: block; height: 56px; max-width: 120px; object-fit: cover; border: 1px solid var(--line); }
-.chip.busy { opacity: .5; min-width: 56px; height: 56px; border: 1px dashed var(--line); }
+  padding: 12px 14px 4px; resize: none; display: block; min-height: 40px; overscroll-behavior: contain; }
+.bar { display: flex; align-items: center; gap: 4px; padding: 0 6px 6px; min-width: 0; }
+.bar button { background: none; border: 0; color: var(--dim); font: 13px var(--mono); padding: 4px 8px; min-width: 0; }
+.bar button:hover:not(:disabled) { color: var(--fg); }
+#attach { font-size: 18px; line-height: 1; }
+#model-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
+#model-chip:empty { display: none; }
+/* Pictures: the composer's chips, one row of same-size thumbnails that scrolls sideways, so adding one never moves the text. */
+#chips { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; }
+#chips:not(:empty) { padding: 10px 14px 0; }
+.chip { position: relative; flex: none; width: 56px; height: 56px; }
+.chip img { display: block; width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line); }
+.chip.busy { opacity: .5; border: 1px dashed var(--line); }
 .unpic { position: absolute; top: 0; right: 0; width: 22px; height: 22px; padding: 0; line-height: 20px; font-size: 12px;
-  color: var(--fg); background: var(--bg); border: 1px solid var(--line); }
-#attach { position: absolute; right: 78px; bottom: 12px; height: 1.6em; line-height: calc(1.6em - 2px); padding: 0 10px; font-size: 15px;
-  background: none; color: var(--dim); border-color: var(--line); font-family: var(--mono); font-weight: 400; }
-#attach:hover { color: var(--fg); border-color: var(--dim); }
+  color: var(--fg); background: var(--bg); border: 1px solid var(--line); min-width: 0; min-height: 0; }
 #form.drop .field { outline: 1px dashed var(--accent); outline-offset: -3px; }
 .pics { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .pic { display: block; line-height: 0; }
 .pic img { max-width: min(100%, 360px); max-height: 240px; object-fit: contain; border: 1px solid var(--line); }
-.row { position: absolute; right: 10px; bottom: 12px; display: flex; gap: 6px; align-items: flex-end; }
-.row button { height: 1.6em; line-height: calc(1.6em - 2px); padding: 0 10px; font-size: 15px; }
-#send { background: none; border-color: var(--line); color: var(--dim); font-family: var(--mono); font-weight: 400; }
-#send:hover:not(:disabled), #text:not(:placeholder-shown) ~ .row #send { color: var(--fg); border-color: var(--dim); }
-#stop { background: none; color: var(--bad); border-color: var(--line); }
-#stop:hover { border-color: var(--bad); }
+.row { display: flex; gap: 4px; align-items: center; margin-left: auto; flex: none; }
+#send { color: var(--dim); font-size: 15px; }
+.field:has(#text:not(:placeholder-shown)) #send, .field:has(.chip) #send { color: var(--accent); }
+#stop { color: var(--bad); }
 
 /* dialogs: the palette and the settings */
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); color: inherit; padding: 0;
@@ -273,18 +274,16 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   #sessions-link { display: inline-flex; align-items: center; height: 100%; padding: 0 12px; color: var(--dim); font: 13px var(--mono); text-decoration: none; flex: none; }
   #open-palette .touch { display: inline; }
   #jump { bottom: calc(var(--form-h, 96px) + 12px); }
-  /* the composer is one bar down to the screen's edge; the home indicator's inset is its own padding */
+  /* the composer reaches the screen's edge; the home indicator's inset is its own padding */
   #form { background: var(--bg-subtle); border-top: 1px solid var(--line-muted); padding: 0 0 env(safe-area-inset-bottom); }
-  .field { background: none; border: 0; display: flex; align-items: flex-end; min-width: 0; }
-  #form textarea { font-size: 16px; line-height: 24px; padding: 12px 8px 12px 12px; min-height: 48px; width: auto; flex: 1 1 0; min-width: 0; }
+  .field { background: none; border: 0; }
+  #form textarea { font-size: 16px; line-height: 24px; padding: 12px 12px 2px; min-height: 38px; }
   html.kb #form { padding-bottom: 0; }
-  .row { position: static; padding: 0; align-self: flex-end; }
-  #attach { position: static; height: 48px; min-width: 52px; line-height: 48px; padding: 0 8px; border: 0; font-size: 18px; align-self: flex-end; }
-  #chips:not(:empty) { padding: 8px 12px 0; }
-  .row button { height: 48px; min-width: 52px; line-height: 48px; padding: 0 12px 0 8px; border: 0; background: none; font-size: 18px; color: var(--dim); }
-  #send, #stop { border: 0; }
-  #text:not(:placeholder-shown) ~ .row #send { color: var(--accent); }
-  #stop { color: var(--bad); }
+  .bar { padding: 0 0 0 0; }
+  .bar button { height: var(--tap); min-width: var(--tap); padding: 0 10px; }
+  #attach { font-size: 22px; padding: 0 12px; }
+  .row button { min-width: 52px; font-size: 18px; }
+  .unpic { width: 26px; height: 26px; }
   .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }
   #results .item { min-height: var(--tap); align-items: center; font-size: 15px; -webkit-user-select: none; user-select: none; }
@@ -293,7 +292,6 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   dialog#settings .head button { min-height: var(--tap); min-width: var(--tap); }
   a.sref { padding: 6px 8px; margin: -6px 0; }
   .tool pre { max-height: 38dvh; }
-  dialog { transform: translateY(var(--vvtop, 0px)); }
   /* with the keyboard up, leave room for the form-accessory bar iOS draws above it */
   html.kb dialog#palette { max-height: calc(var(--vvh, 100dvh) - 16px - 52px); }
   dialog#palette { margin-top: 8px; max-height: min(60dvh, calc(var(--vvh, 100dvh) - 16px)); }

@@ -85,7 +85,16 @@ async function portrait(name) {
       openRight: o.right - parseFloat(getComputedStyle(document.getElementById("open-palette")).paddingRight), vw: innerWidth };
   });
   check(Math.abs(lv.headMid - lv.btnMid) <= 1.5, `the Commands button is centered in the header (${lv.btnMid} vs ${lv.headMid})`);
-  check(Math.abs(lv.sendMid - lv.line) <= 1.5, `Send is centered on the text's line (${lv.sendMid} vs ${lv.line})`);
+  const bar = await p.evaluate(() => {
+    const r = (id) => document.getElementById(id).getBoundingClientRect();
+    const mid = (x) => Math.round((x.top + x.bottom) / 2);
+    return { send: mid(r("send")), attach: mid(r("attach")), chip: mid(r("model-chip")), textBottom: r("text").bottom, sendTop: r("send").top,
+      chipText: document.getElementById("model-chip").textContent.trim() };
+  });
+  check(bar.send === bar.attach && bar.chip === bar.send && bar.sendTop >= bar.textBottom - 1, `+, the model and Send share one bar under the text (${bar.attach}, ${bar.chip}, ${bar.send})`);
+  check(bar.chipText !== "", `the bar names the model ("${bar.chipText}")`);
+  await tall(p, "#attach", "the picture button");
+  await tall(p, "#model-chip", "the model chip");
   check(lv.btnBorder === 0 && lv.sendBorder === 0, "the header and composer buttons have no box");
   check(Math.abs(lv.formBottom - lv.vh) <= 1 && lv.bg === "rgb(22, 27, 34)", "the composer's bar reaches the bottom edge with no band under it");
   check(Math.abs(lv.vw - lv.openRight - 12) <= 1, "the Commands label keeps the content's 12 px margin (its touch area reaches past it)");
@@ -177,6 +186,21 @@ async function portrait(name) {
   await p.touchscreen.tap(dev.viewport.width / 2, dev.viewport.height - 6);
   await p.waitForFunction(() => !document.getElementById("palette").open, null, { timeout: 2000 }).catch(() => {});
   check(!(await p.evaluate(() => document.getElementById("palette").open)), "a tap on the backdrop closes the palette");
+
+  // The model chip opens the model picker.
+  await p.tap("#model-chip");
+  await p.waitForSelector('#palette[open] #results .scope[data-scope="Model"]', { timeout: 3000 }).catch(() => {});
+  check(await p.locator('#results .scope[data-scope="Model"]').count() === 1, "a tap on the model chip opens the model picker");
+  await p.evaluate(() => document.getElementById("palette").close());
+
+  // A swipe up on the composer's bar moves nothing: no page drag, no bobbing.
+  const formY = (await p.locator("#form").boundingBox()).y;
+  const bb = await p.locator(".bar").boundingBox();
+  await p.evaluate(() => { window.__ys = []; const f = document.getElementById("form"); const tick = () => { window.__ys.push(f.getBoundingClientRect().top); if (window.__ys.length < 60) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+  await swipe(p, bb.x + bb.width / 2, bb.y + bb.height / 2, 0, -200);
+  const ys = await p.evaluate(() => window.__ys);
+  const spread = Math.max(...ys) - Math.min(...ys);
+  check(spread <= 1 && Math.abs((await p.locator("#form").boundingBox()).y - formY) <= 1 && await p.evaluate(() => scrollY === 0), `a swipe on the composer's bar does not move it (moved ${Math.round(spread)} px)`);
 
   // Settings, by touch: text fields are 16 px, buttons 44 px.
   await p.tap("#open-palette");

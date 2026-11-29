@@ -39,12 +39,7 @@ function fit() {
   if (vv) {
     const root = document.documentElement.style;
     document.body.style.height = Math.round(vv.height) + "px";
-    // iOS pans the visual viewport over the layout one while the keyboard moves; carry the page and
-    // the dialogs with it, so nothing seems to jump.
-    const top = Math.round(vv.offsetTop);
-    document.body.style.transform = top ? "translateY(" + top + "px)" : "";
     root.setProperty("--vvh", Math.round(vv.height) + "px");
-    root.setProperty("--vvtop", top + "px");
   }
   if (scrollY) scrollTo(0, 0);
   document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
@@ -55,6 +50,29 @@ function fit() {
 if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
 addEventListener("resize", fit);
 new ResizeObserver(fit).observe(form);
+
+// A swipe on what does not scroll (the header, the composer's bar, a short composer) must not drag
+// the whole page: iOS would rubber-band it, and the page would bob while the viewport settles.
+// Only the log, lists, code and a composer with more text than shows may take a swipe.
+const SCROLLS = "#scroller, #past, #results, #chips, #settings-body, pre, .returned, .msg.md table";
+document.addEventListener("touchmove", (ev) => {
+  const t = ev.target;
+  if (!(t instanceof Element)) return;
+  if (t === box) { if (box.scrollHeight > box.clientHeight + 1) return; ev.preventDefault(); return; }
+  if (t.closest(SCROLLS)) return;
+  ev.preventDefault();
+}, { passive: false });
+
+// The model, beside the picture button: what the header says, and a tap opens the model picker.
+// (The server swaps #meta whole, so watch the header and read it afresh.)
+const modelChip = $("model-chip");
+function showModel() {
+  const meta = $("meta");
+  const name = meta ? (meta.textContent || "").split(" · ")[0].trim() : "";
+  if (modelChip.textContent !== name) modelChip.textContent = name;
+}
+new MutationObserver(showModel).observe($("top"), { childList: true, subtree: true, characterData: true });
+showModel();
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
 const link = $("link");
@@ -269,6 +287,7 @@ function openPalette() {
   htmx.trigger(q, "palette");
 }
 $("open-palette").addEventListener("click", openPalette);
+modelChip.addEventListener("click", () => { openPalette(); search("model "); });
 q.addEventListener("click", () => { if (q.readOnly) { q.readOnly = false; q.blur(); q.focus(); } });
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); openPalette(); }
