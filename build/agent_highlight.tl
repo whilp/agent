@@ -173,7 +173,7 @@ local function shell(text: string): string
   return table.concat(out, "\n")
 end
 
---- Markdown's inline marks in a line: `code`, **strong**, *emphasis* and [links](url); the rest escaped.
+--- Markdown's inline marks in a line: `code`, strong, emphasis and links; the rest escaped.
 local record Mark
   pat: string
   class: string
