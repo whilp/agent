@@ -271,6 +271,7 @@ local FILES <const>: {{string}} = {
   { "/icon-512.png", "icon-512.png", "image/png" },
   { "/icon-maskable.png", "icon-maskable.png", "image/png" },
   { "/apple-touch-icon.png", "apple-touch-icon.png", "image/png" },
+  { "/editors.html", "editors.html", "text/html; charset=utf-8" },
 }
 
 --- The paths a request without the cookie may have: the login, and the
