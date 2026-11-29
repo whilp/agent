@@ -65,6 +65,8 @@ local record View
     group: string
     label: string
     hint?: string
+    --- Detail columns, shown right of the label in order (a picker's price, size, state ...).
+    cols?: {string}
     --- More words the search matches.
     words?: string
     --- "post" is a command to /ui/do (`cmd` and `arg`); "get" loads a fragment into `target`.
@@ -86,6 +88,7 @@ local record View
   end
 
   new: function(): View.State
+  cols: function(cols?: {string}): string
   palette: function(items: {View.Item}, query: string): string
   scope: function(items: {View.Item}, query: string): View.Scope
   THEMES: {View.Theme}
@@ -709,6 +712,14 @@ function View.scope(items: {View.Item}, query: string): View.Scope
   return { group = found, words = rest }
 end
 
+--- The detail columns of a palette row, as small spans that line up from row to row.
+function View.cols(cols?: {string}): string
+  if cols == nil then return "" end
+  local out: mut {string} = {}
+  for _, c in ipairs(cols) do out[#out + 1] = '<span class="col">' .. esc(c) .. "</span>" end
+  return '<span class="cols">' .. table.concat(out) .. "</span>"
+end
+
 function View.palette(items: {View.Item}, query: string): string
   local out: mut {string} = {}
   local group = ""
@@ -775,7 +786,8 @@ function View.palette(items: {View.Item}, query: string): string
         attrs[#attrs + 1] = 'hx-post="/ui/do" hx-swap="none" hx-vals="' .. Html.raw_attr(Html.escape_attr(vals)) .. '"'
       end
       out[#out + 1] = "<button " .. table.concat(attrs, " ") .. ">" .. marked(item.label, wanted) ..
-        (if item.hint ~= nil and item.hint ~= "" then " <small>" .. esc(item.hint) .. "</small>" else "" end) .. "</button>"
+        (if item.hint ~= nil and item.hint ~= "" then " <small>" .. esc(item.hint) .. "</small>" else "" end) ..
+        View.cols(item.cols) .. "</button>"
     end
   end
   if shown == 0 then out[#out + 1] = '<div class="empty">nothing matches</div>' end

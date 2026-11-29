@@ -35,6 +35,7 @@ local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
+local Models = require("build.agent_models")
 local View = require("build.agent_view")
 local Json = require("cosmic.json")
 local Auth = require("cosmic.agent.auth")
@@ -825,28 +826,66 @@ function Serve.build(options: Serve.Options): Serve.Built
     if free ~= nil then
       items[#items + 1] = { group = "Model", label = "Use model " .. free, hint = wait, words = "model", method = "post", cmd = "model", arg = free, disabled = view.busy }
     end
-    for _, name in ipairs({ "opus", "sonnet", "haiku" }) do
-      local current = view.model:find(name, 1, true) ~= nil
-      items[#items + 1] = { group = "Model", label = "Model: " .. name, hint = if current then "current" else wait end, words = "switch use",
-        method = "post", cmd = "model", arg = name, disabled = view.busy }
-    end
-    -- OpenRouter's list may be fetched over the network: only a search asks for it.
+    -- The model picker: "model " scopes the palette to these rows. The short list (build/agent_models.tl)
+    -- is always offered; OpenRouter's whole list only to a search inside the scope. Its reply tells what
+    -- each model costs and holds, and which curated ids it does not know.
+    local picking = q:match("^%s*model%s") ~= nil
+    local searching = q:match("^%s*model%s+%S") ~= nil
+    local offered: mut {string: {string: Json.Value}} = {}
+    local listed = false
     local models = options.library.models
-    if models ~= nil and #q >= 2 then
+    if models ~= nil and picking then
       local list, _ = models()
       for _, one in ipairs(list or {}) do
         local m = Json.object_of(one)
         local id = if m ~= nil then Json.string_of(m["id"]) else nil end
-        if id ~= nil then
-          local prompt = if m ~= nil then Json.number_of(m["prompt"]) else nil end
-          local price = ""
-          if prompt ~= nil and m ~= nil then
-            price = string.format("$%.2f/$%.2f per M", prompt, Json.number_of(m["completion"]) or 0)
-          end
-          items[#items + 1] = { group = "Model", label = "Model: " .. id, hint = (if id == view.model then "current " else "" end) .. price,
-            words = (if m ~= nil then Json.string_of(m["name"]) or "" else "" end) .. " openrouter", method = "post", cmd = "model", arg = id, disabled = view.busy }
+        if m ~= nil and id ~= nil then offered[id] = m end
+        listed = true
+      end
+    end
+    local function detail(m?: {string: Json.Value}): {string}
+      if m == nil then return {} end
+      local out: mut {string} = {}
+      local prompt = Json.number_of(m["prompt"])
+      if prompt ~= nil then out[#out + 1] = string.format("$%.2f/$%.2f per M", prompt, Json.number_of(m["completion"]) or 0) end
+      local context = Json.number_of(m["context"])
+      if context ~= nil then out[#out + 1] = string.format("%dk ctx", math.floor(context / 1000)) end
+      return out
+    end
+    local settings, _ = options.library.settings()
+    local keyed = settings ~= nil and settings["OPENROUTER_API_KEY"] == true
+    local shown_ids: mut {string: boolean} = {}
+    for _, row in ipairs(Models.ROWS) do
+      shown_ids[row.id] = true
+      local current = view.model == row.id or (not row.routed and view.model:find(row.id, 1, true) ~= nil)
+      local cols: mut {string} = { row.id }
+      local entry = offered[row.id]
+      for _, c in ipairs(detail(entry)) do cols[#cols + 1] = c end
+      local why = ""
+      if row.routed and not keyed then
+        why = "needs OPENROUTER_API_KEY"
+      elseif row.routed and listed and entry == nil then
+        why = "not on OpenRouter"
+      end
+      items[#items + 1] = { group = "Model", label = Models.label(row), hint = if current then "current" elseif why ~= "" then why else wait end,
+        cols = cols, words = row.id .. " " .. row.vendor .. " " .. row.tier .. " switch use" .. (if row.routed then " openrouter" else "" end),
+        method = "post", cmd = "model", arg = row.id, disabled = view.busy or why ~= "" }
+    end
+    if picking and searching then
+      local ids: mut {string} = {}
+      for id in pairs(offered) do ids[#ids + 1] = id end
+      table.sort(ids)
+      for _, id in ipairs(ids) do
+        local m = offered[id]!
+        if shown_ids[id] == nil then
+          items[#items + 1] = { group = "Model", label = "Model: " .. id, hint = if id == view.model then "current" else "" end,
+            cols = detail(m), words = (Json.string_of(m["name"]) or "") .. " openrouter", method = "post", cmd = "model", arg = id,
+            disabled = view.busy or not keyed }
         end
       end
+    elseif picking and not searching then
+      items[#items + 1] = { group = "Model", label = "More: type to search every OpenRouter model, or a vendor/name id",
+        words = "all list", method = "post", cmd = "", disabled = true }
     end
     local working = 0
     for i, one in ipairs(lanes) do

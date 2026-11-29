@@ -279,3 +279,7 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   html.kb dialog#palette { max-height: calc(var(--vvh, 100dvh) - 16px - 52px); }
   dialog#palette { margin-top: 8px; max-height: min(60dvh, calc(var(--vvh, 100dvh) - 16px)); }
 }
+/* Detail columns of a picker row (model price, context ...). */
+#results .item .cols { display: flex; gap: 12px; margin-left: auto; flex: none; font: 11px var(--mono); color: var(--dim); }
+#results .item .cols .col { min-width: 7ch; text-align: right; white-space: nowrap; }
+#results .item small + .cols { margin-left: 0; }

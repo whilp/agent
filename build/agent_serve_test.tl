@@ -788,12 +788,18 @@ local function test_the_palette_searches_on_the_server()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     local all = get(client, "/ui/palette").body
-    assert(all:find("Model: sonnet", 1, true) ~= nil and all:find("Settings", 1, true) ~= nil, all)
+    assert(all:find("Anthropic mid", 1, true) ~= nil and all:find("Settings", 1, true) ~= nil, all)
     assert(all:find("Stop the turn", 1, true) == nil and all:find("openai/gpt-5", 1, true) == nil, all)
     -- A session's first words are text; each opens at its own URL.
     assert(all:find("#2 &lt;b&gt;x&lt;/b&gt;", 1, true) ~= nil and all:find('hx-push-url="/s/4"', 1, true) ~= nil, all)
-    local some = get(client, "/ui/palette", { query = { q = "gpt" } }).body
-    assert(some:find("openai/gpt-5", 1, true) ~= nil and some:find("Model: sonnet", 1, true) == nil, some)
+    -- "model " is the model picker: the short list, with a row for a key it lacks marked; a word
+    -- searches OpenRouter's whole list.
+    local picker = get(client, "/ui/palette", { query = { q = "model " } }).body
+    assert(picker:find("Anthropic large", 1, true) ~= nil and picker:find("deepseek/deepseek-v3.2", 1, true) ~= nil, picker)
+    assert(picker:find("needs OPENROUTER_API_KEY", 1, true) ~= nil and picker:find("openai/gpt-5", 1, true) == nil, picker)
+    assert(picker:find('class="col"', 1, true) ~= nil and picker:find("Settings", 1, true) == nil, picker)
+    local some = get(client, "/ui/palette", { query = { q = "model gpt" } }).body
+    assert(some:find("openai/gpt-5", 1, true) ~= nil and some:find("Anthropic mid", 1, true) == nil, some)
     -- The letters a search found are bold: read the rows' text without that.
     local made = get(client, "/ui/palette", { query = { q = "model x/y" } }).body:gsub("</?b>", "")
     assert(made:find("Use model x/y", 1, true) ~= nil, made)
