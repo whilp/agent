@@ -209,13 +209,18 @@ local function test_a_first_word_naming_a_group_scopes_the_palette()
   assert(scoped:find("#2 fix", 1, true) ~= nil and scoped:find("opus", 1, true) == nil, scoped)
 end
 
---- A child's report to the root folds: its first line shows, and its words are markdown; any other message is text.
+--- A child's report to the root is one line that folds: who, its task, how it ended and the gist of its words;
+--- open, its words are markdown. Any other message is text.
 local function test_a_childs_report_is_a_card_that_folds()
-  local card = View.user("[child #9 · count] finished its turn. Its last words:\n\nThere are **3** <b>.")
-  assert(card:find('<details class="msg report"><summary>[child #9 · count] finished its turn.</summary>', 1, true) ~= nil, card)
+  local card = View.user("[child #9 · count] finished its turn. Its last words:\n\n## Sum\n\nThere are **3** <b>.")
+  assert(card:find('<details class="msg report"><summary><span class="who">#9</span> <span class="task">count</span> ' ..
+    '<span class="state">done</span> <span class="gist">Sum</span></summary>', 1, true) ~= nil, card)
   assert(card:find("<strong>3</strong>", 1, true) ~= nil and card:find("<b>", 1, true) == nil, card)
   local bad = View.user("[child #9] ended its turn early: HTTP 500. It said nothing.")
   assert(bad:find('class="msg report bad"', 1, true) ~= nil and bad:find('class="md"', 1, true) == nil, bad)
+  assert(bad:find('<span class="who">#9</span> <span class="state">stopped: HTTP 500.</span></summary>', 1, true) ~= nil, bad)
+  local odd = View.user("[child #9] did not start: no key")
+  assert(odd:find('<span class="state">did not start: no key</span>', 1, true) ~= nil, odd)
   assert(View.user("[child me] <i>") == '<div class="msg user">[child me] &lt;i&gt;</div>', View.user("[child me] <i>"))
 end
 
@@ -297,4 +302,18 @@ local function test_a_fresh_page_is_cleared_first()
     assert(html:find(part, 1, true) ~= nil, part)
   end
   assert(View.notice("no <way>") == '<div class="note bad" role="alert">no &lt;way&gt;</div>')
+end
+
+--- Each message from the person (or another session) counts: a prompt's box carries its count in the run, which
+--- a fork counts back from; in a kept session's view, its place in the session.
+local function test_a_prompt_names_its_turn_for_a_fork()
+  local state = View.new()
+  local one = View.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
+  assert(one[1]!.data:find('<div class="msg user" data-turn="1">go</div>', 1, true) ~= nil, one[1]!.data)
+  local _ = View.render(state, '{"type":"message","message":{"role":"user","content":"[from #3] hi"}}')
+  local three = View.render(state, '{"type":"message","message":{"role":"user","content":"again"}}')
+  assert(state.prompts == 3 and three[1]!.data:find('data-turn="3">again', 1, true) ~= nil, three[1]!.data)
+  local past = View.past(4, "m", { { role = "user", content = "a" }, { role = "assistant", content = "b" },
+    { role = "user", content = "c" } }, {})
+  assert(past:find('<div class="msg user" data-session="4" data-seq="3">c</div>', 1, true) ~= nil, past)
 end

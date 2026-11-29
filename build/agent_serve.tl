@@ -116,6 +116,9 @@ local record Serve
     archive?: function(id: integer, on: boolean): boolean, string
     --- Names session `id` `name` ("" lets its name go): true, or false and why. Nil where none may be.
     rename?: function(id: integer, name: string): boolean, string
+    --- A new session, a child of `parent`, that holds the first `keep` messages of session `id` and goes on with
+    --- `model` ([`Sessions.fork`]): its id, or nil and why. Nil where none may be made.
+    fork?: function(id: integer, keep: integer, model: string, parent: integer): integer?, string
   end
 
   --- What [`Serve.main`] takes.
@@ -802,6 +805,46 @@ function Serve.build(options: Serve.Options): Serve.Built
     return res
   end
 
+  --- A fork from a prompt: a new child of the root that holds what came before the prompt, opened live. `given`
+  --- names the prompt: "turn <n>", the nth message from the person this run of the request's live session
+  --- showed (View's data-turn), or "<session> seq <n>", the nth message of a kept session (data-seq).
+  local function fork_from(req: Web.Request, given: string): Web.Response
+    local fork, wake = options.library.fork, options.wake
+    if fork == nil or wake == nil then return ui_fail("this page forks no session") end
+    if root.view.session == 0 then return ui_fail("the root session has not started") end
+    local session, seq_text = given:match("^(%d+) seq (%d+)$")
+    local turn = given:match("^turn (%d+)$")
+    local lane = lane_of(req) or root
+    local id = if session ~= nil then id_of(session) elseif turn ~= nil then lane.view.session else nil end
+    if id == nil or id == 0 then return ui_fail("name the prompt to fork from") end
+    local loaded, why = options.library.load(id)
+    if loaded == nil then return ui_fail(why) end
+    local at: integer? = if seq_text ~= nil then id_of(seq_text) else nil end
+    if turn ~= nil then
+      -- The run showed the last of the session's messages from the person: count back from them.
+      local from_person: mut {integer} = {}
+      for i, one in ipairs(loaded.messages) do
+        local m = Json.object_of(one)
+        local blocks = if m ~= nil then Json.array_of(m["content"]) else nil end
+        local first = if blocks ~= nil then Json.object_of(blocks[1]) else nil end
+        if m ~= nil and m["role"] == "user" and not (first ~= nil and first["type"] == "tool_result") then
+          from_person[#from_person + 1] = i
+        end
+      end
+      local back = lane.view.prompts - (id_of(turn) or 0)
+      at = if back >= 0 then from_person[#from_person - back] else nil end
+    end
+    if at == nil or at < 1 or at > #loaded.messages then return ui_fail("that prompt is not in session #" .. tostring(id)) end
+    local made, fork_why = fork(id, at - 1, if lane.view.session == id and lane.view.model ~= "" then lane.view.model else loaded.model end,
+      root.view.session)
+    if made == nil then return ui_fail("the fork: " .. fork_why) end
+    local rename = options.library.rename
+    if rename ~= nil then local _, _ = rename(made, "fork of #" .. tostring(id)) end
+    local ok, wake_why = wake(made, root.view.session)
+    if not ok then return ui_fail("session #" .. tostring(made) .. " did not start: " .. wake_why) end
+    return go_to(req, "/s/" .. tostring(made))
+  end
+
   local function ui_form(req: Web.Request): Url.Query?
     local body, _ = req:text()
     if body == nil or #body > MAX_COMMAND then return nil end
@@ -1131,6 +1174,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
         return Web.empty(204)
       end
+      if cmd == "fork" then return fork_from(req, given) end
       local lane = lane_for(req)
       if lane == nil then return ui_fail("that session is not live") end
       if cmd == "stop" then return ui_send(lane, "abort") end

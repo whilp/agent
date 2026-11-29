@@ -1749,6 +1749,14 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       if not ok then return false, rename_why end
       return true, ""
     end,
+    fork = function(id: integer, keep: integer, model: string, parent: integer): integer?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local made, fork_why = Sessions.fork(db, id, here, model, Clock.now_ns() // Clock.seconds(1), keep, parent)
+      local _, _ = db:close()
+      if made == nil then return nil, fork_why end
+      return made, ""
+    end,
     load = function(id: integer): Sessions.Loaded?, string
       local db, why = store(r)
       if db == nil then return nil, why end

@@ -54,6 +54,8 @@ local function kept_sessions(): mut {Sessions.Summary}
   return out
 end
 
+local forks = 0
+
 local library: Serve.Library = {
   list = function(): {Sessions.Summary}?, string
     if broken then return nil, "the sessions store is locked" end
@@ -72,7 +74,26 @@ local library: Serve.Library = {
     if ok == nil then return false, tostring(why) end
     return true, ""
   end,
+  fork = function(id: integer, keep: integer, _model: string, parent: integer): integer?, string
+    if kept_at == nil then return nil, "set FAKE_SESSIONS to fork" end
+    forks = forks + 1
+    local made = 300 + forks
+    local ok, why = Fs.append(kept_at, assert(Json.encode({ id = made, parent = parent,
+      first = "fork of #" .. tostring(id) .. " after " .. tostring(keep) .. " messages" })) .. "\n")
+    if ok == nil then return nil, tostring(why) end
+    return made, ""
+  end,
   load = function(id: integer): Sessions.Loaded?, string
+    if id <= 0 then return nil, "no session " .. tostring(id) end
+    if id == 7 or id >= 100 then
+      -- A live session's store: as many prompts as a playtest sends, each answered.
+      local many: mut {Json.Value} = {}
+      for i = 1, 40 do
+        many[#many + 1] = { role = "user", content = "prompt " .. tostring(i) }
+        many[#many + 1] = { role = "assistant", content = text("answer " .. tostring(i)) }
+      end
+      return { model = "claude-sonnet-4-5", restarts = 0, ended = true, messages = many }, ""
+    end
     if id < 4 or id > 6 then return nil, "no session " .. tostring(id) end
     return { model = "claude-opus-4-5", restarts = 0, ended = true, messages = {
       { role = "user", content = "Question of session " .. tostring(id) },

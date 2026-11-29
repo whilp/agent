@@ -700,7 +700,7 @@ local function test_the_page_is_sent_its_events_as_html()
     local first = ui_wrote(body, 5)
     assert(first:find('event: log\ndata: <div id="log" hx-swap-oob="innerHTML"></div>', 1, true) ~= nil, first)
     assert(first:find('<span id="session" hx-swap-oob="true"><span class="sid">7</span></span>', 1, true) ~= nil, first)
-    assert(first:find('<div class="msg user">&lt;i&gt;hi&lt;/i&gt;</div>', 1, true) ~= nil, first)
+    assert(first:find('<div class="msg user" data-turn="1">&lt;i&gt;hi&lt;/i&gt;</div>', 1, true) ~= nil, first)
     assert(first:find("<strong>ok</strong>", 1, true) ~= nil and first:find('id="t-t1"', 1, true) ~= nil, first)
     assert(first:find("event: delta", 1, true) == nil, first)
     -- A delta shows no half-written words: the first marks that words come, and an ended block shows rendered.
@@ -1011,6 +1011,67 @@ local function test_a_kept_session_is_continued_and_archived()
     local back = ui_post(client, "/ui/do", { cmd = "continue", arg = "12" }, page)
     assert(back.headers["hx-redirect"] == "/s/12" and archived[12] == false and woken[2] == "12@0", back.body)
     assert(ui_post(client, "/ui/do", { cmd = "archive", arg = "7" }, page).headers["hx-retarget"] == "#notice")
+  end)
+end
+
+--- A fork from a prompt holds what came before it: a prompt of this run is counted back from the last the run
+--- showed (a tool's result is no prompt), one of a kept session's view is its place there; the fork is a child of
+--- the root, named for what it came from, and the page goes to it.
+local function test_a_fork_from_a_prompt_holds_what_came_before_it()
+  local forked: mut {string} = {}
+  local woken: mut {string} = {}
+  local names: mut {integer: string} = {}
+  local result: Json.Value = { role = "user", content = { { type = "tool_result", tool_use_id = "t", content = "out" } } }
+  local library: Serve.Library = {
+    list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set,
+    load = function(id: integer): Sessions.Loaded?, string
+      if id ~= 7 then return nil, "no session " .. tostring(id) end
+      -- An earlier run's prompt, then this run's two: the second with a tool call between.
+      return { model = "kept", restarts = 0, ended = true, messages = {
+        { role = "user", content = "old" }, { role = "assistant", content = "a" },
+        { role = "user", content = "one" }, { role = "assistant", content = "b" }, result, { role = "assistant", content = "c" },
+        { role = "user", content = "two" }, { role = "assistant", content = "d" } } }, ""
+    end,
+    fork = function(id: integer, keep: integer, model: string, parent: integer): integer?, string
+      local said = tostring(id) .. ":" .. tostring(keep) .. ":" .. model .. "@" .. tostring(parent)
+      forked[#forked + 1] = said
+      return 20 + #forked, ""
+    end,
+    rename = function(id: integer, name: string): boolean, string
+      names[id] = name
+      return true, ""
+    end,
+  }
+  local built: Serve.Built? = nil
+  built = Serve.build{
+    token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end,
+    wake = function(id: integer, parent: integer): boolean, string
+      local said = tostring(id) .. "@" .. tostring(parent)
+      woken[#woken + 1] = said
+      local lane = assert(built).lane(function(_line: string): boolean, string return true, "" end, parent, "")
+      lane.feed('{"type":"session","id":' .. tostring(id) .. '}')
+      return true, ""
+    end,
+  }
+  local fx = assert(built)
+  fx.feed('{"type":"session","id":7,"model":"m"}')
+  fx.feed('{"type":"message","message":{"role":"user","content":"one"}}')
+  fx.feed('{"type":"message","message":{"role":"user","content":"two"}}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local page: {string: string} = { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" }
+    local went = ui_post(client, "/ui/do", { cmd = "fork", arg = "turn 2" }, page)
+    assert(went.headers["hx-redirect"] == "/s/21" and forked[1] == "7:6:m@7" and woken[1] == "21@7", went.body)
+    assert(names[21] == "fork of #7")
+    local first = ui_post(client, "/ui/do", { cmd = "fork", arg = "turn 1" }, page)
+    assert(first.headers["hx-redirect"] == "/s/22" and forked[2] == "7:2:m@7", forked[2])
+    local kept = ui_post(client, "/ui/do", { cmd = "fork", arg = "7 seq 1" }, page)
+    assert(kept.headers["hx-redirect"] == "/s/23" and forked[3] == "7:0:m@7", forked[3])
+    for _, bad in ipairs({ "turn 3", "7 seq 9", "8 seq 1", "nonsense" }) do
+      assert(ui_post(client, "/ui/do", { cmd = "fork", arg = bad }, page).headers["hx-retarget"] == "#notice", bad)
+    end
+    assert(#forked == 3)
   end)
 end
 

@@ -46,6 +46,9 @@ local record View
     --- blocks (paragraphs, lists, closed code blocks), rendered, never raw Markdown half written.
     mut live: string
     mut settled: integer
+    --- How many messages from the person (or another session) this run has shown: a prompt's
+    --- data-turn, which a fork counts back from (Serve's "fork" command).
+    mut prompts: integer
   end
 
   --- One SSE event for the page.
@@ -151,6 +154,10 @@ local record View
   --- A person's message, escaped; a child session's report to the root ("[child #9 · task] finished its turn. Its
   --- last words:" and them, as serve sends it) is a card that folds: its first line, and its words as markdown.
   user: function(text: string, pictures?: string): string
+  --- A child session's report as one line ("#9 count · done" and the gist of its words) that folds open to them.
+  report: function(head: string, rest: string): string
+  --- A person's prompt as `user` draws it, with `attrs` on its box; a peer's message or a report is left as it is.
+  turn: function(html: string, attrs: string): string
   --- `text` escaped for HTML, as markup that may be joined to the page's.
   escape: function(text: string): string
   --- `text` cut to at most `limit` bytes, at a character's edge.
@@ -174,7 +181,7 @@ View.LIMIT = 8000
 
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, context = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
-    changes = {}, live = "", settled = 0 }
+    changes = {}, live = "", settled = 0, prompts = 0 }
 end
 
 function View.escape(text: string): string
@@ -197,11 +204,48 @@ function View.user(text: string, pictures?: string): string
     head, rest = text, ""
   end
   if head == nil or rest == nil then return '<div class="msg user">' .. esc(text) .. "</div>" end
+  return View.report(head, rest)
+end
+
+--- `head` is "[child #9 · count] finished its turn. Its last words:" (or "[child #9] ended its turn early: why").
+function View.report(head: string, rest: string): string
+  local id, name, what = head:match("^%[child #(%d+) · (.-)%] (.*)$")
+  if id == nil then
+    id, what = head:match("^%[child #(%d+)%] (.*)$")
+    name = ""
+  end
   local ok = head:find("finished its turn", 1, true) ~= nil
-  head = head:gsub(" Its last words:$", "")
+  local state = what or head
+  if ok then
+    state = "done"
+  else
+    state = state:gsub("^ended its turn early: ", "stopped: ")
+    state = state:gsub(" It said nothing%.$", "")
+  end
+  state = state:gsub(" Its last words:$", "")
+  -- The gist: the first line of its words that says something, its Markdown marks dropped.
+  local gist = ""
+  for line in (rest .. "\n"):gmatch("([^\n]*)\n") do
+    local plain = line:gsub("[*_`#>|]", "")
+    plain = plain:gsub("^%s*[-+]%s+", "")
+    plain = plain:match("^%s*(.-)%s*$") or ""
+    if plain ~= "" then
+      gist = plain
+      break
+    end
+  end
+  local summary = '<span class="who">#' .. (id or "?") .. "</span>" ..
+    (if name ~= nil and name ~= "" then ' <span class="task">' .. esc(name) .. "</span>" else "" end) ..
+    ' <span class="state">' .. esc(state) .. "</span>" ..
+    (if gist ~= "" then ' <span class="gist">' .. esc(View.cut(gist, 200)) .. "</span>" else "" end)
   local body = if rest ~= "" then '<div class="md">' .. Highlight.markdown(Html.raw(Markdown.html(rest))) .. "</div>" else "" end
-  return '<details class="msg report' .. (if ok then "" else " bad" end) .. '"><summary>' .. esc(head) .. "</summary>" ..
+  return '<details class="msg report' .. (if ok then "" else " bad" end) .. '"><summary>' .. summary .. "</summary>" ..
     body .. "</details>"
+end
+
+function View.turn(html: string, attrs: string): string
+  if html:sub(1, 21) ~= '<div class="msg user"' then return html end
+  return '<div class="msg user" ' .. attrs .. html:sub(22)
 end
 
 --- `text` cut to at most `limit` bytes, at a character's edge.
@@ -686,7 +730,10 @@ function View.render(state: View.State, line: string): {View.Out}
     state.busy = true
     state.replied = false
     state.unfinished = false
-    return log(View.user(words(message["content"]), pictures_of(message["content"], state.session)) .. clear_resume() .. View.actions(state, true))
+    state.prompts = state.prompts + 1
+    local said = View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.session)),
+      'data-turn="' .. tostring(state.prompts) .. '"')
+    return log(said .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
     state.model = model
@@ -1066,7 +1113,9 @@ function View.history(id: integer, messages: {Json.Value}, html: {Json.Value}): 
       else
         local text = words(message["content"])
         local pics = pictures_of(message["content"], id)
-        if text ~= "" or pics ~= "" then parts[#parts + 1] = View.user(text, pics) end
+        if text ~= "" or pics ~= "" then
+          parts[#parts + 1] = View.turn(View.user(text, pics), 'data-session="' .. tostring(id) .. '" data-seq="' .. tostring(i) .. '"')
+        end
       end
     end
   end
