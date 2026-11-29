@@ -568,7 +568,13 @@ details.msg.report[open] > summary .gist { display: none; }
 @media (pointer: coarse), (hover: none) { .frow { min-height: var(--tap); align-items: center; } }
 
 /* OK?: a session's proposal holds the line until it is answered */
-#ask[hidden] { display: none; }
+#ask[hidden], #secret[hidden] { display: none; }
+#secret { display: flex; gap: 8px; align-items: center; padding: 10px 14px 0; min-width: 0; font: 600 var(--t-ui) var(--sans); color: var(--warn); }
+#secret .ico { flex: none; }
+#secret .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#secret button { margin-left: auto; background: none; border: 0; padding: 0 4px; font: 400 var(--t-small) var(--sans); color: var(--dim); flex: none; }
+#form.secret .field { border-color: var(--warn); }
+#form.secret #text { -webkit-text-security: disc; font-family: var(--mono); }
 #ask { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px 0; min-width: 0; font-size: var(--t-ui); }
 #ask .okq { font: 600 var(--t-ui) var(--sans); color: var(--warn); flex: none; }
 #ask .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }

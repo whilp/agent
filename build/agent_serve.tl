@@ -251,6 +251,9 @@ local record Serve
   COMMANDS: {string: boolean}
   --- The most events kept for a page that loads late.
   KEPT: integer
+  --- What the line's rows carry in place of a secret typed after /connect <service>: the page puts the secret
+  --- there as it posts, so a secret never goes in a URL (the line asks for its rows by GET) or in the page's rows.
+  SECRET: string
   --- The most bytes of events kept.
   KEPT_BYTES: integer
   --- The longest event the page is sent whole.
@@ -296,6 +299,7 @@ end
 
 Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, model = true, abort = false, resume = false }
 Serve.KEPT = 2000
+Serve.SECRET = Line.SECRET
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
@@ -1114,19 +1118,47 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What a function prints, added to the end of the log.
-  local function to_log(name: string, body: string): Web.Response
-    local res = ui_html(View.fn(name, body))
-    local ok, _ = Htmx.apply(res, { retarget = "#log", reswap = "beforeend" })
-    if not ok then return ui_fail("the log") end
-    return res
-  end
-
   --- /connect's settings: the secret each service keeps, and what it is called.
   local CONNECT: {string: {string}} = {
     github = { "GITHUB_TOKEN", "GitHub", "token" },
     openrouter = { "OPENROUTER_API_KEY", "OpenRouter", "key" },
     anthropic = { "ANTHROPIC_API_KEY", "Anthropic", "key" },
   }
+
+  --- A function's result as the log shows it, kept with the lane's events so a page that loads afresh shows it too.
+  --- No secret is kept or shown: the saved ones (/connect's) are cut out of it, whatever made it.
+  local function fn_html(req: Web.Request, name: string, body: string): string
+    local html = View.fn(name, body)
+    local value = options.library.value
+    if value ~= nil then
+      for _, spec in pairs(CONNECT) do
+        local secret = value(spec[1]!)
+        if secret ~= nil and #secret >= 8 then
+          local at = html:find(secret, 1, true)
+          while at ~= nil do
+            html = html:sub(1, at - 1) .. "(a secret)" .. html:sub(at + #secret)
+            at = html:find(secret, at, true)
+          end
+        end
+      end
+    end
+    local lane = lane_of(req)
+    if lane ~= nil then
+      -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.
+      if #lane.kept.events >= Serve.KEPT or lane.kept.total + #html > Serve.KEPT_BYTES then
+        lane.kept, lane.cut, lane.cut_open = new_kept(), lane.saved, lane.view.open
+      end
+      keep_event(lane.kept, { event = "log", data = html })
+    end
+    return html
+  end
+
+  local function to_log(req: Web.Request, name: string, body: string): Web.Response
+    local res = ui_html(fn_html(req, name, body))
+    local ok, _ = Htmx.apply(res, { retarget = "#log", reswap = "beforeend" })
+    if not ok then return ui_fail("the log") end
+    return res
+  end
 
   --- What /connect prints with no token: where each service stands, or one service's, with what connects it.
   local function connections(only?: string, said?: string): string?, string
@@ -1175,7 +1207,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       ran(req, "/connect")
       local html, why = connections()
       if html == nil then return ui_fail(why) end
-      return to_log("connect", html)
+      return to_log(req, "connect", html)
     end
     service = service:lower()
     local spec = CONNECT[service]
@@ -1196,7 +1228,11 @@ function Serve.build(options: Serve.Options): Serve.Built
       if changed ~= nil then changed() end
       local html, hwhy = connections(service, label .. " is disconnected.")
       if html == nil then return ui_fail(hwhy) end
-      return to_log("connect " .. service, html)
+      return to_log(req, "connect " .. service, html)
+    end
+    if rest == Serve.SECRET then
+      -- The page puts the secret here from the line as it posts; it never did.
+      return ui_fail("type the " .. secret .. " in the line, then pick its row")
     end
     if rest ~= "" then
       if #rest > Settings.MAX_VALUE or rest:find("%s") ~= nil then
@@ -1208,7 +1244,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if changed ~= nil then changed() end
       local html, hwhy = connections(service, "The " .. label .. " " .. secret .. " is saved. Sessions started from now on use it.")
       if html == nil then return ui_fail(hwhy) end
-      return to_log("connect " .. service, html)
+      return to_log(req, "connect " .. service, html)
     end
     ran(req, "/connect " .. service)
     if service == "github" then
@@ -1222,12 +1258,12 @@ function Serve.build(options: Serve.Options): Serve.Built
           if started == nil then return ui_fail(why) end
           st = started
         end
-        return to_log("connect github", View.github(st))
+        return to_log(req, "connect github", View.github(st))
       end
     end
     local html, why = connections(service)
     if html == nil then return ui_fail(why) end
-    return to_log("connect " .. service, html)
+    return to_log(req, "connect " .. service, html)
   end
 
   --- /context [tokens]: the session length to aim for, shown or set.
@@ -1236,7 +1272,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if given == "" then
       ran(req, "/context")
       local now = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
-      return to_log("context", '<p>The session length to aim for is ' .. tostring(now) .. ' tokens. /context &lt;tokens&gt; sets it.</p>')
+      return to_log(req, "context", '<p>The session length to aim for is ' .. tostring(now) .. ' tokens. /context &lt;tokens&gt; sets it.</p>')
     end
     local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
     if n == nil or n <= 0 then
@@ -1247,7 +1283,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if not ok then return ui_fail(why) end
     local changed = options.changed
     if changed ~= nil then changed() end
-    return to_log("context", "<p>The session length to aim for is now " .. tostring(n) .. " tokens.</p>")
+    return to_log(req, "context", "<p>The session length to aim for is now " .. tostring(n) .. " tokens.</p>")
   end
 
   local function ui_github(st: Serve.GithubState?, why?: string): Web.Response
@@ -1703,16 +1739,16 @@ function Serve.build(options: Serve.Options): Serve.Built
       local name = req.params["name"] or ""
       if name == "sessions" or name == "events" then ran(req, "/" .. name) end
       if name == "sessions" then
-        return ui_html(View.fn(name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000)))
+        return ui_html(fn_html(req, name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000)))
       elseif name == "usage" then
         local read = options.library.usage
         if read == nil then return ui_fail("this page shows no usage") end
         local info, why = read()
         if info == nil then return ui_fail("usage: " .. why) end
-        return ui_html(View.fn(name, Usage.html(info)))
+        return ui_html(fn_html(req, name, Usage.html(info)))
       elseif name == "events" then
         if store == nil then return ui_fail("this server keeps no events") end
-        return ui_html(View.fn(name, Events.html(Events.summary(store))))
+        return ui_html(fn_html(req, name, Events.html(Events.summary(store))))
       end
       return ui_fail("not a function: /" .. name)
     end),

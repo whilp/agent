@@ -276,12 +276,24 @@ function grow() {
   box.style.height = Math.min(box.scrollHeight, innerHeight * 0.4) + "px";
 }
 const DRAFT = "agent-draft";
-try { setVal(localStorage.getItem(DRAFT) || ""); } catch (err) { /* no storage */ }
+// Secrets: "/connect <service> <token>" is the one way a secret comes in, and the token goes only in the body of
+// that one POST. Never in a URL (the line asks for its rows with "<secret>" in its place, and the row's post puts
+// the token back from the line), never in the draft kept in storage, never in a prompt to the model. The server
+// shows and keeps none of it.
+let secretFor = null; // the service the line takes a secret for (below)
+const SECRET = /^(\s*\/?connect\s+(\S+)\s+)(?!off\s*$)(\S+)\s*$/i;
+const PLACE = "<secret>";
+function secretOf(text) { const m = SECRET.exec(text); return m && m[3] !== PLACE ? { service: m[2], secret: m[3] } : null; }
+function keepDraft(text) {
+  if (secretFor) return;
+  try { if (secretOf(text)) localStorage.removeItem(DRAFT); else localStorage.setItem(DRAFT, text); } catch (err) { /* no storage */ }
+}
+try { const kept = localStorage.getItem(DRAFT) || ""; setVal(secretOf(kept) ? "" : kept); } catch (err) { /* no storage */ }
 grow();
 box.addEventListener("input", () => {
   grow();
   typed();
-  try { localStorage.setItem(DRAFT, val()); } catch (err) { /* no storage */ }
+  keepDraft(val());
 });
 box.addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && !coarse) {
@@ -401,13 +413,24 @@ function dropPending() { for (const p of log.querySelectorAll(".msg.sending")) p
 // live, its page opens with the draft still in the line, and Enter sends it.
 function keptId() { const bar = document.querySelector("#past #pastbar[data-kept]"); return bar ? bar.dataset.kept : null; }
 form.addEventListener("htmx:beforeRequest", (ev) => {
-  if (ev.target !== form || !keptId() || !slash.hidden || val().trim().startsWith("/")) return;
+  if (ev.target !== form || secretFor || !keptId() || !slash.hidden || val().trim().startsWith("/")) return;
   ev.preventDefault();
   if (val().trim() !== "") command("continue", keptId());
 });
 form.addEventListener("htmx:beforeRequest", (ev) => {
   if (ev.target !== form || ev.defaultPrevented) return;
   const text = val();
+  if (secretFor) { ev.preventDefault(); secretSave(); return; }
+  // A secret typed after /connect goes to /connect, never to the model as a prompt.
+  const found = secretOf(text);
+  if (found) {
+    ev.preventDefault();
+    setVal("");
+    grow();
+    keepDraft("");
+    command("connect", found.service + " " + found.secret);
+    return;
+  }
   if (/^\s*\/(sessions|list)\s*$/i.test(text)) return; // the page's own command, below
   sent = text;
   if (text.trim() !== "") {
@@ -438,7 +461,7 @@ form.addEventListener("htmx:afterRequest", (ev) => {
   if (ev.target !== form) return;
   if (!ev.detail.successful) {
     dropPending();
-    if (sent && val() === "") { setVal(sent); grow(); try { localStorage.setItem(DRAFT, val()); } catch (err) { /* no storage */ } }
+    if (sent && val() === "") { setVal(sent); grow(); keepDraft(val()); }
     return;
   }
   chips.replaceChildren();
@@ -557,8 +580,21 @@ function tell(text) {
 function draft(text) {
   setVal(text);
   grow();
-  try { localStorage.setItem(DRAFT, text); } catch (err) { /* no storage */ }
+  keepDraft(text);
+  maybeSecret();
 }
+// A /connect row carries "<secret>": the token goes in from the line as the row posts, and the line empties.
+document.body.addEventListener("htmx:configRequest", (ev) => {
+  const p = ev.detail.parameters;
+  const arg = p && typeof p.arg === "string" ? p.arg : "";
+  if (ev.detail.path !== "/ui/do" || p.cmd !== "connect" || !arg.endsWith(" " + PLACE)) return;
+  const found = secretOf(val());
+  if (!found) { ev.preventDefault(); return; }
+  p.arg = arg.slice(0, -PLACE.length) + found.secret;
+  setVal("");
+  grow();
+  keepDraft("");
+});
 // The page's own request, as a palette row would send it (its headers come from the body's hx-headers).
 function command(cmd, arg) {
   return htmx.ajax("POST", "/ui/do", { source: document.body, values: { cmd, arg }, swap: "none" });
@@ -688,6 +724,7 @@ function line(text) {
 function unstash() { const s = stash; stash = null; draft(s || ""); }
 function fill(row) { draft(row.dataset.fill); box.focus(); caretEnd(); slashShow(); }
 async function slashShow() {
+  if (secretFor) { slashClose(); return; }
   const query = slashQuery();
   if (query === null || val() === slashShut) { slashClose(); return; }
   slashShut = "";
@@ -696,7 +733,8 @@ async function slashShow() {
   try { base = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { /* none */ }
   let html = null;
   try {
-    const res = await fetch("/ui/line?text=" + encodeURIComponent(query), { headers: { ...base, "HX-Request": "true", "HX-Current-URL": location.href } });
+    const ask = secretOf(query) ? query.replace(SECRET, "$1" + PLACE) : query;
+    const res = await fetch("/ui/line?text=" + encodeURIComponent(ask), { headers: { ...base, "HX-Request": "true", "HX-Current-URL": location.href } });
     html = res.ok ? await res.text() : null;
   } catch (err) { /* the server is away */ }
   if (n !== slashAsked || html === null || slashQuery() === null || slash.querySelector(".htmx-request")) return;
@@ -929,12 +967,12 @@ new MutationObserver(askShow).observe($("log"), { childList: true, subtree: true
 askShow();
 placeholder();
 box.addEventListener("keydown", (ev) => {
-  if (!asking || !slash.hidden || ev.isComposing) return;
+  if (!asking || secretFor || !slash.hidden || ev.isComposing) return;
   if (ev.key === "Enter" && !ev.shiftKey && val().trim() === "") { ev.preventDefault(); ev.stopImmediatePropagation(); answer(true); }
   else if (ev.key === "Escape") { ev.preventDefault(); answer(false); }
 }, true);
 form.addEventListener("htmx:beforeRequest", (ev) => {
-  if (ev.target !== form || !asking || !slash.hidden) return;
+  if (ev.target !== form || !asking || secretFor || !slash.hidden) return;
   if (val().trim() === "") { ev.preventDefault(); answer(true); } else answer(false);
 });
 // Hide the mouse pointer while typing and after 3 s without movement. Fine pointers only.
@@ -957,3 +995,83 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
   }, true);
   idle();
 })();
+
+// The line takes a secret: "/connect <service> " (typed, or completed with Tab) locks it for that one value. A lock
+// and the service's name show over it, the text is masked, spaces are dropped, and nothing of it is kept as a draft
+// or asked of the server for rows. Enter (or Send) saves it with /connect; Esc, or Backspace on an empty line, leaves.
+const SERVICES = { github: ["GitHub", "token"], openrouter: ["OpenRouter", "key"], anthropic: ["Anthropic", "key"] };
+const lock = document.createElement("div");
+lock.id = "secret";
+lock.hidden = true;
+box.before(lock);
+function lockIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "ico");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  const body = document.createElementNS(ns, "rect");
+  for (const [k, v] of Object.entries({ x: "3", y: "7", width: "10", height: "7", rx: "1.5" })) body.setAttribute(k, v);
+  const shackle = document.createElementNS(ns, "path");
+  shackle.setAttribute("d", "M5.5 7V5a2.5 2.5 0 0 1 5 0v2");
+  svg.append(body, shackle);
+  return svg;
+}
+function maybeSecret() {
+  if (secretFor) return;
+  const m = /^\s*\/connect\s+(\S+)\s$/i.exec(val());
+  const service = m && m[1].toLowerCase();
+  if (service && SERVICES[service]) secretOn(service);
+}
+function secretOn(service) {
+  const [label, what] = SERVICES[service];
+  secretFor = service;
+  stash = null;
+  slashClose();
+  setVal("");
+  grow();
+  try { localStorage.removeItem(DRAFT); } catch (err) { /* no storage */ }
+  form.classList.add("secret");
+  box.spellcheck = false;
+  box.setAttribute("autocomplete", "off");
+  box.setAttribute("autocapitalize", "off");
+  box.placeholder = "Paste the " + label + " " + what + ". It is saved, never shown or sent to the model.";
+  const name = document.createElement("span");
+  name.className = "what";
+  name.textContent = label + " " + what;
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", () => { secretOff(); box.focus(); });
+  lock.replaceChildren(lockIcon(), name, cancel);
+  lock.hidden = false;
+  box.focus();
+}
+function secretOff() {
+  secretFor = null;
+  form.classList.remove("secret");
+  lock.hidden = true;
+  lock.replaceChildren();
+  box.spellcheck = true;
+  box.removeAttribute("autocomplete");
+  box.removeAttribute("autocapitalize");
+  setVal("");
+  grow();
+  placeholder();
+}
+function secretSave() {
+  const service = secretFor, value = val().replace(/\s+/g, "");
+  secretOff();
+  if (service && value) command("connect", service + " " + value);
+}
+box.addEventListener("input", () => {
+  if (!secretFor) { maybeSecret(); return; }
+  const v = val().replace(/\s+/g, "");
+  if (v !== val()) setVal(v);
+});
+box.addEventListener("keydown", (ev) => {
+  if (!secretFor || ev.isComposing) return;
+  if (ev.key === "Enter") { ev.preventDefault(); ev.stopImmediatePropagation(); secretSave(); }
+  else if (ev.key === "Escape" || (ev.key === "Backspace" && val() === "")) { ev.preventDefault(); ev.stopImmediatePropagation(); secretOff(); }
+}, true);
+

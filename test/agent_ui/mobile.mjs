@@ -265,8 +265,10 @@ async function portrait(name) {
   await p.fill("#text", "/sessions");
   await p.dispatchEvent("#text", "input");
   await p.waitForSelector("#slash:not([hidden]) .item");
+  const lists = await p.locator("#log .msg.fn .flist").count();
   await p.tap("#send");
-  await p.waitForSelector("#log .msg.fn .flist", { timeout: 5000 }).catch(async (e) => { await shot("dbg-sessions"); console.log("DBG", await p.inputValue("#text"), await p.locator("#slash").innerHTML(), await p.locator("#log .msg.user").count(), sent); throw e; });
+  await p.waitForFunction((n) => document.querySelectorAll("#log .msg.fn .flist").length > n, lists, { timeout: 5000 }).catch(async (e) => { await shot("dbg-sessions"); console.log("DBG", await p.inputValue("#text"), await p.locator("#slash").innerHTML(), await p.locator("#log .msg.user").count(), sent); throw e; });
+  await p.waitForFunction(() => document.getElementById("text").value === "", null, { timeout: 2000 }).catch(() => {});
   check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions and Send prints the sessions into the log and is not sent as a prompt");
   await tall(p, "#log .frow", "a session row in the log");
   await shot("fn-sessions");

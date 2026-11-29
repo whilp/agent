@@ -1596,8 +1596,8 @@ local function test_the_line_completes_connect_and_never_shows_a_token()
     assert(some:find("/connect github", 1, true) ~= nil and some:find("/connect anthropic", 1, true) == nil, some)
     local token = get(client, "/ui/line", { query = { text = "connect github ghp_secret" } }).body
     assert(token:find("save this token", 1, true) ~= nil, token)
-    -- The token is only in the row's values, which post it: never in what the row shows.
-    assert(not token:find(">[^<]*ghp_secret"), token)
+    -- The token is nowhere in the row: it carries "<secret>", which the page fills from the line as it posts.
+    assert(token:find("ghp_secret", 1, true) == nil and token:find("&lt;secret&gt;", 1, true) ~= nil, token)
   end)
 end
 
@@ -1665,5 +1665,36 @@ local function test_a_fresh_page_gets_the_saved_messages_then_the_events_after()
     assert(count(turn, ">go<") == 1 and count(turn, "<strong>now</strong>") == 1, turn)
     assert(turn:find('id="g-1-body"', 1, true)! < turn:find('id="t-t9" hx-swap-oob', 1, true)!, turn)
     assert(third:close())
+  end)
+end
+
+--- What a function you run prints is kept with the session's events, so a page that loads afresh shows it too; and
+--- no secret is in it: a saved one is cut out, and a row's "<secret>" that the page did not fill is refused.
+local function test_your_functions_are_kept_for_a_reload_without_a_secret()
+  local store: mut {string: string} = {}
+  local base = keeping(store)
+  local library: Serve.Library = { list = base.list, load = base.load, settings = base.settings, set = base.set,
+    value = function(name: string): string? return store[name] end }
+  local fx = fixture(library)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    fx.built.feed('{"type":"session","id":7,"model":"m"}')
+    assert(connecting(client, "anthropic sk-ant-12345678").status == 200)
+    assert(connecting(client, "github <secret>").headers["hx-retarget"] == "#notice")
+    -- A secret that turns up in a function's output, whatever put it there, is cut out.
+    store["OPENROUTER_API_KEY"] = "OpenRouter"
+    local shown = connecting(client, "").body
+    assert(shown:find("OpenRouter", 1, true) == nil and shown:find("(a secret)", 1, true) ~= nil, shown)
+    local res = get(client, "/ui/events", { stream = true })
+    local body = assert(res.stream)
+    local text = ""
+    while text:find("(a secret)", 1, true) == nil do
+      local chunk, why = body:read()
+      assert(chunk is string, tostring(why) .. ": " .. text)
+      text = text .. chunk
+    end
+    assert(text:find("The Anthropic key is saved.", 1, true) ~= nil, text)
+    assert(text:find("sk-ant-12345678", 1, true) == nil and text:find("OpenRouter", 1, true) == nil, text)
+    assert(body:close())
   end)
 end

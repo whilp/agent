@@ -297,8 +297,8 @@ check(await once() === 1, "and once after a reload");
 
 // Connections: /connect anthropic <key> saves the key, and the log never shows it.
 await p.focus("#text");
-await p.keyboard.type("/connect anthropic sk-test-secret");
-await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.includes("save this key"));
+await p.keyboard.type("/connect anthropic sk-test-secret"); // the space after the service locks the line for the key
+await p.waitForSelector("#secret:not([hidden])", { timeout: 3000 });
 await p.keyboard.press("Enter");
 await p.waitForSelector("#log .msg.fn .connections >> text=is saved");
 check(await p.inputValue("#text") === "", "/connect prints into the log, and the line is empty after it");
@@ -444,6 +444,46 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
   await p.waitForTimeout(300);
   check(before > 1 && await p.locator("#log > *").count() === before && await p.locator("#log > #bal").count() === 0,
     `a balance refresh leaves the log as it was (${before} entries)`);
+}
+
+// A secret: "/connect anthropic " locks the line for the key alone. The key is masked, never in a URL or the kept
+// draft, Enter saves it with /connect, and a reload shows what /connect printed (kept), never the key.
+{
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  const KEY = "sk-ant-playtest-0123456789";
+  const urls = [];
+  const bodies = [];
+  p.on("request", (r) => { urls.push(r.url()); if (r.method() === "POST") bodies.push(r.postData() || ""); });
+  await p.fill("#text", "");
+  await p.focus("#text");
+  await p.keyboard.type("/connect anthropic ");
+  await p.waitForSelector("#secret:not([hidden])", { timeout: 3000 }).catch(() => {});
+  check(await p.evaluate(() => document.getElementById("form").classList.contains("secret") && document.getElementById("text").value === ""),
+    "/connect anthropic and a space lock the line for the key");
+  check(/Anthropic key/.test(await p.textContent("#secret")), "the lock names the service and what it takes");
+  await p.keyboard.type(KEY);
+  check(await p.evaluate(() => getComputedStyle(document.getElementById("text")).webkitTextSecurity === "disc"), "the key is masked");
+  check(await p.evaluate((k) => !(localStorage.getItem("agent-draft") || "").includes(k), KEY), "the key is not kept as a draft");
+  const saved = p.waitForResponse((r) => r.url().endsWith("/ui/do") && r.request().method() === "POST", { timeout: 5000 }).then(() => true, () => false);
+  await p.keyboard.press("Enter");
+  check(await saved, "Enter saves it with /connect");
+  await p.waitForTimeout(400);
+  check(!urls.some((u) => u.includes(KEY)) && bodies.filter((b) => b.includes(KEY)).length === 1, "the key went in one POST body and in no URL");
+  check(!(await p.evaluate(() => document.getElementById("form").classList.contains("secret"))) && await p.inputValue("#text") === "", "the line is itself again");
+  check(await p.locator("#log .connections").count() > 0, "what /connect printed is in the log");
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  await p.waitForTimeout(800);
+  check(await p.locator("#log .connections").count() > 0, "after a reload, what /connect printed is still in the log");
+  check(!(await p.content()).includes(KEY), "and the key is nowhere on the page");
+  // Esc leaves the lock.
+  await p.focus("#text");
+  await p.keyboard.type("/connect github ");
+  await p.waitForSelector("#secret:not([hidden])", { timeout: 3000 }).catch(() => {});
+  await p.keyboard.press("Escape");
+  check(await p.locator("#secret").isHidden(), "Esc leaves the lock");
+  p.removeAllListeners("request");
 }
 
 // A page out of step with the server (on neo the log went empty, and a turn's updates found none of their parts):
