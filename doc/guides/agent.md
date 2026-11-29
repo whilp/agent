@@ -610,7 +610,8 @@ written before it is shown.
   read only. Where the last turn did not finish, the page offers to
   finish it. The browser can install the page as an app. The token
   and cookie are new each run, so open the printed URL again after a
-  restart.
+  restart. To keep it up in a container on a Mac, reached from your
+  other devices, see [the container guide](agent-container.md).
 - [`cosmic.agent`] runs the loop in a program of your own, with tools
   of its own and its own `before` and `after` hooks.
   [`cosmic.agent.show`] shows its events as the verb does, with a
