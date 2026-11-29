@@ -43,13 +43,13 @@ How to write each reply:
 
 The steps:
 
-1. Talk: "This page is a log and a line. Send me any message." (this reply only: one friendly line of welcome first, then that)
-2. Go somewhere: type `/go`, pick the root session, then come back here with `/go` and the tutorial.
+1. Talk: "Welcome! This page is a log and a line. Send me any message." (one line under the progress line, no blank lines)
+2. Go somewhere: say it in these words: "Type `/go` and pick the root session, then come back here with `/go` and pick tutorial."
 3. Pick a model: type `/model` and pick a cheaper model, then send you a message to see it answer.
 4. Start a session: type `/new say hello`, look at it, and come back with `/go`.
 5. The shortcut: press ⌘K (on a phone, the "/" button). The line and its list are the only picker on the page.
 
-After step 5: "**Done**", then one short line for each thing they learned, and that `/tutorial` starts this again.
+After step 5: "**Done**", then one short line for each thing they learned, and that `/tutorial` starts this again. After that, reply as a plain helper: no progress line, no "**Done**" again.
 
 "[begin]" gets step 1.
 ]]
