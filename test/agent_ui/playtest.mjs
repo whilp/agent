@@ -277,6 +277,65 @@ for (const icon of manifest.icons) {
 }
 check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"), "a 512 PNG icon is in the manifest");
 
+// A kept session continues: its page offers Continue, and then takes a prompt.
+{
+  await p.goto(origin + "/s/6");
+  await p.waitForSelector("#pastbar");
+  await p.keyboard.press("Control+k");
+  await p.keyboard.type("continue");
+  const offered = await p.waitForFunction(() => document.querySelector("#results .item")?.textContent.includes("Continue session #6"), null, { timeout: 8000 }).then(() => true, () => false);
+  check(offered, "a kept session's page offers to continue it");
+  if (offered) {
+    await p.keyboard.press("Enter");
+    const live = await p.waitForSelector("#form", { state: "visible", timeout: 10000 }).then(() => true, () => false);
+    check(live, "continuing a kept session makes its page live");
+    if (live) {
+      await p.waitForSelector("#link.up", { timeout: 10000 }).catch(() => {});
+      await p.fill("#text", "carry on please");
+      await p.keyboard.press("Enter");
+      const replied = await p.waitForSelector("#log .msg.assistant", { timeout: 10000 }).then(() => true, () => false);
+      check(replied, "a continued session answers a prompt");
+      await shot(p, "9-desktop-continued");
+    }
+  } else await p.keyboard.press("Escape");
+}
+
+// A child's page keeps working across a restart of the server under it (the "not live" bug).
+if (process.env.SERVE_MATCH) {
+  const { execSync } = await import("node:child_process");
+  const run = async (query, row) => {
+    await p.keyboard.press("Control+k");
+    await p.keyboard.type(query);
+    await p.waitForFunction((r) => document.querySelector("#results .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(async () => console.log("DBG", query, p.url(), await p.locator("#results").innerHTML()));
+    await p.keyboard.press("Enter");
+  };
+  const note = (text) => p.waitForSelector(`#log .note >> text=${text}`, { timeout: 8000 }).then(() => true, () => false);
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
+  await run("fix the bug", "New child");
+  await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 });
+  await p.waitForSelector("#link.up");
+  const childUrl = p.url();
+  await run("model haiku", "haiku");
+  const first = await note("the next turn uses haiku");
+  await run("model sonnet", "sonnet");
+  check(first && await note("the next turn uses sonnet"), "a child's page switches the model twice");
+  const quiet = errors.length;
+  try { execSync(`pkill -f "${process.env.SERVE_MATCH}"`); } catch (err) { /* already gone */ }
+  for (let i = 0; i < 240; i++) {
+    const up = await p.request.get(origin + "/version").then((r) => r.ok(), () => false);
+    if (up) break;
+    await p.waitForTimeout(500);
+  }
+  await p.waitForSelector("#link.up", { timeout: 15000 }).catch(() => {});
+  check(p.url() === childUrl, "the child's page stays open across the restart");
+  errors.length = quiet; // the page saw the server go: those errors are the restart's
+  await run("model opus", "opus");
+  const switched = await note("the next turn uses opus");
+  const notice = (await p.textContent("#notice")) || "";
+  check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
+}
+
 check(errors.length === 0, "no script errors" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
