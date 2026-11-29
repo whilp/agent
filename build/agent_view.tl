@@ -604,16 +604,14 @@ end
 
 --- The lines of a diff as HTML, and how many it adds and takes out.
 local function diff_html(lines: {string}, lang?: string): string, integer, integer
-  local out: mut {string} = {}
   local added, removed = 0, 0
   for _, line in ipairs(lines) do
     local first = line:sub(1, 1)
     if line:sub(1, 2) ~= "@@" then
       if first == "+" then added = added + 1 elseif first == "-" then removed = removed + 1 end
     end
-    out[#out + 1] = Highlight.diff_line(line, lang)
   end
-  return table.concat(out, "\n"), added, removed
+  return Highlight.diff_rows(lines, lang), added, removed
 end
 
 --- One file's change: its replacements as a diff, open where it is short.

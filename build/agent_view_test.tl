@@ -95,8 +95,8 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   assert(html:find('<span class="meta">2 lines, returned</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="path">a.md</span> <span class="add">+1</span> <span class="del">−1</span>', 1, true) ~= nil, html)
   -- a.md is Markdown, so its diff is colored as Markdown.
-  assert(html:find('<span class="del"><span class="mk">-</span>teh</span>', 1, true) ~= nil, html)
-  assert(html:find('<span class="add"><span class="mk">+</span>the</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="row del"><span class="mk">-</span>teh\n</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="row add"><span class="mk">+</span>the\n</span>', 1, true) ~= nil, html)
   assert(html:find('<pre class="diff hl lang">', 1, true) ~= nil, html)
   assert(html:find("written, 2 lines", 1, true) ~= nil and html:find("and 1 more change", 1, true) ~= nil, html)
   assert(next(state.changes) == nil)
@@ -179,12 +179,42 @@ local function test_consecutive_runs_are_one_group_in_a_kept_session()
   assert(html:find("Running", 1, true) == nil, html)
 end
 
+--- A change with long lines (a test's source, with \n escapes in its strings) and indented ones: every line is a row
+--- with its +/- mark in the gutter and its whole text after it, indent and escapes kept, its code colored; no row
+--- is wrapped or cut.
+local function test_a_change_with_long_indented_lines_keeps_each_line_whole()
+  local state = View.new()
+  View.render(state, RUN_CALL)
+  View.render(state, '{"type":"tool","name":"run","input":{}}')
+  local old = '  eq(rewritten("local a = false\\nlocal b = false\\nlocal s: string? = nil\\n" ..\n    "if a or b or s then print(1) end\\n"), text)\n'
+  local new = '  eq(rewritten("local function f(a: boolean, b: boolean, s: string?)\\n" ..\n    "  if a or b or s then print(1) end\\nend\\n"), text)\n'
+  View.render(state, '{"type":"result","name":"run","is_error":false,"changes":[{"path":"lang/rewrite_test.tl","edits":[{"old":' ..
+      Json.encode(old)! .. ',"new":' .. Json.encode(new)! .. '}]}]}')
+  local html = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result",' ..
+      '"tool_use_id":"r1","is_error":false,"content":[{"type":"text","text":"ok"}]}]}}')[1]!.data
+  local body = html:match('<pre class="diff hl lang">(.-)</pre>')
+  assert(body ~= nil, html)
+  assert(body:sub(1, 19) == '<span class="rows">', body)
+  local rows: mut {string} = {}
+  for row in body:gmatch('<span class="row%f[ "][^"]*">(.-)\n</span>') do rows[#rows + 1] = row end
+  assert(#rows == 4, body)
+  local text: mut {string} = {}
+  for i, row in ipairs(rows) do
+    assert(row:match('^<span class="mk">[-+]</span>') ~= nil, row)
+    text[i] = (row:gsub("<[^>]+>", ""):gsub("&quot;", '"'))
+  end
+  assert(text[1] == '-  eq(rewritten("local a = false\\nlocal b = false\\nlocal s: string? = nil\\n" ..', text[1])
+  assert(text[2] == '-    "if a or b or s then print(1) end\\n"), text)', text[2])
+  assert(text[4] == '+    "  if a or b or s then print(1) end\\nend\\n"), text)', text[4])
+  assert(rows[1]!:find('<span class="f">rewritten</span>', 1, true) ~= nil, rows[1])
+end
+
 local function test_a_kept_sessions_edit_tool_is_a_diff()
   local html = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "e", name = "edit",
     input = { path = "x.tl", old_string = "a\n", new_string = "b\n" } } } } }, { "" })
   -- x.tl is Teal: the diff colors its code, the marks apart.
   assert(html:find('<pre class="diff hl lang">', 1, true) ~= nil, html)
-  assert(html:find('<span class="del"><span class="mk">-</span>a</span>', 1, true) ~= nil and html:find('<span class="add"><span class="mk">+</span>b</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="row del"><span class="mk">-</span>a\n</span>', 1, true) ~= nil and html:find('<span class="row add"><span class="mk">+</span>b\n</span>', 1, true) ~= nil, html)
   local bash = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "s", name = "bash",
     input = { command = "ls 'a b'" } } } } }, { "" })
   assert(bash:find('<span class="c">$ </span>ls <span class="s">&#39;a b&#39;</span>', 1, true) ~= nil, bash)

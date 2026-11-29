@@ -92,6 +92,9 @@ const SCRIPTS = {
         { old: "    if ok then return reply end\n  sleep(1)\nend\n", new: "    if ok then return reply end\n  sleep(backoff(attempt))\nend\n" }] },
       { path: "README.md", edits: [
         { old: "## Retries\n\nA request is tried **3** times.\n", new: "## Retries\n\nA request is tried **5** times, with `backoff` between ([why](doc/retry.md)).\n" }] },
+      { path: "lang/rewrite_test.tl", edits: [
+        { old: '  check("local a = false\\nlocal s: string? = nil\\nif a or s then print(1) end\\n",\n        "local function f(a: boolean, s: string?)\\n  if a or s then print(1) end\\nend\\n")\n  eq(rewritten("local a = false\\nlocal b = false\\nlocal s: string? = nil\\n" ..\n    "if a or b or s then print(1) end\\n"), text)\n',
+          new: '  check("local a = false\\nlocal s: string? = nil\\nif a or s ~= nil then print(1) end\\n", text)\n  eq(rewritten("local function f(a: boolean, b: boolean, s: string?)\\n" ..\n    "  if a or b or s then print(1) end\\nend\\n"), text)\n' }] },
       { path: "NOTES.md", lines: 3 }];
     if (!(await tool("run", { code: RUN_EDIT }, "test: PASS  src.http_test (4 tests)\ntest: 4 tests passed\nReturned: 2", false, 900, changes, "I will make the retries back off, then run the tests."))) return;
     const t = "Done: retries now back off, and the tests pass.";

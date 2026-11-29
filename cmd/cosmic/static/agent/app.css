@@ -304,13 +304,21 @@ a.sref:hover { border-color: var(--accent-muted); }
 .tool div.change { padding: 5px 14px; font: var(--t-small) var(--sans); color: var(--dim); }
 .tool .change .add { color: var(--add-fg); }
 .tool .change .del { color: var(--del-fg); }
-pre.diff span.add { display: inline-block; min-width: 100%; background: var(--add-bg); color: var(--add-fg); }
-pre.diff span.del { display: inline-block; min-width: 100%; background: var(--del-bg); color: var(--del-fg); }
-pre.diff span.hunk, .hl .hunk { color: var(--dim); }
-pre.diff.lang span.add, pre.diff.lang span.del { color: var(--fg); }
-pre.diff .mk { color: var(--dim); user-select: none; }
-pre.diff span.add > .mk { color: var(--add-fg); }
-pre.diff span.del > .mk { color: var(--del-fg); }
+/* A diff is rows (build/agent_highlight.tl): the block is as wide as its widest row, so each row's color spans it all;
+   a long line scrolls and keeps its indent; the +/- gutter sticks to the left edge while it scrolls. */
+pre.diff, .msg.md pre:has(> code > .rows) { padding-left: 0; padding-right: 0; white-space: pre; }
+.rows { display: inline-block; min-width: 100%; white-space: pre; --under: var(--bg); }
+.msg.md .rows { --under: var(--bg-inset); }
+.rows > .row { display: block; padding: 0 14px; --row: transparent; }
+.rows > .row.add { --row: var(--add-bg); background: var(--row); }
+.rows > .row.del { --row: var(--del-bg); background: var(--row); }
+.rows > .row.hunk { color: var(--dim); }
+.rows .mk { display: inline-block; position: sticky; left: 0; margin-left: -14px; padding: 0 1ch 0 14px; color: var(--dim);
+  user-select: none; background: linear-gradient(var(--row), var(--row)), var(--under); }
+.rows > .row.add > .mk { color: var(--add-fg); }
+.rows > .row.del > .mk { color: var(--del-fg); }
+pre.diff:not(.lang) .row.add { color: var(--add-fg); }
+pre.diff:not(.lang) .row.del { color: var(--del-fg); }
 
 /* syntax colors */
 .hl .k { color: var(--hl-k); } .hl .s { color: var(--hl-s); } .hl .n { color: var(--hl-n); }
@@ -521,7 +529,6 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   .field { background: var(--bg-subtle); border: 1px solid var(--line-muted); border-radius: var(--radius-field); }
   #send, #stop { border-radius: var(--radius-ctl); }
   .bar #model-chip, .bar #effort-chip { height: 44px; min-height: 44px; padding: 0 6px; }
-  .tool pre.diff { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
   #pastbar button.flat { min-width: var(--tap); min-height: var(--tap); }
   #model-chip { min-width: var(--tap); }
