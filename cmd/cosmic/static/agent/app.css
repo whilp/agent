@@ -292,16 +292,13 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-subtle); color: inherit; padding: 0;
   box-shadow: var(--shadow); width: min(36rem, calc(100vw - 24px)); }
 dialog::backdrop { background: var(--backdrop); }
-dialog#settings .head { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px;
-  border-bottom: 1px solid var(--line); }
-dialog#settings .head button { background: none; border: 0; color: var(--dim); padding: 2px 8px; }
-#settings-body { padding: 8px 16px 16px; }
-#settings-body form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 14px 0; }
-#settings-body label { font-weight: 600; flex-basis: 100%; }
-#settings-body small { color: var(--dim); flex-basis: 100%; }
-#settings-body input[type=password] { flex: 1; min-width: 10em; font: var(--t-ui) var(--mono); padding: 6px 8px; border-radius: var(--radius);
+.settings-box { padding: 0; }
+.settings-box form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 14px 0; }
+.settings-box label { font-weight: 600; flex-basis: 100%; }
+.settings-box small { color: var(--dim); flex-basis: 100%; }
+.settings-box input[type=password] { flex: 1; min-width: 10em; font: var(--t-ui) var(--mono); padding: 6px 8px; border-radius: var(--radius);
   border: 1px solid var(--line); background: var(--bg); color: inherit; }
-#settings-body button[name=forget] { background: none; color: var(--bad); border-color: var(--line); }
+.settings-box button[name=forget] { background: none; color: var(--bad); border-color: var(--line); }
 
 @media (max-width: 600px) {
   header#top { padding: 0 12px; gap: 10px; }
@@ -337,8 +334,7 @@ dialog#settings .head button { background: none; border: 0; color: var(--dim); p
   .tool details > summary, details.msg.report > summary { min-height: var(--tap); display: flex; align-items: center; }
   .tool .head { min-height: 32px; }
   #pastbar button { min-height: var(--tap); }
-  #settings-body input[type=password], #settings-body input[type=text] { font-size: 16px; min-height: var(--tap); }
-  dialog#settings .head button { min-height: var(--tap); min-width: var(--tap); }
+  .settings-box input[type=password], .settings-box input[type=text] { font-size: 16px; min-height: var(--tap); }
   a.sref { padding: 6px 8px; margin: -6px 0; }
   .tool pre { max-height: 38dvh; }
   /* with the keyboard up, leave room for the form-accessory bar iOS draws above it */
@@ -405,12 +401,12 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #pastbar .flat { color: var(--accent); }
 
 /* Settings: what a key is for, whether it is set, and its variable as a caption. */
-#settings-body label { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-#settings-body .tag { font: var(--t-small) var(--sans); color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-weight: 400; }
-#settings-body .tag.set { color: var(--ok); border-color: var(--ok); }
-#settings-body .env { font: var(--t-small) var(--mono); color: var(--dim); font-weight: 400; margin-left: auto; }
-#settings-body button[type=submit]:not([name]) { background: none; color: var(--accent); border-color: var(--line); }
-#settings-body form:has(input[type=password]:not(:placeholder-shown)) button[type=submit]:not([name]) {
+.settings-box label { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.settings-box .tag { font: var(--t-small) var(--sans); color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-weight: 400; }
+.settings-box .tag.set { color: var(--ok); border-color: var(--ok); }
+.settings-box .env { font: var(--t-small) var(--mono); color: var(--dim); font-weight: 400; margin-left: auto; }
+.settings-box button[type=submit]:not([name]) { background: none; color: var(--accent); border-color: var(--line); }
+.settings-box form:has(input[type=password]:not(:placeholder-shown)) button[type=submit]:not([name]) {
   background: var(--accent-bg); border-color: var(--accent-bg); color: var(--on-accent); }
 
 @media (pointer: coarse), (hover: none), (max-width: 600px) {
@@ -474,7 +470,21 @@ details.msg.report[open] > summary .gist { display: none; }
 .evstats h3 { font-size: var(--t-small); font-weight: 600; margin: 14px 0 4px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
 
 /* the setting a picker row named (/ui/settings?at=) */
-#settings-body .at { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: var(--radius); }
+.settings-box .at { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: var(--radius); }
 
 /* A row that opened a request shows it at once. */
 .msg.sending { opacity: .7; }
+
+/* a function's result in the log: "you ran /sessions", then its rows */
+.msg.fn .call { margin: 0 0 4px; font: var(--t-small) var(--mono); color: var(--dim); }
+.msg.fn .call .who { color: var(--ok); }
+.msg.fn .call .fname { color: var(--fg); }
+.msg.fn .fnbody { border-left: 2px solid var(--line-muted); padding-left: 12px; }
+.flist { display: flex; flex-direction: column; }
+.frow { display: flex; gap: 10px; align-items: baseline; padding: 3px 6px; border-radius: var(--radius); color: var(--fg); text-decoration: none; min-width: 0; font-size: var(--t-ui); }
+.frow:hover { background: var(--pick); }
+.frow .sid { color: var(--ok); font: var(--t-small) var(--mono); flex: none; min-width: 3ch; }
+.frow .ft { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frow .fm { margin-left: auto; color: var(--dim); font-size: var(--t-small); flex: none; padding-left: 8px; }
+.frow.archived .ft { color: var(--dim); }
+@media (pointer: coarse), (hover: none) { .frow { min-height: var(--tap); align-items: center; } }

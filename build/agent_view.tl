@@ -111,6 +111,8 @@ local record View
     fill?: string
     --- A function's own row in the line (drawn in mono), not one of its values.
     fn?: boolean
+    --- How a "get" swaps its answer into `target` (htmx's hx-swap), "innerHTML" when not given.
+    swap?: string
   end
 
   --- One session in the session list or its detail view.
@@ -149,6 +151,9 @@ local record View
   cols: function(cols?: {string}): string
   --- The palette's rows that fit `query`, best first, under their groups' titles (at most 40).
   palette: function(items: {View.Item}, query: string): string
+  --- A function's result as the log shows it ([`View.fn`]), and `/sessions`'s list.
+  fn: function(name: string, body: string): string
+  fn_sessions: function(rows: {View.Row}, now?: integer): string
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
   --- The page's themes; the first is the main one.
@@ -1149,7 +1154,7 @@ function View.palette(items: {View.Item}, query: string): string
         attrs[#attrs + 1] = 'data-fill="' .. Html.raw_attr(Html.escape_attr(item.fill)) .. '"'
       elseif item.method == "get" then
         attrs[#attrs + 1] = 'hx-get="' .. Html.raw_attr(Html.escape_attr(item.url or "")) .. '" hx-target="' ..
-          Html.raw_attr(Html.escape_attr(item.target or "")) .. '" hx-swap="innerHTML"'
+          Html.raw_attr(Html.escape_attr(item.target or "")) .. '" hx-swap="' .. Html.raw_attr(Html.escape_attr(item.swap or "innerHTML")) .. '"'
         if item.push ~= nil then
           attrs[#attrs + 1] = 'hx-push-url="' .. Html.raw_attr(Html.escape_attr(item.push)) .. '"'
         end
@@ -1350,9 +1355,9 @@ function View.settings(items: {View.Setting}, text: string, at?: string): string
   local function anchor(name: string): string
     return ' id="set-' .. Html.raw_attr(Html.escape_attr(name)) .. '"' .. (if name == at then ' class="at"' else "" end)
   end
-  out[#out + 1] = '<p class="note">' .. esc(if text ~= "" then text else "A new value is used by the next session." end) .. "</p>"
+  out[#out + 1] = '<div class="settings-box"><p class="note">' .. esc(if text ~= "" then text else "A new value is used by the next session." end) .. "</p>"
   for _, one in ipairs(items) do
-    table.insert(out, "<form" .. anchor(one.name) .. ' hx-post="/ui/settings" hx-target="#settings-body" hx-swap="innerHTML"><label>' ..
+    table.insert(out, "<form" .. anchor(one.name) .. ' hx-post="/ui/settings" hx-target="closest .settings-box" hx-swap="outerHTML"><label>' ..
         esc(setting_label(one.name)) ..
         ' <span class="tag' .. (if one.set then " set" else "" end) .. '">' .. (if one.set then "set" else "not set" end) .. "</span>" ..
         '<code class="env">' .. esc(one.name) .. "</code></label><small>" .. esc(one.about) .. "</small>" ..
@@ -1362,6 +1367,27 @@ function View.settings(items: {View.Setting}, text: string, at?: string): string
         (if one.set then '<button type="submit" name="forget" value="1" formnovalidate>Forget</button>' else "" end) ..
         "</form>")
   end
+  out[#out + 1] = "</div>"
+  return table.concat(out)
+end
+
+--- A function's result as the log shows it: "you ran /name", then what it gave.
+function View.fn(name: string, body: string): string
+  return '<div class="msg fn"><p class="call"><span class="who">you</span> ran <span class="fname">/' .. esc(name) ..
+    '</span></p><div class="fnbody">' .. body .. "</div></div>"
+end
+
+--- The sessions as `/sessions` prints them into the log: one line each, the live first, a link to its page.
+function View.fn_sessions(rows: {View.Row}, now?: integer): string
+  local at = now or 0
+  local out: mut {string} = { '<div class="flist">' }
+  for _, r in ipairs(rows) do
+    local url = if r.kind == "live" and r.parent == nil then "/" else "/s/" .. tostring(r.id) end
+    table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '"><span class="sid">' .. tostring(r.id) .. '</span><span class="ft">' ..
+        esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at)) .. "</span></a>")
+  end
+  if #rows == 0 then table.insert(out, '<span class="dim">no sessions yet</span>') end
+  table.insert(out, "</div>")
   return table.concat(out)
 end
 

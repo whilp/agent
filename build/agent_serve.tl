@@ -1007,9 +1007,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     return Web.empty(204)
   end
 
-  local function ui_settings(text: string, at?: string): Web.Response
+  local function settings_html(text: string, at?: string): string?, string
     local set, why = options.library.settings()
-    if set == nil then return ui_fail("the settings: " .. why) end
+    if set == nil then return nil, "the settings: " .. why end
     local names: mut {string} = {}
     for name in pairs(Settings.NAMES) do names[#names + 1] = name end
     table.sort(names)
@@ -1021,7 +1021,12 @@ function Serve.build(options: Serve.Options): Serve.Built
     if note == "" and options.started ~= nil and not options.started() then
       note = "The session starts once the API key is set."
     end
-    return ui_html(View.settings(items, note, at))
+    return View.settings(items, note, at), ""
+  end
+  local function ui_settings(text: string, at?: string): Web.Response
+    local html, why = settings_html(text, at)
+    if html == nil then return ui_fail(why) end
+    return ui_html(html)
   end
 
   --- A kept session as the page shows it, read only, by its id as the URL gives it.
@@ -1382,6 +1387,21 @@ function Serve.build(options: Serve.Options): Serve.Built
         return go_to(req, "/s/" .. tostring(id))
       end
       return ui_fail("not a command: " .. cmd)
+    end),
+    -- A function's result, for the page to add to its log: `/sessions`, `/settings`, `/events`.
+    Web.get("/ui/fn/:name", function(req: Web.Request): Web.Response
+      local name = req.params["name"] or ""
+      if name == "sessions" then
+        return ui_html(View.fn(name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000)))
+      elseif name == "settings" then
+        local html, why = settings_html("")
+        if html == nil then return ui_fail(why) end
+        return ui_html(View.fn(name, html))
+      elseif name == "events" then
+        if store == nil then return ui_fail("this server keeps no events") end
+        return ui_html(View.fn(name, Events.html(Events.summary(store))))
+      end
+      return ui_fail("not a function: /" .. name)
     end),
     -- The line's rows ([`build.agent_line`]): `text` is what follows the composer's "/".
     Web.get("/ui/line", function(req: Web.Request): Web.Response

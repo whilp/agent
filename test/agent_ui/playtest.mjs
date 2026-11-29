@@ -205,14 +205,13 @@ await p.focus("#text");
 await p.keyboard.type("/settings");
 await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/settings"));
 await p.keyboard.press("Enter");
-await p.waitForSelector("#settings[open] form");
-check(await p.inputValue("#text") === "", "/settings opens the settings, and the line is empty after it");
-await p.fill("#settings-body form:nth-of-type(1) input[type=password]", "sk-test");
-await p.click("#settings-body form:nth-of-type(1) button[type=submit]");
-await p.waitForSelector("#settings-body >> text=is saved");
-check(true, "a setting saves from its dialog");
+await p.waitForSelector("#log .msg.fn .settings-box form");
+check(await p.inputValue("#text") === "", "/settings prints the settings into the log, and the line is empty after it");
+await p.fill("#log .settings-box form:nth-of-type(1) input[type=password]", "sk-test");
+await p.click("#log .settings-box form:nth-of-type(1) button[type=submit]");
+await p.waitForSelector("#log .settings-box >> text=is saved");
+check(true, "a setting saves from the log");
 await shot(p, "4-desktop-settings");
-await p.keyboard.press("Escape");
 
 
 // The composer's bar sits under the text, inside its box: the picture button and the model on the

@@ -233,13 +233,11 @@ async function portrait(name) {
   await p.dispatchEvent("#text", "input");
   await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("/settings"));
   await p.locator("#slash .item").first().tap();
-  await p.waitForSelector("#settings[open] form");
-  const spx = await p.locator("#settings-body input[type=password]").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  await p.waitForSelector("#log .msg.fn .settings-box form");
+  const spx = await p.locator("#log .settings-box input[type=password]").last().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   check(spx >= 16, `a settings field's text is ${spx}px`);
-  await tall(p, "#settings-body button[type=submit]", "a settings button");
-  await tall(p, "#settings .head button", "the settings close button");
+  await tall(p, "#log .settings-box button[type=submit]", "a settings button");
   await shot("settings");
-  await p.tap("#settings .head button");
 
   // Archive / sessions: a kept session opens by tap, and Back comes home.
   await p.fill("#text", "/go flaky");
@@ -268,10 +266,10 @@ async function portrait(name) {
   await p.dispatchEvent("#text", "input");
   await p.waitForSelector("#slash:not([hidden]) .item");
   await p.tap("#send");
-  await p.waitForSelector("#past .slist", { timeout: 5000 }).catch(async (e) => { await shot("dbg-sessions"); console.log("DBG", await p.inputValue("#text"), await p.locator("#slash").innerHTML(), await p.locator("#log .msg.user").count(), sent); throw e; });
-  check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions and Send opens the session list and is not sent as a prompt");
-  await p.goBack();
-  await p.waitForFunction(() => document.getElementById("past").childElementCount === 0);
+  await p.waitForSelector("#log .msg.fn .flist", { timeout: 5000 }).catch(async (e) => { await shot("dbg-sessions"); console.log("DBG", await p.inputValue("#text"), await p.locator("#slash").innerHTML(), await p.locator("#log .msg.user").count(), sent); throw e; });
+  check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions and Send prints the sessions into the log and is not sent as a prompt");
+  await tall(p, "#log .frow", "a session row in the log");
+  await shot("fn-sessions");
 
   // "/go " lists the sessions in the line; their rows carry detail columns and wrap rather than cut off.
   await p.fill("#text", "/go ");

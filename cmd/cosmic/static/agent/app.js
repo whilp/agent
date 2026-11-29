@@ -5,7 +5,7 @@
 // when the page's files change.
 const $ = (id) => document.getElementById(id);
 const scroller = $("scroller"), box = $("text"), form = $("form");
-const settings = $("settings"), jump = $("jump"), notice = $("notice");
+const jump = $("jump"), notice = $("notice");
 // The composer's text; .typed on its box lights Send.
 const val = () => box.value;
 function typed() { box.closest(".field").classList.toggle("typed", val().trim() !== ""); }
@@ -66,7 +66,7 @@ new ResizeObserver(fit).observe(form);
 // A swipe on what does not scroll (the header, the composer's bar, a short composer) must not drag
 // the whole page: iOS would rubber-band it, and the page would bob while the viewport settles.
 // Only the log, lists, code and a composer with more text than shows may take a swipe.
-const SCROLLS = "#scroller, #past, #slash, #chips, #settings-body, pre, .returned, .msg.md table";
+const SCROLLS = "#scroller, #past, #slash, #chips, pre, .returned, .msg.md table";
 // A scroller at its end must not take a swipe further either: iOS would bounce it, and the bounce
 // pulls the visual viewport (and the composer) along. So a swipe past an end is stopped, and on the
 // log, a swipe down with the keyboard up puts the keyboard away, as in Messages.
@@ -360,22 +360,11 @@ meter.addEventListener("click", () => meter.classList.toggle("show"));
 document.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); line("/go "); }
 });
-settings.addEventListener("close", () => { if (!coarse) box.focus(); });
-settings.addEventListener("click", (ev) => { if (ev.target === settings) settings.close(); });
-// Settings open once their form is in.
+// A function's result goes at the end of the log ("you ran /sessions"): the log follows it there.
 document.body.addEventListener("htmx:afterSwap", (ev) => {
   const t = ev.detail && ev.detail.target;
   if (!t) return;
-  if (t.id === "settings-body" && !settings.open) { settings.showModal(); slashClose(); }
-  if (t.id === "settings-body") {
-    // A picker row names one setting (?at=): show it, and put the cursor in its field.
-    const at = t.querySelector(".at");
-    if (at) {
-      at.scrollIntoView({ block: "center" });
-      const f = at.querySelector("input:not([type=hidden]), button");
-      if (f && !coarse) f.focus();
-    }
-  }
+  if (t.id === "log" && ev.detail.elt && ev.detail.elt.closest && ev.detail.elt.closest("#slash")) { stuck = true; scroller.scrollTop = scroller.scrollHeight; }
   if (t.id === "past") { $("past").scrollTop = 0; stuck = true; scroller.scrollTop = scroller.scrollHeight; }
 });
 
@@ -656,7 +645,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
   const t = ev.target;
   if (t instanceof Element && t.closest("input, textarea, select, [contenteditable], dialog")) return;
-  if (settings.open || !menu.hidden) return;
+  if (!menu.hidden) return;
   const key = ev.key;
   if (key === "j" || key === "k") {
     ev.preventDefault();
