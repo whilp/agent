@@ -59,14 +59,10 @@ local function test_a_model_openrouter_names_goes_to_openrouter_with_its_key()
   local env: {string: string} = { OPENROUTER_API_KEY = "sk-or-1", ANTHROPIC_API_KEY = "sk-ant-1" }
   local function get(name: string): string? return env[name] end
   assert(Auth.routed("openai/gpt-5") and not Auth.routed("claude-sonnet-5-5"))
-  local routed = assert(Auth.route(get, "https://api.test", "openai/gpt-5"))
-  local headers, _ = routed.sign()
-  assert(routed.base == Auth.OPENROUTER and assert(headers)["authorization"] == "Bearer sk-or-1")
-  assert(assert(headers)["x-api-key"] == nil)
-  local plain = assert(Auth.route(get, "https://api.test", "claude-sonnet-5-5"))
-  local plain_headers, _ = plain.sign()
-  assert(plain.base == "https://api.test" and assert(plain_headers)["x-api-key"] == "sk-ant-1")
-  local none, why = Auth.route(function(_name: string): string? return nil end, "https://api.test", "openai/gpt-5")
+  local sign = assert(Auth.openrouter(get))
+  local headers = assert(sign())
+  assert(headers["authorization"] == "Bearer sk-or-1" and headers["x-api-key"] == nil)
+  local none, why = Auth.openrouter(function(_name: string): string? return nil end)
   assert(none == nil and why:find("OPENROUTER_API_KEY", 1, true) ~= nil, why)
   assert(why:find("sk-or", 1, true) == nil)
 end
