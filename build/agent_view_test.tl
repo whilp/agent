@@ -345,7 +345,7 @@ local function test_connections_say_what_is_connected_and_never_a_value()
     { name = "Anthropic", state = "not connected", connected = false, action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") } },
     "saved <x>")
   assert(html:find('<p class="on"><strong>GitHub</strong>: signed in as &lt;w&gt;', 1, true) ~= nil, html)
-  assert(html:find('<p class="off"><strong>Anthropic</strong>: not connected <a href="https://console.anthropic.com/settings/keys" target="_blank"', 1, true) ~= nil, html)
+  assert(html:find('<p class="off"><strong>Anthropic</strong>: not connected. <a href="https://console.anthropic.com/settings/keys" target="_blank"', 1, true) ~= nil, html)
   assert(html:find("saved &lt;x&gt;", 1, true) ~= nil, html)
 end
 
@@ -439,6 +439,7 @@ local function test_github_sign_in_shows_each_state()
   local waiting = View.github({ state = "waiting", code = "WDJB-MJHT", uri = "https://github.com/login/device", interval = 7 })
   assert(waiting:find("WDJB-MJHT", 1, true) ~= nil and waiting:find('hx-trigger="every 7s"', 1, true) ~= nil, waiting)
   assert(waiting:find(">github.com/login/device</a>", 1, true) ~= nil, waiting)
+  assert(waiting:find('<button type="button" class="copy" data-copy="WDJB-MJHT">Copy code</button>', 1, true) ~= nil, waiting)
   local installed = View.github({ state = "in", login = "whilp", install = "https://github.com/apps/x/installations/new" })
   assert(installed:find("https://github.com/apps/x/installations/new", 1, true) ~= nil, installed)
   local signed = View.github({ state = "in", login = "<whilp>" })

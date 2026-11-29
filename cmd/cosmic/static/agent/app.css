@@ -570,3 +570,15 @@ details.msg.report[open] > summary .gist { display: none; }
 @media (pointer: coarse), (hover: none) { #ask button { min-height: var(--tap); padding: 0 10px; } #ask { align-items: center; padding-top: 4px; } }
 /* Mouse pointer hides while typing and after a few idle seconds (app.js sets the class). */
 body.nocursor, body.nocursor * { cursor: none !important; }
+
+/* /connect and the GitHub sign-in: one row a service ("Name: state. What to do."), tight, then quieter lines and a
+   row of buttons. Commands and codes are mono. */
+.connections p { margin: 0 0 4px; line-height: 1.5; }
+.connections p:last-child { margin-bottom: 0; }
+.connections p.sub { color: var(--dim); font-size: var(--t-ui); }
+.connections strong { font-weight: 600; }
+.connections code { font-family: var(--mono); font-size: var(--t-ui); }
+.connections .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.connections .note { margin-top: 6px; }
+/* The sign-in's code: a tap selects all of it, and the copy button copies it. */
+.devcode { user-select: all; -webkit-user-select: all; font-weight: 600; letter-spacing: 0.05em; }

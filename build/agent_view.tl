@@ -207,6 +207,7 @@ local record View
   github: function(st: View.GithubState, said?: string): string
   --- What /connect prints: one line a service, and, where given, what to do next.
   connections: function(rows: {View.Connection}, said?: string): string
+  cmd: function(text: string): string
   out_link: function(url: string, text: string): string
   --- An error for the page's #notice.
   notice: function(text: string): string
@@ -1451,49 +1452,77 @@ end
 --- The GitHub sign-in, as /connect github prints it: who is signed in and whether the App reaches the checkout's
 --- repository, the code to enter while a sign-in waits, or a button to start one. `said` is a note over it.
 function View.github(st: View.GithubState, said?: string): string
-  local out: mut {string} = { '<div class="github">' }
-  out[#out + 1] = "<label>GitHub</label>"
-  -- Signed out, `why` is why the last sign-in ended.
-  local shown_note = if said ~= nil and said ~= "" then said elseif st.state == "out" then st.why else nil end
-  if shown_note ~= nil and shown_note ~= "" then
-    out[#out + 1] = '<p class="note">' .. esc(shown_note) .. "</p>"
-  end
+  -- Laid out as /connect's rows are: "GitHub: state", then quieter lines, then the buttons in a row.
+  local out: mut {string} = { '<div class="github connections">' }
   local function link(url: string, text: string): string
     return '<a href="' .. Html.raw_attr(Html.escape_attr(url)) .. '" target="_blank" rel="noopener">' .. esc(text) .. "</a>"
   end
-  local check = '<button type="button" hx-post="/ui/github/check" hx-target="closest .github" hx-swap="outerHTML">Check again</button>'
+  local function head(on: boolean, text: string)
+    local line = '<p class="' .. (if on then "on" else "off" end) .. '"><strong>GitHub</strong>: ' .. text .. "</p>"
+    out[#out + 1] = line
+  end
+  local function sub(text: string) out[#out + 1] = '<p class="sub">' .. text .. "</p>" end
+  local function buttons(...: string)
+    local row = '<div class="acts">' .. table.concat({ ... }) .. "</div>"
+    out[#out + 1] = row
+  end
+  local function button(path: string, text: string): string
+    return '<button type="button" hx-post="' .. path .. '" hx-target="closest .github" hx-swap="outerHTML">' .. text .. "</button>"
+  end
+  local check = button("/ui/github/check", "Check again")
+  local signout = button("/ui/github/logout", "Sign out")
   if st.state == "in" then
-    out[#out + 1] = "<p>Signed in as <code>" .. esc(st.login or "?") .. "</code>. The agent pushes and opens pull requests as you.</p>"
+    head(true, "signed in as <code>" .. esc(st.login or "?") .. "</code>. The agent pushes and opens pull requests as you.")
     local repo, reach, install = st.repo, st.reach, st.install
     if repo ~= nil and reach ~= nil then
       if reach == "yes" then
-        out[#out + 1] = "<small>The App reaches <code>" .. esc(repo) .. "</code>.</small>"
+        sub("The App reaches <code>" .. esc(repo) .. "</code>.")
+        buttons(signout)
       elseif reach == "added" then
-        out[#out + 1] = "<small>Added <code>" .. esc(repo) .. "</code> to the App's repositories.</small>"
+        sub("Added <code>" .. esc(repo) .. "</code> to the App's repositories.")
+        buttons(signout)
       elseif reach == "none" or reach == "account" then
         local fix = st.fix or install or "https://github.com/settings/installations"
-        out[#out + 1] = "<p>The App does not reach <code>" .. esc(repo) .. "</code> yet. " ..
-          link(fix, if reach == "none" then "Install it" else "Add the repository" end) .. ", then check again.</p>" .. check
+        sub("The App does not reach <code>" .. esc(repo) .. "</code> yet. " ..
+          link(fix, if reach == "none" then "Install it" else "Add the repository" end) .. ", then check again.")
+        buttons(check, signout)
       else
-        out[#out + 1] = "<small>Could not check <code>" .. esc(repo) .. "</code>: " .. esc(st.why or "unknown") .. "</small>" .. check
+        sub("Could not check <code>" .. esc(repo) .. "</code>: " .. esc(st.why or "unknown") .. ".")
+        buttons(check, signout)
       end
-    elseif install ~= nil then
-      out[#out + 1] = "<small>It reaches only the repositories you " .. link(install, "install the App on") .. ".</small>"
+    else
+      if install ~= nil then sub("It reaches only the repositories you " .. link(install, "install the App on") .. ".") end
+      buttons(signout)
     end
-    out[#out + 1] = '<button type="button" hx-post="/ui/github/logout" hx-target="closest .github" hx-swap="outerHTML">Sign out</button>'
   elseif st.state == "waiting" then
     local uri = st.uri or "https://github.com/login/device"
-    out[#out + 1] = "<p>Enter <code>" .. esc(st.code or "") .. "</code> at " .. link(uri, (uri:gsub("^https://", ""))) .. ".</p>" ..
-      '<span hx-post="/ui/github/poll" hx-trigger="every ' .. tostring(st.interval or 5) .. 's" hx-target="closest .github" hx-swap="outerHTML"></span>' ..
-      '<button type="button" hx-post="/ui/github/logout" hx-target="closest .github" hx-swap="outerHTML">Cancel</button>'
+    -- The copy button selects the code and puts it on the clipboard (app.js), so it is one click to paste on GitHub.
+    head(false, 'enter <code class="devcode">' .. esc(st.code or "") .. '</code> at ' .. link(uri, (uri:gsub("^https://", ""))) .. ".")
+    local every = tostring(st.interval or 5)
+    out[#out + 1] = '<span hx-post="/ui/github/poll" hx-trigger="every ' .. every ..
+      's" hx-target="closest .github" hx-swap="outerHTML"></span>'
+    buttons('<button type="button" class="copy" data-copy="' .. esc(st.code or "") .. '">Copy code</button>', button("/ui/github/logout", "Cancel"))
   elseif st.state == "out" then
-    out[#out + 1] = "<small>Sign in so the agent can push and open pull requests as you.</small>" ..
-      '<button type="button" hx-post="/ui/github/start" hx-target="closest .github" hx-swap="outerHTML">Sign in to GitHub</button>'
+    head(false, "not signed in.")
+    sub("Sign in so the agent can push and open pull requests as you.")
+    buttons(button("/ui/github/start", "Sign in to GitHub"))
   else
-    out[#out + 1] = "<small>Set GITHUB_CLIENT_ID (a GitHub App with device flow on) to sign in, or set GITHUB_TOKEN.</small>"
+    head(false, "not connected.")
+    sub("Set <code>GITHUB_CLIENT_ID</code> (a GitHub App with device flow on) to sign in, or run <code>/connect github &lt;token&gt;</code>.")
+  end
+  -- Signed out, `why` is why the last sign-in ended.
+  local shown_note = if said ~= nil and said ~= "" then said elseif st.state == "out" then st.why else nil end
+  if shown_note ~= nil and shown_note ~= "" then
+    local said_line = '<p class="note">' .. esc(shown_note) .. "</p>"
+    out[#out + 1] = said_line
   end
   out[#out + 1] = "</div>"
   return table.concat(out)
+end
+
+--- A command as text shows it: mono, escaped.
+function View.cmd(text: string): string
+  return "<code>" .. esc(text) .. "</code>"
 end
 
 --- What /connect prints: each service, whether it is connected, and what connects it.
@@ -1503,7 +1532,7 @@ function View.connections(rows: {View.Connection}, said?: string): string
   for _, one in ipairs(rows) do
     local action = one.action
     out[#out + 1] = '<p class="' .. (if one.connected then "on" else "off" end) .. '"><strong>' .. esc(one.name) .. "</strong>: " ..
-      esc(one.state) .. (if action ~= nil then " " .. action else "" end) .. "</p>"
+      esc(one.state) .. "." .. (if action ~= nil then " " .. action else "" end) .. "</p>"
   end
   out[#out + 1] = "</div>"
   return table.concat(out)

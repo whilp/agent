@@ -572,8 +572,8 @@ local function test_connect_says_what_is_connected_but_never_a_value()
     local res = connecting(client, "")
     assert(res.status == 200 and res.headers["hx-retarget"] == "#log" and res.headers["hx-reswap"] == "beforeend", tostring(res.status))
     assert(res.body:find("sk-secret", 1, true) == nil, res.body)
-    assert(res.body:find('<p class="on"><strong>Anthropic</strong>: a key is set', 1, true) ~= nil, res.body)
-    assert(res.body:find('<p class="off"><strong>OpenRouter</strong>: not connected', 1, true) ~= nil and res.body:find('href="/ui/openrouter/start"', 1, true) ~= nil, res.body)
+    assert(res.body:find('<p class="on"><strong>Anthropic</strong>: connected (a key is saved). <code>/connect anthropic off</code> forgets it.', 1, true) ~= nil, res.body)
+    assert(res.body:find('<p class="off"><strong>OpenRouter</strong>: not connected. <a href="/ui/openrouter/start">', 1, true) ~= nil and res.body:find('href="/ui/openrouter/start"', 1, true) ~= nil, res.body)
   end)
 end
 

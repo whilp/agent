@@ -1138,19 +1138,22 @@ function Serve.build(options: Serve.Options): Serve.Built
         local setting, label = spec[1]!, spec[2]!
         local has = set[setting] == true
         local row: View.Connection = { name = label, connected = has,
-          state = if has then "a " .. spec[3]! .. " is set (/connect " .. name .. " off forgets it)" else "not connected" end }
+          state = if has then "connected (a " .. spec[3]! .. " is saved)" else "not connected" end,
+          action = if has then View.cmd("/connect " .. name .. " off") .. " forgets it." else nil end }
         if name == "github" then
           local sign_in = options.library.github
           local st = if sign_in ~= nil then sign_in.state() else nil end
           if st ~= nil and st.state == "in" then
-            row.connected, row.state = true, "signed in as " .. (st.login or "?") .. (if has then ", and a token is set, which is used first" else "" end)
+            row.connected, row.state = true, "signed in as " .. (st.login or "?")
+            row.action = if has then "A saved token is used first; " .. View.cmd("/connect github off") .. " forgets it." else nil end
           elseif not has then
-            row.state = "not connected: /connect github signs in, or /connect github <token> saves a token"
+            row.action = "Run " .. View.cmd("/connect github") .. " to sign in, or " .. View.cmd("/connect github <token>") .. " to save a token."
           end
         elseif name == "openrouter" and not has then
-          row.action = '<a href="/ui/openrouter/start">Sign in with OpenRouter</a>, or /connect openrouter &lt;key&gt;'
+          row.action = '<a href="/ui/openrouter/start">Sign in with OpenRouter</a>, or run ' .. View.cmd("/connect openrouter <key>") .. "."
         elseif name == "anthropic" and not has then
-          row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then /connect anthropic &lt;key&gt;"
+          row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then run " ..
+            View.cmd("/connect anthropic <key>") .. "."
         end
         rows[#rows + 1] = row
       end

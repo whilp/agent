@@ -471,6 +471,18 @@ new MutationObserver(() => {
 }).observe(notice, { childList: true });
 notice.addEventListener("click", dismiss);
 
+// A copy button (the GitHub sign-in's code): selects the code beside it and puts it on the clipboard.
+document.addEventListener("click", (ev) => {
+  const b = ev.target instanceof Element ? ev.target.closest("button.copy[data-copy]") : null;
+  if (!b) return;
+  const code = b.previousElementSibling;
+  if (code) { const r = document.createRange(); r.selectNodeContents(code); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  const said = (ok) => { b.textContent = ok ? "Copied" : "Selected"; setTimeout(() => { b.textContent = "Copy code"; }, 2000); };
+  const text = b.dataset.copy || "";
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(() => said(true), () => said(document.execCommand("copy")));
+  else said(document.execCommand("copy"));
+});
+
 // The footer's words and ⌘K put a call in the line ("/" below): the model, the effort, another session.
 $("fn").addEventListener("click", () => line("/"));
 // On a kept session's page the chips are that session's, which changes once it is live: they offer /continue.
