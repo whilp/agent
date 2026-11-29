@@ -972,3 +972,58 @@ local function test_a_session_reference_links_to_its_page()
   assert(Serve.link_sessions("no refs", known, 7) == "no refs")
   assert(Serve.link_sessions("[child #9 · x] done", known, 7) == '[child <a class="sref" href="/s/9">#9</a> · x] done')
 end
+
+--- A kept session can be continued (it starts live, at its own page) and archived (search shows it only when
+--- asked); an archived one is continued too, and comes back.
+local function test_a_kept_session_is_continued_and_archived()
+  local archived: mut {integer: boolean} = { [12] = true }
+  local woken: mut {string} = {}
+  local built: Serve.Built? = nil
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return {
+        { id = 7, started = "2026-11-28 18:00:00", model = "m", messages = 1, first = "root", cost = 0, context = 0 },
+        { id = 4, started = "2026-11-27 18:00:00", model = "m", messages = 3, first = "old work", cost = 0, context = 0,
+          archived = archived[4] == true },
+        { id = 12, started = "2026-11-26 18:00:00", model = "m", messages = 3, first = "put away", cost = 0, context = 0,
+          archived = archived[12] == true },
+      }, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+    archive = function(id: integer, on: boolean): boolean, string
+      archived[id] = on
+      return true, ""
+    end,
+  }
+  built = Serve.build{
+    token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end,
+    wake = function(id: integer, parent: integer): boolean, string
+      local said = tostring(id) .. "@" .. tostring(parent)
+      woken[#woken + 1] = said
+      local lane = assert(built).lane(function(_line: string): boolean, string return true, "" end, parent, "")
+      lane.feed('{"type":"session","id":' .. tostring(id) .. '}')
+      return true, ""
+    end,
+  }
+  local fx = assert(built)
+  fx.feed('{"type":"session","id":7}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local on4 = get(client, "/ui/palette", { headers = { ["hx-current-url"] = "http://127.0.0.1:8765/s/4" } }).body
+    assert(on4:find("Continue session #4", 1, true) ~= nil and on4:find("Archive session #4", 1, true) ~= nil, on4)
+    local all = get(client, "/ui/palette").body
+    assert(all:find("put away", 1, true) == nil and all:find("old work", 1, true) ~= nil, all)
+    assert(all:find("Continue session", 1, true) == nil, all)
+    local asked = get(client, "/ui/palette", { query = { q = "archived" } }).body
+    assert(asked:find("#12 put away (", 1, true) ~= nil, asked)
+    local page: {string: string} = { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" }
+    local went = ui_post(client, "/ui/do", { cmd = "continue", arg = "4" }, page)
+    assert(went.headers["hx-redirect"] == "/s/4" and woken[1] == "4@0", went.body)
+    local put = ui_post(client, "/ui/do", { cmd = "archive", arg = "4" }, page)
+    assert(put.headers["hx-redirect"] == "/" and archived[4] == true, put.body)
+    local back = ui_post(client, "/ui/do", { cmd = "continue", arg = "12" }, page)
+    assert(back.headers["hx-redirect"] == "/s/12" and archived[12] == false and woken[2] == "12@0", back.body)
+    assert(ui_post(client, "/ui/do", { cmd = "archive", arg = "7" }, page).headers["hx-retarget"] == "#notice")
+  end)
+end

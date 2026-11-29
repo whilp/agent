@@ -15,7 +15,8 @@
 ---
 ---     sessions      id, cwd, started (Unix time), model (the last used),
 ---                   restarts and ended (of the last turn), parent (the
----                   session that started it as a child, or NULL)
+---                   session that started it as a child, or NULL),
+---                   archived (1 where it is put away: listed last)
 ---     messages      session, seq (from 1), message (JSON)
 ---     outputs       id, session, tool, input (JSON), text (the whole
 ---                   output), is_error, call (the tool_use id), shown
@@ -61,7 +62,7 @@
 ---                   store), which a resumed session reads again; the
 ---                   history call reads every session's
 ---
---- A database of version 1 or 2 is made version 3 as it opens. There is no
+--- A database of an older version is made version 4 as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
 ---
 --- Ask and chat go on with the newest session in the working directory
@@ -96,6 +97,8 @@ local record Sessions
     context: integer
     --- The session that started it as a child; nil for none.
     parent?: integer
+    --- Whether it is archived ([`Sessions.archive`]); nil is false.
+    archived?: boolean
   end
 
   --- A session as it was left: its messages, the model it used last,
@@ -265,6 +268,11 @@ local PARENT <const> = [[
 ALTER TABLE sessions ADD COLUMN parent INTEGER REFERENCES sessions (id);
 ]]
 
+--- What version 4 adds: whether a session is archived ([`Sessions.archive`]).
+local ARCHIVED <const> = [[
+ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+]]
+
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -335,7 +343,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED })
   if migrated == nil then return refused(tostring(migrate_why)) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -562,7 +570,15 @@ local function words(text: string): string
   return ""
 end
 
---- The newest `n` sessions in `cwd`, newest first.
+--- Archives session `id`, or unarchives it where `on` is false: true, or false and why (no such session).
+function Sessions.archive(db: Sqlite.Handle, id: integer, on: boolean): boolean, string
+  local ok, why = db:run("UPDATE sessions SET archived = ?2 WHERE id = ?1", { { integer = id }, { integer = if on then 1 else 0 end } })
+  if not ok then return false, tostring(why) end
+  if db:changes() == 0 then return false, "no session " .. tostring(id) end
+  return true, ""
+end
+
+--- The newest `n` sessions in `cwd`, newest first, the archived ones after the rest.
 function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Summary}?, string
   local answered, answer_why = db:map([[SELECT s.id, datetime(s.started, 'unixepoch', 'localtime'), s.model,
       (SELECT count(*) FROM messages m WHERE m.session = s.id),
@@ -570,12 +586,12 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0),
       coalesce((SELECT context FROM requests r WHERE r.session = s.id AND context IS NOT NULL
         ORDER BY id DESC LIMIT 1), 0),
-      s.parent
-    FROM sessions s WHERE s.cwd = ?1 ORDER BY s.id DESC LIMIT ?2]],
+      s.parent, s.archived
+    FROM sessions s WHERE s.cwd = ?1 ORDER BY s.archived, s.id DESC LIMIT ?2]],
     { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
       return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
         first = words(r:text(5)), cost = r:number(6), context = r:integer(7),
-        parent = if r:is_null(8) then nil else r:integer(8) end }
+        parent = if r:is_null(8) then nil else r:integer(8) end, archived = r:integer(9) ~= 0 }
     end)
   if not answered then return nil, tostring(answer_why) end
   return answered, ""

@@ -110,6 +110,8 @@ local record Serve
     set: function(name: string, value?: string): boolean, string
     --- The OpenRouter models a session may use, as [`Serve.models`] gives them; nil where none are offered.
     models?: function(): {Json.Value}?, string
+    --- Archives session `id`, or unarchives it where `on` is false: true, or false and why. Nil where none may be.
+    archive?: function(id: integer, on: boolean): boolean, string
   end
 
   --- What [`Serve.main`] takes.
@@ -629,7 +631,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     if id == 0 then return out end
     local list, _ = options.library.list()
     for _, one in ipairs(list or {}) do
-      if one.parent == id and live(one.id) == nil then out[#out + 1] = one end
+      if one.parent == id and live(one.id) == nil and one.archived ~= true then
+        out[#out + 1] = one
+      end
     end
     return out
   end
@@ -750,7 +754,16 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What the palette offers now, in the order it shows it; the search is View.palette's.
-  local function palette_items(q: string, lane: Lane, theme: string): {View.Item}
+  --- The session a request's page shows: the id of its URL (`/s/<id>`, as htmx's HX-Current-URL names it), else
+  --- its live session's.
+  local function viewing(req: Web.Request, lane: Lane): integer
+    local current = req:header("hx-current-url") or ""
+    local id = current:match("^https?://[^/]+/s/(%d+)") or current:match("^/s/(%d+)")
+    local n = if id ~= nil then math.tointeger(tonumber(id)) else nil end
+    return n or lane.view.session
+  end
+
+  local function palette_items(req: Web.Request, q: string, lane: Lane, theme: string): {View.Item}
     local view = lane.view
     local items: mut {View.Item} = {}
     if view.busy then
@@ -799,6 +812,30 @@ function Serve.build(options: Serve.Options): Serve.Built
       items[#items + 1] = { group = "Live", label = "Put this child to sleep", hint = "ends its process; it wakes when opened",
         words = "close end quit sleep free memory", method = "post", cmd = "sleep" }
     end
+    -- What the page shows: the session of its URL (a kept one's, or a live child's), else the root.
+    local sessions, _ = options.library.list()
+    local shown_id = viewing(req, lane)
+    local shown: Sessions.Summary? = nil
+    for _, one in ipairs(sessions or {}) do
+      if one.id == shown_id then shown = one end
+    end
+    if shown ~= nil and shown_id ~= root.view.session then
+      local name = "session #" .. tostring(shown_id)
+      if live(shown_id) == nil and options.wake ~= nil then
+        local was = if shown.archived == true then "archived" else "" end
+        items[#items + 1] = { group = "Session", label = "Continue " .. name, hint = was,
+          words = "resume go on live start wake", method = "post", cmd = "continue", arg = tostring(shown_id) }
+      end
+      if options.library.archive ~= nil then
+        if shown.archived == true then
+          items[#items + 1] = { group = "Session", label = "Unarchive " .. name, words = "restore archived", method = "post",
+            cmd = "unarchive", arg = tostring(shown_id) }
+        else
+          items[#items + 1] = { group = "Session", label = "Archive " .. name, hint = "hides it from search",
+            words = "hide put away", method = "post", cmd = "archive", arg = tostring(shown_id) }
+        end
+      end
+    end
     -- The tree of live sessions: the root, then each child.
     for i, one in ipairs(lanes) do
       local id = one.view.session
@@ -813,10 +850,13 @@ function Serve.build(options: Serve.Options): Serve.Built
       items[#items + 1] = { group = "Live", label = "  Child #" .. tostring(one.id) .. " " .. one.first, hint = "asleep",
         words = "live tree session go switch child wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" }
     end
-    local sessions, _ = options.library.list()
+    -- An archived session is found only by a search that says so.
+    local archived_too = q:lower():find("archiv", 1, true) ~= nil
     for _, one in ipairs(sessions or {}) do
-      if live(one.id) == nil and (one.parent == nil or one.parent ~= root.view.session) then
-        items[#items + 1] = { group = "Session", label = "#" .. tostring(one.id) .. " " .. (if one.first ~= "" then one.first else "(no prompt)" end),
+      if live(one.id) == nil and (one.parent == nil or one.parent ~= root.view.session) and
+          (one.archived ~= true or archived_too) then
+        items[#items + 1] = { group = "Session", label = "#" .. tostring(one.id) .. " " .. (if one.first ~= "" then one.first else "(no prompt)" end) ..
+            (if one.archived == true then " (archived)" else "" end),
           hint = one.started, words = "open switch session read " .. one.model, method = "get", url = "/s/" .. tostring(one.id), target = "#past", push = "/s/" .. tostring(one.id) }
       end
     end
@@ -1037,6 +1077,44 @@ function Serve.build(options: Serve.Options): Serve.Built
         if lane.view.busy then return ui_fail("wait for the turn to end to change the model") end
         return ui_send(lane, "model", given)
       end
+      if cmd == "continue" or cmd == "archive" or cmd == "unarchive" then
+        local n = if given:match("^%d+$") then math.tointeger(tonumber(given)) else nil end
+        if n == nil or n == root.view.session then
+          return ui_fail("name a session other than the root")
+        end
+        local found: Sessions.Summary? = nil
+        local list, _ = options.library.list()
+        for _, one in ipairs(list or {}) do
+          if one.id == n then found = one end
+        end
+        if found == nil then return ui_fail("no session #" .. given .. " here") end
+        local archive = options.library.archive
+        if cmd ~= "continue" then
+          if archive == nil then return ui_fail("sessions are not archived here") end
+          local ok, why = archive(n, cmd == "archive")
+          if not ok then return ui_fail(why) end
+          local open = live(n)
+          if cmd == "archive" and open ~= nil and open.close ~= nil and not open.view.busy then
+            local close = assert(open.close)
+            close()
+          end
+          -- The page goes to the root, which an archived session's page is no longer worth showing over.
+          local res, bad = Htmx.redirect_to(req, if cmd == "archive" then "/" else "/s/" .. given end)
+          if res == nil then return ui_fail(tostring(bad)) end
+          return res
+        end
+        -- Continue: an archived session comes back, and its child starts, as a child of its parent where it has one.
+        if found.archived == true and archive ~= nil then local _, _ = archive(n, false) end
+        local wake = options.wake
+        if wake == nil then return ui_fail("this page continues no session") end
+        if live(n) == nil then
+          local ok, why = wake(n, found.parent or 0)
+          if not ok then return ui_fail("session #" .. given .. " did not start: " .. why) end
+        end
+        local res, bad = Htmx.redirect_to(req, "/s/" .. given)
+        if res == nil then return ui_fail(tostring(bad)) end
+        return res
+      end
       if cmd == "stop-children" then
         for i, one in ipairs(lanes) do
           if i > 1 and one.view.busy and not one.ended then
@@ -1069,7 +1147,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/palette", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
-      return ui_html(View.palette(palette_items(q, lane_of(req) or root, theme_of(req)), q))
+      return ui_html(View.palette(palette_items(req, q, lane_of(req) or root, theme_of(req)), q))
     end),
     Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
@@ -1195,7 +1273,7 @@ function Serve.build(options: Serve.Options): Serve.Built
           if line:match("^%s*$") then return end
           local before = lane.view.session
           ui_feed(lane, if #line > Serve.MAX_EVENT then stub(line) else line end)
-          if before == 0 and lane.view.session > 0 then
+          if before == 0 and lane.view.session > 0 and parent ~= 0 then
             -- A child's header names its parent, which links to the root's page.
             ui_publish(lane, { event = "log", keep = true, data = '<span id="session" hx-swap-oob="true">session ' ..
                 tostring(lane.view.session) .. " · child of #" .. tostring(parent) .. "</span>" })
@@ -1299,7 +1377,7 @@ function Serve.main(setup: Serve.Setup): integer
 
   --- The pump of a child session's lines to its lane, until it ends; the server stays. Each of its turns that
   --- ends is told to the root, with the child's last words.
-  local function child_pump(running: Child.Handle, lane: Serve.Feed, task: string)
+  local function child_pump(running: Child.Handle, lane: Serve.Feed, task: string, parent: integer)
     local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
     local last = ""
     for line in lines:each() do
@@ -1316,7 +1394,11 @@ function Serve.main(setup: Serve.Setup): integer
         elseif object ~= nil and kind == "end" then
           local trouble = object["error"]
           local said = if trouble is string then trouble else "" end
-          report(Serve.report(lane.session(), task, object["ok"] == true, said, last))
+          -- Only the root's children report to it; a session continued on its own reports to nobody.
+          local b = made
+          if b ~= nil and parent ~= 0 and parent == b.root() then
+            report(Serve.report(lane.session(), task, object["ok"] == true, said, last))
+          end
           last = ""
         end
       end
@@ -1360,7 +1442,7 @@ function Serve.main(setup: Serve.Setup): integer
       if stdin ~= nil then local _, _ = stdin:close() end
     end)
     Poll.spawn(function()
-      child_pump(running, lane, task)
+      child_pump(running, lane, task, parent)
       gone = true
     end)
     -- Its first event names its session, which is the page's address of it.

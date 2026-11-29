@@ -1561,6 +1561,14 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       if list == nil then return nil, list_why end
       return list, ""
     end,
+    archive = function(id: integer, on: boolean): boolean, string
+      local db, why = store(r)
+      if db == nil then return false, why end
+      local ok, archive_why = Sessions.archive(db, id, on)
+      local _, _ = db:close()
+      if not ok then return false, archive_why end
+      return true, ""
+    end,
     load = function(id: integer): Sessions.Loaded?, string
       local db, why = store(r)
       if db == nil then return nil, why end
