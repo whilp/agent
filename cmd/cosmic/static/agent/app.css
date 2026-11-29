@@ -558,7 +558,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   white-space: nowrap; user-select: none; -webkit-user-select: none; font-weight: 400; }
 #codebar { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; padding: 1px; background: var(--bg-subtle);
   border: 1px solid var(--line); border-radius: var(--radius); user-select: none; -webkit-user-select: none; white-space: nowrap; }
-#cellbar button, #codebar button { border: 0; background: none; padding: 0 6px; font: var(--t-small)/14px var(--sans); color: var(--dim); }
+#cellbar button, #codebar button { border: 0; background: none; padding: 0 6px; font: var(--t-small) var(--sans); line-height: 14px; color: var(--dim); }
 #codebar button { line-height: 18px; }
 #cellbar button:hover, #codebar button:hover { color: var(--fg); background: none; text-decoration: underline; }
 #cellbar button.done, #codebar button.done { color: var(--accent-muted); }
