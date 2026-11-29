@@ -206,3 +206,63 @@ local function test_a_theme_is_one_the_page_has_and_the_palette_offers_them()
   local all = View.palette(View.theme_items("system"), "")
   assert(all:find("Same as the system <small>current</small>", 1, true) ~= nil, all)
 end
+
+local ROW <const>: View.Row = { id = 7, title = "fix <it>", kind = "", state = "", started = "2026-11-28 18:00:00", model = "m",
+  messages = 1, cost = 0.25, context = 1, first = "fix <it> now", parent = 3, can_continue = true, can_archive = true, here = false }
+
+local function test_the_session_list_is_escaped_and_says_its_facts()
+  local list = View.sessions({ ROW }, false)
+  assert(list:find("<b>#7</b> fix &lt;it&gt;", 1, true) ~= nil, list)
+  assert(list:find("m · 1 msg · $0.25 · 2026-11-28 18:00:00", 1, true) ~= nil, list)
+  assert(list:find('hx-get="/ui/info/7"', 1, true) ~= nil and list:find("show archived", 1, true) ~= nil, list)
+  assert(View.sessions({}, true):find("no sessions yet", 1, true) ~= nil)
+  assert(View.sessions({}, true):find("hide archived", 1, true) ~= nil)
+end
+
+local function test_a_sessions_detail_offers_what_may_be_done_with_it()
+  local kept = View.info(ROW)
+  assert(kept:find("<dt>under</dt><dd>#3</dd>", 1, true) ~= nil and kept:find("<dt>context</dt><dd>1 token</dd>", 1, true) ~= nil, kept)
+  assert(kept:find("Read it", 1, true) ~= nil and kept:find("Continue", 1, true) ~= nil and kept:find(">Archive<", 1, true) ~= nil, kept)
+  assert(kept:find("fix &lt;it&gt; now", 1, true) ~= nil and kept:find("<it>", 1, true) == nil, kept)
+  local live: View.Row = { id = 7, title = "x", kind = "live", state = "idle", started = "", model = "", messages = 0, cost = 0,
+    context = 0, first = "", can_continue = false, can_archive = false, here = true }
+  local shown = View.info(live)
+  assert(shown:find("Back to it", 1, true) ~= nil and shown:find("Continue", 1, true) == nil, shown)
+  assert(shown:find("live · idle", 1, true) ~= nil and shown:find("<dt>cost</dt>", 1, true) == nil, shown)
+end
+
+local function test_settings_say_whether_each_is_set_and_never_a_value()
+  local html = View.settings({ { name = "ANTHROPIC_API_KEY", about = "the <key>", set = true },
+    { name = "OPENROUTER_API_KEY", about = "", set = false } }, "")
+  assert(html:find("ANTHROPIC_API_KEY (set)", 1, true) ~= nil and html:find("OPENROUTER_API_KEY (not set)", 1, true) ~= nil, html)
+  assert(html:find("the &lt;key&gt;", 1, true) ~= nil and html:find('type="password"', 1, true) ~= nil, html)
+  -- Only a setting with a value can be forgotten.
+  local _, forgets = html:gsub('name="forget"', "")
+  assert(forgets == 1, tostring(forgets))
+  assert(html:find("A new value is used by the next session.", 1, true) ~= nil)
+  assert(View.settings({}, "saved <x>"):find("saved &lt;x&gt;", 1, true) ~= nil)
+end
+
+local function test_the_header_and_the_buttons_follow_the_state()
+  local state = View.new()
+  assert(View.meta(state) == '<span id="meta" hx-swap-oob="true"></span>')
+  state.model, state.tokens, state.cost = "m<", 1, 0.5
+  assert(View.meta(state):find("m&lt; · 1 token · $0.5000", 1, true) ~= nil, View.meta(state))
+  local idle = View.actions(state, true)
+  assert(idle:find('aria-label="Send"', 1, true) ~= nil and idle:find('id="stop"', 1, true) == nil, idle)
+  state.busy = true
+  local busy = View.actions(state, true)
+  assert(busy:find('id="stop"', 1, true) ~= nil and busy:find('class="busy"', 1, true) ~= nil, busy)
+  -- An ended session sends nothing: no stop, and the send button is disabled.
+  local ended = View.actions(state, false)
+  assert(ended:find('id="stop"', 1, true) == nil and ended:find(" disabled>", 1, true) ~= nil, ended)
+end
+
+local function test_a_fresh_page_is_cleared_first()
+  local html = View.clear()
+  for _, part in ipairs({ '<div id="log" hx-swap-oob="innerHTML"></div>', '<div id="live" hx-swap-oob="innerHTML"></div>',
+      '<span id="meta" hx-swap-oob="true"></span>', '<span id="session" hx-swap-oob="true"></span>' }) do
+    assert(html:find(part, 1, true) ~= nil, part)
+  end
+  assert(View.notice("no <way>") == '<div class="note bad" role="alert">no &lt;way&gt;</div>')
+end

@@ -1,6 +1,8 @@
 --- The page of `cosmic agent serve` ([`build.agent_serve`]): who may open it,
 --- what a command must come with, and what a page that loads late is given.
 
+local Codec = require("cosmic.codec")
+local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Serve = require("build.agent_serve")
@@ -1097,5 +1099,89 @@ local function test_a_new_child_does_not_take_the_topic_of_a_live_one()
     local next_one = ui_wrote(body, 1)
     assert(next_one:find("from ten", 1, true) ~= nil and next_one:find("from nine", 1, true) == nil, next_one)
     assert(body:close())
+  end)
+end
+
+--- The first bytes of a PNG and a little more: what the server takes as a picture.
+local PNG <const> = "\137PNG\r\n\26\n" .. "rest of a picture"
+
+local function test_a_picture_goes_up_comes_back_and_goes_with_a_message()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local page = headers({ ["x-agent-ui"] = "1", origin = ORIGIN })
+    assert(client:post("/ui/image", { body = PNG, headers = headers({ origin = ORIGIN }) }).status == 403)
+    assert(client:post("/ui/image", { body = "not a picture", headers = page }).status == 415)
+    local up = client:post("/ui/image", { body = PNG, headers = page })
+    assert(up.status == 200, up.body)
+    local sha = up.body
+    local back = get(client, "/ui/img/" .. sha)
+    assert(back.status == 200 and back.body == PNG and back.headers["content-type"] == "image/png", tostring(back.status))
+    assert(get(client, "/ui/img/" .. string.rep("0", 64)).status == 404)
+    assert(ui_post(client, "/ui/send", { text = "look", image = sha }).status == 204)
+    local sent = assert(Json.decode_object(fx.sent[#fx.sent] or ""))
+    local images = Json.array_of(sent["images"])!
+    assert(sent["type"] == "prompt" and sent["text"] == "look" and #images == 1, fx.sent[#fx.sent])
+    assert(Json.object_of(images[1])!["media_type"] == "image/png")
+    local gone = ui_post(client, "/ui/send", { text = "x", image = string.rep("f", 64) })
+    assert(gone.headers["hx-retarget"] == "#notice" and gone.body:find("gone", 1, true) ~= nil, gone.body)
+  end)
+end
+
+local function test_a_kept_sessions_picture_is_read_from_the_session_after_a_restart()
+  local data = "\255\216\255" .. "a jpeg"
+  local library: Serve.Library = {
+    list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set,
+    load = function(id: integer): Sessions.Loaded?, string
+      if id ~= 4 then return nil, "no such session" end
+      return { model = "m", restarts = 0, ended = false, messages = {
+        { role = "user", content = { { type = "image", source = { type = "base64", media_type = "image/jpeg",
+          data = Codec.base64(data) } } } } } }, ""
+    end,
+  }
+  local fx = fixture(library)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local sha = Hash.hex_sha256(data)
+    -- The server holds no picture yet: the page's ?s= names the session to read it from.
+    assert(get(client, "/ui/img/" .. sha).status == 404)
+    local res = get(client, "/ui/img/" .. sha, { query = { s = "4" } })
+    assert(res.status == 200 and res.body == data and res.headers["content-type"] == "image/jpeg", tostring(res.status))
+  end)
+end
+
+local function test_resume_and_stop_go_to_the_session()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(ui_post(client, "/ui/resume", {}).status == 204 and fx.sent[#fx.sent] == '{"type":"resume"}')
+    assert(ui_post(client, "/ui/stop", {}).status == 204 and fx.sent[#fx.sent] == '{"type":"abort"}')
+    assert(ui_post(client, "/ui/resume", {}, { origin = ORIGIN }).status == 403)
+  end)
+end
+
+local function test_a_sessions_detail_is_a_fragment_or_a_whole_page()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local part = get(client, "/ui/info/4")
+    assert(part.status == 200 and part.body:find("<h2>#4 hi</h2>", 1, true) ~= nil, part.body)
+    assert(part.body:find("<!doctype html>", 1, true) == nil)
+    local whole = get(client, "/info/4")
+    assert(whole.body:find("<!doctype html>", 1, true) ~= nil and whole.body:find("<h2>#4 hi</h2>", 1, true) ~= nil)
+    assert(get(client, "/info/99").status == 404)
+    assert(get(client, "/ui/info/99").headers["hx-retarget"] == "#notice")
+  end)
+end
+
+local function test_the_theme_command_sets_a_cookie_that_paints_the_next_page()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = ui_post(client, "/ui/do", { cmd = "theme", arg = "github-light-colorblind" })
+    assert(res.status == 200 and (res.headers["set-cookie"] or ""):find("agent_theme=github-light-colorblind", 1, true) ~= nil,
+      tostring(res.headers["set-cookie"]))
+    assert((res.headers["hx-trigger"] or ""):find("theme", 1, true) ~= nil)
+    assert(ui_post(client, "/ui/do", { cmd = "theme", arg = "neon" }).headers["hx-retarget"] == "#notice")
   end)
 end
