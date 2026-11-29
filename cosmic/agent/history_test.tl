@@ -100,7 +100,7 @@ local function test_calls_search_and_changes()
   local said = History.search(run, "table-driven", { kind = "reply" })
   assert(#said.items == 1 and said.items[1]!.session == a)
   -- A run that read history is not found again.
-  assert(Sessions.output(db, root, { tool = "run", input = '{"code":"Host.search(\\"wrote it\\")"}',
+  assert(Sessions.output(db, root, { tool = "run", input = '{"code":"Host.recall(\\"wrote it\\")"}',
     text = "wrote it", is_error = false, call = "t3" }))
   local outs = History.search(run, "wrote it", { kind = "output" })
   assert(#outs.items == 1 and outs.items[1]!.session == a, #outs.items)

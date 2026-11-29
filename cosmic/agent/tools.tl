@@ -879,10 +879,10 @@ local function schema(properties: {string: Json.Value}, required: {string}): Too
 end
 
 --- What sessions.db holds, as Host.history tells the model.
-local KEPT_TABLES <const> = "Tables: sessions (id, cwd, started (Unix time), model); messages (session, seq, " ..
-  "message: the API's JSON); outputs (id, session, tool, input (JSON), text, is_error); outputs_fts, trigram " ..
-  "FTS5 over outputs.text (rowid = outputs.id): outputs_fts MATCH '\"some text\"' (3 characters or more), " ..
-  "snippet(outputs_fts, 0, '>>', '<<', '...', 64), ORDER BY rank. ?1 is this session's id."
+local KEPT_TABLES <const> = "Tables: sessions (id, cwd, started (Unix time), model, parent, archived, name); " ..
+  "messages (session, seq, message: the API's JSON, at, text, role, kind); outputs (id, session, tool, input (JSON), " ..
+  "text, is_error, at); changes (session, output, path, kind, lines); outputs_fts and messages_fts (session, seq), " ..
+  "trigram FTS5 over the texts: outputs_fts MATCH '\"some text\"' (3 characters or more). ?1 is this session's id."
 
 --- `text` without each bullet line (`- `) that starts with one of the comma-apart prefixes of `spec`, such as
 --- `Host.sed,Json.read`, and the prefixes no bullet started with (a [`Tools.Dropped`]). An ablation of the run text for the evals

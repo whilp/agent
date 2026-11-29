@@ -584,6 +584,42 @@ return assert(again[1])["n"]
   local _, _ = db:close()
 end
 
+--- A snippet reads every session's history as typed records (Host.sessions, Host.messages, Host.recall,
+--- Host.children), checked against their declarations before it runs: a field no record has is refused.
+local function test_a_snippet_reads_typed_history_through_the_agent()
+  local w = set_of_worker()
+  local dir = assert(Fs.mkdtemp("agent-worker-"))
+  local db = assert(Sessions.open(dir .. "/sessions.db"))
+  local root = assert(Sessions.start(db, "/", "m", 0))
+  assert(Sessions.add(db, root, { role = "user", content = "plan the lexer" }, "m"))
+  local child = assert(Sessions.start(db, "/", "m", 1, root))
+  assert(Sessions.rename(db, child, "lexer"))
+  assert(Sessions.add(db, child, { role = "assistant", content = { { type = "text", text = "We chose a table." } } }, "m"))
+  local context: Tools.Context = { cwd = dir, worker = w, db = db, session = child }
+  local code = [[
+local Host = require("cosmic.agent.host")
+for _, s in ipairs(Host.sessions({ tree = 0 }).items) do print(Host.brief(s)) end
+local kids = Host.children()
+print("children", #kids.items, kids.items[1]!.name)
+local hit = Host.recall("a table")
+print("hit", hit.items[1]!.session, hit.items[1]!.kind, hit.items[1]!.snippet)
+local m = Host.messages({ session = 0 }).items[1]!
+print("message", m.kind, m.text, Host.message(0, m.seq).parts[1]!.text)
+]]
+  local ran = tools_run("run", { code = code }, context)
+  assert(not ran.is_error, ran.text)
+  assert(ran.text:find("#" .. tostring(child) .. " lexer (child of #" .. tostring(root) .. ")  1 message", 1, true) ~= nil,
+    ran.text)
+  assert(ran.text:find("children	1	lexer", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("hit	" .. tostring(child) .. "	reply	We chose >>a table<<.", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("message	reply	We chose a table.	We chose a table.", 1, true) ~= nil, ran.text)
+  local wrong = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
+      "print(Host.sessions().items[1]!.title)\n" }, context)
+  assert(wrong.is_error and wrong.text:find("title", 1, true) ~= nil, wrong.text)
+  worker_close(w)
+  local _, _ = db:close()
+end
+
 --- A snippet reads one kept output whole by the id its note names (Host.output), one past what a reply holds too,
 --- and an id with no output raises.
 local function test_a_snippet_reads_a_kept_output_by_its_id()

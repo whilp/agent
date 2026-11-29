@@ -714,6 +714,16 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
   local output, why = Sessions.output(db, id, { tool = tool, input = given or "{}", text = result.raw or result.text,
     is_error = result.is_error, call = call })
   if output == nil then return nil, why end
+  local changed: mut {Sessions.Change} = {}
+  for _, c in ipairs(result.changes or {}) do
+    if c.path ~= "" then
+      local edits = c.edits
+      changed[#changed + 1] = { path = c.path, kind = if edits ~= nil then "edit" else "write" end, lines = c.lines,
+        edits = if edits ~= nil then #edits else nil end }
+    end
+  end
+  local noted, noted_why = Sessions.changes(db, id, output, changed)
+  if not noted then return nil, noted_why end
   if result.raw == nil then return result.text, "" end
   local run = Tools.find(s.tools, "run")
   if run == nil or not Tools.for_model(run) then return result.text, "" end

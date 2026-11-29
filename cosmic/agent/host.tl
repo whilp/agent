@@ -74,6 +74,8 @@
 
 local Check = require("cosmic.check")
 local Edit = require("cosmic.edit")
+local History = require("cosmic.agent.history")
+local type Sessions = require("cosmic.agent.sessions")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
@@ -93,6 +95,19 @@ local record Host
   --- [`Json.null`], and a text or a blob is a string, as UTF-8 ([`String.as_utf8`]). Two columns of one name are one:
   --- name each with `AS`.
   type Row = {string: Json.Value}
+
+  --- What narrows a typed history call ([`Host.sessions`] and the rest): [`cosmic.agent.history`]'s Query.
+  type Query = History.Query
+  --- A session in brief, as [`Host.sessions`] lists it.
+  type Session = History.Session
+  --- A message in brief, as [`Host.messages`] lists it.
+  type Message = History.Message
+  --- A tool's run, as [`Host.calls`] lists it.
+  type Call = History.Call
+  --- A place [`Host.recall`] found.
+  type Hit = History.Hit
+  --- A file a run changed, as [`Host.changes`] lists it.
+  type Change = History.Change
 
   --- What an MCP server replied for a call of one of its tools, as [`Host.tool`] reads it.
   record Result
@@ -877,6 +892,67 @@ function Host.history(query: string): {Host.Row}
   local value, why = history_of(query)
   if value == nil then error(tostring(why), 2) end
   return value
+end
+
+--- The typed reads' way to sessions.db: one history call a statement.
+local function history_run(sql: string): ({{string: Json.Value}}) | (nil, string)
+  local rows, why = history_of(sql)
+  if rows == nil then return nil, (tostring(why):gsub("^host: history: ", "")) end
+  return rows
+end
+
+--- Every session's history, typed ([`cosmic.agent.history`]): sessions, newest first, a page of 20 by default, those
+--- not archived unless `q` says (`{parent = 0}` lists this session's children; `{text = "..."}`, those whose messages
+--- hold it). Each text is cut to 200 bytes; the page's `next` is the cursor of the next (`q.after`). Raises where it
+--- fails, as "host: history: ...".
+---
+---     for _, s in ipairs(Host.sessions({ tree = 0 }).items) do print(Host.brief(s)) end
+function Host.sessions(q?: Host.Query): History.Sessions
+  return History.sessions(history_run, q)
+end
+
+--- Messages in brief, in order (`newest = true`: newest first): of `q.session` (0: this one) or `q.tree`, of a
+--- `role` or `kind` (`prompt`, `reply`, `results`, `report`, `from`), or holding `text`. [`Host.message`] reads one
+--- whole.
+function Host.messages(q?: Host.Query): History.Messages
+  return History.messages(history_run, q)
+end
+
+--- Message `seq` of session `session` (0: this one), whole, as typed pieces (text, thinking, tool_use,
+--- tool_result).
+function Host.message(session: integer, seq: integer): Sessions.Message
+  return History.message(history_run, session, seq)
+end
+
+--- Tools' runs, newest first: each one's code and the start of its output, cut, and the output's id for
+--- [`Host.output`]; `q.error = true` for those that failed, `q.text` for those whose output holds it, `q.path` for
+--- those that changed a file.
+function Host.calls(q?: Host.Query): History.Calls
+  return History.calls(history_run, q)
+end
+
+--- Where `text` (3 characters or more) was said or seen, newest first: messages' words and tools' outputs, less
+--- the runs that read history; `q.kind = "reply"` (or another message kind) for what was said, `"output"` for
+--- what tools gave.
+function Host.recall(text: string, q?: Host.Query): History.Hits
+  return History.search(history_run, text, q)
+end
+
+--- The files runs changed through Host.edit and Host.write, newest first; `q.path` for one file (as named, or the
+--- end of a path).
+function Host.changes(q?: Host.Query): History.Changes
+  return History.changes(history_run, q)
+end
+
+--- Session `s` on one line, `#12 name (child of #1)  41 messages  $0.82  "first prompt"`: a page of them prints in a
+--- few KB.
+function Host.brief(s: Host.Session): string
+  return History.line(s)
+end
+
+--- The children of session `id` (by default the root of this session's tree), archived or not, newest first.
+function Host.children(id?: integer, q?: Host.Query): History.Sessions
+  return History.children(history_run, id, q)
 end
 
 --- The characters of a kept output one history call reads: JSON takes a control character as six bytes, so a part

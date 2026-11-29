@@ -3,7 +3,7 @@
 --- of their tools, a search over what was said and what the tools gave, and the files each run changed. Each call
 --- takes a [`History.Query`] and gives a page of brief records: texts cut to [`History.CUT`] bytes, with how long
 --- the whole is and a handle to read it ([`History.message`]; Host.output for an output), and a cursor to the next
---- page. A snippet of the run tool reads them as Host.sessions, Host.messages and the rest; the page of `cosmic agent
+--- page. A snippet of the run tool reads them as Host.sessions, Host.messages, Host.recall and the rest; the page of `cosmic agent
 --- serve` reads them on its own handle. Each call is one read-only SQL statement, sent through `run`, so the raw
 --- query (Host.history) stays beside it for what the calls do not ask.
 ---
@@ -430,7 +430,7 @@ end
 
 --- The code of a run, or a history read: what a search leaves out, so that one search does not find the last.
 local READS <const> = { "Host.history", "Host.output", "Host.sessions", "Host.messages", "Host.message",
-  "Host.calls", "Host.search", "Host.changes", "Host.children" }
+  "Host.calls", "Host.recall", "Host.changes", "Host.children" }
 
 local function reads_history(alias: string): string
   local out: mut {string} = {}
@@ -490,7 +490,7 @@ function History.calls(run: History.Run, q?: History.Query): History.Calls
 end
 
 --- What holds `text` (3 characters or more), newest first: messages' words and tools' outputs, less the outputs
---- of runs that read history (Host.history, Host.search and the like). `kind` takes one kind (`output`, or a
+--- of runs that read history (Host.history, Host.recall and the like). `kind` takes one kind (`output`, or a
 --- message's); `session`, `tree`, `since`/`before`, `limit`, `after`.
 function History.search(run: History.Run, text_of: string, q?: History.Query): History.Hits
   local query: History.Query = q or {}
