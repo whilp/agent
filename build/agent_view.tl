@@ -279,6 +279,8 @@ local record View
     ref?: function(id: integer): string?
     --- The unique id of the session a ref names ("web/2"); nil where none is known.
     find?: function(ref: string): integer?
+    --- The page's address of a session, by its unique id ("/s/web/2"); `/s/<id>` where nil.
+    url?: function(id: integer): string
   end
   --- `html` with each ref of its text that `refs.find` knows (`web/2`: its project's key and its number) made a chip
   --- that opens that session's page (the root's is `/`, which `root` names): `<a class="sref" href="/s/123">web/2</a>`.
@@ -1862,7 +1864,7 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
     return html
   end
   local function sref_chip(id: integer, shown: string): string
-    local href = if id == root then "/" else "/s/" .. tostring(id) end
+    local href = if id == root then "/" elseif refs ~= nil and refs.url ~= nil then refs.url(id) else "/s/" .. tostring(id) end
     return '<a class="sref" href="' .. href .. '" title="session ' .. esc(shown) .. '">' .. esc(shown) .. "</a>"
   end
   local out: mut {string} = {}
@@ -1892,8 +1894,10 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
       return sref_chip(id, shown or "#" .. digits)
     end))
   end
+  -- A session's own name (`span.sid`) is its page's, so it is no link: the text after its tag is left as it is.
+  local in_sid = false
   local function text(t: string): string
-    if skip > 0 then return t end
+    if skip > 0 or in_sid then return t end
     -- A proposal ("proposal #6") and a project ("project 3") are chips of their own kinds: held apart as \1n\1
     -- while the sessions' numbers are chipped, so a proposal's number is not taken for a session's.
     local held: mut {string} = {}
@@ -1931,9 +1935,11 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
     local id = if target ~= nil then math.tointeger(tonumber(target)) else nil end
     if id ~= nil and known(id) then
       local shown = if ref ~= nil then ref(id) else nil end
-      tag = '<a class="sref" href="' .. (if id == root then "/" else "/s/" .. tostring(id) end) .. '" title="session ' ..
+      local url = if refs ~= nil then refs.url else nil end
+      tag = '<a class="sref" href="' .. (if id == root then "/" elseif url ~= nil then url(id) else "/s/" .. tostring(id) end) .. '" title="session ' ..
         esc(shown or "#" .. tostring(id)) .. '">'
     end
+    in_sid = tag:find('^<span class="sid') ~= nil
     local ending, name = tag:match("^<(/?)([%w]+)")
     if name ~= nil and UNLINKED[name:lower()] == true and tag:sub(-2) ~= "/>" then
       skip = if ending == "/" then math.max(0, skip - 1) else skip + 1 end

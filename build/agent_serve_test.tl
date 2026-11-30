@@ -1914,3 +1914,31 @@ local function test_a_session_past_the_list_keeps_its_project_and_meta()
     assert(res.headers["location"] == "/s/48", tostring(res.headers["location"]) .. " " .. tostring(res.status))
   end)
 end
+
+--- A session's address is its ref: /s/web/2 opens it, its id's address goes there, and the keys go there.
+local function test_a_session_is_addressed_by_its_ref()
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return {
+        { id = 7, started = "s", model = "m", messages = 1, first = "meta", cost = 0, context = 0, project = 1, meta = true,
+          number = 1, ref = "home/1" },
+        { id = 4, started = "s", model = "m", messages = 3, first = "hi", cost = 0, context = 0, project = 1, number = 2, ref = "home/2" },
+      }, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+  }
+  local fx = Serve.build{ token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end }
+  fx.feed('{"type":"session","id":7}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local by_id = get(client, "/s/4")
+    assert(by_id.headers["location"] == "/s/home/2", tostring(by_id.headers["location"]))
+    local by_ref = get(client, "/s/home/2")
+    assert(by_ref.status == 200 and by_ref.body:find('<span class="sid ref" data-id="4">home/2</span>', 1, true) ~= nil, by_ref.body)
+    assert(get(client, "/s/home/1").headers["location"] == "/")
+    assert(get(client, "/slot/2").headers["location"] == "/s/home/2")
+    -- The keys know the page they were pressed on by its ref.
+    assert(get(client, "/slot/2", { query = { at = "/s/home/2" } }).status == 204)
+  end)
+end

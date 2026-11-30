@@ -183,7 +183,7 @@ async function switchInPlace(p) {
     const was = ok ? "" : " " + JSON.stringify(await p.evaluate(() => [location.pathname, document.getElementById("link").className, document.getElementById("session").textContent.trim().slice(0, 30)]));
     check(ok && loads === 0, `/go ${words} switches to ${path} in place, with no page load (${Date.now() - t0} ms, ${loads} loads)${was}`);
   };
-  await go("4", "home/4", "/s/4", "home/4");
+  await go("4", "home/4", "/s/home/4", "home/4");
   await send(p, "hello from four");
   check(await p.locator("#log .msg.user", { hasText: "hello from four" }).count() === 1, "after a switch the line talks to the session switched to");
   await go("meta", "Meta", "/", "");

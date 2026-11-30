@@ -10,6 +10,8 @@ try { ({ chromium } = require("playwright")); } catch { ({ chromium } = createRe
 const [login, shots = ""] = process.argv.slice(2);
 const origin = new URL(login).origin;
 let failed = 0;
+// The page shows session n of the first project: its address is its ref ("/s/home/n"), as the server writes it.
+const atSession = (page, n) => ["/s/home/" + n, "/s/" + n].includes(new URL(page.url()).pathname);
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
 const shot = async (p, name) => { if (shots) await p.screenshot({ path: `${shots}/${name}.png` }); };
 
@@ -374,7 +376,7 @@ await p.keyboard.type("archived flaky");
 await p.waitForFunction(() => /^home\/\d+ .*flaky/.test(document.querySelector("#slash .item")?.textContent || ""));
 await p.keyboard.press("Enter");
 await p.waitForSelector("#pastbar");
-check(new URL(p.url()).pathname === "/s/6", "opening a session pushes its URL");
+check(atSession(p, 6), "opening a session pushes its URL");
 check(await p.isVisible("#form") && /continue home\/\d+ /.test(await p.getAttribute("#text", "placeholder")), "a kept session's page has the line, and words continue it");
 check(await p.locator("#past .tool.ok pre.out").count() === 1, "a kept session's tool shows its result");
 await shot(p, "3-desktop-session");
@@ -394,7 +396,7 @@ await p.keyboard.type("/continue");
 await p.waitForSelector("#slash .item.fn >> text=/continue");
 await p.keyboard.press("Enter");
 await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 10000 });
-check(new URL(p.url()).pathname === "/s/5", "/continue in the line opens it live");
+check(atSession(p, 5), "/continue in the line opens it live");
 await p.waitForSelector("#link.up", { timeout: 10000 });
 await p.waitForFunction((n) => document.querySelectorAll("#log .msg").length >= n, earlier, { timeout: 5000 }).catch(() => {});
 check(await p.locator("#log .msg").count() >= earlier && earlier > 0, "a continued session shows its earlier messages");
@@ -680,7 +682,7 @@ if (process.env.SERVE_MATCH) {
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
   await run("/new fix the bug", "New session");
-  await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 });
+  await p.waitForURL(/\/s\/([\w-]+\/)?\d+$/, { timeout: 8000 });
   await p.waitForSelector("#link.up");
   const childUrl = p.url();
   await run("/model haiku", "Use model haiku");
@@ -706,21 +708,21 @@ if (process.env.SERVE_MATCH) {
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
   await p.keyboard.press("Control+2");
-  const two = await p.waitForURL(origin + "/s/3", { timeout: 8000 }).then(() => true, () => false);
+  const two = await p.waitForURL((u) => ["/s/home/3", "/s/3"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(two, "Ctrl+2 goes to the lowest-numbered other session");
   await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
   check(/^home\/\d+$/.test((await p.textContent("#session .sid")) || ""), "the header names the session by its ref, as home/3");
   // Ctrl+] and Ctrl+[ step to the project's session after and before, in Ctrl+1..9's order; Ctrl+O goes back.
   await p.keyboard.press("Control+]");
-  const after = await p.waitForURL(origin + "/s/4", { timeout: 8000 }).then(() => true, () => false);
+  const after = await p.waitForURL((u) => ["/s/home/4", "/s/4"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(after, "Ctrl+] goes to the project's next session");
   await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
   await p.keyboard.press("Control+[");
-  const before = await p.waitForURL(origin + "/s/3", { timeout: 8000 }).then(() => true, () => false);
+  const before = await p.waitForURL((u) => ["/s/home/3", "/s/3"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(before, "Ctrl+[ goes to the project's session before");
   await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
   await p.keyboard.press("Control+o");
-  const back = await p.waitForURL(origin + "/s/4", { timeout: 8000 }).then(() => true, () => false);
+  const back = await p.waitForURL((u) => ["/s/home/4", "/s/4"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(back, "Ctrl+O goes back to the page shown before");
   await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
   await p.goto(origin + "/s/3");
@@ -736,7 +738,7 @@ if (process.env.SERVE_MATCH) {
   check(cleared, "/clear empties the log");
   await shot(p, "clear");
   const kept = (await p.textContent("#session .sid")) || "";
-  check(new URL(p.url()).pathname === "/s/3" && /^home\/\d+$/.test(kept), "/clear keeps the session's ref (" + kept + ")");
+  check(atSession(p, 3) && /^home\/\d+$/.test(kept), "/clear keeps the session's ref (" + kept + ")");
   await p.reload();
   await p.waitForSelector("#link.up");
   await p.waitForTimeout(300);
@@ -761,7 +763,7 @@ if (process.env.SERVE_MATCH) {
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
   await run("/tutorial", "/tutorial");
-  await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 }).catch(() => {});
+  await p.waitForURL(/\/s\/([\w-]+\/)?\d+$/, { timeout: 8000 }).catch(() => {});
   await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
   await p.waitForTimeout(800);
   // (The fake's sessions all hold the same history; what counts is that "[begin]" is not a message of yours.)
@@ -1183,7 +1185,7 @@ if (process.env.SERVE_MATCH) {
   // Fork from a prompt: a new session, the prompt in its composer.
   await third.click({ button: "right" });
   await p.click("#menu button:has-text('Fork from here')");
-  await p.waitForURL(/\/s\/\d+$/, { timeout: 8000 }).then(() => true, () => false).then((ok) => check(ok, "Fork from here opens the new session"));
+  await p.waitForURL(/\/s\/([\w-]+\/)?\d+$/, { timeout: 8000 }).then(() => true, () => false).then((ok) => check(ok, "Fork from here opens the new session"));
   await p.waitForSelector("#link.up", { timeout: 5000 }).catch(() => {});
   check(await p.inputValue("#text") === "third question", "the fork's composer holds the prompt");
   await p.fill("#text", "");

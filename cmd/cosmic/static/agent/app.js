@@ -316,7 +316,7 @@ document.body.addEventListener("htmx:beforeOnLoad", (ev) => {
   const xhr = ev.detail && ev.detail.xhr;
   if (!xhr || !stream) return;
   const to = xhr.getResponseHeader("HX-Redirect"), id = xhr.getResponseHeader("X-Agent-Switch");
-  if (!to || id === null || !(to === "/" || /^\/s\/\d+$/.test(to)) || (id !== "" && to !== "/s/" + id)) return;
+  if (!to || id === null || !(to === "/" || /^\/s\/(\d+|[\w-]+\/\d+)$/.test(to))) return;
   ev.preventDefault();
   switchTo(to, id);
 });
