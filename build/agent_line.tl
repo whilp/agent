@@ -30,9 +30,13 @@ local record Line
   --- A service /connect connects.
   record Service
     name: string
+    --- Its name as people say it ("GitHub").
+    label: string
     about: string
     --- What its secret is called: "token" or "key".
     secret: string
+    --- The setting its secret is saved as.
+    setting: string
   end
   SERVICES: {Line.Service}
   --- What a /connect row carries in place of the secret typed after the service: the page puts the secret there
@@ -79,10 +83,11 @@ end
 Line.SECRET = "<secret>"
 
 Line.SERVICES = {
-  { name = "github", about = "push and open pull requests as you", secret = "token" },
-  { name = "openrouter", about = "OpenRouter's models", secret = "key" },
-  { name = "anthropic", about = "Claude models", secret = "key" },
-  { name = "anthropic-admin", about = "read the organization's cost (an Admin API key)", secret = "key" },
+  { name = "github", label = "GitHub", about = "push and open pull requests as you", secret = "token", setting = "GITHUB_TOKEN" },
+  { name = "openrouter", label = "OpenRouter", about = "OpenRouter's models", secret = "key", setting = "OPENROUTER_API_KEY" },
+  { name = "anthropic", label = "Anthropic", about = "Claude models", secret = "key", setting = "ANTHROPIC_API_KEY" },
+  { name = "anthropic-admin", label = "Anthropic admin", about = "read the organization's cost (an Admin API key)", secret = "key",
+    setting = "ANTHROPIC_ADMIN_KEY" },
 }
 
 function Line.fns(input: Palette.Input): {Line.Fn}

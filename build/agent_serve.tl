@@ -598,6 +598,12 @@ local function page(source: Assets.Source, name: string, content_type: string, p
       local _ = put('<span id="kept-chips" class="set"></span>', chips)
     end
     local _ = put("<!--past-->", shown)
+    -- The services /connect takes a secret for (Line.SERVICES), for the line's lock: each one's name and what its
+    -- secret is called.
+    local services: mut {string: Json.Value} = {}
+    for _, one in ipairs(Line.SERVICES) do services[one.name] = { one.label, one.secret } end
+    local encoded, _ = Json.encode(services)
+    local _ = put('data-services="{}"', 'data-services="' .. Html.raw_attr(Html.escape_attr(encoded or "{}")) .. '"')
     -- The reader's choices from the page's cookies, so the first paint has them: its colors (View.theme names only
     -- known ones), its language, whether replies show word by word, whether times show, its clock, less motion.
     local p = prefs or { theme = View.theme(nil), reveal = "words", times = "off", clock = "", motion = "", lang = "en", tz = "" }
@@ -1475,13 +1481,9 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What a function prints, added to the end of the log.
-  --- /connect's settings: the secret each service keeps, and what it is called.
-  local CONNECT: {string: {string}} = {
-    github = { "GITHUB_TOKEN", "GitHub", "token" },
-    openrouter = { "OPENROUTER_API_KEY", "OpenRouter", "key" },
-    anthropic = { "ANTHROPIC_API_KEY", "Anthropic", "key" },
-    ["anthropic-admin"] = { "ANTHROPIC_ADMIN_KEY", "Anthropic admin", "key" },
-  }
+  --- /connect's services ([`Line.SERVICES`]), by name: the setting each keeps its secret in, and what it is called.
+  local CONNECT: mut {string: Line.Service} = {}
+  for _, one in ipairs(Line.SERVICES) do CONNECT[one.name] = one end
 
   --- A function's result as the log shows it, kept with the lane's events so a page that loads afresh shows it too.
   --- No secret is kept or shown: the saved ones (/connect's) are cut out of it, whatever made it.
@@ -1489,7 +1491,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local value = options.library.value
     if value ~= nil then
       for _, spec in pairs(CONNECT) do
-        local secret = value(spec[1]!)
+        local secret = value(spec.setting)
         if secret ~= nil and #secret >= 8 then
           local at = body:find(secret, 1, true)
           while at ~= nil do
@@ -1526,13 +1528,13 @@ function Serve.build(options: Serve.Options): Serve.Built
     local set, why = options.library.settings()
     if set == nil then return nil, "the settings: " .. why end
     local rows: mut {View.Connection} = {}
-    for _, name in ipairs({ "github", "openrouter", "anthropic", "anthropic-admin" }) do
+    for _, spec in ipairs(Line.SERVICES) do
+      local name = spec.name
       if only == nil or only == name then
-        local spec = CONNECT[name]!
-        local setting, label = spec[1]!, spec[2]!
+        local setting, label = spec.setting, spec.label
         local has = set[setting] == true
         local row: View.Connection = { name = label, connected = has,
-          state = if has then "connected (a " .. spec[3]! .. " is saved)" else "not connected" end,
+          state = if has then "connected (a " .. spec.secret .. " is saved)" else "not connected" end,
           action = if has then View.cmd("/connect " .. name .. " off") .. " forgets it." else nil end }
         if name == "github" then
           local sign_in = options.library.github
@@ -1582,7 +1584,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if spec == nil then
       return ui_fail("/connect knows github, openrouter, anthropic and anthropic-admin, not " .. service)
     end
-    local setting, secret = spec[1]!, spec[3]!
+    local setting, secret = spec.setting, spec.secret
     local changed = options.changed
     if rest == "off" then
       ran(req, "/connect " .. service .. " off")
@@ -2257,7 +2259,8 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.text("that is not a jpeg, png, gif or webp picture\n", { status = 415 })
       end
       local sha = remember_picture(media, body)
-      return Web.text(sha, { headers = { ["cache-control"] = "no-store" } })
+      -- Its chip for the composer (View.picture_chip), which names it by its sha.
+      return Web.text(View.picture_chip(sha), { headers = { ["content-type"] = "text/html; charset=utf-8", ["cache-control"] = "no-store" } })
     end),
     Web.get("/ui/img/:sha", function(req: Web.Request): Web.Response
       local sha = req.params["sha"] or ""

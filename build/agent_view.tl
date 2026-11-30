@@ -667,6 +667,14 @@ function View.budget(percent?: integer, left?: string): string
       (if percent ~= nil then tostring(percent) .. "%" else "" end) .. "</span></span>"
 end
 
+--- A picture waiting in the composer: its thumbnail (the server holds it, by `sha`), the field that sends it with
+--- the message, and a button that takes it out.
+function View.picture_chip(sha: string): string
+  local id = esc(sha)
+  return '<span class="chip"><img src="/ui/img/' .. id .. '" alt="a picture"><input type="hidden" name="image" value="' .. id ..
+      '"><button type="button" class="unpic" aria-label="Remove the picture">✕</button></span>'
+end
+
 function View.meta(state: View.State): string
   local parts: mut {string} = {}
   if state.tokens > 0 then

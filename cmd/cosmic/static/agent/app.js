@@ -350,25 +350,6 @@ async function shrink(blob) {
     if (edge < 0.1) { bitmap.close(); throw new Error("that picture is too large"); }
   }
 }
-// A chip: the picture's thumbnail (the server holds it), the field that sends its sha, and a remove button.
-function chip(sha) {
-  const el = document.createElement("span");
-  el.className = "chip";
-  const img = document.createElement("img");
-  img.src = "/ui/img/" + sha;
-  img.alt = "a picture";
-  const field = document.createElement("input");
-  field.type = "hidden";
-  field.name = "image";
-  field.value = sha;
-  const x = document.createElement("button");
-  x.type = "button";
-  x.className = "unpic";
-  x.setAttribute("aria-label", "Remove the picture");
-  x.textContent = "✕";
-  el.append(img, field, x);
-  return el;
-}
 async function addPictures(files) {
   const list = [...files].filter((f) => f.type.startsWith("image/"));
   for (const f of list) {
@@ -379,7 +360,10 @@ async function addPictures(files) {
     try {
       const res = await fetch("/ui/image", { method: "POST", body: await shrink(f), headers: { "x-agent-ui": "1", "HX-Current-URL": location.href } });
       if (!res.ok) throw new Error("the server answered " + res.status);
-      wait.replaceWith(chip((await res.text()).trim()));
+      // The server's chip for it (its thumbnail, the field that sends it, a remove button) takes the wait's place.
+      const html = await res.text();
+      wait.remove();
+      htmx.swap(chips, html, { swapStyle: "beforeend" });
     } catch (err) {
       wait.remove();
       say("The picture was not added: " + err.message + ".");
@@ -1443,26 +1427,12 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
 // The line takes a secret: "/connect <service> " (typed, or completed with Tab) locks it for that one value. A lock
 // and the service's name show over it, the text is masked, spaces are dropped, and nothing of it is kept as a draft
 // or asked of the server for rows. Enter (or Send) saves it with /connect; Esc, or Backspace on an empty line, leaves.
-// As build/agent_line.tl's Line.SERVICES and serve's CONNECT: each one /connect saves a secret for.
-const SERVICES = { github: ["GitHub", "token"], openrouter: ["OpenRouter", "key"], anthropic: ["Anthropic", "key"],
-  "anthropic-admin": ["Anthropic admin", "key"] };
-const lock = document.createElement("div");
-lock.id = "secret";
-lock.hidden = true;
-box.before(lock);
-function lockIcon() {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "ico");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  const body = document.createElementNS(ns, "rect");
-  for (const [k, v] of Object.entries({ x: "3", y: "7", width: "10", height: "7", rx: "1.5" })) body.setAttribute(k, v);
-  const shackle = document.createElementNS(ns, "path");
-  shackle.setAttribute("d", "M5.5 7V5a2.5 2.5 0 0 1 5 0v2");
-  svg.append(body, shackle);
-  return svg;
-}
+// The lock and the services are the page's (Line.SERVICES, in #secret's data-services: each one's name and what
+// its secret is called).
+const lock = $("secret");
+let SERVICES = {};
+try { SERVICES = JSON.parse(lock.dataset.services || "{}"); } catch (err) { /* none */ }
+lock.querySelector(".cancel").addEventListener("click", () => { secretOff(); box.focus(); });
 function maybeSecret() {
   if (secretFor) return;
   const m = /^\s*\/connect\s+(\S+)\s$/i.exec(val());
@@ -1482,14 +1452,7 @@ function secretOn(service) {
   box.setAttribute("autocomplete", "off");
   box.setAttribute("autocapitalize", "off");
   box.placeholder = "Paste the " + label + " " + what + ". It is saved, never shown or sent to the model.";
-  const name = document.createElement("span");
-  name.className = "what";
-  name.textContent = label + " " + what;
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.textContent = "Cancel";
-  cancel.addEventListener("click", () => { secretOff(); box.focus(); });
-  lock.replaceChildren(lockIcon(), name, cancel);
+  lock.querySelector(".what").textContent = label + " " + what;
   lock.hidden = false;
   box.focus();
 }
@@ -1497,7 +1460,6 @@ function secretOff() {
   secretFor = null;
   form.classList.remove("secret");
   lock.hidden = true;
-  lock.replaceChildren();
   box.spellcheck = true;
   box.removeAttribute("autocomplete");
   box.removeAttribute("autocapitalize");
