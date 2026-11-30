@@ -914,8 +914,11 @@ end
 
 local function test_a_restart_file_lets_serve_exit_after_consuming_it(tmp: string)
   local path = tmp .. "/restart"
-  local started = Test.cosmic({ "agent", "serve", "--port", "39847", "--restart-file", path },
-    { cwd = tmp, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  -- A key makes serve start its rpc child, which a restart must end too, or serve waits on it.
+  local env = Test.environment()
+  env["ANTHROPIC_API_KEY"] = "sk-test"
+  local started = Test.cosmic({ "agent", "serve", "--port", "39847", "--sandbox", "off", "--restart-file", path },
+    { env = env, cwd = tmp, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
   local child = assert(Child.start(started.argv, started.options))
   local status = assert(child:try_wait())
   assert(not status.finished, "serve is running before a restart is requested")

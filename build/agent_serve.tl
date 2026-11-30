@@ -3139,6 +3139,18 @@ function Serve.main(setup: Serve.Setup): integer
               if remove_why ~= nil then say("serve: restart file: " .. tostring(remove_why)) end
               if not over then
                 restarting = true
+                -- The rpc children end as at a signal: their input closes, so the pump's read
+                -- ends, and with it `over` and every task that waits on it. A signal reaches
+                -- them; this file does not, and serve would wait on them for good.
+                for _, one in ipairs(children) do
+                  local stdin = one.stdin_stream
+                  if stdin ~= nil then local _, _ = stdin:close() end
+                end
+                local running = child
+                if running ~= nil then
+                  local stdin = running.stdin_stream
+                  if stdin ~= nil then local _, _ = stdin:close() end
+                end
                 at:stop()
               end
               return
