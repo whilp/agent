@@ -229,6 +229,16 @@ local record Host
     objects: integer
   end
 
+  --- What [`Host.git_merge`] or [`Host.git_rebase`] did.
+  record Merged
+    --- HEAD's commit now.
+    oid: string
+    --- `up to date` (nothing to do), `fast-forward`, `merge` or `rebase`.
+    result: string
+    --- The commit merged or rebased onto: `refs/remotes/origin/<branch>` unless a branch was named.
+    onto: string
+  end
+
   --- A comment on a pull request's conversation, as [`Host.github_comments`] reads it.
   record Comment
     --- GitHub's id of it.
@@ -1089,6 +1099,45 @@ end
 function Host.git_branch(name: string)
   local _, why = Host.call("git.branch", { name = name })
   if why ~= nil then error("host: git_branch: " .. tostring(why), 2) end
+end
+
+local function merged(got: Json.Value?, why: Failure?, what: string): Host.Merged
+  local fields = answered(got, why, what)
+  local oid, result, named = fields["oid"], fields["result"], fields["onto"]
+  if not (oid is string) or not (result is string) or not (named is string) then
+    error("host: " .. what .. ": the agent answered no commit", 3)
+  end
+  return { oid = oid, result = result, onto = named }
+end
+
+--- Merges the commit `rev` names (`refs/remotes/origin/<HEAD's branch>`, which [`Host.git_fetch`] fetched, where
+--- nil) into HEAD, as `git merge` does, by the agent's own process with no git program: the files both sides changed
+--- are merged as [`Merge.three`] does, added and deleted files and mode changes are taken, and the merge commit
+--- (two parents, the message `Merge <rev>`) is written with the index and the files. Where HEAD is behind it
+--- fast-forwards, where it has `rev` already the result is `up to date`. It raises, and changes nothing, where a
+--- tracked file has changes (commit them first), an untracked file is in the way, a submodule changes, or the sides
+--- conflict (the message lists the paths: change one side, or merge by hand with [`Merge.three`]).
+---
+---     Host.git_fetch()
+---     print(Host.git_merge().result)
+function Host.git_merge(rev?: string): Host.Merged
+  local args: {string: Json.Value} = if rev ~= nil then { rev = rev } else {} end
+  local got, why = Host.call("git.merge", args)
+  return merged(got, why, "git_merge")
+end
+
+--- Replays the commits HEAD has and `onto` (`refs/remotes/origin/<HEAD's branch>` where nil) lacks on top of it, as
+--- `git rebase` does, each with its author and message, and moves HEAD's branch to the last: what a branch others
+--- push to needs before its own push. A commit already in `onto` is dropped. It raises, and changes nothing, on what
+--- [`Host.git_merge`] refuses, where a commit conflicts (the message names it and the paths) or where HEAD's
+--- commits include a merge. The branch moves only at the end, so a refusal leaves it and the files as they were.
+---
+---     Host.git_fetch()
+---     print(Host.git_rebase().result)
+function Host.git_rebase(onto?: string): Host.Merged
+  local args: {string: Json.Value} = if onto ~= nil then { rev = onto } else {} end
+  local got, why = Host.call("git.rebase", args)
+  return merged(got, why, "git_rebase")
 end
 
 --- Runs the tests of `paths` (the test files, or the directories that hold them; the whole tree where none), as

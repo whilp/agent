@@ -230,3 +230,65 @@ local function test_a_snippet_pulls_and_talks_on_a_pull_request()
   assert(repo:head() == ahead and repo:rev("refs/remotes/origin/main") == ahead)
   assert(asked[4] == "POST https://api.github.com/repos/o/r/issues/7/comments Bearer t", tostring(asked[4]))
 end
+
+local MERGE <const> = [[
+local Host = require("cosmic.agent.host")
+local merged = Host.git_merge()
+return { oid = merged.oid, result = merged.result, onto = merged.onto, c = Host.read("c.txt"), d = Host.read("d.txt") }
+]]
+
+local REBASE <const> = [[
+local Host = require("cosmic.agent.host")
+local rebased = Host.git_rebase()
+return { oid = rebased.oid, result = rebased.result, c = Host.read("c.txt"), d = Host.read("d.txt") }
+]]
+
+--- A repository at `dir` whose origin's main (refs/remotes/origin/main) has a commit of c.txt that HEAD lacks, and
+--- whose main has a commit of d.txt that the origin lacks: the oid of the first.
+local function diverged(dir: string): string
+  repository(dir)
+  local up = dir .. "-up"
+  assert(Fs.copy_tree(dir, up))
+  assert(Fs.write(up .. "/c.txt", "three\n"))
+  local upstream = assert(Git.open(up))
+  assert(upstream:add({ "c.txt" }))
+  local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225960, tz = "+0000" }
+  local ahead = assert(upstream:commit({ message = "c", author = who, committer = who }))
+  assert(Fs.mkdirs(dir .. "/.git/refs/remotes/origin"))
+  assert(Fs.write(dir .. "/.git/refs/remotes/origin/main", ahead .. "\n"))
+  assert(Fs.write(dir .. "/d.txt", "four\n"))
+  local repo = assert(Git.open(dir))
+  assert(repo:index_pack((assert(upstream:pack({ ahead }, {})))))
+  assert(repo:add({ "d.txt" }))
+  assert(repo:commit({ message = "d", author = who, committer = who }))
+  return ahead
+end
+
+--- A snippet merges the fetched origin branch into HEAD's, and rebases onto it, by the agent's own process; a dirty
+--- tree is refused and left as it was.
+local function test_a_snippet_merges_and_rebases_onto_the_fetched_branch()
+  for _, case in ipairs({ { code = MERGE, result = "merge" }, { code = REBASE, result = "rebase" } }) do
+    local dir = assert(Fs.mkdtemp("agent-git-"))
+    local ahead = diverged(dir)
+    local repo = assert(Git.open(dir))
+    local mine = repo:head()!
+    local w = Worker.new()
+    local policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} }))
+    assert(Fs.write(dir .. "/a.txt", "dirty\n"))
+    local refused = Tools.run("run", { code = case.code }, { cwd = dir, worker = w, policy = policy })
+    assert(refused.is_error and refused.text:find("changes to tracked files", 1, true) ~= nil, refused.text)
+    assert(repo:head() == mine and Fs.read(dir .. "/a.txt") == "dirty\n")
+    assert(Fs.write(dir .. "/a.txt", "one\n"))
+    local r = Tools.run("run", { code = case.code }, { cwd = dir, worker = w, policy = policy })
+    Worker.close(w)
+    assert(not r.is_error, r.text)
+    assert(r.text:find('"result":"' .. case.result .. '"', 1, true) ~= nil, r.text)
+    assert(r.text:find('"c":"three\\n"', 1, true) ~= nil and r.text:find('"d":"four\\n"', 1, true) ~= nil, r.text)
+    local head = repo:head()!
+    if head == false then error("no HEAD") end
+    assert(head ~= mine and head ~= ahead)
+    local c = assert(repo:commit_info(head))
+    assert(#c.parents == (if case.result == "merge" then 2 else 1 end))
+    assert(c.parents[if case.result == "merge" then 2 else 1 end] == ahead)
+  end
+end
