@@ -41,7 +41,6 @@ local Htmx = require("cosmic.web.htmx")
 local Keys = require("cosmic.agent.web.keys")
 local Line = require("cosmic.agent.web.line")
 local Palette = require("cosmic.agent.web.palette")
-local Usage = require("cosmic.agent.web.usage")
 local Events = require("cosmic.agent.web.events")
 local View = require("cosmic.agent.web.view")
 local Json = require("cosmic.json")
@@ -60,7 +59,6 @@ local prefs_of = Page.prefs_of
 local page = Page.render
 local version = Page.version
 local Calls = require("cosmic.agent.web.calls")
-local Directory = require("cosmic.agent.web.directory")
 local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
@@ -81,6 +79,8 @@ local HOME <const> = 1
 local META_ROLE <const> = "meta"
 local Settings = require("cosmic.agent.settings")
 local Types = require("cosmic.agent.web.types")
+local Server = require("cosmic.agent.web.server")
+local Request = require("cosmic.agent.web.request")
 
 local record Serve
   --- What [`Serve.build`] takes.
@@ -185,7 +185,6 @@ local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmani
 
 --- The paths whose requests are not timed: the page's polling and its event batches (its files, with a dot, neither).
 local UNTIMED <const>: {string: boolean} = { ["/version"] = true, ["/events/batch"] = true }
-local MAX_COMMAND <const> = 256 * 1024
 --- The most pictures to a message.
 local MAX_IMAGES <const> = 6
 
@@ -311,21 +310,12 @@ local function message_html(m?: Json.Value): string?
 end
 
 function Serve.build(options: Serve.Options): Serve.Built
-  local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
-  local sid = options.sid or random_text()
-  -- Cookies of a host do not part by port, so the port names this server's cookie:
-  -- two servers on one machine keep apart, and one does not take the other's sid.
-  local cookie = "agent_serve_" .. tostring(options.port)
-  local origin = "http://127.0.0.1:" .. tostring(options.port)
-  local origin_name = "http://localhost:" .. tostring(options.port)
-  local public = options.origin
+  local files = options.assets or Serve.assets()
+  -- The server's state ([`cosmic.agent.web.server`]): its lanes, hub, sign-in and directory.
+  local s = Server.new(options, files)
+  local hub, origin, origin_name, public, secure = s.hub, s.origin, s.origin_name, s.public, s.secure
   local hosts: mut {string} = { "127.0.0.1", "localhost" }
-  local secure = false
-  if public ~= nil then
-    local parts = assert(Url.parse(public))
-    hosts[#hosts + 1] = parts.host
-    secure = parts.scheme == "https"
-  end
+  if public ~= nil then hosts[#hosts + 1] = assert(Url.parse(public)).host end
   -- An OpenRouter sign-in that waits for the browser to come back: its PKCE verifier and when it ends (wall clock),
   -- never sent to the page. The library keeps it where it can, so a restart before the callback loses nothing.
   local openrouter_waits: string? = nil
@@ -345,39 +335,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     return openrouter_waits
   end
 
-  local lanes: mut {Lane} = {}
-  -- How many lanes were made: each lane's topic is its own number, never reused, as an ended child leaves `lanes`.
-  local made_lanes = 0
-  --- The session length to aim for (the CONTEXT_TARGET setting), which a lane's composer bar measures the context by.
-  local function context_target_now(): integer
-    local value = options.library.value
-    return Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
-  end
-  local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Lane
-    made_lanes = made_lanes + 1
-    -- Its target is the setting's now.
-    local facts = Facts.new()
-    facts.target = context_target_now()
-    local lane: Lane = { facts = facts, view = View.new(facts), kept = new_kept(), seq = 0,
-      topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
-      parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {}, ran_call = "", intro = "",
-      saved = 0, cut = 0, cut_open = 0 }
-    lanes[#lanes + 1] = lane
-    return lane
-  end
-  local root = new_lane(options.send, 0, "")
-
-  -- The kept sessions as this server names and finds them ([`cosmic.agent.web.directory`]).
-  local lib = options.library
-  local directory = Directory.new({ list = lib.list, summary = lib.summary, find_ref = lib.find_ref, meta = lib.meta,
-    forget = lib.forget, settings = lib.settings, value = lib.value, projects = lib.projects },
-    function(): integer return root.facts.session end,
-    function(id: integer): boolean
-      for _, lane in ipairs(lanes) do
-        if lane.facts.session == id then return true end
-      end
-      return false
-    end)
+  local lanes, root, directory = s.lanes, s.root, s.directory
+  local function context_target_now(): integer return Server.context_target(s) end
   local listed = directory.listed
   local keys_value = directory.keys_value
   local settings_set = directory.settings_set
@@ -595,42 +554,11 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   local called = Palette.called
 
-  --- The live session of id `n`; nil where none is.
-  local function live(n: integer): Lane?
-    if n <= 0 then return nil end
-    for _, lane in ipairs(lanes) do
-      if lane.facts.session == n then return lane end
-    end
-    return nil
-  end
+  local function live(n: integer): Lane? return Server.live(s, n) end
 
-  --- The live session a request is for: the one its `x-agent-session` header or `s` query names, else the
-  --- root. Nil where it names one that is not live.
-  --- The session a request names: its `x-agent-session` header, else its `s` query; nil where it names none.
-  local function named_session(req: Web.Request): string?
-    local given = req:header("x-agent-session")
-    if given == nil then
-      local query, _ = req:query()
-      if query ~= nil then given = Url.query_first(query, "s") end
-    end
-    return given
-  end
+  local named_session = Request.named_session
 
-  local function lane_of(req: Web.Request): Lane?
-    local given = named_session(req)
-    if given == nil then
-      -- An htmx request names its page's address: a live session's page is that session's, any other the root's.
-      local current = req:header("hx-current-url")
-      local at = if current ~= nil then session_of_path(current) else nil end
-      if at ~= nil and at ~= root.facts.session then return live(at) or root end
-      return root
-    end
-    if given == "" then return root end
-    local n = id_of(given)
-    if n == nil then return nil end
-    if n == root.facts.session then return root end
-    return live(n)
-  end
+  local function lane_of(req: Web.Request): Lane? return Request.lane_of(s, req) end
 
   --- Notes that the page ran `call` in the session of `req`, for its next prompt (its `ran`); at most 20 kept.
   local function ran(req: Web.Request, call: string)
@@ -693,16 +621,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return nil
   end
 
-  local function signed_in(req: Web.Request): boolean
-    local login = options.login
-    if login ~= nil then
-      local who = Web.who(req).tailnet
-      if who ~= nil and Hash.equal(who.login_name, login) then return true end
-    end
-    local jar = Cookies.parse(req:header("cookie"))
-    local given = jar[cookie]
-    return given ~= nil and Hash.equal(given, sid)
-  end
+  local function signed_in(req: Web.Request): boolean return Request.signed_in(s, req) end
 
   local function guard(inner: Web.Handler): Web.Handler
     return function(req: Web.Request): Web.Response
@@ -711,59 +630,19 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
   end
 
-  local function from_page(req: Web.Request): boolean
-    if req:header("x-agent-ui") ~= "1" then return false end
-    local from = req:header("origin")
-    return from ~= nil and (from == origin or from == origin_name or from == public)
-  end
+  local function from_page(req: Web.Request): boolean return Request.from_page(s, req) end
 
-  --- The answer to a command or setting that did not come from the page (`what` names it).
-  local function not_from_page(what: string): Web.Response
-    return Web.text(what .. " comes from the page\n", { status = 403 })
-  end
+  local not_from_page = Request.not_from_page
 
-  --- The page's time zone, from its agent_tz cookie (times.js sets it to the device's zone name): nil where it has
-  --- none or names no zone the binary carries, which is UTC.
-  local function zone_of(req: Web.Request): Time.Zone?
-    local name = Cookies.parse(req:header("cookie"))["agent_tz"]
-    if name == nil or name == "" or #name > 64 then return nil end
-    local zone, _ = Time.zone(name)
-    return zone
-  end
+  local zone_of = Request.zone
 
-  --- The page's theme, from its cookie (the browser's choice, not the server's).
-  local function theme_of(req: Web.Request): string
-    return View.theme(Cookies.parse(req:header("cookie"))["agent_theme"])
-  end
+  local theme_of = Request.theme
 
-  local function ui_html(body: string): Web.Response
-    return Web.html(Html.trust(body), { headers = { ["cache-control"] = "no-store" } })
-  end
+  local ui_html = Request.html
 
-  --- An error as a notice in the page's #notice, which htmx swaps in place of the target.
-  local function ui_fail(why: string): Web.Response
-    local res = ui_html(View.notice(why))
-    local ok, _ = Htmx.apply(res, { retarget = "#notice", reswap = "innerHTML" })
-    if not ok then return Web.text(why .. "\n", { status = 422 }) end
-    return res
-  end
+  local ui_fail = Request.fail
 
-  --- Sends the page to `url`: a redirect, or for htmx a whole load (HX-Redirect). To a session's page ("/",
-  --- "/s/<ref>") htmx goes in place (HX-Location): it swaps in that page's #view, whose new event stream brings the
-  --- session's log (and wakes one asleep), and loads none of the page's files again.
-  local function go_to(req: Web.Request, url: string): Web.Response
-    local seen = Htmx.request(req)
-    local n = if url ~= "/" then session_of_path(url) else nil end
-    if seen.active and not seen.boosted and (url == "/" or (n ~= nil and known(n))) then
-      local res = Web.empty(200)
-      local ok, bad = Htmx.apply(res, { location = { path = url, target = "#view", select = "#view", swap = "outerHTML" } })
-      if not ok then return ui_fail(tostring(bad)) end
-      return res
-    end
-    local res, bad = Htmx.redirect_to(req, url)
-    if res == nil then return ui_fail(tostring(bad)) end
-    return res
-  end
+  local function go_to(req: Web.Request, url: string): Web.Response return Request.go_to(s, req, url) end
 
   --- To the page of the project `given` names (its id, or its name in any case): its meta session's, which starts
   --- where it has none. A name no project has makes one, unless `found_only` (a link, not a command).
@@ -843,12 +722,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return go_to(req, url_of(made))
   end
 
-  local function ui_form(req: Web.Request): Url.Query?
-    local body, _ = req:text()
-    if body == nil or #body > MAX_COMMAND then return nil end
-    local form, _ = Url.decode_query(body)
-    return form
-  end
+  local ui_form = Request.form
 
   -- The pictures of the page ([`cosmic.agent.web.pictures`]).
   local pics = Pictures.new()
@@ -1262,21 +1136,10 @@ function Serve.build(options: Serve.Options): Serve.Built
     return out
   end
 
-  --- The session a request's page shows: the id of its URL (`/s/<id>`, as htmx's HX-Current-URL names it), else
-  --- its live session's.
-  local function viewing(req: Web.Request, lane: Lane): integer
-    local current = req:header("hx-current-url")
-    if current == nil then return lane.facts.session end
-    return session_of_path(current) or lane.facts.session
-  end
+  local function viewing(req: Web.Request, lane: Lane): integer return Request.viewing(s, req, lane) end
 
-  --- What the palette offers now ([`cosmic.agent.web.palette`]), from what this request's page and the server hold.
-  --- The project of the session a request's page shows.
-  local function request_project(req: Web.Request): integer
-    return project_of(viewing(req, lane_of(req) or root))
-  end
+  local function request_project(req: Web.Request): integer return Request.project(s, req) end
 
-  local files = options.assets or Serve.assets()
 
   local function palette_input(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
     -- The page's project alone: its meta session first, then its other live sessions.
@@ -1353,7 +1216,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.text("not the token that `cosmic agent serve` printed\n", { status = 403 })
       end
       local res = Web.redirect("/")
-      local ok, trouble = Cookies.set(res, cookie, sid, { http_only = true, secure = secure, same_site = "Strict", path = "/" })
+      local ok, trouble = Cookies.set(res, s.cookie, s.sid, { http_only = true, secure = secure, same_site = "Strict", path = "/" })
       if not ok then return Web.text(tostring(trouble) .. "\n", { status = 500 }) end
       return res
     end),
@@ -1407,7 +1270,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local text = Url.query_first(form, "text") or ""
       local shas = Url.query_all(form, "image")
       if text:match("^%s*$") and #shas == 0 then return Web.empty(204) end
-      if #text > MAX_COMMAND then return ui_fail("that command is too long") end
+      if #text > Request.MAX_FORM then return ui_fail("that command is too long") end
       if #shas > MAX_IMAGES then
         return ui_fail("at most " .. String.counted(MAX_IMAGES, "picture") .. " to a message")
       end
@@ -1608,7 +1471,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
     end,
     lane = function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
-      local lane = new_lane(send, parent, task, close)
+      local lane = Server.add_lane(s, send, parent, task, close)
       return {
         feed = function(line: string)
           if line:match("^%s*$") then return end
