@@ -64,6 +64,9 @@ local record History
     limit?: integer
     --- The cursor a page gave as `next`.
     after?: string
+    --- What [`History.usage`] groups by: `model`, `provider`, `project`, `session`, and at most one of `hour`,
+    --- `day`, `week` (from Monday) or `month`, each in UTC. None: one row of the whole.
+    by?: {string}
   end
 
   --- A session, in brief.
@@ -211,6 +214,55 @@ local record History
     items: {History.Request}
     --- The cursor to the next page; nil at the end.
     next?: string
+  end
+
+  --- What a group of requests used and cost, as [`History.usage`] sums it. A field the query did not group by is nil.
+  record Usage
+    --- The model asked for.
+    model?: string
+    --- `anthropic` (the Messages API) or `openrouter` (a model whose name holds a slash).
+    provider?: string
+    --- The project's id ([`History.projects`]).
+    project?: integer
+    --- The session's id.
+    session?: integer
+    --- The hour (`2026-11-30 14:00`), day (`2026-11-30`), week (its Monday, `2026-11-30`) or month (`2026-11`), in UTC.
+    period?: string
+    --- How many requests.
+    requests: integer
+    --- How many of them failed (no HTTP 200).
+    failed: integer
+    --- Input tokens not read from or written to the cache.
+    input_tokens: integer
+    --- Output tokens.
+    output_tokens: integer
+    --- Input tokens read from the cache.
+    cache_read: integer
+    --- Input tokens written to the cache (5-minute and 1-hour).
+    cache_write: integer
+    --- What they cost, in USD, at the prices the agent knows (OpenRouter's own figure for its models).
+    cost: number
+    --- How many requests used tokens but have no cost: a model with no known price. Their cost is not in `cost`.
+    unpriced: integer
+    --- When the first began (Unix milliseconds).
+    first: integer
+    --- When the last began (Unix milliseconds).
+    last: integer
+  end
+
+  --- The rate limits a provider's newest reply told, from the headers sessions.db keeps.
+  record Limit
+    --- `anthropic` or `openrouter`.
+    provider: string
+    --- The model of that request.
+    model: string
+    --- The session it was of.
+    session: integer
+    --- When it began (Unix milliseconds).
+    at: integer
+    --- Each rate-limit header, by its name in lower case, such as `anthropic-ratelimit-tokens-remaining`, or
+    --- `anthropic-ratelimit-unified-5h-utilization` for a subscription's sign-in, and `retry-after`.
+    headers: {string: string}
   end
 
   --- A place a search found.
@@ -518,7 +570,7 @@ end
 
 --- The code of a run, or a history read: what a search leaves out, so that one search does not find the last.
 local READS <const> = { "Host.history", "Host.output", "Host.sessions", "Host.messages", "Host.message",
-  "Host.calls", "Host.recall", "Host.changes", "Host.children" }
+  "Host.calls", "Host.recall", "Host.changes", "Host.children", "Host.usage", "Host.limits" }
 
 local function reads_history(alias: string): string
   local out: mut {string} = {}
@@ -709,6 +761,114 @@ function History.changes(run: History.Run, q?: History.Query): History.Changes
     }
   end
   return { items = items, next = following }
+end
+
+--- A request's provider, as SQL, from its model's name: a name with a slash goes to OpenRouter.
+local PROVIDER <const> = "(CASE WHEN instr(r.model, '/') > 0 THEN 'openrouter' ELSE 'anthropic' END)"
+
+--- Each grouping [`History.usage`] takes, as SQL of a row of `requests r`.
+local GROUPS <const>: {string: string} = {
+  model = "r.model",
+  provider = PROVIDER,
+  project = "(SELECT s.project FROM sessions s WHERE s.id = r.session)",
+  session = "r.session",
+  hour = "strftime('%Y-%m-%d %H:00', r.started / 1000, 'unixepoch')",
+  day = "date(r.started / 1000, 'unixepoch')",
+  week = "date(r.started / 1000, 'unixepoch', '-6 days', 'weekday 1')",
+  month = "strftime('%Y-%m', r.started / 1000, 'unixepoch')",
+}
+local TIMES <const>: {string: boolean} = { hour = true, day = true, week = true, month = true }
+
+--- What requests used and cost, summed by `q.by` (`model`, `provider`, `project`, `session`, and one of `hour`,
+--- `day`, `week`, `month`): of the asking session's project unless `q` names a `session`, `tree`, `project` or
+--- `everywhere`, begun at or after `since` and before `before` (Unix seconds). Rows come oldest period first where
+--- one is grouped by, else dearest first; `limit` is 100 by default, at most 1000. Raises where `by` names
+--- something else.
+function History.usage(run: History.Run, q?: History.Query): {History.Usage}
+  local query: History.Query = q or {}
+  local where: mut {string} = {}
+  if query.session ~= nil then where[#where + 1] = "r.session = " .. sid(query.session) end
+  if query.tree ~= nil then where[#where + 1] = "r.session IN " .. tree_of(query.tree) end
+  local where_scope = in_project(query, "r.session")
+  if where_scope ~= nil then where[#where + 1] = where_scope end
+  if query.since ~= nil then
+    where[#where + 1] = "r.started >= " .. tostring(math.tointeger(query.since * 1000) or 0)
+  end
+  if query.before ~= nil then
+    where[#where + 1] = "r.started < " .. tostring(math.tointeger(query.before * 1000) or 0)
+  end
+  local columns: mut {string} = {}
+  local names: mut {string} = {}
+  local timed: string? = nil
+  for _, name in ipairs(query.by or {}) do
+    local sql = GROUPS[name]
+    if sql == nil then
+      error("history: usage groups by model, provider, project, session, hour, day, week or month, not " ..
+          Json.quote(String.as_utf8(name)), 2)
+    end
+    if TIMES[name] == true then
+      if timed ~= nil and timed ~= name then
+        error("history: usage groups by one period, not " .. timed .. " and " .. name, 2)
+      end
+      timed = name
+      columns[#columns + 1] = sql .. " AS period"
+      names[#names + 1] = "period"
+    else
+      columns[#columns + 1] = sql .. " AS " .. name
+      names[#names + 1] = name
+    end
+  end
+  local n = query.limit or 100
+  if n < 1 then n = 1 elseif n > 1000 then n = 1000 end
+  local head = if #columns > 0 then table.concat(columns, ", ") .. ", " else "" end
+  local group = if #names > 0 then " GROUP BY " .. table.concat(names, ", ") else "" end
+  local order = if timed ~= nil then "period ASC, cost DESC" else "cost DESC, requests DESC" end
+  local sql = "SELECT " .. head .. "count(*) AS requests, " ..
+    "sum(CASE WHEN r.status = 200 THEN 0 ELSE 1 END) AS failed, " ..
+    "coalesce(sum(r.input_tokens), 0) AS input_tokens, coalesce(sum(r.output_tokens), 0) AS output_tokens, " ..
+    "coalesce(sum(r.cache_read), 0) AS cache_read, " ..
+    "coalesce(sum(coalesce(r.cache_write_5m, 0) + coalesce(r.cache_write_1h, 0)), 0) AS cache_write, " ..
+    "coalesce(sum(r.cost), 0.0) AS cost, " ..
+    "sum(CASE WHEN r.cost IS NULL AND coalesce(r.input_tokens, 0) + coalesce(r.output_tokens, 0) > 0 THEN 1 ELSE 0 END) AS unpriced, " ..
+    "min(r.started) AS first, max(r.started) AS last FROM requests r WHERE " .. all_of(where) .. group ..
+    " HAVING count(*) > 0 ORDER BY " .. order .. " LIMIT " .. tostring(n)
+  local out: mut {History.Usage} = {}
+  for _, row in ipairs(rows_of(run, sql)) do
+    out[#out + 1] = {
+      model = maybe_text(row, "model"), provider = maybe_text(row, "provider"), project = maybe_int(row, "project"),
+      session = maybe_int(row, "session"), period = maybe_text(row, "period"),
+      requests = int(row, "requests"), failed = int(row, "failed"), input_tokens = int(row, "input_tokens"),
+      output_tokens = int(row, "output_tokens"), cache_read = int(row, "cache_read"),
+      cache_write = int(row, "cache_write"), cost = Json.number_of(row["cost"]) or 0.0,
+      unpriced = int(row, "unpriced"), first = int(row, "first"), last = int(row, "last"),
+    }
+  end
+  return out
+end
+
+--- The rate limits each provider's newest reply that told any gave (Anthropic's `anthropic-ratelimit-*`, a
+--- subscription's `anthropic-ratelimit-unified-*`, OpenRouter's `x-ratelimit-*`, and `retry-after`), of every
+--- project: a limit is the account's, not a session's. None for a provider whose replies told none.
+function History.limits(run: History.Run): {History.Limit}
+  local out: mut {History.Limit} = {}
+  for _, provider in ipairs({ "anthropic", "openrouter" }) do
+    local rows = rows_of(run, "SELECT r.session, r.model, r.started, r.headers FROM requests r WHERE " ..
+        PROVIDER .. " = " .. lit(provider) .. " AND instr(lower(r.headers), 'ratelimit') > 0 ORDER BY r.id DESC LIMIT 1")
+    local row = rows[1]
+    if row ~= nil then
+      local kept, _ = Json.decode_object(text(row, "headers"))
+      local headers: mut {string: string} = {}
+      for name, value in pairs(kept or {}) do
+        local lower = name:lower()
+        if value is string and (lower:find("ratelimit", 1, true) ~= nil or lower == "retry-after") then
+          headers[lower] = value
+        end
+      end
+      out[#out + 1] = { provider = provider, model = text(row, "model"), session = int(row, "session"),
+        at = int(row, "started"), headers = headers }
+    end
+  end
+  return out
 end
 
 --- The children of session `id` (0: the root of the asking session's tree), archived or not, newest first.

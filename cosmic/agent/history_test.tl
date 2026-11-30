@@ -196,3 +196,42 @@ local function test_reads_are_of_the_asking_sessions_project_by_default()
   assert(#projects == 2 and projects[1]!.name == "home" and not projects[1]!.here and projects[2]!.here)
   assert(projects[2]!.sessions == 1 and projects[1]!.sessions == 2, projects[1]!.sessions)
 end
+
+local function test_usage_sums_requests_by_model_provider_and_day()
+  local db, root, a = tree()
+  local function req(session: integer, started: integer, model: string, status: integer, cost?: number,
+                     headers?: string)
+    assert(Sessions.request(db, session, { started = started, ms = 5, model = model, effort = "low",
+      max_tokens = 100, betas = "", system = "sys", status = status, headers = headers or "{}", shape = "{}",
+      input_tokens = 10, output_tokens = 4, cache_read = 100, cache_write_5m = 2, cache_write_1h = 1, cost = cost }))
+  end
+  -- 2026-11-29 and 2026-11-30, UTC, in milliseconds.
+  local d1, d2 = 1795910400 * 1000, 1795996800 * 1000
+  req(root, d1 + 1000, "claude-opus-5-5", 200, 0.5)
+  req(root, d1 + 2000, "claude-opus-5-5", 529)
+  req(a, d2 + 1000, "openai/gpt-5", 200, 0.25,
+    '{"x-ratelimit-remaining":"99","server":"x"}')
+  req(a, d2 + 2000, "claude-opus-5-5", 200, 1.0,
+    '{"anthropic-ratelimit-tokens-remaining":"9","anthropic-ratelimit-unified-5h-utilization":"0.4","request-id":"r"}')
+  local run = History.on(db, root)
+  local all = History.usage(run)
+  assert(#all == 1 and all[1]!.requests == 4 and all[1]!.failed == 1, #all)
+  assert(all[1]!.cost == 1.75 and all[1]!.output_tokens == 16 and all[1]!.cache_write == 12 and all[1]!.unpriced == 1)
+  assert(all[1]!.first == d1 + 1000 and all[1]!.last == d2 + 2000 and all[1]!.model == nil)
+  local by = History.usage(run, { by = { "provider", "model" } })
+  assert(#by == 2 and by[1]!.model == "claude-opus-5-5" and by[1]!.provider == "anthropic" and by[1]!.requests == 3)
+  assert(by[2]!.provider == "openrouter" and by[2]!.cost == 0.25)
+  local days = History.usage(run, { by = { "day" } })
+  assert(#days == 2 and days[1]!.period == "2026-11-29" and days[2]!.period == "2026-11-30" and days[2]!.cost == 1.25)
+  local weeks = History.usage(run, { by = { "week" } })
+  assert(#weeks == 2 and weeks[1]!.period == "2026-11-23" and weeks[2]!.period == "2026-11-30", weeks[1]!.period)
+  local late = History.usage(run, { since = 1795996800, by = { "session" } })
+  assert(#late == 1 and late[1]!.session == a and late[1]!.requests == 2)
+  assert(#History.usage(run, { session = 0 }) == 1 and History.usage(run, { session = 0 })[1]!.requests == 2)
+  local ok, why = pcall(History.usage, run, { by = { "colour" } })
+  assert(not ok and tostring(why):find("not \"colour\"", 1, true) ~= nil, why)
+  local limits = History.limits(run)
+  assert(#limits == 2 and limits[1]!.provider == "anthropic" and limits[1]!.session == a)
+  assert(limits[1]!.headers["anthropic-ratelimit-unified-5h-utilization"] == "0.4" and limits[1]!.headers["request-id"] == nil)
+  assert(limits[2]!.provider == "openrouter" and limits[2]!.headers["x-ratelimit-remaining"] == "99")
+end
