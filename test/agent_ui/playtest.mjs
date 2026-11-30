@@ -1008,12 +1008,23 @@ if (process.env.SERVE_MATCH) {
   check(await p.isVisible("#cellbar") && await p.locator("#cellbar button").count() === 2, "a hovered cell shows md and html");
   {
     // The bar is part of the cell, in the gap above it: it scrolls with the cell, so it cannot lag.
-    const at = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); const b = bar.getBoundingClientRect(), c = cell.getBoundingClientRect(); return { inCell: !!cell, above: b.bottom <= c.top + 1, right: Math.abs(b.right - c.right) < 2 }; });
-    check(at.inCell && at.above && at.right, "the cell's bar sits in the gap above its top right " + JSON.stringify(at));
-    const before = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return bar.getBoundingClientRect().top - cell.getBoundingClientRect().top; });
+    const at = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); const b = bar.getBoundingClientRect(), c = cell.getBoundingClientRect(); return { inCell: !!cell, above: b.bottom <= c.top + 1, left: Math.abs(b.left - c.left) < 2 }; });
+    check(at.inCell && at.above && at.left, "the cell's bar sits in the gap above its top left " + JSON.stringify(at));
     await p.evaluate(() => { document.getElementById("scroller").scrollTop -= 120; });
-    const after = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return bar.getBoundingClientRect().top - cell.getBoundingClientRect().top; });
-    check(before === after, "the bar moves with its cell as the log scrolls");
+    await p.waitForTimeout(100);
+    const glued = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return !!cell && !bar.hidden && Math.abs(bar.getBoundingClientRect().bottom - cell.getBoundingClientRect().top) < 2; });
+    check(glued, "the bar moves with its cell as the log scrolls");
+    // Showing the bar on another cell moves nothing: no cell, no scroll.
+    const rects = () => p.evaluate(() => ({ top: document.getElementById("scroller").scrollTop, cells: [...document.querySelectorAll("#log > *")].map((el) => Math.round(el.getBoundingClientRect().top)).join(","), jump: document.getElementById("jump").hidden }));
+    const still = await rects();
+    const spot = await p.evaluate(() => { const v = document.getElementById("scroller").getBoundingClientRect(); for (const el of document.querySelectorAll("#log > .msg.user")) { const r = el.getBoundingClientRect(); if (r.top > v.top + 20 && r.bottom < v.bottom - 20) return { x: r.left + 20, y: r.top + r.height / 2 }; } return null; });
+    if (spot) await p.mouse.move(spot.x, spot.y, { steps: 3 });
+    const host = await p.evaluate(() => { const c = document.getElementById("cellbar").closest("#log > *"); return c ? c.className : "none"; });
+    check(!!spot && /\buser\b/.test(host), "hovering a prompt moves the bar to it " + JSON.stringify({ spot, host }));
+    await p.waitForTimeout(300);
+    const moved = await rects();
+    check(JSON.stringify(still) === JSON.stringify(moved), "showing the bar on another cell moves no cell and does not scroll " + (JSON.stringify(still) === JSON.stringify(moved) ? "" : JSON.stringify({ still, moved })));
+    await p.mouse.move(5, 5); // off the log, where no later list opens under the pointer
     await md.locator("p").first().hover();
   }
   await shot(p, "cellbar");

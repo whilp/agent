@@ -50,7 +50,11 @@ function follow() {
 scroller.addEventListener("scroll", () => { if (following) return; stuck = atEnd(); jump.hidden = stuck; }, { passive: true });
 // The reader's hand takes over at once.
 for (const name of ["wheel", "touchstart", "keydown", "pointerdown"]) scroller.addEventListener(name, stopFollow, { passive: true });
-new MutationObserver(() => {
+// A copy bar moving from cell to cell (below) is no new content: it neither scrolls nor shows ↓ Latest.
+const inBar = (n) => { const el = n instanceof Element ? n : n.parentElement; return !!el && !!el.closest("#cellbar, #codebar"); };
+const barMove = (r) => inBar(r.target) || (r.type === "childList" && [...r.addedNodes, ...r.removedNodes].every((n) => n.id === "cellbar" || n.id === "codebar"));
+new MutationObserver((records) => {
+  if (records.every(barMove)) return;
   if (stuck) follow();
   else jump.hidden = false;
 }).observe(scroller, { childList: true, subtree: true, characterData: true });
@@ -1250,7 +1254,7 @@ codebar.hidden = true;
 codebar.append(barButton("code", "copy", "Copy the code"));
 document.body.append(cellbar, codebar);
 let barCell = null, barPre = null;
-// A bar goes in its cell (a shut group's in its row), at the top right, in the gap above the cell: it scrolls
+// A bar goes in its cell (a shut group's in its row), at the top left, in the gap above the cell: it scrolls
 // with the cell, as the cell's own part, and nothing moves it.
 function place(bar, el) {
   // The live answer is redrawn as it streams: it has no bar.
@@ -1287,7 +1291,9 @@ document.addEventListener("pointerover", (ev) => {
   if (!fine.matches) return;
   const el = cellUnder(ev.target);
   if (el === undefined) return;
-  if (el !== barCell) cellBar(el || cur());
+  // In the gap between cells (on the way to a bar, say) the bar stays; off the log it goes back to the current cell.
+  if (el === null && ev.target instanceof Element && ev.target.closest("#scroller, #past")) { /* stays */ }
+  else if (el !== barCell) cellBar(el || cur());
   const pre = ev.target.closest(".md pre");
   if (pre !== barPre) codeBar(pre);
 });
