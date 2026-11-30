@@ -178,7 +178,8 @@ async function switchInPlace(p) {
     await p.locator("#slash .item", { hasText: row }).first().tap();
     const ok = await p.waitForFunction(([path, sid]) => location.pathname === path && document.getElementById("link").className === "up" &&
       (sid === "" || document.getElementById("session").textContent.trim().startsWith(sid)), [path, sid], { timeout: 8000 }).then(() => true, () => false);
-    check(ok && loads === 0, `/go ${words} switches to ${path} in place, with no page load (${Date.now() - t0} ms)`);
+    const was = ok ? "" : " " + JSON.stringify(await p.evaluate(() => [location.pathname, document.getElementById("link").className, document.getElementById("session").textContent.trim().slice(0, 30)]));
+    check(ok && loads === 0, `/go ${words} switches to ${path} in place, with no page load (${Date.now() - t0} ms, ${loads} loads)${was}`);
   };
   await go("4", "#4", "/s/4", "4");
   await send(p, "hello from four");

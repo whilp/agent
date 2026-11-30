@@ -197,6 +197,13 @@
   // The log: how soon the first part of it was in, and how soon a reply showed after a send.
   const log = document.getElementById("log"), live = document.getElementById("live");
   let firstLog = true;
+  // An empty session's log stays empty: it is shown once the stream's replay is in (its first message; nothing came in
+  // the 300 ms after it). Without this, first_log waited for the session's first new part, seconds later.
+  document.body.addEventListener("htmx:sseMessage", function once() {
+    document.body.removeEventListener("htmx:sseMessage", once);
+    const at = now();
+    setTimeout(() => { if (firstLog && log && !log.childElementCount) { firstLog = false; track("perf", "first_log", at, { empty: true }); } }, 300);
+  });
   const painted = new MutationObserver(() => {
     if (firstLog && log && log.childElementCount) { firstLog = false; track("perf", "first_log", now()); }
     // The reply, not the person's own message echoed back: live words, or a part of the log that is not theirs.
