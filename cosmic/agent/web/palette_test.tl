@@ -21,8 +21,8 @@ end
 local function input(over?: Over): Palette.Input
   local o = over or {}
   local view = View.new()
-  view.session, view.model, view.busy = 7, "claude-sonnet-5-5", o.busy == true
-  return { q = o.q or "", theme = "system", view = view, can_sleep = false,
+  view.facts.session, view.facts.model, view.facts.busy = 7, "claude-sonnet-5-5", o.busy == true
+  return { q = o.q or "", theme = "system", facts = view.facts, can_sleep = false,
     live = o.live or { { id = 7, name = "", task = "", state = "idle" } }, working = o.working or 0, asleep = o.asleep or {},
     sessions = o.sessions or {}, shown = o.shown or 7, root = 7, models = o.models, keyed = o.keyed == true,
     can_wake = true, can_archive = true, can_rename = true, can_spawn = true }

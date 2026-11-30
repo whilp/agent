@@ -16,10 +16,10 @@ local function test_a_turn_sets_the_buttons_and_its_end_sets_them_back()
   local state = View.new()
   local started = View.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
   assert(#started == 1 and started[1].event == "log" and started[1].keep)
-  assert(state.busy and started[1].data:find('aria-label="Steer"', 1, true) ~= nil, started[1].data)
+  assert(state.facts.busy and started[1].data:find('aria-label="Steer"', 1, true) ~= nil, started[1].data)
   assert(started[1].data:find('id="stop"', 1, true) ~= nil)
   local ended = View.render(state, '{"type":"end","ok":false,"error":"aborted"}')
-  assert(not state.busy and ended[1]!.data:find('<div class="note">stopped</div>', 1, true) ~= nil, ended[1]!.data)
+  assert(not state.facts.busy and ended[1]!.data:find('<div class="note">stopped</div>', 1, true) ~= nil, ended[1]!.data)
   assert(ended[1]!.data:find('aria-label="Send"', 1, true) ~= nil and ended[1]!.data:find('id="stop"', 1, true) == nil)
   local failed = View.render(state, '{"type":"end","ok":false,"error":"429 <slow>"}')
   assert(failed[1]!.data:find('<div class="detail">429 &lt;slow&gt;</div>', 1, true) ~= nil, failed[1]!.data)
@@ -31,7 +31,7 @@ local function test_a_steer_shows_after_the_results_it_rode_with()
   local out = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"},{"type":"text","text":"use <b>tabs</b>"}]}}')
   assert(#out == 1 and out[1]!.event == "log", "one log event")
   assert(out[1]!.data:find('<div class="msg user steer">use &lt;b&gt;tabs&lt;/b&gt;</div>', 1, true) ~= nil, out[1]!.data)
-  assert(state.prompts == 1, "a steer is not a new prompt")
+  assert(state.facts.prompts == 1, "a steer is not a new prompt")
   local plain = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"x"}]}}')
   assert(plain[1]!.data:find("steer", 1, true) == nil, plain[1]!.data)
 end
@@ -66,7 +66,7 @@ local function test_a_tools_result_draws_its_box_again_and_a_long_one_is_cut()
       '{"type":"tool_result","tool_use_id":"a b","is_error":true,"content":[{"type":"text","text":"' .. long .. '"}]}]}}')
   local html = result[1]!.data
   assert(html:find('<div class="tool bad" id="t-a_b" hx-swap-oob="outerHTML">', 1, true) ~= nil, html:sub(1, 200))
-  assert(html:find("and 10 bytes more", 1, true) ~= nil and not state.busy)
+  assert(html:find("and 10 bytes more", 1, true) ~= nil and not state.facts.busy)
   assert(state.tools["a b"] == nil and #state.pending == 0)
 end
 
@@ -260,7 +260,7 @@ end
 --- against the target, the budget; a kept session's buttons are its own set and say /continue.
 local function test_the_composer_bar_is_drawn_by_the_server()
   local state = View.new()
-  state.model, state.effort, state.context, state.target = "anthropic/claude-sonnet-4.5", "medium", 300000, 250000
+  state.facts.model, state.facts.effort, state.facts.context, state.facts.target = "anthropic/claude-sonnet-4.5", "medium", 300000, 250000
   local meta = View.meta(state)
   assert(meta:find('<span id="live-chips" class="set" hx-swap-oob="true"><button id="model-chip" type="button" class="model-chip" data-line="/model "', 1, true) ~= nil, meta)
   assert(meta:find('data-level="medium"', 1, true) ~= nil and select(2, meta:gsub('class="on"', "")) == 2, meta)
@@ -336,7 +336,7 @@ local function test_a_retry_updates_the_failed_cell_in_place()
   assert(failed:find('<a href="https://openrouter.ai/credits" target="_blank" rel="noopener">openrouter.ai</a> or pick', 1, true) ~= nil, failed)
   assert(next(state.tools) == nil and #state.pending == 0)
   local retrying = View.render(state, '{"type":"retry"}')[1]!.data
-  assert(state.busy and retrying:find('id="err-1" hx-swap-oob="outerHTML"', 1, true) ~= nil and retrying:find(">Retrying<", 1, true) ~= nil, retrying)
+  assert(state.facts.busy and retrying:find('id="err-1" hx-swap-oob="outerHTML"', 1, true) ~= nil and retrying:find(">Retrying<", 1, true) ~= nil, retrying)
   -- The retry fails before it shows anything: the same cell, two tries.
   local again = View.render(state, '{"type":"end","ok":false,"error":"HTTP 503: unavailable"}')[1]!.data
   assert(again:find('id="err-1" hx-swap-oob="outerHTML"', 1, true) ~= nil and again:find(">Anthropic had a server error<", 1, true) ~= nil, again)
@@ -357,9 +357,9 @@ end
 local function test_an_unfinished_session_offers_to_finish()
   local state = View.new()
   local out = View.render(state, '{"type":"session","id":3,"unfinished":true}')
-  assert(state.unfinished and state.session == 3 and out[1]!.data:find('hx-post="/ui/resume"', 1, true) ~= nil)
+  assert(state.facts.unfinished and state.facts.session == 3 and out[1]!.data:find('hx-post="/ui/resume"', 1, true) ~= nil)
   View.render(state, '{"type":"end","ok":true}')
-  assert(not state.unfinished)
+  assert(not state.facts.unfinished)
   assert(#View.render(state, "not json") == 0 and #View.render(state, '{"type":"other"}') == 0)
 end
 
@@ -485,7 +485,7 @@ end
 
 local function test_the_header_shows_big_counts_short_and_exact_on_hover()
   local state = View.new()
-  state.tokens, state.cost = 16934, 0.5
+  state.facts.tokens, state.facts.cost = 16934, 0.5
   local meta = View.meta(state)
   assert(meta:find('title="16,934 tokens"><span>17 ktok</span><span>$0.5000</span><', 1, true) ~= nil, meta)
 end
@@ -493,11 +493,11 @@ end
 local function test_the_header_and_the_buttons_follow_the_state()
   local state = View.new()
   assert(View.meta(state):find('data-name=""', 1, true) ~= nil, View.meta(state))
-  state.model, state.tokens, state.cost = "m<", 1, 0.5
+  state.facts.model, state.facts.tokens, state.facts.cost = "m<", 1, 0.5
   assert(View.meta(state):find('data-model="m&lt;"', 1, true) ~= nil and View.meta(state):find("<span>1 tok</span><span>$0.5000</span>", 1, true) ~= nil, View.meta(state))
   local idle = View.actions(state, true)
   assert(idle:find('aria-label="Send"', 1, true) ~= nil and idle:find('id="stop"', 1, true) == nil, idle)
-  state.busy = true
+  state.facts.busy = true
   local busy = View.actions(state, true)
   assert(busy:find('id="stop"', 1, true) ~= nil and busy:find('class="busy"', 1, true) ~= nil, busy)
   -- An ended session sends nothing: no stop, and the send button is disabled.
@@ -522,7 +522,7 @@ local function test_a_prompt_names_its_turn_for_a_fork()
   assert(one[1]!.data:find('<div class="msg user" data-turn="1">go</div>', 1, true) ~= nil, one[1]!.data)
   local _ = View.render(state, '{"type":"message","message":{"role":"user","content":"[from #3] hi"}}')
   local three = View.render(state, '{"type":"message","message":{"role":"user","content":"again"}}')
-  assert(state.prompts == 3 and three[1]!.data:find('data-turn="3">again', 1, true) ~= nil, three[1]!.data)
+  assert(state.facts.prompts == 3 and three[1]!.data:find('data-turn="3">again', 1, true) ~= nil, three[1]!.data)
   local past = View.past(4, "m", { { role = "user", content = "a" }, { role = "assistant", content = "b" },
     { role = "user", content = "c" } }, {})
   assert(past:find('<div class="msg user" data-session="4" data-seq="3">c</div>', 1, true) ~= nil, past)

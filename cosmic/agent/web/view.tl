@@ -20,38 +20,18 @@ local Highlight = require("cosmic.agent.web.highlight")
 local Show = require("cosmic.agent.show")
 local Time = require("cosmic.time")
 local String = require("cosmic.string")
+local Facts = require("cosmic.agent.web.facts")
 local human = require("cosmic.agent.web.human")
 
 local record View
-  --- A proposal not yet answered: its id, what it would do, and why the session asks.
-  record Ask
-    id: integer
-    what: string
-    why: string
-  end
-  --- What the fragments show across events: totals, the model, whether a turn is on.
+  --- How the log is drawn across events: the words being written, the open groups, the failed turn's cell. What the
+  --- session is (its model, totals, whether a turn is on) is its facts ([`cosmic.agent.web.facts`]), which this
+  --- draws and does not keep.
   record State
-    --- The proposals not yet answered, oldest first: the line's OK? bar answers the newest ([`View.ask`]).
-    asks: mut {View.Ask}
-    mut model: string
-    mut cost: number
-    mut tokens: integer
-    --- The input tokens of the last request (cache reads and writes too): how full the context is.
-    mut context: integer
-    --- The input tokens of every request so far: those read from the cache, and all (read, written and new).
-    mut cached: integer
-    mut inputs: integer
-    --- The effort the next turn thinks at, once one is chosen here ("" for the model's own).
-    mut effort: string
-    --- The session length to aim for (the CONTEXT_TARGET setting): the composer bar shows the context as a share of it.
-    mut target: integer
-    mut busy: boolean
+    --- The session's facts, which [`View.render_object`] brings up to date before it draws an event.
+    mut facts: Facts
     --- Whether the turn on has shown any words or tool call yet.
     mut replied: boolean
-    --- The live session's id, 0 until the child names it.
-    mut session: integer
-    --- Whether the session's last turn did not finish, until a turn starts.
-    mut unfinished: boolean
     --- The tool calls not yet answered, by id: a result draws its call's box again, with its output.
     tools: mut {string: {string: Json.Value}}
     --- Their ids in the order they run: the rpc's result event names no id, so it is the first here.
@@ -62,9 +42,6 @@ local record View
     --- blocks (paragraphs, lists, closed code blocks), rendered, never raw Markdown half written.
     mut live: string
     mut settled: integer
-    --- How many messages from the person (or another session) this run has shown: a prompt's
-    --- data-turn, which a fork counts back from (Serve's "fork" command).
-    mut prompts: integer
     --- Consecutive run calls are one group row in the log: the id of the one now open (0 for none, which a
     --- message, a prompt or another tool closes), the last id used, each group's counts, and a call's group.
     mut open: integer
@@ -210,7 +187,7 @@ local record View
   end
 
   --- A state for a live session that has shown nothing yet.
-  new: function(): View.State
+  new: function(facts?: Facts): View.State
   --- A palette row's detail columns, as small spans that line up from row to row.
   cols: function(cols?: {string}): string
   --- The palette's rows that fit `query`, best first, under their groups' titles (at most 40).
@@ -370,9 +347,10 @@ View.LIMIT = 8000
 View.opened = {}
 View.UNREAD = '<div id="unread" class="unread">New</div>'
 
-function View.new(): View.State
-  return { asks = {}, model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", target = 250000, busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
-    changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, now = 0,
+--- A new drawing of a session, of `facts` (new ones where not given).
+function View.new(facts?: Facts): View.State
+  return { facts = facts or Facts.new(), replied = false, tools = {}, pending = {},
+    changes = {}, live = "", settled = 0, open = 0, seq = 0, groups = {}, owner = {}, now = 0,
     fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {}, err_seq = 0, retrying = false }
 end
 
@@ -639,18 +617,18 @@ function View.chips(model: string, effort: string, kept: boolean): string
 end
 
 --- The composer bar's context and cache indicators for the live session, swapped in out of band, in whole percent:
---- the context against the session length to aim for (`state.target`; a ring and its share, marked past 100%), and
+--- the context against the session length to aim for (`state.facts.target`; a ring and its share, marked past 100%), and
 --- the share of input read from the cache. Each is hidden while it has no number.
 function View.meter(state: View.State): string
-  local target = if state.target > 0 then state.target else 250000 end
-  local pct = if state.context > 0 then math.floor(100 * state.context / target + 0.5) else -1 end
-  local ctx_title = "context: " .. human.exact(state.context) .. " " .. human.noun(state.context, "token") .. "; the target is " .. human.exact(target) .. " (setting CONTEXT_TARGET)"
+  local target = if state.facts.target > 0 then state.facts.target else 250000 end
+  local pct = if state.facts.context > 0 then math.floor(100 * state.facts.context / target + 0.5) else -1 end
+  local ctx_title = "context: " .. human.exact(state.facts.context) .. " " .. human.noun(state.facts.context, "token") .. "; the target is " .. human.exact(target) .. " (setting CONTEXT_TARGET)"
   local ctx = '<span id="st-ctx" hx-swap-oob="true" title="' .. esc(ctx_title) .. '"' ..
       (if pct < 0 then " hidden" elseif pct >= 100 then ' class="warn"' else "" end) ..
       '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" opacity=".3"/>' ..
       '<circle id="ring" cx="8" cy="8" r="5.5" transform="rotate(-90 8 8)" pathLength="100" stroke-dasharray="' ..
       tostring(math.min(100, math.max(pct, 0))) .. ' 100"/></svg><span>' .. (if pct >= 0 then tostring(pct) .. "%" else "" end) .. "</span></span>"
-  local hit = if state.inputs > 0 then math.floor(state.cached * 100 / state.inputs + 0.5) else -1 end
+  local hit = if state.facts.inputs > 0 then math.floor(state.facts.cached * 100 / state.facts.inputs + 0.5) else -1 end
   local cache = '<span id="st-cache" hx-swap-oob="true" title="cache: share of input tokens read from the cache"' ..
       (if hit < 0 then " hidden" else "" end) .. '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true">' ..
       '<path d="M3 8a5 5 0 0 1 8.6-3.4M13 8a5 5 0 0 1-8.6 3.4M12 2.2v2.8H9.2M4 13.8V11h2.8"/></svg><span>' ..
@@ -677,9 +655,9 @@ end
 
 function View.meta(state: View.State): string
   local parts: mut {string} = {}
-  if state.tokens > 0 then
-    parts[#parts + 1] = human.tokens(state.tokens)
-    parts[#parts + 1] = string.format("$%.4f", state.cost)
+  if state.facts.tokens > 0 then
+    parts[#parts + 1] = human.tokens(state.facts.tokens)
+    parts[#parts + 1] = string.format("$%.4f", state.facts.cost)
   end
   -- No separator: each fact is its own span, and the header's gap spaces them as it spaces the rest.
   local spans: mut {string} = {}
@@ -687,26 +665,26 @@ function View.meta(state: View.State): string
     spans[i] = "<span>" .. esc(part) .. "</span>"
   end
   -- The model and effort as data, for a script that asks (the composer bar's buttons are View.chips).
-  return '<span id="meta" hx-swap-oob="true" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) ..
-    '" data-model="' .. Html.raw_attr(Html.escape_attr(state.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.model))) ..
-    '"' .. (if state.tokens > 0 then ' title="' .. human.exact(state.tokens) .. " " .. human.noun(state.tokens, "token") .. '"' else "" end) .. '>' .. table.concat(spans) .. "</span>" ..
-    View.chips(state.model, state.effort, false) .. View.meter(state)
+  return '<span id="meta" hx-swap-oob="true" data-effort="' .. Html.raw_attr(Html.escape_attr(state.facts.effort)) ..
+    '" data-model="' .. Html.raw_attr(Html.escape_attr(state.facts.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.facts.model))) ..
+    '"' .. (if state.facts.tokens > 0 then ' title="' .. human.exact(state.facts.tokens) .. " " .. human.noun(state.facts.tokens, "token") .. '"' else "" end) .. '>' .. table.concat(spans) .. "</span>" ..
+    View.chips(state.facts.model, state.facts.effort, false) .. View.meter(state)
 end
 
 --- The send and stop buttons and the status line, by whether a turn is on; `live` is false once
 --- the session has ended, and then nothing is sent.
 function View.actions(state: View.State, live: boolean): string
-  local label = if state.busy then "Steer" else "Send" end
+  local label = if state.facts.busy then "Steer" else "Send" end
   -- Steer leads with an arrow that turns into the running turn; Send is its word alone.
-  local shown = if state.busy then '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v4.5a2.5 2.5 0 0 0 2.5 2.5H12M9.5 7.5 12 10l-2.5 2.5"/></svg><span class="word">' .. label .. "</span>"
+  local shown = if state.facts.busy then '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v4.5a2.5 2.5 0 0 0 2.5 2.5H12M9.5 7.5 12 10l-2.5 2.5"/></svg><span class="word">' .. label .. "</span>"
     else label end
   local disabled = if live then "" else " disabled" end
-  local stop = if state.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none" aria-label="Stop" title="Stop the turn"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="3.5" y="3.5" width="9" height="9" rx="1.6"/></svg></button>' else "" end
-  local status = if state.busy then "working" else "" end
+  local stop = if state.facts.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none" aria-label="Stop" title="Stop the turn"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="3.5" y="3.5" width="9" height="9" rx="1.6"/></svg></button>' else "" end
+  local status = if state.facts.busy then "working" else "" end
   return '<div id="actions" class="row" hx-swap-oob="true">' .. stop ..
     '<button id="send" type="submit" aria-label="' .. label .. '" title="' .. label .. ' (Enter)"' .. disabled .. ">" ..
     shown .. "</button></div>" ..
-    '<span id="status" hx-swap-oob="true"' .. (if state.busy then ' class="busy"' else "" end) .. ">" .. status .. "</span>"
+    '<span id="status" hx-swap-oob="true"' .. (if state.facts.busy then ' class="busy"' else "" end) .. ">" .. status .. "</span>"
 end
 
 --- How much of `text` is whole blocks: up to its last blank line or closed code fence outside a
@@ -1134,7 +1112,6 @@ end
 
 --- A retry is on (Serve sent resume): the failed turn's cell says Retrying, and the turn is on.
 local function retry_started(state: View.State): string
-  state.busy = true
   state.replied = false
   local f = state.err
   if f == nil then return View.actions(state, true) end
@@ -1252,16 +1229,6 @@ local function list_items(object: {string: Json.Value}, name: string): string
   return table.concat(out)
 end
 
---- What a proposal would do ("change the config of #4"), and that with its task where it has one.
-local function proposal_what(object: {string: Json.Value}): string, string
-  local target = Json.integer_of(object["target"]) or 0
-  local task = Json.string_of(object["task"]) or ""
-  local kind = Json.string_of(object["kind"])
-  local what = if kind == "change" then "change the config of #" .. tostring(target)
-    elseif kind == "project" then "make a project" elseif kind == "restart" then "restart the server" else "start a session" end
-  return what, what .. (if task ~= "" then ": " .. task else "" end)
-end
-
 --- The card of a proposal (a `propose` event: the root asks to change a child's config, or to start a child with
 --- one): what it would change and why it asks. The line's OK? bar ([`View.ask`]) answers the newest one not yet
 --- answered. It is `#proposal-<id>`, which [`View.proposal_done`] swaps for the answer.
@@ -1269,7 +1236,7 @@ function View.proposal(object: {string: Json.Value}): string
   local id = Json.integer_of(object["id"]) or 0
   local task = Json.string_of(object["task"]) or ""
   local reason = Json.string_of(object["reason"]) or ""
-  local what, summary = proposal_what(object)
+  local what, summary = Facts.proposal_what(object)
   local wider = list_items(object, "wider")
   return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal" data-proposal="' .. tostring(id) .. '" data-what="' ..
     Html.raw_attr(Html.escape_attr(summary)) .. '"' ..
@@ -1281,11 +1248,11 @@ function View.proposal(object: {string: Json.Value}): string
     (if reason ~= "" then '<div class="reason">' .. esc(reason) .. "</div>" else "" end) .. "</div>"
 end
 
---- The line's OK? bar, out of band: the newest proposal not yet answered (`state.asks`), what it would do and why,
+--- The line's OK? bar, out of band: the newest proposal not yet answered (`state.facts.asks`), what it would do and why,
 --- with Run and No (`/ui/do` cmd approve or deny); hidden where none waits. The page's keys answer it too (Enter runs
 --- it, Esc says no), read from its `data-proposal`.
 function View.ask(state: View.State): string
-  local a = state.asks[#state.asks]
+  local a = state.facts.asks[#state.facts.asks]
   if a == nil then return '<div id="ask" hx-swap-oob="true" hidden></div>' end
   local id = tostring(a.id)
   local function answer(cmd: string, class: string, label: string): string
@@ -1319,6 +1286,7 @@ function View.render(state: View.State, line: string): {View.Out}
 end
 
 function View.render_object(state: View.State, object: {string: Json.Value}): {View.Out}
+  Facts.apply(state.facts, object)
   local kind = Json.string_of(object["type"]) or ""
   if ROWS[kind] == true then
     state.fn_prev, state.fn_prev_shut, state.fn_group, state.fn_n = 0, "", 0, 0
@@ -1363,12 +1331,8 @@ function View.render_object(state: View.State, object: {string: Json.Value}): {V
   end
   if kind == "session" then
     local id = Json.integer_of(object["id"])
-    if id ~= nil then state.session = id end
-    local model = Json.string_of(object["model"])
-    if model ~= nil then state.model = model end
     local offer = ""
-    state.unfinished = object["unfinished"] == true
-    if state.unfinished then
+    if state.facts.unfinished then
       offer = '<div id="resume" class="note" hx-swap-oob="true">This session\'s last turn did not finish. ' ..
         '<button type="button" hx-post="/ui/resume" hx-swap="none">Finish it</button></div>'
     end
@@ -1417,44 +1381,22 @@ function View.render_object(state: View.State, object: {string: Json.Value}): {V
       -- What the user sent while the model worked rides after the results (a steer): shown here, where the model reads it.
       local steered = words(message["content"])
       if steered:match("%S") ~= nil then
-        local bubble = View.user(steered, pictures_of(message["content"], state.session), state.shown)
+        local bubble = View.user(steered, pictures_of(message["content"], state.facts.session), state.shown)
         bubble = bubble:gsub('<div class="msg user"', '<div class="msg user steer"', 1)
         results[#results + 1] = View.stamp(bubble, state.now)
       end
       return log(table.concat(results))
     end
-    state.busy = true
     state.open = 0
     state.replied = false
-    state.unfinished = false
-    state.prompts = state.prompts + 1
-    local said = View.stamp(View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.session), state.shown),
-      'data-turn="' .. tostring(state.prompts) .. '"'), state.now)
+    local said = View.stamp(View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.facts.session), state.shown),
+      'data-turn="' .. tostring(state.facts.prompts) .. '"'), state.now)
     -- That prompt named the calls before it: the next one names its own.
     for call in pairs(state.shown) do
       state.shown[call] = nil
     end
     return log(failure_settled(state) .. said .. clear_resume() .. View.actions(state, true))
-  elseif kind == "model" then
-    local model = Json.string_of(object["model"]) or ""
-    state.model = model
-    state.effort = ""
-    return log(View.meta(state))
-  elseif kind == "effort" then
-    local effort = Json.string_of(object["effort"]) or ""
-    state.effort = effort
-    return log(View.meta(state))
-  elseif kind == "request" then
-    local request = Json.object_of(object["request"]) or {}
-    state.cost = state.cost + (Json.number_of(request["cost"]) or 0)
-    state.tokens = state.tokens + (Json.integer_of(request["input_tokens"]) or 0) + (Json.integer_of(request["output_tokens"]) or 0)
-    local used = (Json.integer_of(request["input_tokens"]) or 0) + (Json.integer_of(request["cache_read"]) or 0) +
-      (Json.integer_of(request["cache_write_5m"]) or 0) + (Json.integer_of(request["cache_write_1h"]) or 0)
-    if used > 0 then state.context = used end
-    state.cached = state.cached + (Json.integer_of(request["cache_read"]) or 0)
-    state.inputs = state.inputs + used
-    local model = Json.string_of(request["model"])
-    if model ~= nil then state.model = model end
+  elseif kind == "model" or kind == "effort" or kind == "request" then
     return log(View.meta(state))
   elseif kind == "result" then
     -- A call ended: its changes wait for its result, which draws them in its box.
@@ -1467,8 +1409,6 @@ function View.render_object(state: View.State, object: {string: Json.Value}): {V
     return log(note("blocked: " .. (Json.string_of(object["name"]) or "") .. ": " .. (Json.string_of(object["reason"]) or "")))
   elseif kind == "end" then
     state.open = 0
-    state.busy = false
-    state.unfinished = false
     local html = clear_live() .. View.actions(state, true)
     if object["ok"] ~= true then
       -- A turn that did not end well offers to go on: the turn starts again from where it stopped.
@@ -1487,14 +1427,14 @@ function View.render_object(state: View.State, object: {string: Json.Value}): {V
         end
       elseif was ~= nil and state.retrying and not state.replied then
         -- The retry failed before it showed anything: the same cell, one more try, as it went wrong this time.
-        local f = View.failure(why, state.model)
+        local f = View.failure(why, state.facts.model)
         f.id, f.tries = was.id, was.tries + 1
         state.err, state.retrying = f, false
         html = ended .. failure_cell(f, "failed", true) .. html .. clear_resume()
       else
         -- One cell says what went wrong, links the fix, offers Retry, and keeps the raw words shut inside it.
         local back = if state.retrying then recovered(state) else failure_settled(state) end
-        local f = View.failure(why, state.model)
+        local f = View.failure(why, state.facts.model)
         state.err_seq = state.err_seq + 1
         f.id = state.err_seq
         state.err, state.retrying = f, false
@@ -1512,18 +1452,11 @@ function View.render_object(state: View.State, object: {string: Json.Value}): {V
     return log(note("(an event of " .. String.counted(Json.integer_of(object["bytes"]) or 0, "byte") .. " was not sent)"))
   elseif kind == "propose" then
     state.open = 0
-    local _, summary = proposal_what(object)
-    table.insert(state.asks, { id = Json.integer_of(object["id"]) or 0, what = summary, why = Json.string_of(object["reason"]) or "" })
     return log(View.proposal(object) .. View.ask(state))
   elseif kind == "proposal" then
-    local id = Json.integer_of(object["id"]) or 0
-    for i = #state.asks, 1, -1 do
-      if state.asks[i]!.id == id then table.remove(state.asks, i) end
-    end
     return log(View.proposal_done(object) .. View.ask(state))
   elseif kind == "exit" then
     state.open = 0
-    state.busy = false
     return log(bad("the session ended: " .. (Json.string_of(object["why"]) or "")) .. clear_live() .. View.actions(state, false))
   end
   return {}

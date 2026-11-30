@@ -7,6 +7,7 @@
 local Json = require("cosmic.json")
 local Models = require("cosmic.agent.web.models")
 local View = require("cosmic.agent.web.view")
+local type Facts = require("cosmic.agent.web.facts")
 local String = require("cosmic.string")
 local human = require("cosmic.agent.web.human")
 local type Sessions = require("cosmic.agent.sessions")
@@ -52,8 +53,8 @@ local record Palette
     keys?: string
     --- How times are written: "12", "24", or "" (the locale's own), from the page's cookie.
     clock?: string
-    --- The page's live session.
-    view: View.State
+    --- What the page's live session is (its facts).
+    facts: Facts
     --- Whether the page's live session may be put to sleep (any but the meta session).
     can_sleep: boolean
     --- Whether something starts the server again when it is asked to restart (`--restart-file`).
@@ -129,8 +130,8 @@ end
 --- list to a search inside the "model " scope. Its reply tells what each model costs and holds, and which curated
 --- ids it does not know.
 local function model_rows(input: Palette.Input, add: function(item: View.Item))
-  local q, view = input.q, input.view
-  local wait = if view.busy then "after the turn ends" else "" end
+  local q, facts = input.q, input.facts
+  local wait = if facts.busy then "after the turn ends" else "" end
   local free = q:match("^%s*model%s+(%S+)%s*$")
   local named = false
   if free ~= nil then
@@ -140,7 +141,7 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
   end
   if free ~= nil and not named then
     add({ group = "Model", label = "Use model " .. free, hint = wait, words = "model", method = "post",
-      cmd = "model", arg = free, disabled = view.busy })
+      cmd = "model", arg = free, disabled = facts.busy })
   end
   local picking = q:match("^%s*model%s") ~= nil
   local searching = q:match("^%s*model%s+%S") ~= nil
@@ -164,7 +165,7 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
     if row.routed and not input.keyed and not searching then
       locked = locked + 1
     else
-      local current = view.model == row.id or (not row.routed and view.model:find(row.id, 1, true) ~= nil)
+      local current = facts.model == row.id or (not row.routed and facts.model:find(row.id, 1, true) ~= nil)
       local cols: mut {string} = { row.vendor .. " " .. row.tier }
       local entry = offered[row.id]
       for _, c in ipairs(detail(entry)) do
@@ -179,7 +180,7 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
       add({ group = "Model", label = View.model_name(row.id),
         hint = if current then "current" elseif why ~= "" then why else wait end,
         cols = cols, words = row.id .. " " .. row.vendor .. " " .. row.tier .. " switch use" .. (if row.routed then " openrouter" else "" end),
-        method = "post", cmd = "model", arg = row.id, disabled = view.busy or why ~= "" })
+        method = "post", cmd = "model", arg = row.id, disabled = facts.busy or why ~= "" })
     end
   end
   if locked > 0 then
@@ -195,9 +196,9 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
     for _, id in ipairs(ids) do
       local m = offered[id]!
       if shown_ids[id] == nil then
-        add({ group = "Model", label = "Model: " .. id, hint = if id == view.model then "current" else "" end,
+        add({ group = "Model", label = "Model: " .. id, hint = if id == facts.model then "current" else "" end,
           cols = detail(m), words = (Json.string_of(m["name"]) or "") .. " openrouter", method = "post", cmd = "model", arg = id,
-          disabled = view.busy or not input.keyed })
+          disabled = facts.busy or not input.keyed })
       end
     end
   elseif picking and not searching then
@@ -207,13 +208,13 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
 end
 
 function Palette.items(input: Palette.Input): {View.Item}
-  local q, view, root = input.q, input.view, input.root
+  local q, facts, root = input.q, input.facts, input.root
   local items: mut {View.Item} = {}
   local function add(item: View.Item) items[#items + 1] = item end
-  if view.busy then
+  if facts.busy then
     add({ group = "Turn", label = "Stop the turn", words = "abort cancel", method = "post", cmd = "stop" })
   end
-  if view.unfinished then
+  if facts.unfinished then
     add({ group = "Turn", label = "Finish the interrupted turn", words = "resume continue", method = "post", cmd = "resume" })
   end
   model_rows(input, add)
@@ -263,7 +264,7 @@ function Palette.items(input: Palette.Input): {View.Item}
     local n = one.ref or "#" .. tostring(one.id)
     local name = if i == 1 then ("Meta " .. n .. (if one.name ~= "" then " " .. one.name else "" end))
       else n .. " " .. called(one.name, one.task) end
-    add({ group = "Live", label = name, hint = one.state .. (if one.id == view.session then " · here" else "" end),
+    add({ group = "Live", label = name, hint = one.state .. (if one.id == facts.session then " · here" else "" end),
       words = "live session go switch " .. (if i == 1 then "meta root" else "sibling" end), method = "get",
       url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
@@ -304,8 +305,8 @@ function Palette.items(input: Palette.Input): {View.Item}
   end
   -- How hard the next turn thinks.
   for _, e in ipairs({ "low", "medium", "high", "xhigh", "max" }) do
-    add({ group = "Effort", label = "Effort: " .. e, hint = if view.effort == e then "current" else "" end,
-      words = "effort think thinking reasoning", method = "post", cmd = "effort", arg = e, disabled = view.busy })
+    add({ group = "Effort", label = "Effort: " .. e, hint = if facts.effort == e then "current" else "" end,
+      words = "effort think thinking reasoning", method = "post", cmd = "effort", arg = e, disabled = facts.busy })
   end
   add({ group = "View", label = "All sessions", hint = "list", words = "sessions list history browse all", method = "get",
     url = "/ui/sessions", target = "#past", push = "/list" })

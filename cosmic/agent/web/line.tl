@@ -51,7 +51,7 @@ end
 --- The palette rows of `input` (searched as `q`) for which `keep` is true.
 local function rows_of(input: Palette.Input, q: string, keep: function(item: View.Item): boolean): {View.Item}
   local copy: Palette.Input = {
-    q = q, theme = input.theme, reveal = input.reveal, times = input.times, keys = input.keys, clock = input.clock, view = input.view, can_sleep = input.can_sleep, can_restart = input.can_restart, live = input.live,
+    q = q, theme = input.theme, reveal = input.reveal, times = input.times, keys = input.keys, clock = input.clock, facts = input.facts, can_sleep = input.can_sleep, can_restart = input.can_restart, live = input.live,
     working = input.working, asleep = input.asleep, sessions = input.sessions, shown = input.shown, root = input.root,
     models = input.models, keyed = input.keyed, can_wake = input.can_wake, can_archive = input.can_archive,
     can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events,
@@ -91,13 +91,13 @@ Line.SERVICES = {
 }
 
 function Line.fns(input: Palette.Input): {Line.Fn}
-  local view = input.view
+  local facts = input.facts
   local out: mut {Line.Fn} = {}
   local function add(name: string, about: string, common: boolean, takes: boolean)
     out[#out + 1] = { name = name, about = about, common = common, takes = takes }
   end
-  if view.busy then add("stop", "stop the turn", true, false) end
-  if view.unfinished then add("resume", "finish the interrupted turn", true, false) end
+  if facts.busy then add("stop", "stop the turn", true, false) end
+  if facts.unfinished then add("resume", "finish the interrupted turn", true, false) end
   add("go", "session · go to another session", true, true)
   add("model", "name · the model for the next turn", true, true)
   add("effort", "level · how hard the next turn thinks", true, true)
@@ -133,7 +133,7 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   for _, one in ipairs(input.live) do
     if one.id == input.shown then shown_live = true end
   end
-  if shown_live and not view.busy then
+  if shown_live and not facts.busy then
     add("clear", "empty this session's context", false, false)
   end
   if input.can_rename and input.shown > 0 then

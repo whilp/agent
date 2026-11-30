@@ -7,8 +7,8 @@ local type Sessions = require("cosmic.agent.sessions")
 
 local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer, reveal?: string, restart?: boolean): Palette.Input
   local view = View.new()
-  view.session, view.model, view.busy = 7, "claude-sonnet-5-5", busy == true
-  return { q = "", theme = "system", reveal = reveal, view = view, can_sleep = false, can_restart = restart,
+  view.facts.session, view.facts.model, view.facts.busy = 7, "claude-sonnet-5-5", busy == true
+  return { q = "", theme = "system", reveal = reveal, facts = view.facts, can_sleep = false, can_restart = restart,
     live = { { id = 7, name = "", task = "", state = "idle" }, { id = 8, name = "lint", task = "lint", state = "working" } },
     working = 1, asleep = {}, sessions = sessions or {}, shown = shown or 7, root = 7, keyed = false,
     can_wake = true, can_archive = true, can_rename = true, can_spawn = true }
