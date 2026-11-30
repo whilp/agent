@@ -176,13 +176,14 @@ local function test_a_closure_store_holds_what_the_compiler_made(tmp: string)
   assert(assert(Fs.read(tmp .. "/again.db")) == assert(Fs.read(tmp .. "/first.db")),
     "a compiler of another identity moved the store")
 
-  -- Each statement against a projection written afresh -- not taken for
-  -- the one its signature names -- after `setup`: whether the address
+  -- Each statement against a copy of that first projection, restored from
+  -- its bytes (the `store` calls above cover the fresh compile), after `setup`: whether the address
   -- before it and after differ, and whether the store's rows do (each
   -- written under one address, so its bytes differ only by its rows).
   local function change(statement: string, setup?: string): boolean, boolean
-    assert(Fs.remove(tmp .. "/whole.db"))
-    assert(store("one compiler", tmp .. "/first.db") == first)
+    -- The projection `first` was written from, as it was: compiling the project again for each statement
+    -- (some thirty) would make this test's time the compiler's, which a slow host stretches past its 10 s.
+    assert(Fs.write(tmp .. "/whole.db", whole))
     local function address(sql: string, out: string): string
       if sql ~= "" then
         local db = assert(Sqlite.open(tmp .. "/whole.db", { writable = true }))
@@ -349,7 +350,9 @@ local function test_a_closure_store_records_which_of_its_modules_are_public(tmp:
   assert(assert(recorded[1]):text(1) == "greet", assert(recorded[1]):text(1))
   local view = assert(docs.view({ db }, { true }))
   local listed: mut {string} = {}
-  for _, summary in ipairs((assert(Doc.index(view)))) do listed[#listed + 1] = summary.module end
+  for _, summary in ipairs((assert(Doc.index(view)))) do
+    listed[#listed + 1] = summary.module
+  end
   assert(db:close())
   assert(table.concat(listed, " ") == "greet", table.concat(listed, " "))
 end
@@ -401,7 +404,9 @@ local function test_a_declaration_moves_only_the_stores_that_hold_it(tmp: string
     local result = assert(importer.compile(handle, "closure-store-test"))
     assert(writer.write_result(handle, tmp .. "/whole.db", result))
     local by_path: mut {string:importer.Module} = {}
-    for _, m in ipairs(result.modules) do by_path[m.path] = m end
+    for _, m in ipairs(result.modules) do
+      by_path[m.path] = m
+    end
     local declarations: mut {string:string} = {}
     local rows = assert(handle.db:rows(
       "SELECT path, file FROM inputs WHERE " .. analysis_schema.declaration("kind")))

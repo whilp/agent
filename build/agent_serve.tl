@@ -1799,7 +1799,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       local initial: {Sse.Event} = {}
       if after == nil then
         local copy: mut {Sse.Event} = {}
-        for i, ev in ipairs(kept.events) do copy[i] = ev end
+        for i, ev in ipairs(kept.events) do
+          copy[i] = ev
+        end
         initial = copy
       end
       local sub, why = hub:subscribe({ TOPIC }, { after = after })

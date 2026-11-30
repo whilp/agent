@@ -705,7 +705,9 @@ local function test_a_verb_is_held_to_its_registration(dir: string)
       ["build/thing.tl"] = thing,
       ["build/thing_test.tl"] = source("return {}"),
     }
-    for path, text in pairs(extra or {}) do files[path] = text end
+    for path, text in pairs(extra or {}) do
+      files[path] = text
+    end
     return tree_docs.verbs(fixture.database(dir, files), quickstart)
   end
   local ok = "\"build.thing_test\""
@@ -752,7 +754,9 @@ local function test_a_spec_is_read_in_any_layout_of_literals(dir: string)
       ["build/thing.tl"] = thing,
       ["build/thing_test.tl"] = source("return {}"),
     }
-    for path, text in pairs(extra or {}) do files[path] = text end
+    for path, text in pairs(extra or {}) do
+      files[path] = text
+    end
     return tree_docs.verbs(fixture.database(dir, files), quickstart)
   end
   local function spec(...: string): string
@@ -1140,7 +1144,9 @@ local function test_plurals_found_before_stand_for_the_same_text(dir: string)
   local site = assert(counted.sites[1])
   assert(site[1] == "2" and site[2] == "tests", table.concat(site, "|"))
   local edited: mut {string} = {}
-  for at, part in ipairs(site) do edited[#edited + 1] = if at == 2 then "kept" else part end end
+  for at, part in ipairs(site) do
+    edited[#edited + 1] = if at == 2 then "kept" else part end
+  end
   local kept: tree_docs.Plurals = { source = counted.source, sites = { edited } }
   local read: {string: tree_docs.Plurals} = {
     ["build/count.tl"] = kept,
@@ -1284,25 +1290,6 @@ local function test_a_declaration_the_lowering_refuses_is_refused_with_its_fix_a
   assert(Fs.write(root .. "/build/bad.tl", (held:gsub("declared: float_key", "declared: key_type"))))
   local wrong = table.concat(tree_checked.declared(root), "\n")
   assert(wrong:find("(float_key)", 1, true) and wrong:find("its marker holds 1 finding of key_type", 1, true), wrong)
-end
-
---- `eval/` is a project of its own: its modules are named from its own root and checked there, so the tree's checks read none of
---- its files, whatever they hold, and a file of the tree that requires into it by the name `eval/` gives it is refused.
-local function test_the_trees_checks_read_no_file_of_eval_and_refuse_a_require_into_it(dir: string)
-  local root = dir .. "/foreigner"
-  assert(Fs.mkdirs(root .. "/build"))
-  assert(Fs.mkdirs(root .. "/eval"))
-  assert(Fs.write(root .. "/eval/shape.tl", source("local record Shape", "  n: integer", "end", "return Shape")))
-  assert(Fs.write(root .. "/eval/bad.tl", source("print(unknown_to_the_tree)", "local n: integer = \"s\"", "return n")))
-  assert(Fs.write(root .. "/build/into.tl", source("local Shape = require(\"eval.shape\")", "return Shape")))
-  assert(Fs.write(root .. "/build/whole.tl", source("local Shape = require(\"eval.shape\")", "return Shape")))
-  local found = table.concat(tree_checked.checked(root), "\n")
-  assert(found:find("build/into.tl:1:", 1, true) and found:find("the project has no module `eval.shape`", 1, true) and
-      found:find("(require_unknown)", 1, true), found)
-  assert(found:find("build/whole.tl:1:", 1, true) and found:find("the project has no module `eval.shape`", 1, true), found)
-  assert(found:find("eval/bad.tl", 1, true) == nil, found)
-  assert(table.concat(tree_checked.scoped(root), "\n"):find("eval/", 1, true) == nil)
-  assert(table.concat(tree_checked.declared(root), "\n"):find("eval/", 1, true) == nil)
 end
 
 --- Narrowed to some files (`only`), the checks judge those files alone, against the modules they require: a file

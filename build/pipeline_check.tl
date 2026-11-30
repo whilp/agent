@@ -206,7 +206,9 @@ local function asked(build_db: Database, options: Pipeline.Options, rows: {Pipel
       seen = #build.problems
       judge(module)
     end)
-    for _, line in ipairs(lines) do told(module_of[line] or "", line) end
+    for _, line in ipairs(lines) do
+      told(module_of[line] or "", line)
+    end
   end
   local ran = fanout.run(copies, function(copy: integer)
     local mine: mut {string} = {}
@@ -226,7 +228,9 @@ local function asked(build_db: Database, options: Pipeline.Options, rows: {Pipel
       end
     end
     for module, list in pairs(of_module) do
-      for _, line in ipairs(list) do kept[#kept + 1] = { "P", module, line } end
+      for _, line in ipairs(list) do
+        kept[#kept + 1] = { "P", module, line }
+      end
     end
     assert(Fs.write(dir .. "/" .. tostring(copy), check_memo.encode(kept)))
   end)
@@ -263,9 +267,13 @@ local function asked(build_db: Database, options: Pipeline.Options, rows: {Pipel
   end
   local out: mut {string} = {}
   for _, module in ipairs(TreeProgram.ordered(index, names)) do
-    for _, line in ipairs(of_module[module] or {}) do out[#out + 1] = line end
+    for _, line in ipairs(of_module[module] or {}) do
+      out[#out + 1] = line
+    end
   end
-  for _, line in ipairs(of_module[""] or {}) do out[#out + 1] = line end
+  for _, line in ipairs(of_module[""] or {}) do
+    out[#out + 1] = line
+  end
   return { over = over, other = other, answers = answers, locals = main_locals }, out
 end
 
@@ -395,7 +403,7 @@ function PipelineCheck.compare(
       end
     end
   end
-  -- The working database stages every module of the tree but those of the tree of its own in it (`eval/`).
+  -- The working database stages every module of the tree but those of a tree of its own in it (`foreign_trees`).
   local expected = 0
   for _, row in ipairs(rows) do
     if not identity.is_foreign_tree(identity.first_of(row.file)) then

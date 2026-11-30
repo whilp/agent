@@ -6,6 +6,8 @@ local fix = require("build.fix")
 local check_memo = require("build.check_memo")
 local tree = require("build.tree")
 local link_resolve = require("build.link_resolve")
+local type links = require("build.links")
+local type link_text = require("cosmic.internal.link_text")
 local type docs = require("build.docs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
@@ -136,7 +138,9 @@ local function test_a_file_outside_the_own_tree_is_checked_alone(tmp: string)
   assert(#alone == 1 and alone[1] == tmp .. "/try.tl", table.concat(alone, ", "))
   -- A file of another checkout of cosmic is laid out only: alone, it could not see its own modules.
   local other = tmp .. "/other"
-  for _, dir in ipairs({ "/core", "/build" }) do assert(Fs.mkdirs(other .. dir)) end
+  for _, dir in ipairs({ "/core", "/build" }) do
+    assert(Fs.mkdirs(other .. dir))
+  end
   assert(Fs.write(other .. "/build/importer.tl", "return {}\n"))
   local theirs = assert(chosen(own, { other .. "/build/importer.tl" }, true))
   assert(theirs.alone == nil or #theirs.alone == 0, table.concat(theirs.alone or {}, ", "))
@@ -190,7 +194,9 @@ local function test_changed_lays_out_only_the_paths_named(tmp: string)
   local db = program_modules()
   local function names(files: {string}): string
     local sorted: mut {string} = {}
-    for _, file in ipairs(files) do sorted[#sorted + 1] = file end
+    for _, file in ipairs(files) do
+      sorted[#sorted + 1] = file
+    end
     table.sort(sorted)
     return table.concat(sorted, " ")
   end
@@ -538,7 +544,9 @@ end
 --- too), and none where two are; never one the tree ignores (`node_modules/`, where no git can say).
 local function test_a_path_to_no_file_is_offered_the_one_file_of_its_name(tmp: string)
   local root = assert(Fs.absolute(tmp))
-  for _, dir in ipairs({ "/bin", "/lib", "/node_modules/x" }) do assert(Fs.mkdirs(root .. dir)) end
+  for _, dir in ipairs({ "/bin", "/lib", "/node_modules/x" }) do
+    assert(Fs.mkdirs(root .. dir))
+  end
   for _, file in ipairs({ "/bin/zig.sh", "/bin/two.sh", "/lib/two.sh", "/node_modules/x/gen.txt" }) do
     assert(Fs.write(root .. file, ""))
   end
@@ -591,6 +599,40 @@ local function test_an_unbuilt_project_still_checks_a_known_modules_members(tmp:
   assert(#found.broken == 1 and found.broken[1]:find("Fs.nosuch does not resolve (cosmic.fs has no nosuch)",
     1, true) ~= nil, table.concat(found.broken, "\n"))
   assert(#found.notes == 0, table.concat(found.notes, "\n"))
+end
+
+--- A Teal file whose read is not in `facts` is read as `recall` gives it, for its text as it stands, and parsed again
+--- only where `recall` gives nothing.
+local function test_links_read_a_file_as_recalled(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  local text = 'local Fs = require("cosmic.fs")\n\n--- See [`Fs.nosuch`].\n' ..
+    'local function f(): string return (Fs.read("x")) end\n\nreturn f\n'
+  assert(Fs.write(root .. "/a.tl", text))
+  local context = link_resolve.on_disk(root,
+    function(query: string): {link_resolve.Symbol}?, string
+      if query == "cosmic.fs" then return { { module = "cosmic.fs", symbol = "" } }, "" end
+      return {}, ""
+    end,
+    function(_: string, _: string): {link_resolve.Symbol}?, string return {}, "" end,
+    function(): string? return "not built" end)
+  local asked: mut {string} = {}
+  local found = fix.links(context, { root .. "/a.tl" }, nil, nil, nil,
+    function(file: string, source: string): links.Facts?
+      asked[#asked + 1] = file
+      assert(source == text, source)
+      return nil
+    end)
+  assert(#asked == 1 and asked[1] == root .. "/a.tl", table.concat(asked, "\n"))
+  assert(#found.broken == 1, table.concat(found.broken, "\n"))
+  -- A read with no doc comments has no link to check.
+  local none = fix.links(context, { root .. "/a.tl" }, nil, nil, nil,
+    function(_: string, source: string): links.Facts?
+      return { source = source, blocks = {}, known = { at = function(_: integer): link_text.Declared
+        return { names = {}, aliases = {} }
+      end,
+        module_level = {}, parsed = true } }
+    end)
+  assert(#none.broken == 0, table.concat(none.broken, "\n"))
 end
 
 --- A Markdown or Zig file is never among what fix renders or lays out,
@@ -742,51 +784,6 @@ local function test_nothing_under_a_programs_own_static_is_chosen(tmp: string)
   end
 end
 
---- `eval/` is a project of its own, which the tree's run does not check: a path named in or below it is refused, saying where to
---- check it, and not reported as a file with nothing to fix. A project outside cosmic's own tree has no such directory.
-local function test_a_path_in_a_tree_of_its_own_is_refused_not_passed_as_checked(tmp: string)
-  local own = tmp .. "/own"
-  assert(Fs.mkdirs(own .. "/core"))
-  assert(Fs.mkdirs(own .. "/build"))
-  assert(Fs.mkdirs(own .. "/eval"))
-  assert(Fs.write(own .. "/build/importer.tl", "return {}\n"))
-  assert(Fs.write(own .. "/eval/a.tl", "return 1\n"))
-  assert(Fs.write(own .. "/main.tl", "return 1\n"))
-  for _, path in ipairs({ own .. "/eval/a.tl", own .. "/eval", own .. "/eval" }) do
-    local named = assert(chosen(own, { path }, true))
-    assert(#named.files == 0 and #named.refused == 1, path .. ": " .. table.concat(named.refused, " "))
-    assert(named.refused[1]:find("in eval/, a project of its own", 1, true) ~= nil and
-        named.refused[1]:find("with eval/ as the working directory", 1, true) ~= nil, named.refused[1])
-  end
-  -- `--changed` refuses the same paths: its list is checked by [`fix.foreign_paths`].
-  local listed = fix.foreign_paths(own, { own .. "/main.tl", own .. "/eval/a.tl", own .. "/eval" })
-  assert(#listed == 2 and listed[1]:find("eval/a.tl: in eval/, a project of its own", 1, true) ~= nil and
-      listed[2]:find("with eval/ as the working directory", 1, true) ~= nil, table.concat(listed, "\n"))
-  -- A project that is not cosmic's own has no tree of its own inside it.
-  assert(Fs.mkdirs(tmp .. "/project/eval"))
-  assert(Fs.write(tmp .. "/project/eval/a.tl", "return 1\n"))
-  local elsewhere = assert(chosen(tmp .. "/project", { tmp .. "/project/eval/a.tl" }, false))
-  assert(#elsewhere.refused == 0 and #elsewhere.files == 1, table.concat(elsewhere.refused, " "))
-end
-
---- A template of a tree of its own (`eval/`) is that tree's to check, as its Teal is: a run over cosmic's own tree, named or
---- whole, leaves it out and keeps the tree's own templates.
-local function test_a_template_in_a_tree_of_its_own_is_left_out(tmp: string)
-  local own = tmp .. "/own"
-  assert(Fs.mkdirs(own .. "/core"))
-  assert(Fs.mkdirs(own .. "/build"))
-  assert(Fs.mkdirs(own .. "/eval"))
-  assert(Fs.write(own .. "/build/importer.tl", "return {}\n"))
-  assert(Fs.write(own .. "/build/page.tmpl", "{{mode text}}one"))
-  assert(Fs.write(own .. "/eval/report.tmpl", "{{mode text}}two"))
-  local none: {string} = {}
-  for _, paths in ipairs({ { own }, none }) do
-    local named = assert(chosen(own, paths, true))
-    local found = table.concat(named.templates, " ")
-    assert(#named.templates == 1 and found:find("build/page.tmpl", 1, true) ~= nil, found)
-  end
-end
-
 --- A Teal file of `source` in `tmp`, laid out by [`fix.lay_out_source`] (`checking`, `kept` and `layout` as it takes
 --- them), and what it did.
 local function laid_in(tmp: string, name: string, source: string, checking: boolean, kept?: laid.Kept,
@@ -838,7 +835,9 @@ local function test_a_long_layout_diff_is_cut()
   assert(diff:find("--- a.tl\n+++ a.tl\n@@", 1, true) == 1, diff)
   assert(diff:find("\n... %d+ more lines$") ~= nil, diff)
   local count = 0
-  for _ in diff:gmatch("\n") do count = count + 1 end
+  for _ in diff:gmatch("\n") do
+    count = count + 1
+  end
   assert(count == 40, tostring(count))
 end
 
