@@ -1319,20 +1319,20 @@ function Serve.build(options: Serve.Options): Serve.Built
     if id <= 0 then return parts, false end
     local note = lane.intro:match('^<div id="log" hx%-swap%-oob="innerHTML">(.*)</div>$')
     if note ~= nil then parts[1] = note end
-    local loaded, _ = options.library.load(id)
-    local messages: {Json.Value} = if loaded ~= nil then loaded.messages else {} end
+    -- Read and drawn as a kept session's page is ([`saved_log`]), up to the cut.
+    local loaded, drawn, _ = saved_log(id)
+    if loaded == nil then return parts, false end
     local slice: mut {Json.Value} = {}
-    for i, m in ipairs(messages) do
-      if i <= lane.cut then slice[#slice + 1] = m end
+    local html: mut {Json.Value} = {}
+    for i, m in ipairs(loaded.messages) do
+      if i <= lane.cut then
+        slice[#slice + 1] = m
+        html[#html + 1] = Json.string_of(drawn[i]) or ""
+      end
     end
     if #slice == 0 then return parts, false end
-    remember_pictures(slice)
-    local html: mut {Json.Value} = {}
-    for i, m in ipairs(slice) do
-      html[i] = message_html(m) or ""
-    end
     local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-    for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end, read_of(id))) do
+    for _, part in ipairs(View.history_parts(id, slice, html, open, loaded.ats, read_of(id))) do
       parts[#parts + 1] = part
     end
     return parts, true
