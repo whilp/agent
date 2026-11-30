@@ -1291,12 +1291,24 @@ document.addEventListener("pointerover", (ev) => {
   if (!fine.matches) return;
   const el = cellUnder(ev.target);
   if (el === undefined) return;
-  // In the gap between cells (on the way to a bar, say) the bar stays; off the log it goes back to the current cell.
-  if (el === null && ev.target instanceof Element && ev.target.closest("#scroller, #past")) { /* stays */ }
+  // The gap between cells is the cell below's, across the whole width: its bar is there (pointermove, below).
+  if (el === null && ev.target instanceof Element && ev.target.closest("#scroller, #past")) gapHover(ev);
   else if (el !== barCell) cellBar(el || cur());
   const pre = ev.target.closest(".md pre");
   if (pre !== barPre) codeBar(pre);
 });
+// The cell whose top is just below the pointer, within the gap: the pointer is on that cell's own band.
+let gapAsk = 0;
+function gapHover(ev) {
+  const y = ev.clientY;
+  cancelAnimationFrame(gapAsk);
+  gapAsk = requestAnimationFrame(() => {
+    const gap = parseFloat(getComputedStyle(scrolls()).rowGap) || 32;
+    const below = cells().find((el) => { const r = el.getBoundingClientRect(); return r.top >= y - 1 && r.top - y <= gap + 1; });
+    if (below && below !== barCell) cellBar(below);
+  });
+}
+for (const t of [scroller, $("past")]) t.addEventListener("pointermove", (ev) => { if (fine.matches && (ev.target === t || ev.target.id === "log")) gapHover(ev); }, { passive: true });
 cellbar.addEventListener("click", (ev) => {
   const b = ev.target instanceof Element ? ev.target.closest("button") : null;
   ev.preventDefault(); // in a group's row, a click would open or shut the group
@@ -1308,7 +1320,14 @@ codebar.addEventListener("click", async (ev) => {
 });
 for (const b of [cellbar, codebar]) b.addEventListener("pointerdown", (ev) => ev.preventDefault());
 // The current cell shows its bar too, so the keys' copy has a place to say "copied".
-new MutationObserver(() => { const el = cur(); if (el && el !== barCell) cellBar(el); else if (!el && barCell && !barCell.matches(":hover") && !cellbar.matches(":hover")) cellBar(null); })
+// Only a change of the current cell moves the bar: other class changes (the pointer hidden while typing, say) leave it.
+let barCur = null;
+new MutationObserver(() => {
+  const el = cur();
+  if (el === barCur) return;
+  barCur = el;
+  if (el && el !== barCell) cellBar(el);
+})
   .observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
 
 // Pictures anywhere on the page: a paste where no field has the focus, or a drop off the composer, adds them

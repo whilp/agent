@@ -1012,7 +1012,7 @@ if (process.env.SERVE_MATCH) {
     check(at.inCell && at.above && at.left, "the cell's bar sits in the gap above its top left " + JSON.stringify(at));
     await p.evaluate(() => { document.getElementById("scroller").scrollTop -= 120; });
     await p.waitForTimeout(100);
-    const glued = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return !!cell && !bar.hidden && Math.abs(cell.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 7) < 2; });
+    const glued = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return !!cell && !bar.hidden && Math.abs(cell.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 4) < 2; });
     check(glued, "the bar moves with its cell as the log scrolls");
     // Showing the bar on another cell moves nothing: no cell, no scroll.
     const rects = () => p.evaluate(() => ({ top: document.getElementById("scroller").scrollTop, cells: [...document.querySelectorAll("#log > *")].map((el) => Math.round(el.getBoundingClientRect().top)).join(","), jump: document.getElementById("jump").hidden }));
@@ -1024,6 +1024,17 @@ if (process.env.SERVE_MATCH) {
     await p.waitForTimeout(300);
     const moved = await rects();
     check(JSON.stringify(still) === JSON.stringify(moved), "showing the bar on another cell moves no cell and does not scroll " + (JSON.stringify(still) === JSON.stringify(moved) ? "" : JSON.stringify({ still, moved })));
+    // The gap above a cell is that cell's, across the whole width: the bar stays to be clicked, through a hidden pointer too.
+    const band = await p.evaluate(() => { const v = document.getElementById("scroller").getBoundingClientRect(); for (const el of document.querySelectorAll("#log > .msg.user")) { const r = el.getBoundingClientRect(); if (r.top > v.top + 60 && r.bottom < v.bottom - 20) return { x: v.left + 30, y: r.top - 8, top: r.top }; } return null; });
+    if (band) {
+      await p.mouse.move(band.x, band.y, { steps: 3 });
+      await p.waitForTimeout(100);
+      const owner = () => p.evaluate(() => { const bar = document.getElementById("cellbar"); const c = bar.closest("#log > *"); return !bar.hidden && c ? Math.round(c.getBoundingClientRect().top) : null; });
+      check(await owner() === Math.round(band.top), "the gap above a cell, even out at the page's side, shows that cell's bar");
+      await p.evaluate(() => { document.body.classList.add("nocursor"); document.body.classList.remove("nocursor"); });
+      await p.waitForTimeout(100);
+      check(await owner() === Math.round(band.top), "a class change elsewhere (the pointer hidden) leaves the bar where it is");
+    } else check(false, "a prompt with a gap above it in view");
     await p.mouse.move(5, 5); // off the log, where no later list opens under the pointer
     await md.locator("p").first().hover();
   }

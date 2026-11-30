@@ -126,7 +126,7 @@ header#top > span:empty:not(#link) { display: none; }
 @media (prefers-reduced-motion: reduce) { #notice > .note { animation: none; } }
 
 /* the log, or a kept session in its place: one centered column */
-main#scroller, #past { --pad-top: 20px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 28px; overscroll-behavior: contain;
+main#scroller, #past { --pad-top: 20px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 32px; overscroll-behavior: contain;
   padding: 20px max(16px, calc((100% - var(--col)) / 2)) 28px; }
 #log { display: contents; }
 main#scroller > *, #log > *, #past > * { flex-shrink: 0; }
@@ -585,11 +585,11 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #find input { flex: 1; min-width: 0; border: 0; background: none; color: var(--fg); font: var(--t-ui) var(--mono); padding: 0; }
 #find input:focus-visible { outline: none; }
 #find .count { color: var(--dim); font-size: var(--t-small); flex: none; }
-/* Copy bars: in the hovered (or current) cell, centered in the 28px gap above its top left (out of the flow: nothing moves); over a code block's top right.
+/* Copy bars: in the hovered (or current) cell, in the 32px gap above its top left, near the cell (the whole band of the gap hovers the cell below it) (out of the flow: nothing moves); over a code block's top right.
    They are parts of what they copy, so they scroll with it. */
 :where(.barhost, .codehost) { position: relative; }
 #cellbar[hidden], #codebar[hidden] { display: none; }
-#cellbar { position: absolute; bottom: 100%; left: 0; margin-bottom: 7px; z-index: 3; display: flex; align-items: center; gap: 2px; height: 14px;
+#cellbar { position: absolute; bottom: 100%; left: 0; margin-bottom: 4px; z-index: 3; display: flex; align-items: center; gap: 2px; height: 14px;
   white-space: nowrap; user-select: none; -webkit-user-select: none; font-weight: 400; }
 #codebar { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; padding: 1px; background: var(--bg-subtle);
   border: 1px solid var(--line); border-radius: var(--radius); user-select: none; -webkit-user-select: none; white-space: nowrap; }
