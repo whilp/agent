@@ -108,6 +108,7 @@ local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Child = require("cosmic.child")
 local Verb = require("cosmic.cli.agent")
+local Budget = require("cosmic.agent.budget")
 local Clock = require("cosmic.clock")
 local GithubDevice = require("cosmic.github_device")
 local Git = require("cosmic.git")
@@ -333,6 +334,43 @@ local function env_of(r: Run): function(name: string): string?
   local path, _ = settings_path(r)
   if path == nil then return r.io.env end
   return Settings.env(path, r.io.env)
+end
+
+--- What serves a snippet's budget and provider.get ([`Tools.Context`] `accounts`): the provider's API read over HTTP
+--- with the credentials `r`'s settings hold ([`cosmic.agent.budget`]), none of which the snippet sees.
+local function accounts_for(r: Run): function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+  local function get(url: string, headers: {string: string}): Budget.Reply?, string
+    local reply, bad = Http.request("GET", url, { timeout_ns = Clock.seconds(20), headers = headers })
+    if reply == nil then return nil, tostring(bad) end
+    return { status = reply.status, body = reply.body }, ""
+  end
+  return function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+    local provider = args["provider"]
+    if not (provider is string) then
+      return nil, Failure.new(name .. ": the call names no provider")
+    end
+    if name == "provider.get" then
+      local path = args["path"]
+      if not (path is string) then
+        return nil, Failure.new("provider.get: the call names no path")
+      end
+      local value, why = Budget.fetch(provider, path, env_of(r), get)
+      if value == nil then return nil, Failure.new(why) end
+      return value
+    end
+    local by: mut {string} = {}
+    for _, v in ipairs(Json.array_of(args["by"]) or {}) do
+      if v is string then by[#by + 1] = v end
+    end
+    local bucket = args["bucket"]
+    local ask: Budget.Ask = { since = Json.integer_of(args["since"]), before = Json.integer_of(args["before"]),
+      by = by, bucket = if bucket is string then bucket else nil end }
+    local reading, why = Budget.read(provider, env_of(r), get, ask)
+    if reading == nil then return nil, Failure.new(why) end
+    local value, bad = Json.to_value(reading)
+    if value == nil then return nil, Failure.new("budget: " .. tostring(bad)) end
+    return value
+  end
 end
 
 --- Where the signed-in GitHub user's token is kept: the secret of settings.db that [`AgentGithub.user`] reads and
@@ -829,7 +867,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
         children = got.set["--children"] == true or root_arg ~= nil, root = root_id }) .. role_brief,
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end, layout = laid_out,
-    mcp = AgentMcp.new(servers, here), github = github, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here), github = github, accounts = accounts_for(r), build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")

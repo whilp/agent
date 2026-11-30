@@ -62,7 +62,9 @@ end
 
 local function cmd_is(...: string): function(item: View.Item): boolean
   local want: mut {string: boolean} = {}
-  for _, c in ipairs({ ... }) do want[c] = true end
+  for _, c in ipairs({ ... }) do
+    want[c] = true
+  end
   return function(item: View.Item): boolean
     return item.method == "post" and want[item.cmd or ""] == true
   end
@@ -80,6 +82,7 @@ Line.SERVICES = {
   { name = "github", about = "push and open pull requests as you", secret = "token" },
   { name = "openrouter", about = "OpenRouter's models", secret = "key" },
   { name = "anthropic", about = "Claude models", secret = "key" },
+  { name = "anthropic-admin", about = "read the organization's cost (an Admin API key)", secret = "key" },
 }
 
 function Line.fns(input: Palette.Input): {Line.Fn}

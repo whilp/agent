@@ -74,6 +74,13 @@
 ---     for _, c in ipairs(pr.checks) do print(c.name, c.conclusion) end
 ---     Host.github_comment(7, "Fixed the failing test.")
 ---
+--- What the agent spent is read from sessions.db by [`Host.usage`] (tokens and dollars, grouped by model, provider,
+--- project, session or period) and [`Host.limits`] (the rate limits the last replies told); what a provider says is
+--- spent and left, by [`Host.budget`] and [`Host.provider_get`], with the credential the agent holds:
+---
+---     for _, u in ipairs(Host.usage({ everywhere = true, by = { "model" } })) do print(u.model, u.cost) end
+---     print(Host.budget("openrouter").balance)
+---
 --- [`Host.find`], [`Host.grep`] and [`Host.lines`] are [`cosmic.shell`]'s calls, run in the snippet's own process,
 --- raising where they fail. For the rest of what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), a snippet
 --- requires the module of the same work: [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is read with
@@ -81,6 +88,7 @@
 ---
 --- Outside a worker no agent replies, and each call raises so.
 
+local Budget = require("cosmic.agent.budget")
 local Check = require("cosmic.check")
 local Config = require("cosmic.agent.config")
 local Edit = require("cosmic.edit")
@@ -116,6 +124,14 @@ local record Host
   type Call = History.Call
   --- One API request, as [`Host.requests`] lists it.
   type Request = History.Request
+  --- What a group of requests used and cost, as [`Host.usage`] sums it.
+  type Usage = History.Usage
+  --- The rate limits a provider's newest reply told, as [`Host.limits`] reads them.
+  type Limit = History.Limit
+  --- What a provider's API says is spent and left, as [`Host.budget`] reads it ([`cosmic.agent.budget`]).
+  type Reading = Budget.Reading
+  --- What [`Host.budget`] asks Anthropic's cost of: `since`, `before`, `by`, `bucket`.
+  type Ask = Budget.Ask
   --- A place [`Host.recall`] found.
   type Hit = History.Hit
   --- A file a run changed, as [`Host.changes`] lists it.
@@ -1183,6 +1199,68 @@ end
 ---     end
 function Host.requests(q?: Host.Query): History.Requests
   return History.requests(history_run, q)
+end
+
+--- What the agent's requests used and cost, summed from sessions.db: `q.by` groups them by `model`, `provider`
+--- (`anthropic`, `openrouter`), `project`, `session` and one of `hour`, `day`, `week`, `month` (UTC); `since` and
+--- `before` (Unix seconds) bound when they began. Of this session's project unless `q` names a `session`, `tree`,
+--- `project` or `everywhere = true`. `cost` is at the prices the agent knows (OpenRouter's own for its models);
+--- `unpriced` counts requests of a model with no known price. No `by`: one row of the whole.
+---
+---     for _, u in ipairs(Host.usage({ everywhere = true, by = { "provider", "model", "day" } })) do
+---       print(u.period, u.provider, u.model, u.requests, u.output_tokens, string.format("$%.2f", u.cost))
+---     end
+function Host.usage(q?: Host.Query): {History.Usage}
+  return History.usage(history_run, q)
+end
+
+--- The rate limits each provider's newest reply told (its `*ratelimit*` and `retry-after` headers, kept in
+--- sessions.db), of every project: for Anthropic through an API key, the requests and tokens left and when they
+--- reset; through a sign-in token, the subscription's share used in its windows (`...-unified-5h-utilization`).
+function Host.limits(): {History.Limit}
+  return History.limits(history_run)
+end
+
+--- What `provider`'s own API says of what is spent and what is left, read by the agent with the credential it holds
+--- (which never reaches the snippet). `openrouter`: the key's spend, limit and what is left, and the account's
+--- credits and balance. `anthropic`: with an Admin API key (ANTHROPIC_ADMIN_KEY), the organization's cost in USD
+--- over `ask` (`since` and `before`, Unix seconds: this month by default; `by`, such as `{"model"}`; `bucket`
+--- `1d`), a day behind at most; with any other connection none, as `note` says. Every reading says what the
+--- provider `exposes` and how the agent is connected. Raises where the call fails.
+---
+---     local r = Host.budget("openrouter")
+---     print(r.connection, r.balance, r.left, r.note)
+---     local a = Host.budget("anthropic", { by = { "model" } })
+---     for _, row in ipairs(a.rows or {}) do print(row.group["model"], row.cost) end
+function Host.budget(provider: string, ask?: Budget.Ask): Budget.Reading
+  local args: mut {string: Json.Value} = { provider = provider }
+  if ask ~= nil then
+    local since, before, bucket = ask.since, ask.before, ask.bucket
+    if since ~= nil then args["since"] = since end
+    if before ~= nil then args["before"] = before end
+    if bucket ~= nil then args["bucket"] = bucket end
+    local by: mut {Json.Value} = {}
+    for _, name in ipairs(ask.by or {}) do
+      by[#by + 1] = name
+    end
+    if #by > 0 then args["by"] = Json.array(by) end
+  end
+  local got, why = Host.call("budget", args)
+  if got == nil then error("host: budget: " .. tostring(why), 2) end
+  local reading, bad = Budget.reading_of(got)
+  if reading == nil then error("host: budget: the agent answered " .. bad, 2) end
+  return reading
+end
+
+--- One read-only GET of `provider`'s usage API, as the provider replies (decoded JSON), with the credential the agent
+--- holds: for what [`Host.budget`] does not ask. `anthropic` takes the Admin API's
+--- `/v1/organizations/analytics/usage` and `.../analytics/cost` (with their query, such as
+--- `?starting_at=2026-11-01T00:00:00Z&group_by[]=model`), `usage_report/`, `cost_report`, `rate_limits` and
+--- `spend_limits`; `openrouter` takes `/key`, `/credits`, `/activity` and `/generation?id=`. Raises where it fails.
+function Host.provider_get(provider: string, path: string): Json.Value
+  local got, why = Host.call("provider.get", { provider = provider, path = path })
+  if got == nil then error("host: provider_get: " .. tostring(why), 2) end
+  return got
 end
 
 --- Where `text` (3 characters or more) was said or seen, newest first: messages' words and tools' outputs, less

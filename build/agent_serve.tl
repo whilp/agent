@@ -1482,6 +1482,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     github = { "GITHUB_TOKEN", "GitHub", "token" },
     openrouter = { "OPENROUTER_API_KEY", "OpenRouter", "key" },
     anthropic = { "ANTHROPIC_API_KEY", "Anthropic", "key" },
+    ["anthropic-admin"] = { "ANTHROPIC_ADMIN_KEY", "Anthropic admin", "key" },
   }
 
   --- A function's result as the log shows it, kept with the lane's events so a page that loads afresh shows it too.
@@ -1527,7 +1528,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     local set, why = options.library.settings()
     if set == nil then return nil, "the settings: " .. why end
     local rows: mut {View.Connection} = {}
-    for _, name in ipairs({ "github", "openrouter", "anthropic" }) do
+    for _, name in ipairs({ "github", "openrouter", "anthropic", "anthropic-admin" }) do
       if only == nil or only == name then
         local spec = CONNECT[name]!
         local setting, label = spec[1]!, spec[2]!
@@ -1549,6 +1550,10 @@ function Serve.build(options: Serve.Options): Serve.Built
         elseif name == "anthropic" and not has then
           row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then run " ..
             View.cmd("/connect anthropic <key>") .. "."
+        elseif name == "anthropic-admin" and not has then
+          row.state = "not connected: the agent reads no organization cost"
+          row.action = View.out_link("https://console.anthropic.com/settings/admin-keys", "Get an Admin API key") ..
+            ", then run " .. View.cmd("/connect anthropic-admin <key>") .. "."
         end
         if has and saved == name then
           row.action = "New sessions use it. " .. (row.action or "")
@@ -1577,7 +1582,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     service = service:lower()
     local spec = CONNECT[service]
     if spec == nil then
-      return ui_fail("/connect knows github, openrouter and anthropic, not " .. service)
+      return ui_fail("/connect knows github, openrouter, anthropic and anthropic-admin, not " .. service)
     end
     local setting, secret = spec[1]!, spec[3]!
     local changed = options.changed

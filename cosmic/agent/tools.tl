@@ -116,6 +116,10 @@ local record Tools
     --- child), which the program that runs the agent does (rpc under serve, [`Agent.Options`] `sessions`); nil for
     --- none, and a snippet's call fails.
     sessions?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+    --- What serves budget (`{provider, since?, before?, by?, bucket?}`: what the provider's API says is spent and
+    --- left, [`cosmic.agent.budget`]) and provider.get (`{provider, path}`: one read-only GET of its usage API), with
+    --- the credentials the agent holds; nil for none, and a snippet's call fails.
+    accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
     --- Whether the user stopped the turn: a tool that waits asks it, and
     --- ends its wait when it says so.
     stopped?: function(): boolean
@@ -143,7 +147,8 @@ local record Tools
     --- null lets the key go), git.add's `{paths}`, git.commit's
     --- `{message}`, git.branch's `{name}`, git.push's `{branch}`, github.pr's `{branch, title, body?, base?, draft?}`,
     --- git.fetch's and git.pull's `{branch?}`, github.comment's `{number, body}`, github.comments' and
-    --- github.pr_state's `{number}`,
+    --- github.pr_state's `{number}`, budget's `{provider, since?, before?, by?, bucket?}`, provider.get's
+    --- `{provider, path}`,
     --- mcp's `{server?, tool?, arguments?}`.
     --- Calls may come at once, from a snippet's tasks, and while its
     --- time runs.
@@ -636,11 +641,19 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       end
       return sessions(name, given)
     end
+    if name == "budget" or name == "provider.get" then
+      local accounts = context.accounts
+      if accounts == nil then
+        return nil, Failure.new(name .. ": this agent reads no provider's account")
+      end
+      return accounts(name, given)
+    end
     if name ~= "mcp.servers" and name ~= "mcp.tools" and name ~= "mcp.call" then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
           ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.push, github.pr, " ..
           "git.fetch, git.pull, github.comment, github.comments, github.pr_state, " ..
           "session.start, session.send, session.rename, session.configure, session.propose, project.propose, project.send, " ..
+          "budget, provider.get, " ..
           "mcp.servers, mcp.tools, mcp.call and use")
     end
     local set = context.mcp
@@ -689,6 +702,7 @@ local SERVED <const>: {string: boolean} = {
   ["github.pr_state"] = true,
   ["session.start"] = true, ["session.send"] = true, ["session.rename"] = true, ["session.configure"] = true,
   ["session.propose"] = true, ["project.propose"] = true, ["project.send"] = true,
+  ["budget"] = true, ["provider.get"] = true,
   ["mcp.servers"] = true, ["mcp.tools"] = true, ["mcp.call"] = true,
 }
 
@@ -802,6 +816,7 @@ local function served(context: Tools.Context): Worker.Serve
           ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.push, github.pr, " ..
           "git.fetch, git.pull, github.comment, github.comments, github.pr_state, " ..
           "session.start, session.send, session.rename, session.configure, session.propose, project.propose, project.send, " ..
+          "budget, provider.get, " ..
           "mcp.servers, mcp.tools, mcp.call, use " ..
           "and answer")
     end

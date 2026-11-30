@@ -33,6 +33,7 @@ end
 
 Settings.NAMES = {
   ANTHROPIC_API_KEY = "the Anthropic API key the agent signs its requests with",
+  ANTHROPIC_ADMIN_KEY = "an Anthropic Admin API key (sk-ant-admin...), for the agent to read the organization's cost (Host.budget)",
   OPENROUTER_API_KEY = "the OpenRouter API key, for the models OpenRouter names (openai/gpt-5, say)",
   GITHUB_TOKEN = "a GitHub token the agent pushes and opens pull requests with, in place of signing in",
   GITHUB_CLIENT_ID = "the client ID of the GitHub App to sign in with, in place of the one cosmic ships",

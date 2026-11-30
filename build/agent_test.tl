@@ -687,3 +687,20 @@ local function test_rpc_names_a_tree_session_after_its_first_turn()
   local plain = cli({ "rpc" }, KEYED, { text_reply("done") }, { '{"type":"prompt","text":"go"}' })
   assert(plain.out:find('"type":"name"', 1, true) == nil, plain.out)
 end
+
+--- A snippet reads what the requests used (Host.usage, from sessions.db) and asks a provider's budget
+--- (Host.budget): with a plain API key Anthropic reads no cost and says so, with no HTTP; a raw read of a path that
+--- is no usage path is refused.
+local function test_a_snippet_reads_usage_and_budget()
+  home = scratch()
+  local code = 'local b = Host.budget("anthropic")\n' ..
+    'local u = Host.usage({ by = { "provider" } })\n' ..
+    'local ok, why = pcall(Host.provider_get, "anthropic", "/v1/messages")\n' ..
+    'print(b.connection, b.cost == nil, b.note:find("ANTHROPIC_ADMIN_KEY", 1, true) ~= nil, #u, u[1]!.provider, ok, why)'
+  local r, a = cli({ "rpc" }, KEYED, { { content = { run_call("t1", code) }, stop_reason = "tool_use" },
+    text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(r.code == 0, r.out .. r.err)
+  local out = said(a, 2)
+  assert(out:find("api key\\ttrue\\ttrue\\t1\\tanthropic\\tfalse", 1, true) ~= nil, out)
+  assert(out:find("anthropic reads /v1/organizations/", 1, true) ~= nil, out)
+end
