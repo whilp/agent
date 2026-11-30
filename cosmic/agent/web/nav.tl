@@ -14,6 +14,7 @@ local Palette = require("cosmic.agent.web.palette")
 local Stream = require("cosmic.agent.web.stream")
 local Url = require("cosmic.url")
 local View = require("cosmic.agent.web.view")
+local ListView = require("cosmic.agent.web.view.lists")
 local Web = require("cosmic.web")
 local type Sessions = require("cosmic.agent.sessions")
 
@@ -185,7 +186,7 @@ function Nav.routes(s: Server): {Web.Route}
   local function list_sessions(req: Web.Request): Web.Response
     local query, _ = req:query()
     local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-    local html = View.sessions(session_rows(archived_too, (lane_of(req) or root).facts.session, request_project(req)), archived_too,
+    local html = ListView.sessions(session_rows(archived_too, (lane_of(req) or root).facts.session, request_project(req)), archived_too,
       Clock.now_ns() // 1000000000, zone_of(req))
     if Htmx.partial(req) then return ui_html(html) end
     return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
@@ -217,8 +218,8 @@ function Nav.routes(s: Server): {Web.Route}
     if html == nil then
       -- No such session (an old link, a store made afresh): the whole page still, its line and its keys, with
       -- why and the way back; a 404, so a script still sees it is not there.
-      local list = View.fn_sessions(session_rows(false, root.facts.session), Clock.now_ns() // 1000000000, zone_of(req))
-      local shown = linked(View.missing(given, why, list))
+      local list = ListView.fn_sessions(session_rows(false, root.facts.session), Clock.now_ns() // 1000000000, zone_of(req))
+      local shown = linked(ListView.missing(given, why, list))
       if not whole then return ui_html(shown) end
       return page(files, "index.html", "text/html; charset=utf-8", shown, nil, prefs_of(req), 404)
     end
@@ -232,7 +233,7 @@ function Nav.routes(s: Server): {Web.Route}
     Web.get("/ui/info/:id", function(req: Web.Request): Web.Response
       local n = id_of(req.params["id"])
       for _, r in ipairs(session_rows(true, (lane_of(req) or root).facts.session)) do
-        if r.id == n then return ui_html(View.info(r)) end
+        if r.id == n then return ui_html(ListView.info(r)) end
       end
       return ui_fail("no such session")
     end),
@@ -240,7 +241,7 @@ function Nav.routes(s: Server): {Web.Route}
       local n = id_of(req.params["id"])
       for _, r in ipairs(session_rows(true, root.facts.session)) do
         if r.id == n then
-          local html = View.info(r)
+          local html = ListView.info(r)
           if Htmx.partial(req) then return ui_html(html) end
           return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
         end

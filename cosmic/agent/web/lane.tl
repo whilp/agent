@@ -31,7 +31,7 @@ local record Lane
   --- them, a "[you ran ...]" line each, so the session sees what was done on the page.
   mut ran: mut {string}
   --- The request that ran the newest of them, and that call: a function row the same request prints shows it, so
-  --- the next prompt does not show it again ([`View.fn_add`]).
+  --- the next prompt does not show it again ([`LogView.fn_add`]).
   mut ran_req?: Web.Request
   mut ran_call: string
   --- What a page that loads afresh is shown first ("Context cleared."): "" for nothing.

@@ -11,6 +11,7 @@ local Server = require("cosmic.agent.web.server")
 local Time = require("cosmic.time")
 local Url = require("cosmic.url")
 local View = require("cosmic.agent.web.view")
+local ListView = require("cosmic.agent.web.view.lists")
 local Web = require("cosmic.web")
 
 local id_of = Lane.id_of
@@ -51,7 +52,7 @@ end
 
 --- The page's theme, from its cookie (the browser's choice, not the server's).
 function Request.theme(req: Web.Request): string
-  return View.theme(Cookies.parse(req:header("cookie"))["agent_theme"])
+  return ListView.theme(Cookies.parse(req:header("cookie"))["agent_theme"])
 end
 
 --- The form a request posts, or nil where it is none or too long.

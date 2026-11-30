@@ -17,6 +17,7 @@ local Request = require("cosmic.agent.web.request")
 local Server = require("cosmic.agent.web.server")
 local Sse = require("cosmic.web.sse")
 local View = require("cosmic.agent.web.view")
+local LogView = require("cosmic.agent.web.view.log")
 local Web = require("cosmic.web")
 local type Sessions = require("cosmic.agent.sessions")
 
@@ -205,7 +206,7 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
   -- Each line is decoded once, here: the view and the lane read the same object.
   local object, _ = Json.decode_object(line)
   if object == nil then return end
-  local outs = View.render_object(lane.view, object)
+  local outs = LogView.render_object(lane.view, object)
   local cut = lane.cut
   for _, out in ipairs(outs) do
     Lanes.publish(s, lane, out)
@@ -244,7 +245,7 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
       lane.saved = if loaded ~= nil then #loaded.messages else 0 end
       lane.cut = lane.saved
       if loaded ~= nil and #loaded.messages > 0 then
-        Lanes.publish(s, lane, { event = "log", keep = false, data = View.history(id, loaded.messages, html, loaded.ats) })
+        Lanes.publish(s, lane, { event = "log", keep = false, data = LogView.history(id, loaded.messages, html, loaded.ats) })
       end
       -- A session that starts again has the name it was given before.
       local one = s.directory.summary(id)
@@ -338,7 +339,7 @@ function Lanes.fn_html(s: Server, req: Web.Request, name: string, body: string):
   end
   -- The lane's view keeps the run of function rows: the newest open, the ones before it folded.
   local lane = Request.lane_of(s, req)
-  local html = if lane ~= nil then View.fn_add(lane.view, name, body) else View.fn(name, body) end
+  local html = if lane ~= nil then LogView.fn_add(lane.view, name, body) else LogView.fn(name, body) end
   if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
   if lane ~= nil then
     -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.

@@ -2,11 +2,12 @@
 ---
 --- [`Palette.items`] is a pure function of a [`Palette.Input`], the state serve reads for one request (the
 --- page's live session, the live tree, the kept sessions, what the server may do). [`cosmic.agent.web.view`]'s
---- [`View.palette`] searches and draws the rows; serve's `/ui/do` runs the `post` ones.
+--- [`ListView.palette`] searches and draws the rows; serve's `/ui/do` runs the `post` ones.
 
 local Json = require("cosmic.json")
 local Models = require("cosmic.agent.web.models")
 local View = require("cosmic.agent.web.view")
+local ListView = require("cosmic.agent.web.view.lists")
 local type Facts = require("cosmic.agent.web.facts")
 local String = require("cosmic.string")
 local human = require("cosmic.agent.web.human")
@@ -316,7 +317,7 @@ function Palette.items(input: Palette.Input): {View.Item}
   end
   add({ group = "Settings", label = "Connections", hint = "/connect", words = "settings api key token openrouter anthropic github credentials connect",
     method = "post", cmd = "connect", arg = "" })
-  for _, t in ipairs(View.theme_items(input.theme)) do
+  for _, t in ipairs(ListView.theme_items(input.theme)) do
     add(t)
   end
   local whole = input.reveal == "off"

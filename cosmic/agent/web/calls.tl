@@ -18,6 +18,7 @@ local Settings = require("cosmic.agent.settings")
 local Stream = require("cosmic.agent.web.stream")
 local String = require("cosmic.string")
 local View = require("cosmic.agent.web.view")
+local ListView = require("cosmic.agent.web.view.lists")
 
 local id_of = Lane.id_of
 
@@ -99,7 +100,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if note == "" and s.options.started ~= nil and not s.options.started() then
       note = "The session starts once an API key is set: /connect anthropic <key>."
     end
-    return View.connections(rows, note), ""
+    return ListView.connections(rows, note), ""
   end
 
   --- /connect [service [token | off]]. A token is kept, never printed, and never told to the model: the log and
@@ -162,7 +163,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
           if started == nil then return Request.fail(why) end
           st = started
         end
-        return Lanes.to_log(s, req, "connect github", View.github(st))
+        return Lanes.to_log(s, req, "connect github", ListView.github(st))
       end
     end
     local html, why = connections(service)

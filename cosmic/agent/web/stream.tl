@@ -17,6 +17,7 @@ local String = require("cosmic.string")
 local Time = require("cosmic.time")
 local Url = require("cosmic.url")
 local View = require("cosmic.agent.web.view")
+local LogView = require("cosmic.agent.web.view.log")
 local Web = require("cosmic.web")
 local type Sessions = require("cosmic.agent.sessions")
 
@@ -74,7 +75,7 @@ function Stream.past_view(s: Server, given: string): string?, string
     if config ~= nil then effort = config.effort or "" end
   end
   local one = s.directory.summary(id)
-  local shown_page = View.past(id, loaded.model, loaded.messages, html, s.options.wake ~= nil and Server.live(s, id) == nil, effort, loaded.ats,
+  local shown_page = LogView.past(id, loaded.model, loaded.messages, html, s.options.wake ~= nil and Server.live(s, id) == nil, effort, loaded.ats,
     if one ~= nil then one.ref else nil end)
   return Lanes.linked(s, shown_page), ""
 end
@@ -106,7 +107,7 @@ local function history(s: Server, lane: Lane): {string}, boolean
     end
     if #slice > 0 then
       local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-      for _, part in ipairs(View.history_parts(id, slice, html, open, loaded.ats, Lanes.read_of(s, id))) do
+      for _, part in ipairs(LogView.history_parts(id, slice, html, open, loaded.ats, Lanes.read_of(s, id))) do
         parts[#parts + 1] = part
       end
     end
@@ -119,7 +120,7 @@ end
 
 --- The header, the totals and the rest of the page around the log as they are now, out of band.
 local function now_html(s: Server, lane: Lane): string
-  return Log.around(lane.log) .. Lanes.header_html(s, lane) .. View.meta(lane.view) .. View.ask(lane.view)
+  return Log.around(lane.log) .. Lanes.header_html(s, lane) .. View.meta(lane.view) .. LogView.ask(lane.view)
 end
 
 --- What a page that loads afresh is given: the lane's [`history`], then the header and the totals as they are now. The history comes from the bottom up: first the last of it (at most
@@ -213,7 +214,7 @@ function Stream.routes(s: Server): {Web.Route}
           sub:close()
           sub, why = s.hub:subscribe(topics)
         end
-        initial = { initial[1]!, { event = "log", data = View.clear() } }
+        initial = { initial[1]!, { event = "log", data = LogView.clear() } }
         for _, ev in ipairs(snapshot(s, lane)) do
           initial[#initial + 1] = ev
         end

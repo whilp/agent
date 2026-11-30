@@ -63,7 +63,7 @@ local record Serve
   sent_line: function(ns: integer, zone?: Time.Zone, name?: string): string
   type Options = Types.Options
 
-  --- Where the GitHub sign-in stands, as the settings show it ([`View.github`]).
+  --- Where the GitHub sign-in stands, as the settings show it ([`ListView.github`]).
   type GithubState = View.GithubState
 
   --- The GitHub sign-in by the device flow ([`cosmic.agent.web.account`]).

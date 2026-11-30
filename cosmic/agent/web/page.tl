@@ -9,14 +9,14 @@ local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local Json = require("cosmic.json")
 local Line = require("cosmic.agent.web.line")
-local View = require("cosmic.agent.web.view")
+local ListView = require("cosmic.agent.web.view.lists")
 local Web = require("cosmic.web")
 
 local record Page
   --- What a page tells the server of its reader, from its cookies and headers: each a choice the reader made, or the
   --- browser's, that the server renders with.
   record Prefs
-    --- The theme's name ([`View.theme`]).
+    --- The theme's name ([`ListView.theme`]).
     theme: string
     --- "off" where replies show in whole blocks, else "words" (one by one).
     reveal: string
@@ -109,7 +109,7 @@ function Page.prefs_of(req: Web.Request): Page.Prefs
   if #tz > 64 or tz:match("^[%w_+%-/]*$") == nil then tz = "" end
   local motion = one("agent_motion", { reduce = true })
   return {
-    theme = View.theme(jar["agent_theme"]),
+    theme = ListView.theme(jar["agent_theme"]),
     -- Less motion asked for: replies show whole, as reveal.js would show them.
     reveal = if jar["agent_reveal"] == "off" or motion == "reduce" then "off" else "words" end,
     times = if jar["agent_times"] == "on" then "on" else "off" end,
@@ -124,7 +124,7 @@ end
 Page.PREFS = {
   theme = { cookie = "agent_theme",
     value = function(given: string): string?, string
-      if View.theme(given) ~= given then return nil, "not a theme: " .. given end
+      if ListView.theme(given) ~= given then return nil, "not a theme: " .. given end
       return given, ""
     end,
     detail = function(value: string): Json.Value return { name = value } end },
@@ -202,9 +202,9 @@ function Page.render(source: Assets.Source, name: string, content_type: string, 
     for _, one in ipairs(Line.SERVICES) do services[one.name] = { one.label, one.secret } end
     local encoded, _ = Json.encode(services)
     local _ = put('data-services="{}"', 'data-services="' .. Html.raw_attr(Html.escape_attr(encoded or "{}")) .. '"')
-    -- The reader's choices from the page's cookies, so the first paint has them: its colors (View.theme names only
+    -- The reader's choices from the page's cookies, so the first paint has them: its colors (ListView.theme names only
     -- known ones), its language, whether replies show word by word, whether times show, its clock, less motion.
-    local p = prefs or { theme = View.theme(nil), reveal = "words", times = "off", clock = "", motion = "", lang = "en", tz = "" }
+    local p = prefs or { theme = ListView.theme(nil), reveal = "words", times = "off", clock = "", motion = "", lang = "en", tz = "" }
     local _ = put('lang="en"', 'lang="' .. Html.raw_attr(Html.escape_attr(p.lang)) .. '"')
     local _ = put('data-theme="github-dark-colorblind"', 'data-theme="' .. p.theme .. '"')
     local _ = put('data-reveal="words"', 'data-reveal="' .. p.reveal .. '" data-times="' .. p.times .. '" data-clock="' .. p.clock ..

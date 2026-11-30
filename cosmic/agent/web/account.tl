@@ -7,6 +7,7 @@ local OpenrouterAuth = require("cosmic.openrouter_auth")
 local Url = require("cosmic.url")
 local Usage = require("cosmic.agent.web.usage")
 local View = require("cosmic.agent.web.view")
+local ListView = require("cosmic.agent.web.view.lists")
 local Web = require("cosmic.web")
 local Request = require("cosmic.agent.web.request")
 local Server = require("cosmic.agent.web.server")
@@ -49,7 +50,7 @@ function Account.routes(s: Server): {Web.Route}
     local sign_in = github
     if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
     local shown = st or sign_in.state()
-    return ui_html(View.github(shown, if st == nil then why else nil end))
+    return ui_html(ListView.github(shown, if st == nil then why else nil end))
   end
 
   return {

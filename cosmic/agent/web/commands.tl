@@ -14,6 +14,7 @@ local Page = require("cosmic.agent.web.page")
 local Palette = require("cosmic.agent.web.palette")
 local Url = require("cosmic.url")
 local View = require("cosmic.agent.web.view")
+local ListView = require("cosmic.agent.web.view.lists")
 local Web = require("cosmic.web")
 local Request = require("cosmic.agent.web.request")
 local Server = require("cosmic.agent.web.server")
@@ -129,7 +130,7 @@ function Commands.routes(s: Server): {Web.Route}
       if name == "sessions" then
         -- The page's project's sessions; /projects lists the others.
         local p = request_project(req)
-        local list = View.fn_sessions(session_rows(false, (lane_of(req) or root).facts.session, p), Clock.now_ns() // 1000000000, zone_of(req))
+        local list = ListView.fn_sessions(session_rows(false, (lane_of(req) or root).facts.session, p), Clock.now_ns() // 1000000000, zone_of(req))
         if #projects() > 1 then
           list = View.project_line(project_name(p)) .. list
         end
@@ -140,7 +141,7 @@ function Commands.routes(s: Server): {Web.Route}
         for _, one in ipairs(projects()) do
           shown[#shown + 1] = { id = one.id, key = one.key, name = one.name, sessions = one.sessions, here = one.id == p }
         end
-        return ui_html(fn_html(req, name, View.fn_projects(shown)))
+        return ui_html(fn_html(req, name, ListView.fn_projects(shown)))
       elseif name == "events" then
         if store == nil then return ui_fail("this server keeps no events") end
         return ui_html(fn_html(req, name, Events.html(Events.summary(store))))
@@ -155,7 +156,7 @@ function Commands.routes(s: Server): {Web.Route}
       local input = palette_input(s, req, "", lane, theme_of(req))
       local rows = Line.items(input, text)
       if #rows.items == 0 then return ui_html("") end
-      return ui_html(View.palette(rows.items, rows.query))
+      return ui_html(ListView.palette(rows.items, rows.query))
     end),
     -- The session list, and one session's detail: as fragments for htmx, as whole pages for a load.
     -- The palette's rows for `q` ([`cosmic.agent.web.palette`]): what the line's rows are drawn from, and what tests read.
@@ -163,7 +164,7 @@ function Commands.routes(s: Server): {Web.Route}
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
       local lane = lane_of(req) or root
-      return ui_html(View.palette(Palette.items(palette_input(s, req, q, lane, theme_of(req))), q))
+      return ui_html(ListView.palette(Palette.items(palette_input(s, req, q, lane, theme_of(req))), q))
     end),
   }
 end

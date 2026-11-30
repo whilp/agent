@@ -3,6 +3,7 @@
 local Line = require("cosmic.agent.web.line")
 local type Palette = require("cosmic.agent.web.palette")
 local View = require("cosmic.agent.web.view")
+local ListView = require("cosmic.agent.web.view.lists")
 local type Sessions = require("cosmic.agent.sessions")
 
 local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer, reveal?: string, restart?: boolean): Palette.Input
@@ -115,7 +116,7 @@ local function test_a_line_that_names_no_function_has_no_rows()
 end
 
 local function test_the_view_draws_a_fill_row_with_no_request()
-  local html = View.palette(Line.items(input(), "").items, "")
+  local html = ListView.palette(Line.items(input(), "").items, "")
   assert(html:find('data-fill="/go "', 1, true) ~= nil)
   local go = html:match('<button[^>]-data%-fill="/go "[^>]*>')
   assert(go ~= nil and go:find("hx-", 1, true) == nil)
