@@ -41,7 +41,6 @@ local Htmx = require("cosmic.web.htmx")
 local Keys = require("cosmic.agent.web.keys")
 local Line = require("cosmic.agent.web.line")
 local Palette = require("cosmic.agent.web.palette")
-local Tutorial = require("cosmic.agent.web.tutorial")
 local Usage = require("cosmic.agent.web.usage")
 local Events = require("cosmic.agent.web.events")
 local OpenrouterAuth = require("cosmic.openrouter_auth")
@@ -49,6 +48,8 @@ local View = require("cosmic.agent.web.view")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Facts = require("cosmic.agent.web.facts")
+local Lane = require("cosmic.agent.web.lane")
+local Calls = require("cosmic.agent.web.calls")
 local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
@@ -421,13 +422,7 @@ local function stub(line: string): string
   return text or '{"type":"large"}'
 end
 
---- The events kept for a page that loads late: the newest, at most [`Serve.KEPT`] of them and
---- [`Serve.KEPT_BYTES`] of their data.
-local record Kept
-  events: mut {Sse.Event}
-  sizes: mut {integer}
-  mut total: integer
-end
+local type Kept = Lane.Kept
 
 local function new_kept(): Kept
   return { events = {}, sizes = {}, total = 0 }
@@ -665,10 +660,7 @@ function Serve.origin(text: string): string?, string
 end
 
 --- The session id `text` names (digits alone), or nil.
-local function id_of(text?: string): integer?
-  if text == nil or text:match("^%d+$") == nil then return nil end
-  return math.tointeger(tonumber(text))
-end
+local id_of = Lane.id_of
 
 --- A new random text: 24 bytes as base64url.
 local function random_text(): string
@@ -777,44 +769,6 @@ function Serve.build(options: Serve.Options): Serve.Built
     return openrouter_waits
   end
 
-  -- The page's own events: HTML fragments (cosmic.agent.web.view) of the same lines, kept the same way, one lane a
-  -- live session. The first lane is the root session, which the command line started; each other is a child.
-  local record Lane
-    --- What the session is (its id, model, totals, whether a turn is on), from its events.
-    mut facts: Facts
-    --- How its log is drawn, of its facts.
-    mut view: View.State
-    --- Its events, kept for a page that loads late.
-    mut kept: Kept
-    mut seq: integer
-    topic: string
-    send: function(line: string): boolean, string
-    mut ended: boolean
-    parent: integer
-    task: string
-    --- What the session is called ([`Sessions.rename`]): "" for no name.
-    mut name: string
-    close?: function()
-    --- When the page last sent a prompt, when the turn began, and whether its first words came (monotonic ns; 0 for none).
-    mut sent_at: integer
-    mut turn_at: integer
-    mut first: boolean
-    --- The calls the page ran in this session since its last prompt ("/model haiku"): the next prompt opens with
-    --- them, a "[you ran ...]" line each, so the session sees what was done on the page.
-    mut ran: mut {string}
-    --- The request that ran the newest of them, and that call: a function row the same request prints shows it, so
-    --- the next prompt does not show it again ([`View.fn_add`]).
-    mut ran_req?: Web.Request
-    mut ran_call: string
-    --- What a page that loads afresh is shown first ("Context cleared."): "" for nothing.
-    mut intro: string
-    --- How many of the session's messages are saved, as of the line being fed; how many of them a page that loads
-    --- afresh is drawn from the saved session (the lane's kept events hold what came after); and the live log's
-    --- open group then, which the saved messages' last group is drawn as (0 for none).
-    mut saved: integer
-    mut cut: integer
-    mut cut_open: integer
-  end
   local lanes: mut {Lane} = {}
   -- How many lanes were made: each lane's topic is its own number, never reused, as an ended child leaves `lanes`.
   local made_lanes = 0
@@ -1912,230 +1866,33 @@ function Serve.build(options: Serve.Options): Serve.Built
     }
   end
 
-  --- What a call of the page's ("/model haiku": cmd "model", arg "haiku") is given.
-  local record Call
-    req: Web.Request
-    cmd: string
-    given: string
-  end
-  --- The page's calls by name (POST /ui/do): each answers the request. One that needs its session live is given its
-  --- lane.
-  local calls: mut {string: function(c: Call): Web.Response} = {}
-  local function on_lane(f: function(c: Call, lane: Lane): Web.Response): function(c: Call): Web.Response
-    return function(c: Call): Web.Response
-      local lane = lane_for(c.req)
-      if lane == nil then return ui_fail("that session is not live") end
-      return f(c, lane)
-    end
-  end
-
-  calls["keys"] = function(c: Call): Web.Response
-    -- "/keys up C-k ArrowUp" binds an action's keys ("/keys up" alone gives back its defaults), "/keys reset [up]"
-    -- gives back one or all. They are the AGENT_KEYS setting (settings.db), so every browser has them; the page
-    -- gets the new table now.
-    local over: mut {string: {string}} = {}
-    for k, list in pairs(Keys.parse(keys_value())) do
-      over[k] = list
-    end
-    local name, found_rest = c.given:match("^(%S+)%s*(.-)%s*$")
-    local rest = found_rest or ""
-    if name == "reset" then
-      if rest == "" then
-        over = {}
-      elseif Keys.find(rest) ~= nil then
-        over[rest] = nil
-      else
-        return ui_fail("no action " .. rest)
-      end
-    elseif name ~= nil and Keys.find(name) ~= nil then
-      local keys: mut {string} = {}
-      for spec in rest:gmatch("%S+") do
-        if not Keys.valid(spec) then return ui_fail("not a key: " .. spec) end
-        keys[#keys + 1] = spec
-      end
-      if #keys == 0 then over[name] = nil else over[name] = keys end
-    else
-      return ui_fail("no action " .. tostring(name))
-    end
-    local value = Keys.format(over)
-    local ok, trouble = options.library.set("AGENT_KEYS", if value == "" then nil else value end)
-    if not ok then return ui_fail("the key bindings: " .. trouble) end
-    local res = ui_html("")
-    local merged = Keys.merged(value)
-    local detail: mut {string: Json.Value} = {}
-    for k, list in pairs(merged) do
-      local l: mut {Json.Value} = {}
-      for i, s in ipairs(list) do
-        l[i] = s
-      end
-      detail[k] = l
-    end
-    local applied, bad = Htmx.apply(res, { trigger = { { name = "keys", detail = detail } } })
-    if applied == nil then return ui_fail(tostring(bad)) end
-    return applied
-  end
-  calls["rename"] = function(c: Call): Web.Response
-    local id_text, wanted = c.given:match("^(%d+)%s+(.-)%s*$")
-    local n = if id_text ~= nil then math.tointeger(tonumber(id_text)) else nil end
-    local rename = options.library.rename
-    if rename == nil then return ui_fail("sessions are not named here") end
-    if n == nil or wanted == nil then return ui_fail("name a session, then its new name") end
-    local ok, why = rename(n, wanted)
-    if not ok then return ui_fail(why) end
-    local open = if n == root.facts.session then root else live(n) end
-    if open ~= nil then
-      open.name = (wanted:gsub("%s+", " "))
-      header(open)
-    end
-    return Web.empty(204)
-  end
-  calls["fork"] = function(c: Call): Web.Response
-    return fork_from(c.req, c.given)
-  end
-  calls["approve"] = function(c: Call): Web.Response
-    local decide = options.decide
-    if decide == nil then return ui_fail("this page answers no proposal") end
-    local n = id_of(c.given)
-    if n == nil then return ui_fail("name a proposal") end
-    local ok, why = decide(n, c.cmd == "approve")
-    if not ok then return ui_fail(why) end
-    return Web.empty(204)
-  end
-  calls["deny"] = calls["approve"]!
-  calls["stop"] = on_lane(function(_c: Call, lane: Lane): Web.Response
-    return ui_send(lane, "abort")
-  end)
-  calls["clear"] = on_lane(function(_c: Call, lane: Lane): Web.Response
-    if lane.facts.busy then return ui_fail("wait for the turn to end to clear the context") end
-    if lane.facts.session == 0 then return ui_fail("the session has not started") end
-    return ui_send(lane, "clear")
-  end)
-  calls["resume"] = on_lane(function(_c: Call, lane: Lane): Web.Response
-    return ui_send(lane, "resume")
-  end)
-  calls["model"] = on_lane(function(c: Call, lane: Lane): Web.Response
-    local default_of = c.given:match("^%-%-default%s*(.-)%s*$")
-    if default_of ~= nil then return saved_default(c.req, c.cmd, default_of) end
-    if c.given:match("^%s*$") then return ui_fail("name a model") end
-    if lane.facts.busy then return ui_fail("wait for the turn to end to change the model") end
-    ran(c.req, "/model " .. c.given)
-    return ui_send(lane, "model", c.given)
-  end)
-  calls["effort"] = on_lane(function(c: Call, lane: Lane): Web.Response
-    local default_of = c.given:match("^%-%-default%s*(.-)%s*$")
-    if default_of ~= nil then return saved_default(c.req, c.cmd, default_of) end
-    if lane.facts.busy then return ui_fail("wait for the turn to end to change the effort") end
-    ran(c.req, "/effort " .. c.given)
-    return ui_send(lane, "effort", c.given)
-  end)
-  calls["continue"] = function(c: Call): Web.Response
-    local n = id_of(c.given)
-    if n == nil or n == root.facts.session or n == meta_of(project_of(n)) then
-      return ui_fail("a project's meta session is always there: name another session")
-    end
-    local found = summary(n)
-    if found == nil then return ui_fail("no session #" .. c.given .. " here") end
-    local archive = options.library.archive
-    if c.cmd ~= "continue" then
-      if archive == nil then return ui_fail("sessions are not archived here") end
-      local ok, why = archive(n, c.cmd == "archive")
-      if not ok then return ui_fail(why) end
-      local open = live(n)
-      if c.cmd == "archive" and open ~= nil and open.close ~= nil and not open.facts.busy then
-        local close = assert(open.close)
-        close()
-      end
-      -- The page goes to its project's meta session, which an archived session's page is no longer worth showing over.
-      return go_to(c.req, if c.cmd == "archive" then url_of(meta_of(project_of(n))) else url_of(n) end)
-    end
-    -- Continue: an archived session comes back, and its process starts.
-    if found.archived == true and archive ~= nil then local _, _ = archive(n, false) end
-    local wake = options.wake
-    if wake == nil then return ui_fail("this page continues no session") end
-    if live(n) == nil then
-      local ok, why = wake(n, found.parent or 0)
-      if not ok then return ui_fail("session #" .. c.given .. " did not start: " .. why) end
-    end
-    return go_to(c.req, url_of(n))
-  end
-  calls["archive"] = calls["continue"]!
-  calls["unarchive"] = calls["continue"]!
-  calls["restart"] = function(c: Call): Web.Response
-    -- The person's own ask: no proposal. The server ends its turns, then starts again; the page reconnects.
-    local restart = options.restart
-    if restart == nil then
-      return ui_fail("this server has nothing to start it again (no --restart-file)")
-    end
-    local tool = c.given:match("^%s*(.-)%s*$") or ""
-    if tool ~= "" and tool:sub(1, 1) ~= "/" then
-      return ui_fail("/restart takes the absolute path of a tool, or nothing")
-    end
-    ran(c.req, "/restart" .. (if tool ~= "" then " " .. tool else "" end))
-    local note, why = restart(if tool ~= "" then tool else nil end)
-    if note == nil then return ui_fail(why) end
-    return to_log(c.req, "restart", "<p>" .. Html.raw(Html.escape(note)) .. "; the page reconnects.</p>")
-  end
-  calls["stop-children"] = function(c: Call): Web.Response
-    -- The other sessions of the page's project.
-    local p = request_project(c.req)
-    local meta = meta_of(p)
-    for _, one in ipairs(lanes) do
-      local id = one.facts.session
-      if id ~= meta and project_of(id) == p and one.facts.busy and not one.ended then
-        local _, _ = one.send('{"type":"abort"}')
-      end
-    end
-    return Web.empty(204)
-  end
-  calls["sleep"] = on_lane(function(c: Call, lane: Lane): Web.Response
-    local close = lane.close
-    if lane == root or close == nil then return ui_fail("the meta session never sleeps") end
-    if lane.facts.busy then return ui_fail("stop its turn first") end
-    local meta = meta_of(project_of(lane.facts.session))
-    close()
-    return go_to(c.req, if meta > 0 and meta ~= lane.facts.session then url_of(meta) else "/" end)
-  end)
-  calls["tutorial"] = function(c: Call): Web.Response
-    local spawn = options.spawn
-    if spawn == nil then return ui_fail("this page starts no session") end
-    local meta = meta_of(request_project(c.req))
-    if meta == 0 then return ui_fail("the meta session has not started") end
-    local id, why = spawn(Tutorial.BEGIN, meta, { role = Tutorial.NAME })
-    if id == nil then return ui_fail("the tutorial: " .. why) end
-    local rename = options.library.rename
-    if rename ~= nil then
-      local _, _ = rename(id, Tutorial.NAME)
-      local open = live(id)
-      if open ~= nil then
-        open.name = Tutorial.NAME
-        header(open)
-      end
-    end
-    return go_to(c.req, url_of(id))
-  end
-  calls["connect"] = function(c: Call): Web.Response
-    return connect(c.req, c.given)
-  end
-  calls["project"] = function(c: Call): Web.Response
-    return to_project(c.req, c.given)
-  end
-  calls["context"] = function(c: Call): Web.Response
-    return context_target(c.req, c.given)
-  end
-  calls["branch-prefix"] = function(c: Call): Web.Response
-    return branch_prefix(c.req, c.given)
-  end
-  calls["child"] = function(c: Call): Web.Response
-    local spawn = options.spawn
-    if spawn == nil then return ui_fail("this page starts no session") end
-    local meta = meta_of(request_project(c.req))
-    if meta == 0 then return ui_fail("the meta session has not started") end
-    local task = c.given:match("^%s*(.-)%s*$") or ""
-    local id, why = spawn(task, meta)
-    if id == nil then return ui_fail("the new session: " .. why) end
-    ran(c.req, "/new " .. task .. " (started #" .. tostring(id) .. ")")
-    return go_to(c.req, url_of(id))
-  end
+  --- The page's calls by name (POST /ui/do), over what this server lends them ([`cosmic.agent.web.calls`]).
+  local calls = Calls.new{
+    lanes = lanes, root = root,
+    spawn = options.spawn, restart = options.restart, wake = options.wake, decide = options.decide,
+    archive = options.library.archive, rename = options.library.rename, set = options.library.set,
+    branch_prefix = branch_prefix,
+    connect = connect,
+    context_target = context_target,
+    fork_from = fork_from,
+    go_to = go_to,
+    header = header,
+    keys_value = keys_value,
+    lane_for = lane_for,
+    live = live,
+    meta_of = meta_of,
+    project_of = project_of,
+    ran = ran,
+    request_project = request_project,
+    saved_default = saved_default,
+    summary = summary,
+    to_log = to_log,
+    to_project = to_project,
+    ui_fail = ui_fail,
+    ui_html = ui_html,
+    ui_send = ui_send,
+    url_of = url_of,
+  }
 
   --- A session's page by its id (`given`): a live one's whole page, an asleep one's started again, a kept one read
   --- only (a fragment for htmx), or why it is not there.
