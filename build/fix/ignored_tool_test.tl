@@ -14,7 +14,8 @@ local build_paths = require("build.paths")
 --- The program itself, the host's `git`, which `fix` asks what a
 --- repository ignores, and its `sh`, which runs the stand-in for a git
 --- that refuses.
-Test.policy{ profiles = { "cosmic" }, env = { "PATH", "HOME" },
+-- It runs git, as fix does to read what a repository ignores: a host with none skips it.
+Test.policy{ profiles = { "cosmic", "system" }, env = { "PATH", "HOME" }, requires = { "program:git" },
   grants = {
     { path = "/bin/sh", letters = "r" }, { path = "/usr/bin/sh", letters = "r" },
     { path = "/bin/git", letters = "r" }, { path = "/usr/bin/git", letters = "r" },

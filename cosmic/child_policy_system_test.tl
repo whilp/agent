@@ -90,9 +90,10 @@ local function test_the_system_profile_runs_no_program_and_programs_does(tmp: st
   local refused, code = shell({ "system" })
   -- Where one file is both the shell and the program (busybox, as on
   -- Alpine), the start's grant of the shell runs the program too.
-  local cat_real, _ = sys.realpath(CAT)
-  local sh_real, _ = sys.realpath("/bin/sh")
-  if cat_real ~= nil and cat_real == sh_real then
+  -- One file, linked hard or soft: busybox's image links its applets hard, so their paths differ.
+  local cat_st, _ = sys.stat(CAT)
+  local sh_st, _ = sys.stat("/bin/sh")
+  if cat_st ~= nil and sh_st ~= nil and cat_st.dev == sh_st.dev and cat_st.ino == sh_st.ino then
     assert(code == 0 and refused == "alpha\nstatus=0\n", refused)
   else
     assert(code == 0 and refused:find("status=126", 1, true) ~= nil and refused:find("alpha", 1, true) == nil, refused)

@@ -27,10 +27,12 @@ local _ = require("build.sandbox_restrict_fake")
 --- The program is this one, which a test starts only with `tool`; its
 --- temporary directory is the test's own.
 Test.policy{
-  profiles = { "cosmic" },
+  -- A restriction counts the process's children from /proc/thread-self/children, which a kernel
+  -- built without CONFIG_PROC_CHILDREN (a VM's, say) has not: there they skip.
+  profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" } },
   env = { "TMPDIR" },
-  requires = { "sandbox" },
+  requires = { "sandbox", "path:/proc/thread-self/children" },
 }
 
 local DENIED <const> = "Permission denied"

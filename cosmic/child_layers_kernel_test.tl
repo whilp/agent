@@ -14,10 +14,12 @@ local ChildPolicy = require("build.child_policy_fixture")
 
 --- The temporary directory, and this program, which the child runs.
 Test.policy{
-  profiles = { "cosmic" },
+  -- A restriction counts the process's children from /proc/thread-self/children, which a kernel
+  -- built without CONFIG_PROC_CHILDREN (a VM's, say) has not: there they skip.
+  profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" } },
   env = { "TMPDIR" },
-  requires = { "sandbox" },
+  requires = { "sandbox", "path:/proc/thread-self/children" },
 }
 
 --- The child: with "stack" it restricts itself first by the grants that

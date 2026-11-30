@@ -2660,6 +2660,9 @@ function Serve.main(setup: Serve.Setup): integer
   local code = 0
   local signalled: integer? = nil
   local restarting = false
+  -- Set at each stop: every task that would wait on `over` ends at it, since the server returns only
+  -- once they all have, and `over` is set only by the child's end or after that return.
+  local stopping = false
   local server: Net.Server? = nil
   local made: Serve.Built? = nil
   -- Whether a turn is in progress: from a command the page sends to the child's `end`.
@@ -3078,6 +3081,7 @@ function Serve.main(setup: Serve.Setup): integer
         local held, why = Fs.chmod(socket, 384) -- 0600
         if held == nil then
           failed = "the socket: " .. tostring(why)
+          stopping = true
           at:stop()
           return
         end
@@ -3087,7 +3091,7 @@ function Serve.main(setup: Serve.Setup): integer
         -- The server's events are written every two seconds, and the page's as each batch comes.
         Poll.spawn(function()
           -- A stop ends this too (the last flush follows the server's return), or the server waits on it.
-          while not over and not restarting and signalled == nil do
+          while not over and not stopping do
             local _, _ = Clock.sleep(Clock.seconds(2))
             local _, _ = Events.flush(kept_events)
           end
@@ -3096,6 +3100,7 @@ function Serve.main(setup: Serve.Setup): integer
       local ok, why = begin()
       if not ok and why ~= "" then
         failed = why
+        stopping = true
         at:stop()
         return
       end
@@ -3121,7 +3126,7 @@ function Serve.main(setup: Serve.Setup): integer
         -- The supervisor leaves the request until this server consumes it, even during a turn.
         Poll.spawn(function()
           -- Each stop ends both watchers: the server returns only once every task has.
-          while not over and not restarting and signalled == nil do
+          while not over and not stopping do
             local status, status_why = Fs.status(restart_file)
             if status == nil then
               say("serve: restart file: " .. tostring(status_why))
@@ -3139,6 +3144,7 @@ function Serve.main(setup: Serve.Setup): integer
               if remove_why ~= nil then say("serve: restart file: " .. tostring(remove_why)) end
               if not over then
                 restarting = true
+                stopping = true
                 -- The rpc children end as at a signal: their input closes, so the pump's read
                 -- ends, and with it `over` and every task that waits on it. A signal reaches
                 -- them; this file does not, and serve would wait on them for good.
@@ -3161,10 +3167,11 @@ function Serve.main(setup: Serve.Setup): integer
       end
       if guard ~= nil then
         Poll.spawn(function()
-          while not over and not restarting and signalled == nil do
+          while not over and not stopping do
             local taken, _ = guard:wait(Clock.seconds(1))
             if taken ~= nil then
               signalled = taken
+              stopping = true
               -- A signal during a turn (the agent's own restart, say) waits for the turn to end, so
               -- its last reply is kept, and the next run goes on with the session.
               if (busy or built.busy()) and not over then

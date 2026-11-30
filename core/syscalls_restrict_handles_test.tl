@@ -6,7 +6,8 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local type raw_process = require("cosmic.internal.process")
 
-Test.policy{ requires = { "os:linux" } }
+-- The restriction inspects /proc/thread-self/children, which a kernel without CONFIG_PROC_CHILDREN lacks.
+Test.policy{ profiles = { "proc" }, requires = { "os:linux", "path:/proc/thread-self/children" } }
 
 --- A restriction refused after it opened its /proc handles leaves them open;
 --- a fork copies them, and a restriction in the copy lets them go: it closes a
