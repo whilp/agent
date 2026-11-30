@@ -639,11 +639,12 @@ local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, stri
   return backend_for(r, name)
 end
 
---- A run call's code as `cosmic fix` lays out a Teal file; nil where the formatter refuses it. The session lays out
+--- A run call's code as `cosmic fix` lays out a Teal file, its strings of several lines written as long strings
+--- ([`build.fix.long_strings`]); nil where the formatter refuses it. The session lays out
 --- each snippet with it before keeping, showing and running it ([`Agent.Options`] `layout`). The fix module is
 --- required at the first call, so a turn with no run call never loads it.
 local function laid_out(code: string): string?
-  local laid = require("build.fix").format_text(code, "run.tl").text
+  local laid = require("build.fix").format_snippet(code, "run.tl").text
   if laid == nil then return nil end
   return (laid:gsub("\n+$", ""))
 end
@@ -1330,7 +1331,9 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       local made, made_why = Sessions.propose(db, own, if target ~= nil then "change" else "new" end, target, task, text, asked, now)
       if made == nil then return nil, Failure.new(name .. ": " .. made_why) end
       local lines: mut {Json.Value} = {}
-      for _, line in ipairs(Config.describe(was, diff)) do lines[#lines + 1] = line end
+      for _, line in ipairs(Config.describe(was, diff)) do
+        lines[#lines + 1] = line
+      end
       local wider: mut {Json.Value} = {}
       for _, line in ipairs(Config.widens(was, Config.merge(was, diff))) do
         wider[#wider + 1] = line
@@ -2013,7 +2016,9 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   -- but Host's) and manages the other sessions; the children keep the flags above, which the user gave.
   if got.set["--manager"] == true then
     local tight: mut {string} = {}
-    for _, word in ipairs(Config.apply(command, MANAGER)) do tight[#tight + 1] = word end
+    for _, word in ipairs(Config.apply(command, MANAGER)) do
+      tight[#tight + 1] = word
+    end
     command = tight
   end
   -- The first session is the directory's meta session ([`build.agent_meta`]): the one its role marks, else the
