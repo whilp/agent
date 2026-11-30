@@ -61,7 +61,6 @@ local record View
     mut seq: integer
     groups: mut {integer: View.Group}
     owner: mut {string: integer}
-    slot: mut {string: integer}
     --- When the line being drawn came (Unix time, seconds), 0 where it is not known: the stamp on prompts and replies.
     mut now: integer
     --- Functions you run in a row are one group ([`View.fn_add`]): the newest shows open as its own row (id
@@ -102,8 +101,6 @@ local record View
     --- When its first action started and its last answered (Unix seconds), 0 where it is not known: the row's time.
     mut start: integer
     mut ended: integer
-    --- The boxes drawn, newest last, so the group can be drawn whole again when its second joins.
-    boxes: mut {string}
   end
 
   --- What the reader opened or shut by hand, by key ("t-<id>:code", "t-<id>:output", "g:t-<id>" for a group by its
@@ -321,7 +318,7 @@ View.UNREAD = '<div id="unread" class="unread">New</div>'
 
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
-    changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {}, now = 0,
+    changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, now = 0,
     fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {}, err_seq = 0, retrying = false }
 end
 
@@ -1035,9 +1032,6 @@ local function end_groups(state: View.State): string
   for id in pairs(state.owner) do
     state.owner[id] = nil
   end
-  for id in pairs(state.slot) do
-    state.slot[id] = nil
-  end
   for id in pairs(state.tools) do
     state.tools[id] = nil
   end
@@ -1087,10 +1081,9 @@ local function assistant(object: {string: Json.Value}, message: {string: Json.Va
     elseif state.open == 0 then
       state.seq = state.seq + 1
       state.open = state.seq
-      local g: View.Group = { n = 1, done = 0, bad = 0, hint = item.hint, start = state.now, ended = state.now, boxes = { item.html } }
+      local g: View.Group = { n = 1, done = 0, bad = 0, hint = item.hint, start = state.now, ended = state.now }
       state.groups[state.open] = g
       state.owner[item.id] = state.open
-      state.slot[item.id] = 1
       out[#out + 1] = group_html(state.open, g, item.html)
     else
       local id = state.open
@@ -1098,8 +1091,6 @@ local function assistant(object: {string: Json.Value}, message: {string: Json.Va
       g.n = g.n + 1
       g.hint = item.hint
       state.owner[item.id] = id
-      g.boxes[#g.boxes + 1] = item.html
-      state.slot[item.id] = #g.boxes
       out[#out + 1] = '<div hx-swap-oob="beforeend:#g-' .. tostring(id) .. '-body">' .. item.html .. "</div>" .. group_head(id, g, true)
     end
   end
@@ -1243,12 +1234,7 @@ function View.render(state: View.State, line: string): {View.Out}
               if state.now > 0 then g.ended = state.now end
               if block["is_error"] == true then g.bad = g.bad + 1 end
               results[#results + 1] = group_head(gid, g, true)
-              local at = state.slot[id] or 1
-              local fresh = tool_box(call, block, state.changes[id])
-              table.remove(g.boxes, at)
-              table.insert(g.boxes, at, fresh)
               state.owner[id] = nil
-              state.slot[id] = nil
             end
           end
           state.tools[id] = nil
@@ -1709,7 +1695,7 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
   local parts: mut {string} = {}
   -- Consecutive run calls are one group row, drawn when something else comes (or at the end).
   local boxes: mut {string} = {}
-  local group: View.Group = { n = 0, done = 0, bad = 0, hint = "", start = 0, ended = 0, boxes = {} }
+  local group: View.Group = { n = 0, done = 0, bad = 0, hint = "", start = 0, ended = 0 }
   -- The ids stay apart from a live log's groups (and another session's), which are swapped by id.
   local seq = 1000000 + id * 10000
   local function flush(open_id?: integer)
@@ -1720,7 +1706,7 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
     local row = group_html(open_id or seq, group, table.concat(boxes))
     parts[#parts + 1] = row
     boxes = {}
-    group = { n = 0, done = 0, bad = 0, hint = "", start = 0, ended = 0, boxes = {} }
+    group = { n = 0, done = 0, bad = 0, hint = "", start = 0, ended = 0 }
   end
   for i, one in ipairs(messages) do
     local message = Json.object_of(one)
