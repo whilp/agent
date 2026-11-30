@@ -192,7 +192,9 @@ html[data-times="on"] time.ts { display: inline; }
 #cellbar .when { padding: 0 6px; font: var(--t-small) var(--sans); line-height: 14px; color: var(--dim); white-space: nowrap; }
 #cellbar .when[hidden] { display: none; }
 .msg.md > time.ts:first-child + * { margin-top: 0; }
-.msg.md > :last-child { margin-bottom: 0; }
+/* The copy bar goes last in its cell (out of the flow): the last of the cell's own parts keeps no margin all the same, or
+   showing the bar would grow the cell and move the log. */
+.msg.md > :nth-last-child(1 of :not(#cellbar, #codebar)) { margin-bottom: 0; }
 .msg.md p, .msg.md ul, .msg.md ol, .msg.md blockquote, .msg.md table { margin: 8px 0; }
 .msg.md h1, .msg.md h2, .msg.md h3, .msg.md h4, .msg.md h5, .msg.md h6 { margin: 18px 0 6px; line-height: 1.3; font-weight: 600; }
 .msg.md h1, .msg.md h2, .msg.md h3 { font-size: var(--t-body); }
