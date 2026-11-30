@@ -164,13 +164,37 @@ async function stampMovesNothing(p) {
   }
 }
 
+// /go to another live (or asleep) session switches in place: no page load, the address and header are that session's,
+// and the line talks to it; /go back to the meta session the same way.
+async function switchInPlace(p) {
+  let loads = 0;
+  const count = () => loads++;
+  p.on("load", count);
+  const go = async (words, row, path, sid) => {
+    await p.fill("#text", "/go " + words);
+    await p.dispatchEvent("#text", "input");
+    await p.waitForFunction((r) => [...document.querySelectorAll("#slash:not([hidden]) .item")].some((e) => e.textContent.includes(r)), row, { timeout: 5000 });
+    const t0 = Date.now();
+    await p.locator("#slash .item", { hasText: row }).first().tap();
+    const ok = await p.waitForFunction(([path, sid]) => location.pathname === path && document.getElementById("link").className === "up" &&
+      (sid === "" || document.getElementById("session").textContent.trim().startsWith(sid)), [path, sid], { timeout: 8000 }).then(() => true, () => false);
+    check(ok && loads === 0, `/go ${words} switches to ${path} in place, with no page load (${Date.now() - t0} ms)`);
+  };
+  await go("4", "#4", "/s/4", "4");
+  await send(p, "hello from four");
+  check(await p.locator("#log .msg.user", { hasText: "hello from four" }).count() === 1, "after a switch the line talks to the session switched to");
+  await go("meta", "Meta", "/", "");
+  check(await p.locator("#log .msg.user", { hasText: "hello from four" }).count() === 0, "and back on the meta session its log is its own");
+  p.off("load", count);
+}
+
 async function portrait(name) {
   const dev = devices[name];
   const ctx = await browser.newContext({ ...dev });
   await ctx.addCookies(cookies);
   await ctx.addInitScript(iosKeyboard);
   const p = await ctx.newPage();
-  p.on("pageerror", (e) => errors.push(name + ": " + e.message));
+  p.on("pageerror", (e) => { errors.push(name + ": " + e.message); if (process.env.DBG) console.log("PAGEERROR", e.message, e.stack); });
   const tag = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const shot = async (n) => { if (shots) await p.screenshot({ path: `${shots}/m-${tag}-${n}.png` }); };
   await p.goto(origin + "/");
@@ -540,6 +564,8 @@ async function portrait(name) {
       await p.dispatchEvent("#text", "input");
     }
   }
+  // Last, and on one screen: the switch wakes session 4, and the other screens' checks want it asleep.
+  if (name === "iPhone 15 Pro Max") await switchInPlace(p);
   await ctx.close();
 }
 
@@ -548,7 +574,7 @@ async function landscape(name) {
   const ctx = await browser.newContext({ ...dev });
   await ctx.addCookies(cookies);
   const p = await ctx.newPage();
-  p.on("pageerror", (e) => errors.push(name + ": " + e.message));
+  p.on("pageerror", (e) => { errors.push(name + ": " + e.message); if (process.env.DBG) console.log("PAGEERROR", e.message, e.stack); });
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
   console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);

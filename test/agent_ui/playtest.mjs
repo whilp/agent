@@ -17,7 +17,7 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 }, deviceScaleFactor: 2 });
 const p = await ctx.newPage();
 const errors = [];
-p.on("pageerror", (e) => errors.push(e.message));
+p.on("pageerror", (e) => { errors.push(e.message); if (process.env.DBG) console.log("PAGEERROR", e.message, String(e.stack).slice(0, 600)); });
 p.on("console", (m) => { if (m.type() === "error" && !m.text().includes("ERR_INTERNET_DISCONNECTED") && !m.text().startsWith("htmx:sendAbort") && !m.text().startsWith("htmx:afterRequest")) errors.push(m.text()); });
 await p.goto(login);
 await p.waitForSelector("#link.up", { timeout: 5000 });
@@ -531,7 +531,8 @@ await ctx.setOffline(false);
 const phone = await browser.newContext({ ...require("playwright").devices["iPhone 13"] });
 await phone.addCookies(await ctx.cookies());
 const m = await phone.newPage();
-m.on("pageerror", (e) => errors.push(e.message));
+m.on("pageerror", (e) => { errors.push(e.message); if (process.env.DBG) console.log("PAGEERROR(phone)", e.message, String(e.stack).slice(0, 600)); });
+m.on("console", (c) => { if (process.env.DBG && c.type() === "error") console.log("CONSOLE(phone)", c.text().slice(0, 300)); });
 await m.goto(origin + "/");
 await m.waitForSelector("#link.up");
 await m.waitForTimeout(400);
@@ -1049,6 +1050,16 @@ if (process.env.SERVE_MATCH) {
     await p.waitForTimeout(300);
     const moved = await rects();
     check(JSON.stringify(still) === JSON.stringify(moved), "showing the bar on another cell moves no cell and does not scroll " + (JSON.stringify(still) === JSON.stringify(moved) ? "" : JSON.stringify({ still, moved })));
+    // An answer is as tall with its bar as without: the bar goes last in it, and its last paragraph keeps no margin all
+    // the same (else at the log's end, the log moved each time the pointer crossed an answer).
+    {
+      const tall = () => md.evaluate((el) => [el.getBoundingClientRect().height, document.getElementById("scroller").scrollHeight]);
+      const bare = await tall();
+      await md.locator("p").first().hover();
+      await p.waitForTimeout(100);
+      const barred = await tall();
+      check(JSON.stringify(bare) === JSON.stringify(barred) && await md.evaluate((el) => !!el.querySelector("#cellbar")), `an answer is as tall with its bar as without (${bare} → ${barred})`);
+    }
     // The gap above a cell is that cell's, across the whole width: the bar stays to be clicked, through a hidden pointer too.
     const band = await p.evaluate(() => { const v = document.getElementById("scroller").getBoundingClientRect(); for (const el of document.querySelectorAll("#log > .msg.user")) { const r = el.getBoundingClientRect(); if (r.top > v.top + 60 && r.bottom < v.bottom - 20) return { x: v.left + 30, y: r.top - 8, top: r.top }; } return null; });
     if (band) {

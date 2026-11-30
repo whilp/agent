@@ -283,8 +283,45 @@ function reopen() {
   const s = stream;
   if (!s || typeof s.onerror !== "function") { reload(); return; }
   s.close();
-  s.onerror(new Event("error"));
+  // At once, not after the extension's half-second wait, and with no "error" in the console: nothing failed.
+  const later = window.setTimeout, said = console.error;
+  window.setTimeout = (fn) => later(fn, 0);
+  console.error = () => {};
+  try { s.onerror(new Event("error")); } finally { window.setTimeout = later; console.error = said; }
 }
+// Another live (or asleep) session, in place: the server's answer to /go names it (X-Agent-Switch), and the page
+// takes its address, its headers and a new event stream, which brings its log, header and buttons (and wakes an
+// asleep one). No file is loaded again, so a switch on a phone costs a round trip, not a page load.
+function switchTo(url, id) {
+  history.pushState({ agentSwitch: true }, "", url);
+  let headers = {};
+  try { headers = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { /* none */ }
+  if (id) { headers["x-agent-session"] = id; document.body.dataset.session = id; }
+  else { delete headers["x-agent-session"]; delete document.body.dataset.session; }
+  document.body.setAttribute("hx-headers", JSON.stringify(headers));
+  scroller.setAttribute("sse-connect", id ? "/ui/events?s=" + id : "/ui/events");
+  slashClose();
+  closeMenu();
+  findClose();
+  unmark();
+  $("past").replaceChildren();
+  $("log").replaceChildren();
+  $("live").replaceChildren();
+  stuck = true;
+  jump.hidden = true;
+  if (window.agentEvent) window.agentEvent("nav", "switch", null, { to: id ? "s" : "root" });
+  reopen();
+}
+document.body.addEventListener("htmx:beforeOnLoad", (ev) => {
+  const xhr = ev.detail && ev.detail.xhr;
+  if (!xhr || !stream) return;
+  const to = xhr.getResponseHeader("HX-Redirect"), id = xhr.getResponseHeader("X-Agent-Switch");
+  if (!to || id === null || !(to === "/" || /^\/s\/\d+$/.test(to)) || (id !== "" && to !== "/s/" + id)) return;
+  ev.preventDefault();
+  switchTo(to, id);
+});
+// Back and Forward over switches load the page that address names.
+addEventListener("popstate", (ev) => { if (!(ev.state && ev.state.htmx)) location.reload(); });
 // Leaving the app: drop the composer's focus (the draft is kept), or iOS brings the keyboard back
 // over an old page on return. Coming back after a while: the event stream is surely dead, so it is opened
 // afresh, which brings the log up to date; no reload of the page (wake() still reloads if it does not come up).

@@ -1354,10 +1354,22 @@ function Serve.build(options: Serve.Options): Serve.Built
     return res
   end
 
-  --- Sends the page to `url`: a whole load for htmx (HX-Redirect), else a redirect.
+  --- Sends the page to `url`: a whole load for htmx (HX-Redirect), else a redirect. To a live or asleep session's
+  --- page ("/" or "/s/<id>") it says which (X-Agent-Switch: its id, "" for "/"): the page goes there in place, with a
+  --- new event stream (which wakes one asleep), and loads none of its files again.
   local function go_to(req: Web.Request, url: string): Web.Response
     local res, bad = Htmx.redirect_to(req, url)
     if res == nil then return ui_fail(tostring(bad)) end
+    if url == "/" then
+      Web.set_header(res, "x-agent-switch", "")
+    else
+      local n = id_of(url:match("^/s/(%d+)$") or "")
+      local switchable = n ~= nil and live(n) ~= nil
+      if n ~= nil and not switchable then
+        for _, one in ipairs(asleep()) do if one.id == n then switchable = true end end
+      end
+      if n ~= nil and switchable then Web.set_header(res, "x-agent-switch", tostring(n)) end
+    end
     return res
   end
 
