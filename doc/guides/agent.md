@@ -287,7 +287,10 @@ as the commands they are named for, but give values in place of text,
 and raise where they fail:
 
 - `Host.find(dir, suffix?)`: every file under `dir`, sorted.
-- [`Host.read`], [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once), [`Host.lines`], [`Host.write`].
+- [`Host.read`], [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once), [`Host.lines`], [`Host.read_range`] (lines `first` to `last` of a file), [`Host.write`].
+- [`Host.show`]: any value, a record too, as readable JSON.
+- `Host.grep_context(pattern, paths, n, plain?)`: as [`Host.grep`], with the `n` lines
+  around each match too, each marked `context = true`.
 - `Host.grep(pattern, paths, plain?)`: the lines that hold a pattern,
   each as `{path, line, text}`.
 - [`Fetch.request`] (`url, options?`): an HTTP request to a public address
@@ -625,8 +628,11 @@ written before it is shown.
 [`Fetch.request`]: ../../cosmic/fetch.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl
+[`Host.grep`]: ../../cosmic/agent/host.tl
 [`Host.lines`]: ../../cosmic/agent/host.tl
 [`Host.modules()`]: ../../cosmic/agent/host.tl
+[`Host.read_range`]: ../../cosmic/agent/host.tl
 [`Host.read`]: ../../cosmic/agent/host.tl
+[`Host.show`]: ../../cosmic/agent/host.tl
 [`Host.write`]: ../../cosmic/agent/host.tl
 [`Host`]: ../../cosmic/agent/host.tl

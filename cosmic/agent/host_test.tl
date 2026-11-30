@@ -94,6 +94,20 @@ local function test_the_helpers_do_as_their_commands_do(tmp: string)
   Test.raises(function() Host.find(tmp .. "/nope") end, "host: find: ")
   -- grep finds no line past the last newline.
   assert(#Host.grep("^$", { tmp .. "/d/crlf.txt" }) == 0)
+  -- read_range reads lines first..last; grep_context adds the lines around a match, once each.
+  Host.write(tmp .. "/d/r.txt", "1\n2\n3\n4\n5\n6\n7\n8\n")
+  assert(Host.read_range(tmp .. "/d/r.txt", 3, 5) == "3\n4\n5" and Host.read_range(tmp .. "/d/r.txt", 7) == "7\n8")
+  assert(Host.read_range(tmp .. "/d/r.txt", 9, 12) == "")
+  Test.raises(function() Host.read_range(tmp .. "/d/r.txt", 0) end, "host: read_range: bad range")
+  local around = Host.grep_context("^[35]$", { tmp .. "/d/r.txt" }, 1, false)
+  local seen: mut {string} = {}
+  for _, h in ipairs(around) do
+    seen[#seen + 1] = tostring(h.line) .. (if h.context then "c" else "m" end)
+  end
+  assert(table.concat(seen, " ") == "2c 3m 4c 5m 6c", table.concat(seen, " "))
+  assert(#Host.grep_context("^9$", { tmp .. "/d/r.txt" }, 2) == 0)
+  assert(Host.grep_context("^1$", { tmp .. "/d/r.txt" }, 0)[1]!.text == "1")
+  assert(Host.show({ a = 1, b = { "x" } }):find('"a"', 1, true) ~= nil and Host.show(7) == "7")
   -- edit replaces text that is in the file once, keeps CRLF, and changes nothing where any edit misses.
   Host.write(tmp .. "/d/e.txt", "one teh\r\ntwo\r\n")
   assert(Host.edit(tmp .. "/d/e.txt", { { old = "teh", new = "the" }, { old = "two", new = "2" } }) == 2)

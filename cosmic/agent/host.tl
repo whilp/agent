@@ -297,6 +297,18 @@ local record Host
 
   type Hit = Shell.Hit
 
+  --- A line of [`Host.grep_context`]: a match, or (`context`) a line near one.
+  record ContextHit
+    --- The file, as the list given named it.
+    path: string
+    --- Its number, from 1.
+    line: integer
+    --- The line, without its newline (or a `\r` before one).
+    text: string
+    --- True for a line shown only as context, false for a line that holds the pattern.
+    context: boolean
+  end
+
   --- What [`Host.search`] found.
   record Searched
     --- The tools that fit, best first.
@@ -673,6 +685,22 @@ function Host.read(path: string): string
   local text, why = Fs.read(path)
   if text == nil then error("host: read: " .. tostring(why), 2) end
   return text
+end
+
+--- The lines `first` to `last` (both counted from 1, inclusive; to the end of the file where `last` is nil) of the
+--- file `path`, as a string of those lines joined by newlines, with no newline at the end. A range past the end
+--- gives what is there (an empty string where nothing is); `first` below 1 or past `last` raises. Raises where `path`
+--- cannot be read. It reads the middle of a file that a cut output would lose.
+function Host.read_range(path: string, first: integer, last?: integer): string
+  if first < 1 or (last ~= nil and last < first) then
+    error("host: read_range: bad range " .. tostring(first) .. ".." .. tostring(last), 2)
+  end
+  local picked: mut {string} = {}
+  for n, line in ipairs(Host.lines(path)) do
+    if last ~= nil and n > last then break end
+    if n >= first then picked[#picked + 1] = line end
+  end
+  return table.concat(picked, "\n")
 end
 
 --- Raises where `path` (or the file `file` a link at it names) is inside a `.git` directory: the agent changes a
@@ -1183,6 +1211,43 @@ function Host.grep(pattern: string, paths: {string}, plain?: boolean): mut {Host
   local hits, why = Shell.grep(pattern, paths, plain)
   if hits == nil then raise("grep", why) end
   return hits
+end
+
+--- Like [`Host.grep`], with the `context` lines before and after each match too, each as a hit whose `context` is
+--- true. A line is listed once, where the contexts of two matches overlap; the lines come in the order of `paths`, then
+--- of lines. Raises as [`Host.grep`] does, and where `context` is below 0.
+function Host.grep_context(pattern: string, paths: {string}, context: integer, plain?: boolean): mut {Host.ContextHit}
+  if context < 0 then error("host: grep_context: context below 0", 2) end
+  local out: mut {Host.ContextHit} = {}
+  for _, path in ipairs(paths) do
+    local found = Host.grep(pattern, { path }, plain)
+    if #found > 0 then
+      local matched: mut {integer: boolean} = {}
+      for _, h in ipairs(found) do
+        matched[h.line] = true
+      end
+      local lines = Host.lines(path)
+      local reach = 0
+      for _, h in ipairs(found) do
+        local from = math.max(h.line - context, reach + 1)
+        local to = math.min(h.line + context, #lines)
+        for n = from, to do
+          out[#out + 1] = { path = path, line = n, text = lines[n] or "", context = matched[n] == nil }
+        end
+        if to > reach then reach = to end
+      end
+    end
+  end
+  return out
+end
+
+--- `value` as text to read, whatever its type: a record (a git status, a log's commit, a session's message) is a
+--- table, and `print` of one gives only an address. Its fields come as indented JSON, in key order; where it holds
+--- what JSON cannot say (a function), `tostring` of it.
+function Host.show(value: any): string
+  local text, _ = Json.encode_any(value, { layout = "fractured" })
+  if text == nil then return tostring(value) end
+  return text
 end
 
 --- The Teal of `require("mcp." .. server)`: the records and functions a snippet calls the server's tools by
