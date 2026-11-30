@@ -168,6 +168,34 @@ local function test_push_makes_a_branch_and_moves_it_forward(tmp: string)
   assert(got == nil and tostring(why):find("agent/y", 1, true) ~= nil, tostring(why))
 end
 
+--- A push the remote's state refuses says why: the branch exists and was never fetched, or it moved since the
+--- fetched tip; only a refused credential adds the guess about the App.
+local function test_push_refusals_say_the_real_reason(tmp: string)
+  local repo = scratch(tmp, ORIGIN)
+  local other = string.rep("1", 40)
+  -- (a) no pushed or fetched tip, and the branch is on the remote.
+  local got, why = AgentGithub.push({ ...forge_of({ advertised({ { "refs/heads/agent/y", other } }) }), user = true },
+    repo, "agent/y")
+  refused(got, why, "the branch agent/y exists on origin at " .. other .. "; this session has neither pushed nor fetched it")
+  refused(got, why, "Host.git_fetch(\"agent/y\") first")
+  assert(tostring(why):find("not installed", 1, true) == nil, tostring(why))
+  -- (b) the remote moved since the fetched tip.
+  assert(Fs.mkdirs(repo.commondir .. "/refs/remotes/origin/agent"))
+  assert(Fs.write(repo.commondir .. "/refs/remotes/origin/agent/z", SECOND .. "\n"))
+  got, why = AgentGithub.push({ ...forge_of({ advertised({ { "refs/heads/agent/z", other } }) }), user = true },
+    repo, "agent/z")
+  refused(got, why, "origin's agent/z is at " .. other .. ", not the fetched " .. SECOND .. ": fetch and merge again")
+  assert(tostring(why):find("not installed", 1, true) == nil, tostring(why))
+  -- (c) a refused credential keeps the hint, as a guess; without a signed-in user it is the bare refusal.
+  local denied = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+  got, why = AgentGithub.push({ ...forge_of({ denied }), user = true }, repo, "agent/n")
+  refused(got, why, "(status 404)")
+  refused(got, why, "a guess: the a-cosmic-agent App may not be installed on whilp/scratch")
+  got, why = AgentGithub.push(forge_of({ denied }), repo, "agent/n")
+  refused(got, why, "(status 404)")
+  assert(tostring(why):find("guess", 1, true) == nil, tostring(why))
+end
+
 --- A branch the session did not push is moved forward from the tip it fetched, as a compare-and-swap on that commit;
 --- HEAD that does not descend from the fetched tip is refused before the remote is reached.
 local function test_push_moves_a_fetched_branch_forward_from_its_fetched_tip(tmp: string)
