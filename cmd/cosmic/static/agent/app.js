@@ -135,11 +135,18 @@ document.addEventListener("touchmove", (ev) => {
   if (t === box) { if (box.scrollHeight > box.clientHeight + 1) return; ev.preventDefault(); return; }
   // A swipe down anywhere on the log (a code block in it too) puts the keyboard away.
   if (dy > 24 && Math.abs(dy) > Math.abs(dx) && document.activeElement === box && t.closest("#scroller, #past")) box.blur();
-  const el = t.closest(SCROLLS);
-  if (!el) { ev.preventDefault(); return; }
+  if (!t.closest(SCROLLS)) { ev.preventDefault(); return; }
   if (Math.abs(dx) > Math.abs(dy)) return;
-  const top = el.scrollTop <= 0, end = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-  if ((dy > 0 && top) || (dy < 0 && end)) ev.preventDefault();
+  // A block inside the log (a code block, an output) that cannot go further this way (at its end, or one that
+  // scrolls only sideways) hands the swipe to the scroller around it, as iOS would: only when none of them can
+  // move is the swipe stopped. Stopping it at the inner block left the log stuck under a screenful of output.
+  for (let el = t.closest(SCROLLS); el; el = el.parentElement && el.parentElement.closest(SCROLLS)) {
+    const canY = el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible";
+    if (!canY) continue;
+    const top = el.scrollTop <= 0, end = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    if ((dy > 0 && !top) || (dy < 0 && !end)) return;
+  }
+  ev.preventDefault();
 }, { passive: false });
 
 // Send and Stop do not take the focus from the text, so the keyboard stays up after a send.
