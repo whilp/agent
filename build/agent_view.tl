@@ -941,15 +941,19 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
       meta = human.count(count_lines(text), "line")
     end
   end
-  -- What the reader opened or shut by hand stays so.
+  -- Each box names its key (data-key), by which the page tells the server it was opened or shut by hand
+  -- (/ui/open); what the reader opened or shut stays so.
   for _, kind in ipairs({ "code", "output" }) do
-    local want = View.opened["t-" .. id .. ":" .. kind]
-    if want ~= nil then
-      local tag = '<details class="' .. kind .. '"'
-      local with = tag .. (if want then " open" else "" end) .. ">"
-      body = body:gsub("^" .. tag .. "[^>]*>", with, 1)
-      out = out:gsub(tag:gsub("%p", "%%%0") .. "[^>]*>", (with:gsub("%%", "%%%%")), 1)
+    local key = "t-" .. id .. ":" .. kind
+    local want = View.opened[key]
+    local tag = '<details class="' .. kind .. '"'
+    local pattern = tag:gsub("%p", "%%%0") .. "([^>]*)>"
+    local function keyed(rest: string): string
+      local open = if want == nil then rest else (if want then " open" else "" end) end
+      return tag .. ' data-key="' .. esc(key) .. '"' .. open .. ">"
     end
+    body = body:gsub(pattern, keyed, 1)
+    out = out:gsub(pattern, keyed, 1)
   end
   local status = if result == nil then "…" elseif failed then "✗" else "✓" end
   return '<div class="tool ' .. state .. '" id="t-' .. id .. '"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. ">" ..
@@ -1032,7 +1036,8 @@ local function group_html(id: integer, g: View.Group, boxes: string): string
   -- Shut unless the reader opened it by hand (by its first box: a group's id differs from run to run).
   local first = boxes:match('id="(t%-[^"]+)"')
   local open = first ~= nil and View.opened["g:" .. first] == true
-  return '<details class="runs" id="g-' .. tostring(id) .. '"' .. (if open then " open" else "" end) ..
+  return '<details class="runs" id="g-' .. tostring(id) .. '"' .. (if first ~= nil then ' data-key="g:' .. first .. '"' else "" end) ..
+    (if open then " open" else "" end) ..
     '><summary>' .. group_head(id, g) .. '</summary><div class="runbody" id="g-' ..
     tostring(id) .. '-body">' .. boxes .. "</div></details>"
 end

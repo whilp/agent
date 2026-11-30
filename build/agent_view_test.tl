@@ -79,7 +79,7 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   -- The head shows the first line that is code; the code is Teal, colored by the lexer.
   assert(drawn:find('<code class="hint">local n = 1</code>', 1, true) ~= nil, drawn)
   -- A short snippet that has not run yet shows its code open.
-  assert(drawn:find('<details class="code" open>', 1, true) ~= nil, drawn)
+  assert(drawn:find('<details class="code" data-key="t-r1:code" open>', 1, true) ~= nil, drawn)
   assert(drawn:find('<span class="c">-- list</span>', 1, true) ~= nil and drawn:find('<span class="k">local</span>', 1, true) ~= nil, drawn)
   View.render(state, '{"type":"tool","name":"run","input":{}}')
   View.render(state, '{"type":"result","name":"run","is_error":false,"changes":[' ..
@@ -89,7 +89,7 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   local html = done[1]!.data
   assert(html:find('<div class="tool ok" id="t-r1" hx-swap-oob="outerHTML">', 1, true) ~= nil, html)
   assert(html:find('<div class="note runnote">Output cut: a note</div>', 1, true) ~= nil, html)
-  assert(html:find('<details class="output"><summary>output · 2 lines · cut</summary><div class="note runnote">Output cut: a note</div>' ..
+  assert(html:find('<details class="output" data-key="t-r1:output"><summary>output · 2 lines · cut</summary><div class="note runnote">Output cut: a note</div>' ..
       '<pre class="out">hello\n&lt;b&gt;</pre></details>', 1, true) ~= nil, html)
   assert(html:find('<span class="label">returned</span>', 1, true) ~= nil and html:find('<span class="p">&quot;n&quot;</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="meta">2 lines, returned</span>', 1, true) ~= nil, html)
@@ -129,7 +129,7 @@ end
 local function test_consecutive_runs_are_one_group_live()
   local state = View.new()
   local first = View.render(state, run_call("a", "return 1"))[1]!.data
-  assert(first:find('<details class="runs" id="g-1">', 1, true) ~= nil and first:find(">Running an action<", 1, true) ~= nil, first)
+  assert(first:find('<details class="runs" id="g-1" data-key="g:t-a">', 1, true) ~= nil and first:find(">Running an action<", 1, true) ~= nil, first)
   assert(first:find('<div class="tool running" id="t-a">', 1, true) ~= nil, first)
   local second = View.render(state, run_call("b", "return 2"))[1]!.data
   -- The second joins the first's group: its box is appended to the body, the summary swapped.
@@ -147,7 +147,7 @@ local function test_consecutive_runs_are_one_group_live()
   -- Words end the group: the next run opens another.
   View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"hm"}]}}')
   local later = View.render(state, run_call("c", "return 3"))[1]!.data
-  assert(later:find('<details class="runs" id="g-2">', 1, true) ~= nil, later)
+  assert(later:find('<details class="runs" id="g-2" data-key="g:t-c">', 1, true) ~= nil, later)
 end
 
 --- An action that joins a group whose others have answered keeps the row's "Ran 1 action" for a moment (the
@@ -683,8 +683,8 @@ local function test_opened_boxes_and_the_new_line()
     { role = "assistant", content = { { type = "text", text = "done" } } },
   }
   local html = View.history(5, messages, {}, { 100, 101, 102, 200 })
-  assert(html:find('<details class="runs" id="g%-%d+" open>') ~= nil, html)
-  assert(html:find('<details class="code">', 1, true) ~= nil, html)
+  assert(html:find('<details class="runs" id="g%-%d+" data%-key="g:t%-a" open>') ~= nil, html)
+  assert(html:find('<details class="code" data-key="t-a:code">', 1, true) ~= nil, html)
   View.opened = {}
   local parts = table.concat(View.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 150))
   local unread = parts:find('<div id="unread" class="unread" data-after="200">New</div>', 1, true)

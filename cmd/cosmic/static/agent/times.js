@@ -273,17 +273,8 @@
   // <span id="opened" data-keys>, which the server sends each page and again when another page opens one.
   let handAt = 0;
   for (const name of ["pointerdown", "keydown"]) addEventListener(name, () => { handAt = Date.now(); }, { capture: true, passive: true });
-  function boxKey(d) {
-    if (d.matches("details.runs:not(.calls):not(.fns):not(.msg)")) {
-      const first = d.querySelector(".tool[id^='t-']");
-      return first ? "g:" + first.id : "";
-    }
-    if (d.matches("details.code, details.output")) {
-      const tool = d.closest(".tool[id^='t-']");
-      return tool ? tool.id + ":" + (d.classList.contains("code") ? "code" : "output") : "";
-    }
-    return "";
-  }
+  // A box's key is the server's (data-key: a group by its first box, a box's code or output by its tool's id).
+  const boxKey = (d) => d.dataset.key || "";
   // Each box is set once, as it comes; all again only when the server's list changes (another page opened one).
   let opened = {}, openedText = "", seen = new WeakSet();
   function applyOpened() {
