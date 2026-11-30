@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="/app.css">
 <!--htmx-->
 <script src="/events.js" defer></script>
+<script src="/keys.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/reveal.js" defer></script>
 <script src="/times.js" defer></script>
@@ -26,6 +27,9 @@
 <body hx-headers='{"x-agent-ui": "1"}'>
 <header id="top">
 <span id="link" title="not connected"></span>
+<span id="page" hidden></span>
+<span id="opened" hidden></span>
+<span id="read" hidden></span>
 <strong>cosmic</strong>
 <span id="meta"></span>
 <span id="status"></span>

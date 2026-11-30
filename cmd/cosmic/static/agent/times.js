@@ -8,17 +8,34 @@
 // Days: where the local day changes between two stamps (and above the first, when it is not today), a quiet line
 // names the day: "Today", "Yesterday", "Friday", "Sun, Nov 22", "Sun, Nov 22, 2025". It is a <div class="day">
 // put in the log here, no cell, not selectable.
-// Time zones: the server stamps UTC; the page writes every time and day in the device's own zone, so a page in
-// another zone (travel, a second device) shows its own local times. The title names the zone the time is in
+// Time zones: the server stamps UTC and learns the device's zone from the agent_tz cookie (set here). The page
+// writes every time and day in the device's own zone, so a page in another zone (travel, a second device) shows
+// its own local times. The title names the zone the time is in
 // ("PST", or "PDT" for a summer stamp), so a DST change between two stamps shows.
-// /times on (a cookie) shows every stamp; else the hovered or current cell's time is
+// The server writes the reader's choices on <html>: data-times "on" (/times on) shows every stamp, data-clock
+// "12" or "24" (/hours) writes the clock so, else the language's (lang) own way; else the hovered or current cell's time is
 // on its copy bar (app.js's "cellbar" event), and on a touch screen a tapped message shows its own.
 // To remove it: delete this file, its <script> in index.html, its FILES row in agent_serve.tl, and the "Times"
 // block of app.css.
 (() => {
   const root = document.documentElement;
-  const cookie = () => /(?:^|;\s*)agent_times=on(?:;|$)/.test(document.cookie);
-  root.classList.toggle("times", cookie());
+  const shown = (on) => { root.dataset.times = on ? "on" : "off"; };
+  const cookieSet = (name, value) => {
+    if (document.cookie.split(/;\s*/).includes(name + "=" + encodeURIComponent(value))) return;
+    document.cookie = name + "=" + encodeURIComponent(value) + "; path=/; max-age=" + (value ? 34560000 : 0) + "; SameSite=Strict" +
+      (location.protocol === "https:" ? "; Secure" : "");
+  };
+  // Less motion, for the server too: it then sends replies whole (data-reveal "off") from the first paint.
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = () => { if (calm.matches) cookieSet("agent_motion", "reduce"); else if (/(?:^|;\s*)agent_motion=/.test(document.cookie)) cookieSet("agent_motion", ""); };
+  motion();
+  calm.addEventListener("change", motion);
+  // The device's zone, for the server: a cookie rides on every request, the event stream's too (which carries no
+  // headers of its own), so the server can write dates in the reader's zone (the session list) and know it.
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz) cookieSet("agent_tz", tz);
+  } catch { /* no zone: the server uses UTC */ }
   // A gap this long or longer between a turn and the next prompt is named on the prompt.
   const QUIET = 15 * 60;
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -26,12 +43,22 @@
   const two = (n) => String(n).padStart(2, "0");
 
   // "14:02" today, "Sun 14:02" this week, "Nov 3 14:02" this year, else "Nov 3 2025".
+  // The clock: "14:02", or "2:02 PM" where the reader asked for 12 hours (or their language writes it so).
+  let hours = null;
+  function hm(d) {
+    if (hours === null) {
+      const c = root.dataset.clock;
+      hours = c === "12" ? 12 : c === "24" ? 24 : (new Intl.DateTimeFormat(root.lang || undefined, { hour: "numeric" }).resolvedOptions().hour12 ? 12 : 24);
+    }
+    if (hours === 24) return two(d.getHours()) + ":" + two(d.getMinutes());
+    return ((d.getHours() + 11) % 12 + 1) + ":" + two(d.getMinutes()) + (d.getHours() < 12 ? " AM" : " PM");
+  }
   function clock(d, now) {
-    const hm = two(d.getHours()) + ":" + two(d.getMinutes());
-    if (d.toDateString() === now.toDateString()) return hm;
-    if (now - d < 6 * 86400e3 && now >= d) return DAYS[d.getDay()] + " " + hm;
+    const hm_ = hm(d);
+    if (d.toDateString() === now.toDateString()) return hm_;
+    if (now - d < 6 * 86400e3 && now >= d) return DAYS[d.getDay()] + " " + hm_;
     const md = MONTHS[d.getMonth()] + " " + d.getDate();
-    return d.getFullYear() === now.getFullYear() ? md + " " + hm : md + " " + d.getFullYear();
+    return d.getFullYear() === now.getFullYear() ? md + " " + hm_ : md + " " + d.getFullYear();
   }
   // A span of seconds: "12s", "2m 10s", "1h 5m", "3d".
   function span(s) {
@@ -48,7 +75,7 @@
     if (s < 86400) return Math.round(s / 3600) + "h ago";
     return Math.round(s / 86400) + "d ago";
   }
-  const full = new Intl.DateTimeFormat(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric",
+  const full = new Intl.DateTimeFormat(root.lang || undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric",
     hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
   const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const dayKey = (d) => d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate();
@@ -115,6 +142,10 @@
       for (const line of log.querySelectorAll(":scope > .day")) if (!lines.has(line)) line.remove();
     }
     barTime();
+    applyOpened();
+    // Read on another page past the New line: it goes.
+    const read = document.getElementById("read"), line = document.getElementById("unread");
+    if (read && line && Number(read.dataset.at || 0) >= Number(line.dataset.after || Infinity)) line.remove();
   }
 
   // New stamps arrive with log events and kept-session pages; "ago" goes stale, so stamps are written again
@@ -127,7 +158,9 @@
   setInterval(() => { if (!document.hidden) fill(); }, 30e3);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) fill(); });
   // The /times function, from its answer's HX-Trigger: the cookie is set already.
-  document.body.addEventListener("times", (ev) => { root.classList.toggle("times", !!(ev.detail && ev.detail.on)); fill(); });
+  document.body.addEventListener("times", (ev) => { shown(!!(ev.detail && ev.detail.on)); fill(); });
+  // The /hours function: its cookie is set; the page writes its times again.
+  document.body.addEventListener("clock", (ev) => { root.dataset.clock = (ev.detail && ev.detail.clock) || ""; hours = null; fill(); });
   // The copy bar of a cell: its time first, where it has one.
   let when = null, barCell = null;
   function barTime() {
@@ -143,16 +176,130 @@
     barCell = cell;
     fill();
   });
-  // T, while browsing the log (a cell is current), shows or hides them all for this page.
+  // T (the key table's "times", build/agent_keys.tl, which /keys changes), while browsing the log (a cell is
+  // current), shows or hides them all for this page.
+  let keys = window.agentKeys || {};
+  document.body.addEventListener("keys", (ev) => { if (ev.detail && typeof ev.detail === "object") keys = ev.detail; });
+  const keyOf = (ev) => { const k = ev.key === " " ? "Space" : ev.key;
+    return (ev.ctrlKey ? "C-" : "") + (ev.metaKey ? "M-" : "") + (ev.altKey ? "A-" : "") + (ev.shiftKey && k.length > 1 ? "S-" : "") + k; };
   document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "t" || ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
+    const list = Array.isArray(keys.times) ? keys.times : ["t"];
+    if (ev.repeat || !list.includes(keyOf(ev))) return;
     const at = ev.target;
     if (at instanceof Element && at.closest("input, textarea, select, [contenteditable], dialog")) return;
     if (!document.querySelector("#log .cur, #past .cur")) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    root.classList.toggle("times");
+    shown(root.dataset.times !== "on");
     fill();
   }, true);
+
+  // The page's id: the server gives each connection one (<span id="page" data-page>); every request names it, so
+  // the server can tell this page from the reader's others.
+  const pageId = () => { const el = document.getElementById("page"); return (el && el.dataset.page) || ""; };
+  document.body.addEventListener("htmx:configRequest", (ev) => { const id = pageId(); if (id && ev.detail && ev.detail.headers) ev.detail.headers["x-agent-page"] = id; });
+  const post = (path, form) => fetch(path, { method: "POST", credentials: "same-origin", keepalive: true,
+    headers: { "x-agent-ui": "1", "x-agent-page": pageId(), "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form).toString() }).catch(() => {});
+
+  // Reading. The log shown, its session, and the newest stamp scrolled into view: what the reader has seen of it.
+  const shownLog = () => { const past = document.getElementById("past"); return past && past.childElementCount ? past : document.getElementById("log"); };
+  const sessionOf = (log) => {
+    const sid = log.id === "past" ? document.querySelector("#pastbar .sid") : document.querySelector("#session .sid");
+    return sid ? sid.textContent.trim() : "";
+  };
+  const atOf = (t) => Math.floor(Date.parse(t.getAttribute("datetime") || "") / 1000) || 0;
+  function newestSeen(log) {
+    let best = 0;
+    const bottom = innerHeight;
+    for (const t of log.querySelectorAll("time.ts")) {
+      const box = (t.closest(".msg, details") || t).getBoundingClientRect();
+      if (box.top < bottom && atOf(t) > best) best = atOf(t);
+    }
+    return best;
+  }
+  const sent = {};
+  let readTimer = 0;
+  function read() {
+    if (document.hidden || readTimer) return;
+    readTimer = setTimeout(() => {
+      readTimer = 0;
+      if (document.hidden) return;
+      const log = shownLog(), session = sessionOf(log), at = newestSeen(log);
+      if (!session || !at || at <= (sent[session] || 0)) return;
+      sent[session] = at;
+      post("/ui/read", { session, at });
+    }, 1500);
+  }
+  addEventListener("scroll", read, { capture: true, passive: true });
+  document.body.addEventListener("htmx:sseMessage", read);
+  // Away and back: a New line above the first message that came while the page was hidden.
+  let leftAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    const log = document.getElementById("log");
+    if (document.hidden) {
+      leftAt = 0;
+      for (const t of log.querySelectorAll("time.ts")) leftAt = Math.max(leftAt, atOf(t));
+      return;
+    }
+    const first = leftAt ? [...log.querySelectorAll("time.ts")].find((t) => atOf(t) > leftAt) : null;
+    if (first) {
+      const old = document.getElementById("unread");
+      if (old) old.remove();
+      const line = document.createElement("div");
+      line.id = "unread";
+      line.className = "unread";
+      line.textContent = "New";
+      line.dataset.after = String(atOf(first));
+      topOf(first, log).before(line);
+    }
+    read();
+  });
+
+  // Open and shut by hand: a group of actions, a box's code or output. The server keeps it, so a reload and the
+  // reader's other devices draw it so. Only a toggle soon after a key or a click is the reader's: one the page
+  // parses open is not.
+  // What the server drew before a box was opened (the events it keeps for a reload) the page opens here, from
+  // <span id="opened" data-keys>, which the server sends each page and again when another page opens one.
+  let handAt = 0;
+  for (const name of ["pointerdown", "keydown"]) addEventListener(name, () => { handAt = Date.now(); }, { capture: true, passive: true });
+  function boxKey(d) {
+    if (d.matches("details.runs:not(.calls):not(.fns):not(.msg)")) {
+      const first = d.querySelector(".tool[id^='t-']");
+      return first ? "g:" + first.id : "";
+    }
+    if (d.matches("details.code, details.output")) {
+      const tool = d.closest(".tool[id^='t-']");
+      return tool ? tool.id + ":" + (d.classList.contains("code") ? "code" : "output") : "";
+    }
+    return "";
+  }
+  // Each box is set once, as it comes; all again only when the server's list changes (another page opened one).
+  let opened = {}, openedText = "", seen = new WeakSet();
+  function applyOpened() {
+    const el = document.getElementById("opened");
+    const text = (el && el.dataset.keys) || "";
+    if (text !== openedText) {
+      openedText = text;
+      seen = new WeakSet();
+      try { opened = JSON.parse(text || "{}") || {}; } catch { opened = {}; }
+    }
+    for (const d of document.querySelectorAll("#log details, #past details")) {
+      if (seen.has(d)) continue;
+      seen.add(d);
+      const key = boxKey(d);
+      if (key && key in opened && d.open !== !!opened[key]) d.open = !!opened[key];
+    }
+  }
+  document.addEventListener("toggle", (ev) => {
+    const d = ev.target;
+    if (!(d instanceof HTMLDetailsElement) || Date.now() - handAt > 1500) return;
+    const key = boxKey(d);
+    if (!key) return;
+    opened[key] = d.open;
+    post("/ui/open", { key, open: d.open ? "1" : "0" });
+  }, true);
+
   fill();
+  read();
 })();

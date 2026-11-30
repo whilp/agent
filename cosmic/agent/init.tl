@@ -192,6 +192,10 @@ local record Agent
     modules?: {string}
     --- The worker the run tool sends its snippets to (cosmic.agent.worker); nil for none.
     worker?: Worker.Set
+    --- What lays out a run call's code before it is kept, shown and run, so all three are the same code (`cosmic agent`
+    --- lays it out as `cosmic fix` does); it returns nil where it refuses the code. Nil keeps the code as the model wrote
+    --- it.
+    layout?: function(code: string): string?
     --- The MCP servers a snippet may call (cosmic.agent.mcp); nil for none.
     mcp?: AgentMcp.Set
     --- What pushes to the origin on GitHub and opens pull requests, for [`Host.git_push`] and [`Host.github_pr`]
@@ -430,6 +434,8 @@ local record Agent
     mut modules?: {string}
     --- The worker the run tool sends its snippets to (cosmic.agent.worker); nil for none.
     mut worker?: Worker.Set
+    --- What lays out a run call's code before it is kept ([`Agent.Options`] `layout`).
+    layout?: function(code: string): string?
     --- The MCP servers a snippet may call (cosmic.agent.mcp); nil for none.
     mut mcp?: AgentMcp.Set
     --- What pushes to the origin on GitHub and opens pull requests (cosmic.agent.github); nil for none.
@@ -1270,6 +1276,37 @@ local function nearly_spent(s: Agent.Session, spent: Spent): string?
     "you have."
 end
 
+--- Lays out the code of each run call in `content` (a reply's blocks) by `s.layout`, in place, before the reply is
+--- kept, as a copy of `content`: what is kept, shown and run is then the same code. Code the layout refuses stays as
+--- it was.
+local function lay_out_runs(s: Agent.Session, content?: {Json.Value}): {Json.Value}?
+  local layout = s.layout
+  if layout == nil or content == nil then return content end
+  local out: mut {Json.Value} = {}
+  for _, item in ipairs(content) do
+    local block, _ = Json.to_object(item)
+    local input, _ = Json.to_object(block and block["input"])
+    local code = input and input["code"]
+    local laid: string? = nil
+    if block ~= nil and block["type"] == "tool_use" and block["name"] == "run" and code is string then
+      local ok, got = pcall(layout, code)
+      if ok and got is string and got ~= "" and got ~= code then laid = got end
+    end
+    if block ~= nil and input ~= nil and laid ~= nil then
+      local given: mut {string: Json.Value} = {}
+      for k, v in pairs(input) do given[k] = v end
+      given["code"] = laid
+      local copy: mut {string: Json.Value} = {}
+      for k, v in pairs(block) do copy[k] = v end
+      copy["input"] = given
+      out[#out + 1] = copy
+    else
+      out[#out + 1] = item
+    end
+  end
+  return out
+end
+
 --- Runs the loop from where `s` is, until the model ends its turn, or
 --- its budget is spent.
 local function loop(s: Agent.Session): boolean, string
@@ -1292,7 +1329,8 @@ local function loop(s: Agent.Session): boolean, string
       if stopped(s) then return stop(s) end
       return false, why
     end
-    local content, _ = Json.to_array(reply["content"])
+    local reply_content, _ = Json.to_array(reply["content"])
+    local content = lay_out_runs(s, reply_content)
     local said = Json.array(content or {})
     -- An empty reply is no turn: the API takes no empty assistant message back.
     if #said > 0 then
@@ -1607,7 +1645,7 @@ function Agent.new(options: Agent.Options): Agent.Session
       { tools = tools, commands = options.commands == true, loads = options.modules }),
     where = options.where or Prompt.where(options.cwd, servers_of(options.mcp)), cwd = options.cwd,
     send = options.send, sandbox = options.sandbox, commands = options.commands == true, modules = options.modules,
-    worker = options.worker, mcp = options.mcp, github = options.github, sessions = options.sessions,
+    worker = options.worker, layout = options.layout, mcp = options.mcp, github = options.github, sessions = options.sessions,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,

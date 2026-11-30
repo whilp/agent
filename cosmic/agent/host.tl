@@ -911,6 +911,28 @@ function Host.session_propose(task: string, config: Config.Settings, reason: str
   return made
 end
 
+--- Asks the person to make a project named `name` ([`Host.projects`]), with its own meta session, saying why: the
+--- proposal's id. The project is made when the person approves, and its id comes as a prompt that begins
+--- "[proposal #n]". Only a meta session asks.
+function Host.project_propose(name: string, reason: string): integer
+  local got, why = Host.call("project.propose", { name = name, reason = reason })
+  local fields, _ = Json.to_object(got)
+  local given = if fields ~= nil then fields["id"] else nil end
+  local made = if given is number then math.tointeger(given) else nil end
+  if made == nil then
+    error("host: project_propose: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
+  end
+  return made
+end
+
+--- Sends `text` to the meta session of project `id` ([`Host.projects`]) as its next prompt, which begins
+--- "[from #<this session>]", as [`Host.session_send`] does: so the projects work together. Only a meta session sends;
+--- it raises where the project is this one, or has no meta session.
+function Host.project_send(id: integer, text: string)
+  local _, why = Host.call("project.send", { id = id, text = text })
+  if why ~= nil then error("host: project_send: " .. tostring(why), 2) end
+end
+
 --- Names this session `name` (at most 120 bytes; blank lets its name go), as the person sees it in the page and its
 --- palette. Raises outside a tree of sessions.
 function Host.session_rename(name: string)
@@ -1167,6 +1189,15 @@ end
 --- few KB.
 function Host.brief(s: Host.Session): string
   return History.line(s)
+end
+
+--- The projects, the first first (those archived too where `all`): {id, name, archived, sessions, active?, here}, here
+--- true for this session's. A typed history call reads this session's project alone unless q names another
+--- (`{project = id}`), `{everywhere = true}`, or a session, tree or parent.
+---
+---     for _, p in ipairs(Host.projects()) do print(p.id, p.name, p.sessions) end
+function Host.projects(all?: boolean): {History.Project}
+  return History.projects(history_run, all)
 end
 
 --- The children of session `id` (by default the root of this session's tree), archived or not, newest first.

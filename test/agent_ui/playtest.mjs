@@ -134,23 +134,24 @@ const essay = async () => {
   await prompt.hover();
   const when = p.locator("#cellbar .when");
   await when.waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
-  check(await when.isVisible() && /^\d\d:\d\d · (now|\d+m ago)$/.test(await when.textContent()), `hovering a prompt shows its time on its copy bar (${await when.textContent()})`);
-  check(/^\d\d:\d\d · \+\d+s$/.test(await p.locator("#log > .msg.md time.ts").last().textContent()), "a reply's stamp says how long after its prompt it came");
+  check(await when.isVisible() && /^\d{1,2}:\d\d( [AP]M)? · (now|\d+m ago)$/.test(await when.textContent()), `hovering a prompt shows its time on its copy bar (${await when.textContent()})`);
+  check(/^\d{1,2}:\d\d( [AP]M)? · \+\d+s$/.test(await p.locator("#log > .msg.md time.ts").last().textContent()), "a reply's stamp says how long after its prompt it came");
   check(/\d{4}/.test(await stamp.getAttribute("title")), "a stamp's title is its full date");
+  check(/agent_tz=[A-Za-z]/.test(await p.evaluate(() => document.cookie)), "the page tells the server its time zone in a cookie");
   await p.mouse.move(5, 5);
   // T, on a current cell, shows them all for the page, and again hides them.
   await p.focus("#text");
   await p.keyboard.press("ArrowUp");
   await p.waitForSelector("#log .cur");
   await p.keyboard.press("t");
-  check(await p.evaluate(() => document.documentElement.classList.contains("times")) && await stamp.isVisible(), "T on a current cell shows every stamp");
+  check(await p.evaluate(() => document.documentElement.dataset.times === "on") && await stamp.isVisible(), "T on a current cell shows every stamp");
   await p.keyboard.press("t");
   check(!(await stamp.isVisible()) && await p.inputValue("#text") === "", "T again hides them, and types nothing");
   await p.keyboard.press("Escape");
   await p.fill("#text", "/times on");
   await p.waitForSelector('#slash .item[data-complete="/times on"]');
   await p.keyboard.press("Enter");
-  await p.waitForFunction(() => document.documentElement.classList.contains("times"));
+  await p.waitForFunction(() => document.documentElement.dataset.times === "on");
   check(await stamp.isVisible() && /agent_times=on/.test(await p.evaluate(() => document.cookie)), "/times on shows every stamp and keeps it in a cookie");
   await p.reload();
   await p.waitForSelector("#link.up");
@@ -159,12 +160,25 @@ const essay = async () => {
   await p.fill("#text", "/times off");
   await p.waitForSelector('#slash .item[data-complete="/times off"]');
   await p.keyboard.press("Enter");
-  await p.waitForFunction(() => !document.documentElement.classList.contains("times"));
+  await p.waitForFunction(() => document.documentElement.dataset.times !== "on");
+  // /hours 24 writes 24-hour times; /clock auto goes back to the language's own.
+  await p.fill("#text", "/hours 24");
+  await p.waitForSelector('#slash .item[data-complete="/hours 24"]');
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.documentElement.dataset.clock === "24");
+  check(/^\d\d:\d\d · /.test(await stamp.textContent()), `/hours 24 writes 24-hour times (${await stamp.textContent()})`);
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  check(await p.evaluate(() => document.documentElement.dataset.clock) === "24", "a reload keeps /hours 24 (the server writes it)");
+  await p.fill("#text", "/hours auto");
+  await p.waitForSelector('#slash .item[data-complete="/hours auto"]');
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.documentElement.dataset.clock === "");
   // Days: a stamp from yesterday puts "Yesterday" above its turn and "Today" above the next day's first turn.
   const days = await p.evaluate(async () => {
     const t = document.querySelector("#log > .msg.user time.ts");
     t.setAttribute("datetime", new Date(Date.now() - 86400e3).toISOString());
-    document.body.dispatchEvent(new Event("htmx:afterSettle"));
+    document.body.dispatchEvent(new CustomEvent("htmx:afterSettle", { detail: {} })); // htmx's own events carry a detail
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)));
     return [...document.querySelectorAll("#log > .day")].map((d) => d.textContent);
   });
@@ -185,6 +199,20 @@ check(!(await group.evaluate((d) => d.open)) && !(await p.locator(".tool.ok").fi
 await shot(p, "run-group-shut");
 await group.locator(":scope > summary").click();
 check(await group.locator(".tool").count() === 2, "opening the group shows each snippet's box");
+// The server keeps what was opened by hand: a reload draws the group open; the page names itself on each request.
+{
+  const key = await group.evaluate((d) => "g:" + d.querySelector(".tool[id^='t-']").id);
+  const named = p.waitForRequest((r) => r.url().endsWith("/ui/open") && !!r.headers()["x-agent-page"], { timeout: 3000 }).catch(() => null);
+  await p.waitForTimeout(100);
+  check(!!(await named) || await p.evaluate(() => !!document.getElementById("page").dataset.page), "the page has an id from the server and names it");
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#log details.runs");
+  const again = await p.evaluate((k) => [...document.querySelectorAll("#log details.runs")].find((d) => { const t = d.querySelector(".tool[id^='t-']"); return t && "g:" + t.id === k; })?.open, key);
+  check(again === true, "a group opened by hand is open after a reload (the server keeps it)");
+  const r = await p.evaluate(() => fetch("/ui/sessions", { headers: { "x-agent-ui": "1", "hx-request": "true" } }).then((x) => x.text()));
+  check(!/>\d+ · new|new · /.test(r.match(/class="srow live[^"]*"[\s\S]*?<\/a>/)?.[0] || ""), "the session the page shows and has read is not new");
+}
 check(await group.locator(":scope > summary").evaluate((e) => getComputedStyle(e).position === "sticky" && getComputedStyle(e.parentElement).overflow !== "hidden"), "an open group's row sticks to the top, so a long one can be shut again");
 const ok = p.locator(".tool.ok").first();
 await ok.locator("details.output > summary").click();
@@ -219,6 +247,9 @@ await p.keyboard.press("Enter");
 await p.waitForFunction(() => document.body.textContent.includes("bytes more"), null, { timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 
+// The group opened by hand above stays open on the server: shut it by hand, as the key checks below expect.
+if (await group.evaluate((d) => d.open)) { await group.locator(":scope > summary").click(); await p.waitForTimeout(300); }
+
 // Steer and stop a slow turn.
 await p.fill("#text", "slow please");
 await p.keyboard.press("Enter");
@@ -235,9 +266,33 @@ check(await p.locator("#live").textContent() === "", "a stopped turn leaves no l
 // A failed turn.
 await p.fill("#text", "error now");
 await p.keyboard.press("Enter");
-await p.waitForSelector("#log .msg.bad >> text=429", { timeout: 4000 });
-check(true, "a failed turn shows its error");
+await p.waitForSelector("#log .runs.err .gs.bad", { timeout: 4000 });
+const rate = p.locator("#log .runs.err").nth((await p.locator("#log .runs.err").count()) - 1);
+check((await rate.locator("summary .name").textContent()) === "Rate limited by Anthropic", "a failed turn is one cell that says what went wrong: Rate limited by Anthropic");
+check(/429/.test(await rate.locator(".detail").textContent()) && !(await rate.evaluate((d) => d.open)), "the raw error is in the cell, shut");
+check(/Retry in \d+ s/.test(await rate.locator("button.retry").textContent()) && await rate.locator("button.retry").isDisabled(), "a rate limit's Retry waits out the time it names");
+check((await p.locator("#resume").textContent()).trim() === "", "a failed turn shows no separate Retry row");
 check((await p.getAttribute("#send", "aria-label")) === "Send", "after a failure the composer sends again");
+
+// Out of credit, with a call unanswered: one cell (the state, Add credit, Retry), the group ended; a retry that works updates it.
+await p.fill("#text", "out of funds");
+await p.keyboard.press("Enter");
+await p.waitForSelector("#log .runs.err .gs.bad >> text=Out of OpenRouter credit", { timeout: 4000 });
+const funds = p.locator("#log .runs.err").nth((await p.locator("#log .runs.err").count()) - 1);
+check(await rate.locator("button.retry").count() === 0, "a new prompt takes the Retry off the cell before it");
+check((await funds.locator("a.fix").textContent()) === "Add credit" && /^https:\/\/openrouter\.ai\//.test(await funds.locator("a.fix").getAttribute("href")), "out of credit links Add credit");
+check(!/https?:/.test(await funds.locator("summary").textContent()) && !/https?:/.test(await funds.locator(".detail").textContent()), "the cell shows no raw URL");
+await shot(p, "err-failed");
+const ended = p.locator("#log details.runs:not(.err)").last();
+check(/^Ran 1 action \(1 failed\)$/.test(await ended.locator("summary .name").textContent()) && await ended.locator(".gs.running").count() === 0, "a failed turn ends its actions group: no Running row stays");
+await funds.locator("button.retry").click();
+await p.waitForSelector("#log .runs.err .gs.ok >> text=Recovered after retry", { timeout: 4000 });
+check(await p.locator("#log .runs.err").count() === 2 && !(await funds.evaluate((d) => d.open)), "a retry that works updates the same cell in place, shut: Recovered after retry");
+check(/Out of OpenRouter credit/.test(await funds.locator("summary").textContent()), "the recovered cell still names what went wrong");
+await p.waitForSelector("#log .msg.assistant >> text=You said: resume", { timeout: 4000 });
+await shot(p, "err-recovered");
+await p.waitForSelector("#log .msg.assistant >> text=You said: resume", { timeout: 4000 });
+check((await p.getAttribute("#send", "aria-label")) === "Send", "the retried turn ends and the composer sends again");
 
 // The line: "/" lists the functions; Tab on one puts its name in the line and lists its values; Enter runs one.
 await p.focus("#text");
@@ -388,6 +443,9 @@ await p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
       if (!["400", "600"].includes(cs.fontWeight)) why.push("weight " + cs.fontWeight);
       if (fam === "IBM Plex Mono" && cs.fontStyle !== "normal") why.push("mono " + cs.fontStyle);
       if (/\d/.test(text) && !cs.fontVariantNumeric.includes("tabular-nums")) why.push("proportional figures");
+      // Mono inside a line of sans text is the line's size: the two Plex faces share x-height and cap height.
+      const up = e.parentElement && getComputedStyle(e.parentElement);
+      if (fam === "IBM Plex Mono" && getComputedStyle(e).display === "inline" && up && up.fontFamily.includes("IBM Plex Sans") && cs.fontSize !== up.fontSize) why.push(`inline mono ${cs.fontSize} in ${up.fontSize} text`);
       if (why.length) bad.add(`${e.tagName.toLowerCase()}.${[...e.classList].join(".")} "${text.slice(0, 20)}": ${why.join(", ")}`);
     }
     shut.forEach((d) => { d.open = false; });
@@ -586,6 +644,8 @@ if (process.env.SERVE_MATCH) {
     await p.keyboard.type(query);
     await p.waitForFunction((r) => document.querySelector("#slash .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(async () => console.log("DBG", query, p.url(), await p.locator("#slash").innerHTML()));
     await p.keyboard.press("Enter");
+    // Its run is done when its row goes (the row hears the answer's events, such as the new key table).
+    await p.waitForFunction(() => !document.querySelector("#slash .item"), null, { timeout: 5000 }).catch(() => {});
   };
   const note = (text) => p.waitForFunction((t) => new RegExp(t, "i").test(document.getElementById("model-chip").textContent), text, { timeout: 8000 }).then(() => true, () => false);
   await p.goto(origin + "/");
@@ -612,7 +672,7 @@ if (process.env.SERVE_MATCH) {
   const switched = await note("opus");
   const notice = (await p.textContent("#notice")) || "";
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
-  // ⌘2 (Ctrl+2) goes to the lowest-numbered session but the meta session (#3, asleep, which wakes), ⌘1 back to the
+  // Ctrl+2 goes to the lowest-numbered session but the meta session (#3, asleep, which wakes), Ctrl+1 back to the
   // meta session; a slot with no session leaves the page where it is.
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
@@ -648,6 +708,9 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.press("Control+9");
   await p.waitForTimeout(500);
   check(new URL(p.url()).pathname === "/", "a slot with no session leaves the page where it is");
+  await p.keyboard.press("Meta+2");
+  await p.waitForTimeout(500);
+  check(new URL(p.url()).pathname === "/", "⌘2 stays the browser's: the page does not go to a session");
   // /tutorial: a child of role tutorial, begun by a "[begin]" the log does not show.
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
@@ -836,6 +899,40 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.press("ArrowUp");
   await p.keyboard.press("Enter");
   check(await p.evaluate(() => document.querySelector("#log .cur").open === false), "Enter shuts the group");
+  // Levels: Shift+Space opens the cell a level at a time (the group, then its actions' boxes), then shuts it all.
+  const cellLevels = () => p.evaluate(() => {
+    const g = document.querySelector("#log .cur"), inner = [...g.querySelectorAll(".runbody details")];
+    return { group: g.open, inner: inner.length, open: inner.filter((d) => d.open).length };
+  });
+  await p.keyboard.press("Shift+Space");
+  const l1 = await cellLevels();
+  check(l1.group && l1.open === 0, "Shift+Space opens the group, its actions' boxes shut " + JSON.stringify(l1));
+  await p.keyboard.press("Shift+Space");
+  const l2 = await cellLevels();
+  check(l2.group && l2.inner > 0 && l2.open === l2.inner, "Shift+Space again opens its actions' boxes " + JSON.stringify(l2));
+  await p.keyboard.press("Shift+Space");
+  const l0 = await cellLevels();
+  check(!l0.group && l0.open === 0, "Shift+Space after the deepest level shuts it all " + JSON.stringify(l0));
+  // z does the same for the whole log, Z goes back a level.
+  const logLevels = () => p.evaluate(() => {
+    const groups = [...document.querySelectorAll("#log details.runs:not(.by-user)")];
+    const boxes = groups.flatMap((g) => [...g.querySelectorAll(".runbody details")]);
+    return { groups: groups.length, gopen: groups.filter((d) => d.open).length, boxes: boxes.length, bopen: boxes.filter((d) => d.open).length };
+  });
+  let lv = await logLevels();
+  for (let i = 0; i < 4 && !(lv.gopen === 0 && lv.bopen === 0); i++) { await p.keyboard.press("z"); lv = await logLevels(); }
+  check(lv.gopen === 0 && lv.bopen === 0, "z comes round to every group shut " + JSON.stringify(lv));
+  await p.keyboard.press("z");
+  lv = await logLevels();
+  check(lv.groups > 0 && lv.gopen === lv.groups && lv.bopen === 0, "z opens every group, the boxes shut " + JSON.stringify(lv));
+  await p.keyboard.press("z");
+  lv = await logLevels();
+  check(lv.gopen === lv.groups && lv.bopen === lv.boxes, "z again opens every box " + JSON.stringify(lv));
+  await p.keyboard.press("Shift+Z");
+  lv = await logLevels();
+  check(lv.gopen === lv.groups && lv.bopen === 0, "Z goes back a level " + JSON.stringify(lv));
+  await p.keyboard.press("Shift+Z");
+  check((await logLevels()).gopen === 0 && (await curOf())?.focused, "Z again shuts the groups, and a cell stays current");
   await p.keyboard.press("/");
   await p.keyboard.type("third quest");
   await p.keyboard.press("Escape");
@@ -846,6 +943,41 @@ if (process.env.SERVE_MATCH) {
   check(/third question/.test((await curOf()).text), "find takes a pattern");
   await p.keyboard.press("Escape");
   check(await curOf() === null && await p.evaluate(() => document.activeElement.id === "text"), "Esc in the log goes back to the line");
+  // /keys: the reader's own keys, kept in settings (AGENT_KEYS) and served in /keys.js; /keys reset gives back the defaults.
+  const runLine = async (query, row) => {
+    await p.fill("#text", "");
+    await p.focus("#text");
+    await p.keyboard.type(query);
+    await p.waitForFunction((r) => document.querySelector("#slash .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(() => {});
+    await p.keyboard.press("Enter");
+    // Its run is done when its row goes (the row hears the answer's events, such as the new key table).
+    await p.waitForFunction(() => !document.querySelector("#slash .item"), null, { timeout: 5000 }).catch(() => {});
+  };
+  await runLine("/keys down C-j ArrowDown", "/keys down C-j ArrowDown");
+  const served = () => p.evaluate(async () => (await fetch("/keys.js", { cache: "no-store" })).text());
+  for (let i = 0; i < 20 && !(await served()).includes('"down":["C-j","ArrowDown"]'); i++) await p.waitForTimeout(100);
+  check((await served()).includes('"down":["C-j","ArrowDown"]') && !(await p.evaluate(() => document.cookie)).includes("keys"), "/keys keeps the binding on the server, not in a cookie");
+  await p.waitForFunction(() => !document.querySelector(".htmx-request") && document.getElementById("slash").childElementCount === 0, null, { timeout: 5000 }).catch(() => {});
+  const ctrlJ = async () => {
+    await p.fill("#text", "");
+    await p.focus("#text");
+    await p.keyboard.press("ArrowUp");
+    await p.keyboard.press("ArrowUp");
+    const before = (await curOf()).i;
+    await p.keyboard.press("Control+j");
+    const after = (await curOf())?.i;
+    await p.keyboard.press("Escape");
+    return after === before + 1;
+  };
+  check(await ctrlJ(), "/keys down C-j ArrowDown: Ctrl+J goes down a cell");
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  check(await ctrlJ(), "the reader's keys stay after a reload");
+  await runLine("/keys reset", "/keys reset");
+  for (let i = 0; i < 20 && (await served()).includes("C-j"); i++) await p.waitForTimeout(100);
+  await p.waitForFunction(() => !document.querySelector(".htmx-request") && document.getElementById("slash").childElementCount === 0, null, { timeout: 5000 }).catch(() => {});
+  check(!(await ctrlJ()), "/keys reset gives back the defaults");
+  await p.fill("#text", "");
 
   // Copy: c a cell as Markdown, C as rich text; the bar over a hovered cell; "copy" over a code block.
   await p.fill("#text", "show me markdown");
@@ -871,6 +1003,16 @@ if (process.env.SERVE_MATCH) {
   await md.scrollIntoViewIfNeeded();
   await md.locator("p").first().hover();
   check(await p.isVisible("#cellbar") && await p.locator("#cellbar button").count() === 2, "a hovered cell shows md and html");
+  {
+    // The bar is part of the cell, in the gap above it: it scrolls with the cell, so it cannot lag.
+    const at = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); const b = bar.getBoundingClientRect(), c = cell.getBoundingClientRect(); return { inCell: !!cell, above: b.bottom <= c.top + 1, right: Math.abs(b.right - c.right) < 2 }; });
+    check(at.inCell && at.above && at.right, "the cell's bar sits in the gap above its top right " + JSON.stringify(at));
+    const before = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return bar.getBoundingClientRect().top - cell.getBoundingClientRect().top; });
+    await p.evaluate(() => { document.getElementById("scroller").scrollTop -= 120; });
+    const after = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return bar.getBoundingClientRect().top - cell.getBoundingClientRect().top; });
+    check(before === after, "the bar moves with its cell as the log scrolls");
+    await md.locator("p").first().hover();
+  }
   await shot(p, "cellbar");
   await p.evaluate(() => navigator.clipboard.writeText(""));
   const bar = await p.locator("#cellbar").boundingBox();
@@ -885,7 +1027,9 @@ if (process.env.SERVE_MATCH) {
   await p.mouse.move(cbox.x + 4, cbox.y + cbox.height / 2, { steps: 2 });
   await p.click("#codebar button");
   const code = await p.evaluate(() => navigator.clipboard.readText());
-  check(code.length > 0 && code === (await pre.textContent()).replace(/\n$/, ""), "copy over a code block copies its code alone");
+  const preText = await pre.evaluate((el) => { const c = el.cloneNode(true); for (const b of c.querySelectorAll("#codebar")) b.remove(); return c.textContent; });
+  check(code.length > 0 && code === preText.replace(/\n$/, ""), "copy over a code block copies its code alone");
+  check(await p.evaluate(() => { const bar = document.getElementById("codebar"), pre = bar.closest("pre"); return !!pre && getComputedStyle(bar).position === "absolute"; }), "the code bar is part of its code block, so it scrolls with it");
   await p.focus("#text");
 
   // The prompt menu: a right click on a prompt offers copy, edit and resend, and fork.

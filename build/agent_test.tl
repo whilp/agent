@@ -504,7 +504,7 @@ local function test_rpc_children_start_and_tell_child_sessions()
   assert(spawned ~= nil, r.out)
   assert(r.out:find('{"from":1,"id":' .. spawned .. ',"text":"and the lines","type":"tell"}', 1, true) ~= nil, r.out)
   assert(said(a, 2):find("that is this session", 1, true) ~= nil, said(a, 2))
-  assert(said(a, 2):find("no session 99 in this directory", 1, true) ~= nil, said(a, 2))
+  assert(said(a, 2):find("no session 99 in this project", 1, true) ~= nil, said(a, 2))
   assert(agent_fixture.said_whole(a, 1):find("are all siblings, this one too", 1, true) ~= nil)
   local plain: Api
   r, plain = cli({ "rpc" }, KEYED, { { content = { run_call("t1", 'local ok, why = pcall(Host.session_start, "x")\nprint(ok, why)') },
@@ -512,6 +512,60 @@ local function test_rpc_children_start_and_tell_child_sessions()
   assert(r.out:find('"type":"spawn"', 1, true) == nil, r.out)
   assert(said(plain, 2):find("is of no tree of sessions", 1, true) ~= nil, said(plain, 2))
   assert(agent_fixture.said_whole(plain, 1):find("all siblings", 1, true) == nil)
+end
+
+--- A meta session started in a project with --project starts its sessions there, and tells no session of another.
+local function test_rpc_project_holds_the_sessions_its_meta_session_starts()
+  home = scratch()
+  local db = assert(Sessions.open(home .. "/.local/share/cosmic/agent/sessions.db"))
+  local other = assert(Sessions.start(db, home, "m", 0))
+  assert(Sessions.new_project(db, "web", 0) == 2)
+  assert(db:close())
+  local code = 'local id = Host.session_start("count the files")\n' ..
+    'local far, far_why = pcall(Host.session_send, ' .. tostring(other) .. ', "x")\n' ..
+    'print(id, far, far_why, #Host.sessions().items, #Host.sessions({ everywhere = true }).items)'
+  local r, a = cli({ "rpc", "--children", "--new", "--project", "web" }, KEYED,
+    { { content = { run_call("t1", code) }, stop_reason = "tool_use" }, text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(r.code == 0, r.out .. r.err)
+  assert(kept_count("SELECT count(*) FROM sessions WHERE project = 2") == 2, r.out)
+  assert(said(a, 2):find("no session " .. tostring(other) .. " in this project", 1, true) ~= nil, said(a, 2))
+  -- The history reads are of the project: 2 sessions in it, 3 in every project (the JSON escapes the tabs).
+  assert(said(a, 2):find("\\t2\\t3\\n", 1, true) ~= nil, said(a, 2))
+  local refused = cli({ "rpc", "--new", "--project", "nope" }, KEYED, {}, {})
+  assert(refused.code ~= 0 and refused.err:find("no project nope", 1, true) ~= nil, refused.err)
+end
+
+--- A meta session asks the person for a project, and tells another project's meta session; a sibling does neither.
+local function test_rpc_meta_session_proposes_a_project_and_tells_another()
+  home = scratch()
+  local db = assert(Sessions.open(home .. "/.local/share/cosmic/agent/sessions.db"))
+  assert(Sessions.new_project(db, "web", 0) == 2)
+  -- In the directory the rpc runs in, as a project's meta session is found by its directory.
+  local web_meta = assert(Sessions.start(db, assert(Fs.absolute(".")), "m", 0, nil, 2))
+  assert(Sessions.set_config(db, web_meta, { role = Sessions.META }))
+  assert(Sessions.new_project(db, "empty", 0) == 3)
+  assert(db:close())
+  local code = 'local p = Host.project_propose("docs", "the docs need a home")\n' ..
+    'Host.project_send(2, "how is the login form?")\n' ..
+    'local same, same_why = pcall(Host.project_propose, "WEB", "x")\n' ..
+    'local none, none_why = pcall(Host.project_send, 3, "x")\n' ..
+    'local here, here_why = pcall(Host.project_send, 1, "x")\n' ..
+    'print(p, same_why, none_why, here_why)'
+  local r, a = cli({ "rpc", "--children" }, KEYED, { { content = { run_call("t1", code) }, stop_reason = "tool_use" },
+    text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(r.code == 0, r.out .. r.err)
+  assert(r.out:find('"kind":"project"', 1, true) ~= nil and r.out:find('"task":"docs"', 1, true) ~= nil, r.out)
+  assert(r.out:find('"id":' .. tostring(web_meta) .. ',"text":"how is the login form?","type":"tell"', 1, true) ~= nil, r.out)
+  assert(kept_count("SELECT count(*) FROM proposals WHERE kind = 'project' AND task = 'docs'") == 1)
+  local told = said(a, 2)
+  assert(told:find("there is a project WEB already (2)", 1, true) ~= nil, told)
+  assert(told:find("project 3 has no meta session", 1, true) ~= nil, told)
+  assert(told:find("that is this project", 1, true) ~= nil, told)
+  local sibling: Api
+  r, sibling = cli({ "rpc", "--root", tostring(web_meta) }, KEYED, { { content = { run_call("t1",
+    'local ok, why = pcall(Host.project_propose, "x", "y")\nprint(ok, why)') }, stop_reason = "tool_use" }, text_reply("done") },
+    { '{"type":"prompt","text":"go"}' })
+  assert(said(sibling, 2):find("only a meta session", 1, true) ~= nil, said(sibling, 2))
 end
 
 --- The root asks the person to change a child's config or to start one with a config: each is kept as a proposal and

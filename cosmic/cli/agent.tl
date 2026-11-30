@@ -185,6 +185,8 @@ local fork: Flags.Option = { about = "copy the newest session here, or --session
     "and go on in the copy" }
 local session: Flags.Option = { value = "id", about = "go on with the session of this id" }
 local parent: Flags.Option = { value = "id", about = "with --new: start the session as a child of the session of this id" }
+local project: Flags.Option = { value = "id|name", about = "with --new: start the session in this project " ..
+    "(default the first, home; under --root, the meta session's)" }
 local sandbox: Flags.Option = { value = "mode", about = "what the tools may change",
   choices = { "write", "read", "off" }, default = "write" }
 local network: Flags.Option = { about = "let snippets (cosmic.fetch, cosmic.http) and their programs reach the network" }
@@ -208,7 +210,7 @@ local mcp: Flags.Option = { value = "file",
 local function session_spec(): mut {string: Flags.Option}
   return {
     ["--model"] = model, ["--provider"] = provider, ["--effort"] = effort, ["--continue"] = continue_, ["--session"] = session,
-    ["--new"] = new, ["--fork"] = fork, ["--parent"] = parent,
+    ["--new"] = new, ["--fork"] = fork, ["--parent"] = parent, ["--project"] = project,
     ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant, ["--mcp"] = mcp,
     ["--commands"] = commands, ["--modules"] = modules, ["--budget"] = budget, ["--role"] = role,
   }

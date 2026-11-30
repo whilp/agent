@@ -23,7 +23,17 @@ local record Palette
     state: string
   end
 
-  --- What [`Palette.items`] reads.
+  --- A project, as the palette lists it.
+  record Project
+    id: integer
+    name: string
+    --- How many sessions it holds, not archived.
+    sessions: integer
+    --- Whether the page is in it.
+    here: boolean
+  end
+
+  --- What [`Palette.items`] reads. The sessions are the page's project's alone.
   record Input
     --- The search as typed.
     q: string
@@ -34,6 +44,10 @@ local record Palette
     --- Whether every message shows its time ("on") or only on hover and on the marked prompt ("off", the default),
     --- from the page's cookie.
     times?: string
+    --- The AGENT_KEYS setting: the reader's own keys ([`build.agent_keys`]).
+    keys?: string
+    --- How times are written: "12", "24", or "" (the locale's own), from the page's cookie.
+    clock?: string
     --- The page's live session.
     view: View.State
     --- Whether the page's live session may be put to sleep (any but the meta session).
@@ -63,6 +77,10 @@ local record Palette
     events?: boolean
     --- Whether the server can read OpenRouter's usage ([`build.agent_usage`]): the Usage function is offered.
     usage?: boolean
+    --- The projects, the page's marked `here`; nil or empty where the server keeps none.
+    projects?: {Palette.Project}
+    --- Whether the server may make a project.
+    can_project?: boolean
   end
 
   items: function(input: Palette.Input): {View.Item}
@@ -72,7 +90,9 @@ end
 
 function Palette.called(name?: string, first: string): string
   if name ~= nil and name ~= "" then return name end
-  return first
+  -- Not the reader's local time that serve adds last to a prompt ("[sent ...]").
+  local words = first:gsub("%s*%[sent [^%]]*%]%s*$", "")
+  return words
 end
 local called = Palette.called
 
@@ -247,6 +267,26 @@ function Palette.items(input: Palette.Input): {View.Item}
         cols = session_cols(one), words = "open switch session read " .. one.model, method = "get", url = url, target = "#past", push = url })
     end
   end
+  -- The other projects: each opens its meta session's page.
+  for _, one in ipairs(input.projects or {}) do
+    if not one.here then
+      add({ group = "Project", label = one.name, hint = plural.count(one.sessions, "session"),
+        words = "project switch go open", method = "get", url = "/p/" .. tostring(one.id), target = "#past" })
+    end
+  end
+  local project_name = (q:match("^%s*[Pp]roject%s+(.-)%s*$") or "")
+  if input.can_project == true and project_name ~= "" then
+    local known = false
+    for _, one in ipairs(input.projects or {}) do
+      if one.name:lower() == project_name:lower() or tostring(one.id) == project_name then
+        known = true
+      end
+    end
+    if not known then
+      add({ group = "Project", label = "New project: " .. project_name, hint = "with its own meta session",
+        words = "project new make create", method = "post", cmd = "project", arg = project_name })
+    end
+  end
   -- How hard the next turn thinks.
   for _, e in ipairs({ "low", "medium", "high", "xhigh", "max" }) do
     add({ group = "Effort", label = "Effort: " .. e, hint = if view.effort == e then "current" else "" end,
@@ -271,6 +311,13 @@ function Palette.items(input: Palette.Input): {View.Item}
     words = "on times timestamps clock dates", method = "post", cmd = "times", arg = "on" })
   add({ group = "Times", label = "Times: hover to see", hint = if always then nil else "current" end,
     words = "off times timestamps dates hover hide", method = "post", cmd = "times", arg = "off" })
+  local clock = input.clock or ""
+  add({ group = "Clock", label = "Clock: 24-hour", hint = if clock == "24" then "current" else nil end,
+    words = "24 clock hours time format", method = "post", cmd = "clock", arg = "24" })
+  add({ group = "Clock", label = "Clock: 12-hour", hint = if clock == "12" then "current" else nil end,
+    words = "12 clock hours am pm time format", method = "post", cmd = "clock", arg = "12" })
+  add({ group = "Clock", label = "Clock: automatic", hint = if clock == "" then "current" else nil end,
+    words = "auto clock hours time format locale", method = "post", cmd = "clock", arg = "auto" })
   -- Last, so that Enter on a search that names something else does that: a session with the search as its task.
   local task = q:match("^%s*(.-)%s*$") or ""
   local new_name = task:match("^[Rr]ename%s+(.-)$")

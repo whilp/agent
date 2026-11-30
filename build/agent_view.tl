@@ -74,6 +74,23 @@ local record View
     mut fn_n: integer
     --- The calls the page ran that printed a function row, so the prompt after them does not show them again.
     shown: mut {string: boolean}
+    --- The failed turn's cell ([`View.failure`]), nil for none: a retry updates it in place. The last id used, and
+    --- whether a retry of it is on (Serve's resume, a `retry` line) and has shown nothing yet.
+    mut err?: View.Failure
+    mut err_seq: integer
+    mut retrying: boolean
+  end
+
+  --- What a failed turn's cell says: a short state ("Out of OpenRouter credit"), a link that fixes it ("" for none),
+  --- the raw error (shown when the cell opens), the seconds to wait before Retry, and how many tries failed.
+  record Failure
+    mut id: integer
+    mut head: string
+    mut link: string
+    mut url: string
+    mut detail: string
+    mut wait: string
+    mut tries: integer
   end
 
   --- A group of run calls (snippets): how many, how many have answered, how many failed, the newest one's first line.
@@ -85,6 +102,10 @@ local record View
     --- The boxes drawn, newest last, so the group can be drawn whole again when its second joins.
     boxes: mut {string}
   end
+
+  --- What the reader opened or shut by hand, by key ("t-<id>:code", "t-<id>:output", "g:t-<id>" for a group by its
+  --- first box): true open, false shut. Serve sets it from what it keeps; boxes and groups are drawn so.
+  mut opened: mut {string: boolean}
 
   --- One SSE event for the page.
   record Out
@@ -155,6 +176,20 @@ local record View
     can_continue: boolean
     can_archive: boolean
     here: boolean
+    --- The page's address of it, where it is not `/s/<id>` (`/` for the server's first meta session).
+    url?: string
+    --- Whether it holds messages kept after the reader last read it.
+    unread?: boolean
+  end
+
+  --- A project, as `/projects` lists it.
+  record Project
+    id: integer
+    name: string
+    --- How many sessions it holds, not archived.
+    sessions: integer
+    --- Whether the page is in it.
+    here: boolean
   end
 
   --- A state for a live session that has shown nothing yet.
@@ -165,7 +200,9 @@ local record View
   palette: function(items: {View.Item}, query: string): string
   --- A function's result as the log shows it ([`View.fn`]), and `/sessions`'s list.
   fn: function(name: string, body: string, id?: integer, shut?: boolean): string
-  fn_sessions: function(rows: {View.Row}, now?: integer): string
+  fn_sessions: function(rows: {View.Row}, now?: integer, zone?: Time.Zone): string
+  --- `/projects`'s list: each project, a link to its meta session (`/p/<id>`).
+  fn_projects: function(projects: {View.Project}): string
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
   --- The page's themes; the first is the main one.
@@ -183,9 +220,9 @@ local record View
   --- A kept session's messages as the live log draws them, with no bar.
   history: function(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): string
   --- The same, its top-level parts one by one.
-  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}): {string}
+  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {string}
   --- The session list.
-  sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer): string
+  sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer, zone?: Time.Zone): string
   --- One session's detail view, with what may be done with it.
   info: function(row: View.Row): string
   --- The settings dialog's forms, with `note` over them. The one named `at` (a key's name) is marked for the page
@@ -255,10 +292,15 @@ local record View
   model_name: function(id: string): string
   --- How long ago a UTC time ("2026-11-28 18:00:00") was, from `now` (Unix time): "5 min ago", "3 h ago", "2 d ago",
   --- else its day; "" for "".
-  ago: function(started: string, now: integer): string
+  ago: function(started: string, now: integer, zone?: Time.Zone): string
+  --- The line above what came after the reader last read: `<div id="unread" class="unread">`.
+  UNREAD: string
   --- A function's result added to the log: the newest of a run of them shows open, the ones before fold into one
   --- shut "Ran N actions" row (hx-swap-oob parts move them).
   fn_add: function(state: View.State, name: string, body: string): string
+  --- A failed turn's error as its cell says it: a short state by what went wrong (no credit, a refused key, a rate
+  --- limit, an overloaded or failing server, no network), a link that fixes it where there is one, the raw words.
+  failure: function(why: string, model?: string): View.Failure
   --- A group of actions as its row says it: "Running 3 actions", "Ran 3 actions", "Ran 3 actions (1 failed)".
   actions_name: function(n: integer, done: boolean, failures?: integer): string
   --- The send and stop buttons and the status line; `live` is false once the session has ended.
@@ -267,10 +309,13 @@ end
 
 View.LIMIT = 8000
 
+View.opened = {}
+View.UNREAD = '<div id="unread" class="unread">New</div>'
+
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
     changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {}, now = 0,
-    fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {} }
+    fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {}, err_seq = 0, retrying = false }
 end
 
 function View.escape(text: string): string
@@ -279,6 +324,9 @@ end
 local esc = View.escape
 
 function View.user(text: string, pictures?: string, shown?: {string: boolean}): string
+  -- The reader's local time, which serve adds last for the session ("[sent Sun 2026-11-29 16:17 PST, ...]"): the
+  -- stamp shows it already.
+  text = text:gsub("\n\n%[sent [^\n%]]*%]$", "")
   -- The calls the page ran before this prompt ("[you ran /model haiku]" lines, from serve): each a quiet line above it,
   -- but those the log shows already as function rows (`shown`).
   local calls: mut {string} = {}
@@ -463,20 +511,26 @@ local function days_from_civil(y: integer, m: integer, d: integer): integer
   return era * 146097 + doe - 719468
 end
 
-function View.ago(started: string, now: integer): string
+--- A UTC time ("2026-11-28 18:00:00") as Unix time, nil where it is not one.
+local function started_at(started: string): integer?
   local y, mo, d, h, mi, se = started:match("^(%d+)%-(%d+)%-(%d+)[ T](%d+):(%d+):(%d+)")
-  if y == nil or mo == nil or d == nil or h == nil or mi == nil or se == nil then
-    return started:sub(1, 10)
-  end
+  if y == nil or mo == nil or d == nil or h == nil or mi == nil or se == nil then return nil end
   local function n(text: string): integer return math.tointeger(tonumber(text)) or 0 end
-  local at = days_from_civil(n(y), n(mo), n(d)) * 86400 + n(h) * 3600 + n(mi) * 60 + n(se)
+  return days_from_civil(n(y), n(mo), n(d)) * 86400 + n(h) * 3600 + n(mi) * 60 + n(se)
+end
+
+function View.ago(started: string, now: integer, zone?: Time.Zone): string
+  local at = started_at(started)
+  if at == nil then return started:sub(1, 10) end
+  -- Its day is the reader's, in `zone` (the page's, from its agent_tz cookie), UTC's where none is given.
+  local day = Time.format_date(at * 1000000000, zone)
   local age = now - at
-  if age < 0 then return started:sub(1, 10) end
+  if age < 0 then return day end
   if age < 60 then return "just now" end
   if age < 3600 then return tostring(age // 60) .. " min ago" end
   if age < 86400 then return tostring(age // 3600) .. " h ago" end
   if age < 7 * 86400 then return tostring(age // 86400) .. " d ago" end
-  return started:sub(1, 10)
+  return day
 end
 
 function View.meta(state: View.State): string
@@ -584,16 +638,14 @@ end
 
 --- The lines of a diff as HTML, and how many it adds and takes out.
 local function diff_html(lines: {string}, lang?: string): string, integer, integer
-  local out: mut {string} = {}
   local added, removed = 0, 0
   for _, line in ipairs(lines) do
     local first = line:sub(1, 1)
     if line:sub(1, 2) ~= "@@" then
       if first == "+" then added = added + 1 elseif first == "-" then removed = removed + 1 end
     end
-    out[#out + 1] = Highlight.diff_line(line, lang)
   end
-  return table.concat(out, "\n"), added, removed
+  return Highlight.diff_rows(lines, lang), added, removed
 end
 
 --- One file's change: its replacements as a diff, open where it is short.
@@ -745,6 +797,16 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
       meta = human.count(count_lines(text), "line")
     end
   end
+  -- What the reader opened or shut by hand stays so.
+  for _, kind in ipairs({ "code", "output" }) do
+    local want = View.opened["t-" .. id .. ":" .. kind]
+    if want ~= nil then
+      local tag = '<details class="' .. kind .. '"'
+      local with = tag .. (if want then " open" else "" end) .. ">"
+      body = body:gsub("^" .. tag .. "[^>]*>", with, 1)
+      out = out:gsub(tag:gsub("%p", "%%%0") .. "[^>]*>", (with:gsub("%%", "%%%%")), 1)
+    end
+  end
   local status = if result == nil then "…" elseif failed then "✗" else "✓" end
   return '<div class="tool ' .. state .. '" id="t-' .. id .. '"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. ">" ..
     '<div class="head"><span class="st">' .. status .. '</span><span class="name">' .. esc(name) .. "</span>" ..
@@ -779,16 +841,161 @@ local function group_head(id: integer, g: View.Group, oob?: boolean): string
   local live = g.done < g.n
   local state = if live then "running" elseif g.bad > 0 then "bad" else "ok" end
   local status = if live then "…" elseif g.bad > 0 then "✗" else "✓" end
-  return '<span class="gs ' .. state .. '" id="g-' .. tostring(id) .. '-sum"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. '><span class="st">' .. status .. '</span>' ..
+  local attrs = 'id="g-' .. tostring(id) .. '-sum"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end)
+  -- An action joins a group whose others have all answered: the row keeps saying what it said ("Ran 2 actions",
+  -- ✓) for a moment before it says Running (app.css, .was), so a fast one goes from Ran 2 to Ran 3 with no blip.
+  if live and g.n > 1 and g.done == g.n - 1 then
+    local was = if g.bad > 0 then "bad" else "ok" end
+    return '<span class="gs running was-' .. was .. '" ' .. attrs .. '><span class="st">' .. (if g.bad > 0 then "✗" else "✓" end) ..
+      '</span><span class="name"><span class="was">' .. esc(View.actions_name(g.n - 1, true, g.bad)) .. '</span><span class="now">' ..
+      esc(View.actions_name(g.n, false)) .. "</span></span></span>"
+  end
+  return '<span class="gs ' .. state .. '" ' .. attrs .. '><span class="st">' .. status .. '</span>' ..
     '<span class="name">' .. esc(View.actions_name(g.n, not live, g.bad)) .. "</span></span>"
 end
 
 --- A closed group row around its boxes.
 local function group_html(id: integer, g: View.Group, boxes: string): string
   -- Always shut: snippets run quietly, the row says how many and what is running.
-  return '<details class="runs" id="g-' .. tostring(id) .. '"' ..
+  -- Shut unless the reader opened it by hand (by its first box: a group's id differs from run to run).
+  local first = boxes:match('id="(t%-[^"]+)"')
+  local open = first ~= nil and View.opened["g:" .. first] == true
+  return '<details class="runs" id="g-' .. tostring(id) .. '"' .. (if open then " open" else "" end) ..
     '><summary>' .. group_head(id, g) .. '</summary><div class="runbody" id="g-' ..
     tostring(id) .. '-body">' .. boxes .. "</div></details>"
+end
+
+--- Who served the turn, by the error's words or else the model's name (a maker/model name is OpenRouter's).
+local function provider_of(lower: string, model: string): string
+  if lower:find("openrouter", 1, true) ~= nil then return "OpenRouter" end
+  if lower:find("anthropic", 1, true) ~= nil then return "Anthropic" end
+  return if model:find("/", 1, true) ~= nil then "OpenRouter" else "Anthropic" end
+end
+
+local CREDIT: {string: string} = {
+  OpenRouter = "https://openrouter.ai/settings/credits",
+  Anthropic = "https://console.anthropic.com/settings/billing",
+}
+
+local NETWORK = { "timed out", "timeout", "could not connect", "couldn't connect", "connection", "resolve", "network",
+  "unreachable", "stalled", "no route", "tls", "handshake", "reset by peer", "eof" }
+
+function View.failure(why: string, model?: string): View.Failure
+  local lower = why:lower()
+  local who = provider_of(lower, model or "")
+  local status = math.tointeger(tonumber(why:match("HTTP (%d%d%d)") or why:match("^(%d%d%d)%f[%D]") or ""))
+  local f: View.Failure = { id = 0, head = "The turn failed", link = "", url = "", detail = why,
+    wait = why:match("try again in (%d+) ?s") or "", tries = 1 }
+  if status == 402 or lower:find("credit balance", 1, true) ~= nil or lower:find("no credit", 1, true) ~= nil or
+      lower:find("insufficient credit", 1, true) ~= nil or lower:find("insufficient_quota", 1, true) ~= nil then
+    f.head, f.link, f.url = "Out of " .. who .. " credit", "Add credit", CREDIT[who]!
+  elseif status == 401 or status == 403 then
+    f.head = who .. " refused the key"
+  elseif status == 429 or lower:find("rate limit", 1, true) ~= nil or lower:find("rate_limit", 1, true) ~= nil then
+    f.head = "Rate limited by " .. who
+  elseif status == 529 or lower:find("overloaded", 1, true) ~= nil then
+    f.head = who .. " is overloaded"
+  elseif status ~= nil and status >= 500 then
+    f.head = who .. " had a server error"
+  elseif status == nil then
+    for _, word in ipairs(NETWORK) do
+      if lower:find(word, 1, true) ~= nil then
+        f.head = "Could not reach " .. who
+        break
+      end
+    end
+    if lower:find("stream failed", 1, true) ~= nil then f.head = "The reply stopped part way" end
+  end
+  return f
+end
+
+--- Raw words with each URL a link named by its host: the cell's detail shows no raw URL.
+local function linked(text: string): string
+  local out: mut {string} = {}
+  local at = 1
+  while true do
+    local s, e = text:find("https?://[%w%-%._~:/%?#@!%$&%*%+,;=%%]+", at)
+    if s == nil or e == nil then break end
+    local url = text:sub(s, e)
+    local trail = url:match("[%.,;:]+$") or ""
+    url = url:sub(1, #url - #trail)
+    local host = url:match("^https?://([^/%?#]+)") or url
+    out[#out + 1] = esc(text:sub(at, s - 1)) .. '<a href="' .. Html.raw_attr(Html.escape_attr(url)) ..
+      '" target="_blank" rel="noopener">' .. esc(host) .. "</a>" .. esc(trail)
+    at = e + 1
+  end
+  out[#out + 1] = esc(text:sub(at))
+  return table.concat(out)
+end
+
+--- A failed turn's cell, by its state: "failed" (a ✗, what went wrong, the link that fixes it, Retry), "retrying" (a
+--- pulse) or "recovered" (a ✓); shut, with the raw error inside. `oob` swaps it in place of the one drawn before.
+local function failure_cell(f: View.Failure, mode: string, oob?: boolean, retry?: boolean): string
+  local cls = if mode == "retrying" then "running" elseif mode == "recovered" then "ok" else "bad" end
+  local st = if mode == "retrying" then "…" elseif mode == "recovered" then "✓" else "✗" end
+  local head = if mode == "retrying" then "Retrying" elseif mode == "recovered" then "Recovered after retry" else f.head end
+  local tries = if f.tries > 1 then '<span class="meta">' .. plural.count(f.tries, "try", "tries") .. "</span>" else "" end
+  if mode == "recovered" then
+    tries = '<span class="meta">' .. esc(f.head) .. (if f.tries > 1 then ", " .. plural.count(f.tries, "try", "tries") else "" end) .. "</span>"
+  end
+  local acts = ""
+  if mode == "failed" then
+    if f.link ~= "" then
+      acts = '<a class="fix" href="' .. Html.raw_attr(Html.escape_attr(f.url)) .. '" target="_blank" rel="noopener">' .. esc(f.link) .. "</a>"
+    end
+    if retry ~= false then
+      acts = acts .. '<button type="button" class="retry" hx-post="/ui/resume" hx-swap="none" hx-disabled-elt="this"' ..
+        (if f.wait ~= "" then ' data-wait="' .. f.wait .. '"' else "" end) .. ">Retry</button>"
+    end
+  end
+  local id = "err-" .. tostring(f.id)
+  return '<details class="runs err" id="' .. id .. '"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) ..
+    '><summary><span class="gs ' .. cls .. '"><span class="st">' .. st .. '</span><span class="name">' .. esc(head) ..
+    "</span>" .. tries .. acts .. '</span></summary><div class="runbody"><div class="detail">' .. linked(f.detail) ..
+    "</div></div></details>"
+end
+
+--- A retry is on (Serve sent resume): the failed turn's cell says Retrying, and the turn is on.
+local function retry_started(state: View.State): string
+  state.busy = true
+  state.replied = false
+  local f = state.err
+  if f == nil then return View.actions(state, true) end
+  state.retrying = true
+  return failure_cell(f, "retrying", true) .. clear_resume() .. View.actions(state, true)
+end
+
+--- The retried turn came back (its first words or call, or an end that went well): its cell says so, and shuts.
+local function recovered(state: View.State): string
+  local f = state.err
+  if f == nil or not state.retrying then return "" end
+  state.err, state.retrying = nil, false
+  return failure_cell(f, "recovered", true)
+end
+
+--- The failed cell loses its Retry: a new prompt, not a retry, came after it.
+local function failure_settled(state: View.State): string
+  local f = state.err
+  if f == nil then return "" end
+  state.err, state.retrying = nil, false
+  return failure_cell(f, "failed", true, false)
+end
+
+--- A turn that failed ends its open groups: a call that never answered counts as failed, so no row keeps saying Running.
+local function end_groups(state: View.State): string
+  local out: mut {string} = {}
+  for gid, g in pairs(state.groups) do
+    if g.done < g.n then
+      g.bad = g.bad + (g.n - g.done)
+      g.done = g.n
+      out[#out + 1] = group_head(gid, g, true)
+    end
+  end
+  for id in pairs(state.owner) do state.owner[id] = nil end
+  for id in pairs(state.slot) do state.slot[id] = nil end
+  for id in pairs(state.tools) do state.tools[id] = nil end
+  while #state.pending > 0 do table.remove(state.pending) end
+  return table.concat(out)
 end
 
 --- The assistant's message as parts: its words as markdown, then a box for each tool call.
@@ -877,8 +1084,9 @@ function View.proposal(object: {string: Json.Value}): string
   local target = Json.integer_of(object["target"]) or 0
   local task = Json.string_of(object["task"]) or ""
   local reason = Json.string_of(object["reason"]) or ""
-  local what = if Json.string_of(object["kind"]) == "change" then "change the config of #" .. tostring(target)
-    else "start a session" end
+  local kind = Json.string_of(object["kind"])
+  local what = if kind == "change" then "change the config of #" .. tostring(target)
+    elseif kind == "project" then "make a project" else "start a session" end
   local wider = list_items(object, "wider")
   local summary = what .. (if task ~= "" then ": " .. task else "" end)
   return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal" data-proposal="' .. tostring(id) .. '" data-what="' ..
@@ -914,11 +1122,21 @@ function View.render(state: View.State, line: string): {View.Out}
   local function log(html: string): {View.Out}
     return { { event = "log", data = html, keep = true } }
   end
+  local function with_back(back: string, outs: {View.Out}): {View.Out}
+    if back == "" then return outs end
+    local all: mut {View.Out} = { { event = "log", data = back, keep = true } }
+    for _, one in ipairs(outs) do all[#all + 1] = one end
+    return all
+  end
+  if kind == "retry" then
+    return log(retry_started(state))
+  end
   if kind == "delta" then
     local text = Json.string_of(object["text"])
     if text == nil then return {} end
     local first = state.live == ""
     state.replied = true
+    local out_back = recovered(state)
     state.live = state.live .. text
     local cut = settled_length(state.live)
     if cut > state.settled then
@@ -927,12 +1145,12 @@ function View.render(state: View.State, line: string): {View.Out}
       local from = state.settled
       state.settled = cut
       local html = Highlight.markdown(Html.raw(Markdown.html(state.live:sub(from + 1, cut))))
-      return { { event = "delta", data = (if first then '<span class="typing"></span>' else "" end) .. html, keep = false } }
+      return with_back(out_back, { { event = "delta", data = (if first then '<span class="typing"></span>' else "" end) .. html, keep = false } })
     end
     if first then
-      return { { event = "delta", data = '<span class="typing"></span>', keep = false } }
+      return with_back(out_back, { { event = "delta", data = '<span class="typing"></span>', keep = false } })
     end
-    return {}
+    return with_back(out_back, {})
   end
   if kind == "message" or kind == "end" or kind == "exit" or kind == "error" then
     state.live, state.settled = "", 0
@@ -956,7 +1174,7 @@ function View.render(state: View.State, line: string): {View.Out}
     local role = Json.string_of(message["role"])
     if role == "assistant" then
       state.replied = true
-      return log(assistant(object, message, state))
+      return log(recovered(state) .. assistant(object, message, state))
     end
     local blocks = Json.array_of(message["content"])
     local results: mut {string} = {}
@@ -1012,7 +1230,7 @@ function View.render(state: View.State, line: string): {View.Out}
       'data-turn="' .. tostring(state.prompts) .. '"'), state.now)
     -- That prompt named the calls before it: the next one names its own.
     for call in pairs(state.shown) do state.shown[call] = nil end
-    return log(said .. clear_resume() .. View.actions(state, true))
+    return log(failure_settled(state) .. said .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
     state.model = model
@@ -1051,14 +1269,35 @@ function View.render(state: View.State, line: string): {View.Out}
     if object["ok"] ~= true then
       -- A turn that did not end well offers to go on: the turn starts again from where it stopped.
       local why = Json.string_of(object["error"]) or "the turn failed"
-      local stopped = aborted(why)
-      local wait = why:match("try again in (%d+) ?s")
-      html = (if stopped then note("stopped") else bad(why) end) .. html ..
-        '<div id="resume" class="note again" hx-swap-oob="true">' .. (if stopped then "Stopped." else "The turn failed." end) ..
-        ' <button type="button" hx-post="/ui/resume" hx-swap="none"' .. (if wait ~= nil then ' data-wait="' .. wait .. '"' else "" end) ..
-        ">" .. (if stopped then "Continue" else "Retry" end) .. "</button></div>"
+      local ended = end_groups(state)
+      local was = state.err
+      if aborted(why) then
+        if was ~= nil and state.retrying then
+          -- A retry stopped: its cell offers Retry again.
+          state.retrying = false
+          html = ended .. note("stopped") .. failure_cell(was, "failed", true) .. html .. clear_resume()
+        else
+          html = ended .. note("stopped") .. html ..
+            '<div id="resume" class="note again" hx-swap-oob="true">Stopped. ' ..
+            '<button type="button" hx-post="/ui/resume" hx-swap="none">Continue</button></div>'
+        end
+      elseif was ~= nil and state.retrying and not state.replied then
+        -- The retry failed before it showed anything: the same cell, one more try, as it went wrong this time.
+        local f = View.failure(why, state.model)
+        f.id, f.tries = was.id, was.tries + 1
+        state.err, state.retrying = f, false
+        html = ended .. failure_cell(f, "failed", true) .. html .. clear_resume()
+      else
+        -- One cell says what went wrong, links the fix, offers Retry, and keeps the raw words shut inside it.
+        local back = if state.retrying then recovered(state) else failure_settled(state) end
+        local f = View.failure(why, state.model)
+        state.err_seq = state.err_seq + 1
+        f.id = state.err_seq
+        state.err, state.retrying = f, false
+        html = ended .. back .. failure_cell(f, "failed") .. html .. clear_resume()
+      end
     else
-      html = (if state.replied then "" else note("no reply") end) .. html .. clear_resume()
+      html = recovered(state) .. (if state.replied then "" else note("no reply") end) .. html .. clear_resume()
     end
     state.replied = false
     return log(html)
@@ -1299,7 +1538,7 @@ end
 --- The button back from a kept session's view to the live one.
 local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Back to live</button>'
 
-local function row_meta(r: View.Row, now: integer): string
+local function row_meta(r: View.Row, now: integer, zone?: Time.Zone): string
   local bits: mut {string} = {}
   if r.kind == "live" then
     bits[#bits + 1] = r.state
@@ -1308,28 +1547,27 @@ local function row_meta(r: View.Row, now: integer): string
   elseif r.kind == "archived" then
     bits[#bits + 1] = "archived"
   end
+  if r.unread == true then bits[#bits + 1] = "new" end
   if r.model ~= "" then bits[#bits + 1] = model_name(r.model) end
   bits[#bits + 1] = human.count(r.messages, "msg")
   if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
-  if r.started ~= "" then bits[#bits + 1] = View.ago(r.started, now) end
+  if r.started ~= "" then bits[#bits + 1] = View.ago(r.started, now, zone) end
   return table.concat(bits, " · ")
 end
 
 --- The sessions as a list a thumb can read, under Live, Today and Earlier: each a row of its id and title (wrapped,
 --- not cut) over a line of facts.
-function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer): string
+function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer, zone?: Time.Zone): string
   local at = now or 0
   local out: mut {string} = {}
   table.insert(out, '<div class="note" id="pastbar"><span class="where">Sessions</span> ' .. BACK .. "</div>")
   table.insert(out, '<div class="slist">')
-  local today = (if at > 0 then at // 86400 else -1 end)
+  -- Today is the reader's, in `zone`.
+  local today = if at > 0 then Time.format_date(at * 1000000000, zone) else "-" end
   local heading = ""
   for _, r in ipairs(rows) do
-    local y, mo, d = r.started:match("^(%d+)%-(%d+)%-(%d+)")
-    local day = -2
-    if y ~= nil and mo ~= nil and d ~= nil then
-      day = days_from_civil(math.tointeger(tonumber(y)) or 0, math.tointeger(tonumber(mo)) or 0, math.tointeger(tonumber(d)) or 0)
-    end
+    local began = started_at(r.started)
+    local day = if began ~= nil then Time.format_date(began * 1000000000, zone) else "" end
     local group = if r.kind == "live" then "Live" elseif day == today then "Today" else "Earlier" end
     if group ~= heading then
       heading = group
@@ -1339,7 +1577,7 @@ function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer): 
     table.insert(out, '<a class="srow ' .. r.kind .. (if r.kind == "live" then " " .. r.state else "" end) .. '" href="' .. url ..
         '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
         url .. '"><span class="stitle"><b>#' .. tostring(r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
-        '</span><span class="smeta">' .. esc(row_meta(r, at)) .. "</span></a>")
+        '</span><span class="smeta">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
   table.insert(out, "</div>")
@@ -1394,7 +1632,8 @@ end
 --- As [`View.history`], its top-level parts one by one, so a long session can be sent in pieces. Where `open` is
 --- given, a group of runs at the very end is drawn with that id, as the live log's open group, so the events that
 --- come after (more runs, their results) find it. `ats` holds each message's time (Unix seconds, 0 where not known).
-function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}): {string}
+--- `read` (Unix seconds, where given and above 0) puts [`View.UNREAD`] above the first message kept after it.
+function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {string}
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
     local message = Json.object_of(one)
@@ -1429,6 +1668,13 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
     if message ~= nil then
       local role = Json.string_of(message["role"])
       local at = if ats ~= nil then ats[i] or 0 else 0 end
+      -- Above the first message after it that shows (not a run's answer alone).
+      if read ~= nil and read > 0 and at > read and (role == "assistant" or words(message["content"]) ~= "") then
+        flush()
+        local line = View.UNREAD:gsub('class="unread"', 'class="unread" data-after="' .. tostring(at) .. '"')
+        parts[#parts + 1] = line
+        read = nil
+      end
       if role == "assistant" then
         for _, item in ipairs(assistant_items({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results, nil, at)) do
           if item.run then
@@ -1489,7 +1735,7 @@ function View.missing(given: string, why: string, list: string): string
   -- The store's own "no session N" says nothing more; another why (a store that cannot be read) is shown.
   local more = why ~= "" and why ~= "no session " .. given
   local said = "Session " .. given .. " is not here" .. (if more then ": " .. why else "" end) ..
-    ". Go back to live, press ⌘1 for session 1, or open one of these."
+    ". Go back to live, press Ctrl+1 for session 1, or open one of these."
   return bar .. View.notice(said) .. list
 end
 
@@ -1631,15 +1877,27 @@ function View.fn_add(state: View.State, name: string, body: string): string
 end
 
 --- The sessions as `/sessions` prints them into the log: one line each, the live first, a link to its page.
-function View.fn_sessions(rows: {View.Row}, now?: integer): string
+function View.fn_sessions(rows: {View.Row}, now?: integer, zone?: Time.Zone): string
   local at = now or 0
   local out: mut {string} = { '<div class="flist">' }
   for _, r in ipairs(rows) do
-    local url = if r.kind == "live" and r.parent == nil then "/" else "/s/" .. tostring(r.id) end
+    local url = r.url or "/s/" .. tostring(r.id)
     table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '"><span class="sid">' .. tostring(r.id) .. '</span><span class="ft">' ..
-        esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at)) .. "</span></a>")
+        esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<span class="dim">no sessions yet</span>') end
+  table.insert(out, "</div>")
+  return table.concat(out)
+end
+
+function View.fn_projects(projects: {View.Project}): string
+  local out: mut {string} = { '<div class="flist">' }
+  for _, p in ipairs(projects) do
+    local meta = plural.count(p.sessions, "session") .. (if p.here then " · here" else "" end)
+    table.insert(out, '<a class="frow" href="/p/' .. tostring(p.id) .. '"><span class="sid">' .. tostring(p.id) ..
+        '</span><span class="ft">' .. esc(p.name) .. '</span><span class="fm">' .. esc(meta) .. "</span></a>")
+  end
+  table.insert(out, '<span class="dim">/project name goes to a project, and makes it where there is none.</span>')
   table.insert(out, "</div>")
   return table.concat(out)
 end

@@ -164,7 +164,7 @@
     if (p === "/ui/send" && d.successful) sentAt = now();
   });
   document.body.addEventListener("htmx:afterSettle", (ev) => {
-    if (ev.detail.target === results && typedAt) {
+    if (ev.detail && ev.detail.target === results && typedAt) {
       track("picker", "search", now() - typedAt, { qlen: q ? q.value.length : undefined });
       typedAt = 0;
     }

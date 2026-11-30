@@ -23,8 +23,13 @@ local String = require("cosmic.string")
 
 local record History
   --- What narrows a call. Each field is optional, and a call reads those that apply to it. A session's id of 0 is
-  --- the session that asks.
+  --- the session that asks. A call is of the asking session's project unless it names a `session`, `tree` or `parent`,
+  --- another `project`, or `everywhere`.
   record Query
+    --- One project's sessions (0: the asking session's project, the default); [`History.projects`] lists them.
+    project?: integer
+    --- Every project's sessions, not the asking session's project alone.
+    everywhere?: boolean
     --- One session.
     session?: integer
     --- A root and its children: the tree of this root (0: the asking session's tree).
@@ -75,6 +80,8 @@ local record History
     archived: boolean
     --- The directory it ran in.
     cwd: string
+    --- Its project's id ([`History.projects`]).
+    project: integer
     --- The model it used last.
     model: string
     --- When it started (Unix seconds).
@@ -254,6 +261,22 @@ local record History
     next?: string
   end
 
+  --- A project: a scope over a meta session and the sessions beside it.
+  record Project
+    --- Its id: [`History.Query.project`] takes it.
+    id: integer
+    --- Its name.
+    name: string
+    --- Whether it is archived.
+    archived: boolean
+    --- How many sessions it holds, not archived.
+    sessions: integer
+    --- When its last message was kept (Unix seconds); nil for none.
+    active?: integer
+    --- Whether it is the asking session's.
+    here: boolean
+  end
+
   --- The rows of one read-only SQL statement, each an object of its columns (`?1` is the asking session), or nil
   --- and why: Host.history's call in a snippet, [`History.on`] on a handle.
   type Run = function(sql: string): ({{string: Json.Value}}) | (nil, string)
@@ -281,6 +304,22 @@ end
 --- The root of session `id`'s tree, as SQL.
 local function root_of(id: integer): string
   return "(SELECT coalesce(parent, id) FROM sessions WHERE id = " .. sid(id) .. ")"
+end
+
+--- The project a query reads, as SQL, or nil for every project: [`History.Query`] says which.
+local function project_of(q: History.Query): string?
+  if q.everywhere == true then return nil end
+  if q.project ~= nil and q.project ~= 0 then return tostring(math.tointeger(q.project) or 0) end
+  if q.project == nil and (q.session ~= nil or q.tree ~= nil or q.parent ~= nil) then return nil end
+  return "(SELECT project FROM sessions WHERE id = ?1)"
+end
+
+--- That `column` (a session's id) is of the project `q` reads, as SQL; nil where it reads every project.
+local function in_project(q: History.Query, column: string): string?
+  local p = project_of(q)
+  if p == nil then return nil end
+  if column == "s.id" then return "s.project = " .. p end
+  return column .. " IN (SELECT id FROM sessions WHERE project = " .. p .. ")"
 end
 
 --- The ids of the sessions of the tree of `id`, as SQL.
@@ -358,6 +397,8 @@ function History.sessions(run: History.Run, q?: History.Query): History.Sessions
   if query.session ~= nil then where[#where + 1] = "s.id = " .. sid(query.session) end
   if query.tree ~= nil then where[#where + 1] = "s.id IN " .. tree_of(query.tree) end
   if query.parent ~= nil then where[#where + 1] = "s.parent = " .. sid(query.parent) end
+  local where_scope = in_project(query, "s.id")
+  if where_scope ~= nil then where[#where + 1] = where_scope end
   if query.name ~= nil then
     where[#where + 1] = "instr(lower(coalesce(s.name, '')), lower(" .. lit(query.name) .. ")) > 0"
   end
@@ -377,7 +418,7 @@ function History.sessions(run: History.Run, q?: History.Query): History.Sessions
     outer[#outer + 1] = "coalesce(active, started) < " .. tostring(query.before)
   end
   local n = limit_of(query)
-  local sql = "SELECT * FROM (SELECT s.id, s.name, s.parent, s.archived, s.cwd, s.model, s.started, " ..
+  local sql = "SELECT * FROM (SELECT s.id, s.name, s.parent, s.archived, s.cwd, s.project, s.model, s.started, " ..
     "(SELECT count(*) FROM sessions c WHERE c.parent = s.id) AS children, " ..
     "(SELECT count(*) FROM messages m WHERE m.session = s.id) AS messages, " ..
     "(SELECT max(m.at) FROM messages m WHERE m.session = s.id) AS active, " ..
@@ -400,7 +441,7 @@ function History.sessions(run: History.Run, q?: History.Query): History.Sessions
     items[#items + 1] = {
       id = int(row, "id"), name = maybe_text(row, "name"), parent = maybe_int(row, "parent"),
       children = int(row, "children"), archived = int(row, "archived") ~= 0, cwd = text(row, "cwd"),
-      model = text(row, "model"), started = int(row, "started"), active = maybe_int(row, "active"),
+      project = int(row, "project"), model = text(row, "model"), started = int(row, "started"), active = maybe_int(row, "active"),
       messages = int(row, "messages"), cost = Json.number_of(row["cost"]) or 0.0,
       first = cut(first, #first), last = if last ~= nil then cut(last, #last) else nil end,
     }
@@ -415,6 +456,8 @@ function History.messages(run: History.Run, q?: History.Query): History.Messages
   local where: mut {string} = {}
   if query.session ~= nil then where[#where + 1] = "m.session = " .. sid(query.session) end
   if query.tree ~= nil then where[#where + 1] = "m.session IN " .. tree_of(query.tree) end
+  local where_scope = in_project(query, "m.session")
+  if where_scope ~= nil then where[#where + 1] = where_scope end
   if query.role ~= nil then where[#where + 1] = "m.role = " .. lit(query.role) end
   if query.kind ~= nil then where[#where + 1] = "m.kind = " .. lit(query.kind) end
   if query.since ~= nil then where[#where + 1] = "m.at >= " .. tostring(query.since) end
@@ -490,6 +533,8 @@ function History.calls(run: History.Run, q?: History.Query): History.Calls
   local where: mut {string} = {}
   if query.session ~= nil then where[#where + 1] = "o.session = " .. sid(query.session) end
   if query.tree ~= nil then where[#where + 1] = "o.session IN " .. tree_of(query.tree) end
+  local where_scope = in_project(query, "o.session")
+  if where_scope ~= nil then where[#where + 1] = where_scope end
   if query.tool ~= nil then where[#where + 1] = "o.tool = " .. lit(query.tool) end
   if query.error ~= nil then
     where[#where + 1] = "o.is_error = " .. (if query.error then "1" else "0" end)
@@ -539,6 +584,8 @@ function History.requests(run: History.Run, q?: History.Query): History.Requests
   local where: mut {string} = {}
   if query.session ~= nil then where[#where + 1] = "r.session = " .. sid(query.session) end
   if query.tree ~= nil then where[#where + 1] = "r.session IN " .. tree_of(query.tree) end
+  local where_scope = in_project(query, "r.session")
+  if where_scope ~= nil then where[#where + 1] = where_scope end
   local at = cursor(query.after)
   if at[1] ~= nil then where[#where + 1] = "r.id < " .. tostring(at[1]) end
   local n = limit_of(query)
@@ -581,6 +628,10 @@ function History.search(run: History.Run, text_of: string, q?: History.Query): H
     m_where[#m_where + 1] = "m.session IN " .. tree_of(query.tree)
     o_where[#o_where + 1] = "o.session IN " .. tree_of(query.tree)
   end
+  local m_where_scope = in_project(query, "m.session")
+  if m_where_scope ~= nil then m_where[#m_where + 1] = m_where_scope end
+  local o_where_scope = in_project(query, "o.session")
+  if o_where_scope ~= nil then o_where[#o_where + 1] = o_where_scope end
   if query.since ~= nil then
     m_where[#m_where + 1] = "m.at >= " .. tostring(query.since)
     o_where[#o_where + 1] = "o.at >= " .. tostring(query.since)
@@ -631,6 +682,8 @@ function History.changes(run: History.Run, q?: History.Query): History.Changes
   end
   if query.session ~= nil then where[#where + 1] = "c.session = " .. sid(query.session) end
   if query.tree ~= nil then where[#where + 1] = "c.session IN " .. tree_of(query.tree) end
+  local where_scope = in_project(query, "c.session")
+  if where_scope ~= nil then where[#where + 1] = where_scope end
   if query.since ~= nil then where[#where + 1] = "c.at >= " .. tostring(query.since) end
   if query.before ~= nil then where[#where + 1] = "c.at < " .. tostring(query.before) end
   local at = cursor(query.after)
@@ -667,6 +720,22 @@ function History.children(run: History.Run, id?: integer, q?: History.Query): Hi
   return History.sessions(run, { parent = parent, name = given.name, text = given.text, since = given.since,
     before = given.before, archived = given.archived, all = if given.archived == nil then true else given.all end,
     limit = given.limit, after = given.after })
+end
+
+--- The projects, the first first: those not archived, or all where `all`. Each says whether it is the asking
+--- session's.
+function History.projects(run: History.Run, all?: boolean): {History.Project}
+  local sql = "SELECT p.id, p.name, p.archived, " ..
+    "(SELECT count(*) FROM sessions s WHERE s.project = p.id AND s.archived = 0) AS sessions, " ..
+    "(SELECT max(m.at) FROM sessions s JOIN messages m ON m.session = s.id WHERE s.project = p.id) AS active, " ..
+    "p.id = (SELECT project FROM sessions WHERE id = ?1) AS here FROM projects p" ..
+    (if all == true then "" else " WHERE p.archived = 0" end) .. " ORDER BY p.id"
+  local items: mut {History.Project} = {}
+  for _, row in ipairs(rows_of(run, sql)) do
+    items[#items + 1] = { id = int(row, "id"), name = text(row, "name"), archived = int(row, "archived") ~= 0,
+      sessions = int(row, "sessions"), active = maybe_int(row, "active"), here = int(row, "here") ~= 0 }
+  end
+  return items
 end
 
 --- One line for a session: `#12 name  41 messages  $0.82  "first prompt"`, for a page printed in a few KB.

@@ -134,3 +134,27 @@ local function test_the_empty_line_offers_the_tutorial()
   local by = labels(Line.items(input(), ""))
   assert(by["/tutorial"]!.cmd == "tutorial" and by["/tutorial"]!.fill == nil)
 end
+
+local function test_keys_lists_the_actions_and_binds_one()
+  local by = labels(Line.items(input(), "keys "))
+  assert(by["/keys up"]!.fill == "/keys up " and by["/keys reset"]!.cmd == "keys")
+  local bind = Line.items(input(), "keys up C-k ArrowUp").items
+  assert(#bind == 1 and bind[1]!.cmd == "keys" and bind[1]!.arg == "up C-k ArrowUp" and bind[1]!.disabled ~= true)
+  local bad = Line.items(input(), "keys up x-y").items
+  assert(bad[1]!.disabled == true)
+end
+
+--- /hours sets the clock; "/cl" Tab is still "/clear" alone.
+local function test_hours_sets_the_clock_and_cl_still_completes_to_clear()
+  local rows = Line.items(input(), "hours ").items
+  local completes: mut {string: boolean} = {}
+  for _, one in ipairs(rows) do completes[one.complete or ""] = true end
+  assert(completes["/hours 12"] == true and completes["/hours 24"] == true and completes["/hours auto"] == true, "/hours offers 12, 24 and auto")
+  local cl = Line.items(input(), "cl").items
+  local names: mut {string} = {}
+  for _, one in ipairs(cl) do
+    local label = one.label
+    if label:find("^/cl") ~= nil then names[#names + 1] = label end
+  end
+  assert(#names == 1 and names[1] == "/clear", table.concat(names, ","))
+end

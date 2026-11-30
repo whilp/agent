@@ -141,7 +141,8 @@ local function test_a_version_5_database_gains_typed_messages(tmp: string)
   assert(db:exec("DROP TRIGGER messages_indexed; DROP TABLE messages_fts; DROP TABLE changes; " ..
       "ALTER TABLE messages DROP COLUMN kind; ALTER TABLE messages DROP COLUMN role; " ..
       "ALTER TABLE messages DROP COLUMN text; ALTER TABLE messages DROP COLUMN at; " ..
-      "ALTER TABLE outputs DROP COLUMN at; DROP TABLE proposals; ALTER TABLE sessions DROP COLUMN config; PRAGMA user_version = 5"))
+      "ALTER TABLE outputs DROP COLUMN at; DROP TABLE proposals; ALTER TABLE sessions DROP COLUMN config; " ..
+      "DROP INDEX sessions_by_project; ALTER TABLE sessions DROP COLUMN project; DROP TABLE projects; PRAGMA user_version = 5"))
   assert(db:close())
   local again = assert(Sessions.open(path))
   local run = History.on(again, id)
@@ -155,4 +156,34 @@ local function test_a_session_prints_as_one_line()
   local db, _, a = tree()
   local s = History.sessions(History.on(db), { session = a }).items[1]!
   assert(History.line(s) == '#2 lexer (child of #1)  2 messages  $0.00  "write the lexer"', History.line(s))
+end
+
+--- Each read is of the asking session's project unless it names another, every project, or a session.
+local function test_reads_are_of_the_asking_sessions_project_by_default()
+  local db, root, a = tree()
+  local p = assert(Sessions.new_project(db, "docs", 400))
+  local other = assert(Sessions.start(db, "/a", "m", 500, nil, p))
+  assert(Sessions.add(db, other, { role = "user", content = "write the lexer docs" }, "m"))
+  local out = assert(Sessions.output(db, other, { tool = "run", input = "{}", text = "lexer docs written", is_error = false }))
+  assert(Sessions.changes(db, other, out, { { path = "doc/lex.md", kind = "write", lines = 3 } }))
+  local home = History.on(db, a)
+  local ids: mut {integer} = {}
+  for _, s in ipairs(History.sessions(home).items) do ids[#ids + 1] = s.id end
+  assert(#ids == 2 and ids[1] == a and ids[2] == root, #ids)
+  assert(History.sessions(home).items[1]!.project == Sessions.HOME)
+  assert(#History.sessions(home, { project = p }).items == 1)
+  assert(#History.sessions(home, { everywhere = true }).items == 3)
+  assert(#History.sessions(home, { session = other }).items == 1)
+  local hits = History.search(home, "lexer")
+  for _, h in ipairs(hits.items) do assert(h.session ~= other, h.session) end
+  local far = History.search(home, "lexer docs", { everywhere = true })
+  assert(#far.items == 2, #far.items)
+  assert(#History.changes(home, { path = "lex.md" }).items == 0)
+  assert(#History.changes(home, { path = "lex.md", project = p }).items == 1)
+  assert(#History.messages(home, { text = "lexer docs" }).items == 0)
+  assert(#History.messages(home, { text = "lexer docs", everywhere = true }).items == 1)
+  assert(#History.calls(History.on(db, other)).items == 1)
+  local projects = History.projects(History.on(db, other))
+  assert(#projects == 2 and projects[1]!.name == "home" and not projects[1]!.here and projects[2]!.here)
+  assert(projects[2]!.sessions == 1 and projects[1]!.sessions == 2, projects[1]!.sessions)
 end

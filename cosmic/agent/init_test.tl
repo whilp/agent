@@ -92,6 +92,48 @@ local function test_the_loop_runs_tools_until_the_turn_ends()
   assert(again ~= nil and #again == 5)
 end
 
+--- A session with a `layout` lays out each run call's code before it keeps, shows and runs it: the tool, the tool
+--- event and the kept reply all hold the laid-out code. Code the layout refuses (nil) stays as the model wrote it.
+local function test_a_layout_lays_out_run_code_before_it_is_kept_shown_and_run()
+  local a, send = api({
+    { content = {
+      { type = "tool_use", id = "r1", name = "run", input = { code = "local n = 1; print(n)" } },
+      { type = "tool_use", id = "r2", name = "run", input = { code = "refused; x" } },
+    }, stop_reason = "tool_use" },
+    text_reply("done"),
+  })
+  local s = Agent.new({ model = Agent.MODELS.haiku, sign = keyed("k"), base_url = "https://api.test", system = "sys",
+    cwd = scratch(), send = send,
+    layout = function(code: string): string?
+      if code:find("refused", 1, true) ~= nil then return nil end
+      return (code:gsub(";%s*", "\n"))
+    end })
+  local ran: mut {string} = {}
+  s.tools = { {
+    name = "run", snippet = "Run code", guidelines = {}, description = "Runs its code.",
+    schema = { type = "object", properties = { code = { type = "string" } } },
+    run = function(input: Tools.Object, _: Tools.Context): Tools.Result
+      local code = input["code"]
+      ran[#ran + 1] = if code is string then code else "?" end
+      return { text = "ok", is_error = false }
+    end,
+  } }
+  local shown: mut {string} = {}
+  s.on = function(e: Agent.Event)
+    if e.kind == "tool" then
+      local code = e.input["code"]
+      shown[#shown + 1] = if code is string then code else "?" end
+    end
+  end
+  assert(s:prompt("go"))
+  assert(ran[1] == "local n = 1\nprint(n)" and ran[2] == "refused; x", ran[1])
+  assert(shown[1] == ran[1] and shown[2] == ran[2], shown[1])
+  local reply = assert(Json.encode(s.messages[2]!))
+  assert(reply:find('"code":"local n = 1\\nprint(n)"', 1, true) ~= nil and reply:find('"code":"refused; x"', 1, true) ~= nil, reply)
+  -- The next request sends the model the code as it was kept.
+  assert(said(a, 2):find('"code":"local n = 1\\nprint(n)"', 1, true) ~= nil, said(a, 2))
+end
+
 --- A tool result that holds an answer (a snippet's Host.reply) ends the turn with it as the model's reply: no
 --- request asks the model for one, and the next turn reads it as the model's.
 local function test_an_answer_from_a_tool_ends_the_turn()

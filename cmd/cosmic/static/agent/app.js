@@ -512,11 +512,11 @@ $("fn").addEventListener("click", () => line("/"));
 modelChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/model "));
 effortChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/effort "));
 document.addEventListener("keydown", (ev) => {
-  if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && ev.key.toLowerCase() === "k") { ev.preventDefault(); line("/go "); }
-  // ⌘1 (Ctrl+1) is the meta session, ⌘2..⌘9 the other sessions, lowest number first. A browser tab may keep ⌘digit
-  // for its tabs; Ctrl+digit then does the same. A slot with no session, or the one shown, answers 204: the page stays.
+  if (bound(ev, "go")) { ev.preventDefault(); line("/go "); }
+  // Ctrl+1 is the meta session, Ctrl+2..Ctrl+9 the other sessions, lowest number first. ⌘digit stays the browser's
+  // (its tabs). A slot with no session, or the one shown, answers 204: the page stays.
   const slot = /^Digit([1-9])$/.exec(ev.code || "");
-  if (slot && (ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); location.assign("/slot/" + slot[1] + "?at=" + encodeURIComponent(location.pathname)); }
+  if (slot && ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); location.assign("/slot/" + slot[1] + "?at=" + encodeURIComponent(location.pathname)); }
 });
 // A function's result goes at the end of the log ("you ran /sessions"): the log follows it there.
 document.body.addEventListener("htmx:afterSwap", (ev) => {
@@ -554,7 +554,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").cat
 
 // A turn that failed for a while ("try again in 20 s") offers Retry once the wait is over.
 function arm() {
-  const b = document.querySelector("#resume button[data-wait]");
+  const b = document.querySelector("#log button.retry[data-wait]:not([data-armed]), #resume button[data-wait]");
   if (!b || b.dataset.armed) return;
   b.dataset.armed = "1";
   let left = Number(b.dataset.wait) || 0;
@@ -567,6 +567,7 @@ function arm() {
   tick();
 }
 new MutationObserver(arm).observe(scroller, { childList: true });
+new MutationObserver(arm).observe(log, { childList: true });
 
 // ---- Moves: the prompt menu, "/" in the composer, keys between turns, pictures anywhere on the page.
 
@@ -611,9 +612,9 @@ let menuFor = null;
 const promptOf = (el) => el instanceof Element ? el.closest("#log .msg.user, #past .msg.user") : null;
 function promptText(el) {
   const said = el.querySelector(".said");
-  // Its words only: not its time stamp (times.js).
+  // Its words only: not its time stamp (times.js), not its copy bar.
   const copy = (said || el).cloneNode(true);
-  for (const t of copy.querySelectorAll("time.ts")) t.remove();
+  for (const t of copy.querySelectorAll("time.ts, #cellbar, #codebar")) t.remove();
   return copy.textContent.trim();
 }
 function menuItem(label, run) {
@@ -714,7 +715,8 @@ function slashQuery() {
   const m = val().match(/^\/([^\n]*)$/);
   return m ? m[1] : null;
 }
-function slashClose() { slash.hidden = true; slash.replaceChildren(); form.classList.remove("picking"); }
+// Closing (or running a row) also drops any rows still on their way, so a late answer does not open them again.
+function slashClose() { slashAsked++; slash.hidden = true; slash.replaceChildren(); form.classList.remove("picking"); }
 // What the line held before a call was put in it: Esc, or the call's run, gives it back.
 let stash = null;
 function line(text) {
@@ -726,7 +728,11 @@ function line(text) {
 }
 function unstash() { const s = stash; stash = null; draft(s || ""); }
 function fill(row) { draft(row.dataset.fill); box.focus(); caretEnd(); slashShow(); }
-async function slashShow() {
+// The rows' latest fetch: Tab or Enter pressed while it is out waits for its rows, so a fast "/cl" Tab
+// completes from the rows of "/cl", not of "/c".
+let slashNow = null;
+function slashShow() { slashNow = slashFetch(); return slashNow; }
+async function slashFetch() {
   if (secretFor) { slashClose(); return; }
   const query = slashQuery();
   if (query === null || val() === slashShut) { slashClose(); return; }
@@ -743,6 +749,7 @@ async function slashShow() {
   if (n !== slashAsked || html === null || slashQuery() === null || slash.querySelector(".htmx-request")) return;
   if (html.trim() === "") { slashClose(); return; }
   htmx.swap(slash, html, { swapStyle: htmx.config.defaultSwapStyle });
+  slash.dataset.q = query;
   if (!slashRows().length) { slashClose(); return; }
   slash.hidden = false;
   form.classList.add("picking");
@@ -752,6 +759,13 @@ box.addEventListener("input", slashShow);
 box.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== box && !slash.matches(":hover")) slashClose(); }, 150));
 box.addEventListener("keydown", (ev) => {
   if (slash.hidden || ev.isComposing) return;
+  if ((ev.key === "Tab" || ev.key === "Enter") && !ev.shiftKey && slashNow && slash.dataset.q !== slashQuery()) {
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    const wait = slashNow, key = ev.key;
+    slashNow = null;
+    wait.then(() => box.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    return;
+  }
   const n = slashRows().length;
   const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
   let used = true;
@@ -780,7 +794,9 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
   const row = slashRows()[Math.max(0, slashPicked())];
   setTimeout(() => row.click());
 });
-slash.addEventListener("htmx:beforeRequest", () => { unstash(); if (!val()) try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
+// A row that runs hides the rows at once, so a key pressed before its answer goes to the line or the log; its
+// element stays until the answer, for htmx.
+slash.addEventListener("htmx:beforeRequest", () => { slashAsked++; slash.hidden = true; form.classList.remove("picking"); unstash(); if (!val()) try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
 slash.addEventListener("htmx:afterRequest", () => setTimeout(slashClose));
 slash.addEventListener("pointerdown", (ev) => ev.preventDefault());
 slash.addEventListener("pointermove", (ev) => {
@@ -796,6 +812,8 @@ slash.addEventListener("pointermove", (ev) => {
 //   g, G (Home, End)                     the first, the last cell
 //   j, k                                 the next, the last prompt
 //   Space, Enter                         open or shut the cell (a group, a report, a snippet's boxes)
+//   Shift+Space                          the cell's next level open: a group, then its actions' boxes, then shut
+//   z, Z                                 the whole log's next (previous) level open, the same way
 //   o                                    open or shut every tool box of the cell's turn
 //   /                                    find cells by words or a pattern; then n goes to the match above, N below
 //   Esc, e                               back to the line; any other key types in the line
@@ -805,7 +823,7 @@ function turns() { return [...shownLog().querySelectorAll(":scope > .msg.user")]
 function cells() {
   const log = shownLog(), out = [];
   for (const el of log.children) {
-    if (!el.getClientRects().length || el.classList.contains("day")) continue; // a day's line (times.js) is no cell
+    if (!el.getClientRects().length || el.classList.contains("day") || el.id === "unread") continue; // a day's or New line (times.js) is no cell
     out.push(el);
     if (el.matches("details.runs[open]")) out.push(...el.querySelectorAll(":scope > .runbody > .tool"));
   }
@@ -848,6 +866,38 @@ function step(d) {
 }
 // A cell's own boxes: the details in it that sit in no other details in it.
 function ownBoxes(el) { return [...el.querySelectorAll("details")].filter((d) => { const up = d.parentElement.closest("details"); return !up || !el.contains(up); }); }
+// Levels: a box's level is 1 and one more for each box it sits in (a group, then an action's code or output).
+// Open to level k: every box of level k or less is open, every deeper one shut. The level open now is the
+// deepest k whose boxes, and all above them, are open; the next is k + 1, and after the deepest, all shut.
+function levels(root, own) {
+  const out = [];
+  for (const d of root.querySelectorAll("details")) {
+    let k = 1;
+    for (let up = d.parentElement.closest("details"); up && root.contains(up); up = up.parentElement.closest("details")) k++;
+    out.push([d, k]);
+  }
+  if (own && root.matches("details")) { for (const one of out) one[1]++; out.unshift([root, 1]); }
+  return out;
+}
+function cycle(boxes, dir) {
+  if (!boxes.length) return;
+  const deepest = Math.max(...boxes.map(([, k]) => k));
+  let at = 0;
+  while (at < deepest && boxes.every(([d, k]) => k > at + 1 || d.open)) at++;
+  const to = dir > 0 ? (at >= deepest ? 0 : at + 1) : (at <= 0 ? deepest : at - 1);
+  for (const [d, k] of boxes) d.open = k <= to;
+  return to;
+}
+function cycleCell(el) { cycle(levels(el, true), 1); }
+function cycleLog(dir) {
+  const log = shownLog();
+  cycle(levels(log, false).filter(([d]) => d.closest(".tool, .runs, .msg.report")), dir);
+  const el = cur();
+  if (el && el.isConnected) {
+    if (!el.getClientRects().length) { const group = el.closest("details.runs"); if (group) mark(group); }
+    else el.scrollIntoView({ block: "nearest" });
+  }
+}
 function toggle(el) {
   if (el.matches("details")) { el.open = !el.open; return; }
   const boxes = ownBoxes(el);
@@ -925,7 +975,7 @@ function pattern(q) {
   try { return new RegExp(q, flags); } catch (err) { return new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags); }
 }
 // An open group's words are its row's: its snippets are cells of their own.
-function cellText(el) { return el.matches("details.runs[open]") ? el.querySelector(":scope > summary").textContent : el.textContent; }
+function cellText(el) { return textOf(el.matches("details.runs[open]") ? el.querySelector(":scope > summary") : el); }
 function findShow() {
   for (const el of document.querySelectorAll(".hit")) el.classList.remove("hit");
   if (!findRe) { findCount.textContent = ""; return; }
@@ -961,12 +1011,11 @@ findBox.addEventListener("input", () => {
 });
 findBox.addEventListener("keydown", (ev) => {
   if (ev.isComposing) return;
-  const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
   let used = true;
   if (ev.key === "Enter") { findClose(); const el = cur(); if (el) mark(el); else toLine(); }
   else if (ev.key === "Escape") { findClose(); findRe = null; findShow(); if (findFrom) mark(findFrom); else toLine(); }
-  else if (ev.key === "ArrowUp" || (ctrl && ev.key === "p")) findGo(-1, curIndex(cells()) - 1, true);
-  else if (ev.key === "ArrowDown" || (ctrl && ev.key === "n")) findGo(1, curIndex(cells()) + 1, true);
+  else if (bound(ev, "up")) findGo(-1, curIndex(cells()) - 1, true);
+  else if (bound(ev, "down")) findGo(1, curIndex(cells()) + 1, true);
   else used = false;
   if (used) { ev.preventDefault(); ev.stopPropagation(); }
 });
@@ -992,43 +1041,59 @@ document.addEventListener("keydown", (ev) => {
   sel.addRange(range);
 });
 // Keys off the line: in the log when a cell is current (above), else any printable key types in the line.
-const MOVES = ["ArrowUp", "ArrowDown", "j", "k", "n", "N"];
+// Which key does what is the table /keys.js sets (build/agent_keys.tl), with the reader's own keys from /keys.
+let KEYS = window.agentKeys || {};
+document.body.addEventListener("keys", (ev) => { if (ev.detail && typeof ev.detail === "object") KEYS = ev.detail; });
+// A key as the table writes it: modifiers, then the key's name ("C-p", "S-Space", "G", "/").
+function keyOf(ev) {
+  const k = ev.key === " " ? "Space" : ev.key;
+  return (ev.ctrlKey ? "C-" : "") + (ev.metaKey ? "M-" : "") + (ev.altKey ? "A-" : "") + (ev.shiftKey && k.length > 1 ? "S-" : "") + k;
+}
+function bound(ev, action) { const list = KEYS[action]; return Array.isArray(list) && list.includes(keyOf(ev)); }
+const LOG_ACTIONS = ["up", "down", "first", "last", "next-prompt", "last-prompt", "level", "toggle", "log-level", "log-level-back",
+  "turn-boxes", "find", "find-up", "find-down", "copy", "copy-rich", "line"];
+const MOVES = ["up", "down", "next-prompt", "last-prompt", "find-up", "find-down"];
+function act(name, el) {
+  if (name === "up") step(-1);
+  else if (name === "down") step(1);
+  else if (name === "first") mark(cells()[0]);
+  else if (name === "last") { const all = cells(); mark(all[all.length - 1]); }
+  else if (name === "level") cycleCell(el);
+  else if (name === "toggle") toggle(el);
+  else if (name === "log-level" || name === "log-level-back") cycleLog(name === "log-level" ? 1 : -1);
+  else if (name === "line") toLine();
+  else if (name === "find") findOpen();
+  else if (name === "find-up" || name === "find-down") {
+    if (!findRe) return false;
+    const d = name === "find-up" ? -1 : 1;
+    findGo(d, curIndex(cells()) + d);
+  } else if (name === "copy" || name === "copy-rich") copyCell(el, name === "copy-rich");
+  else if (name === "next-prompt" || name === "last-prompt") {
+    const all = turns(), at = turnOf(el), here = el === all[at];
+    if (name === "last-prompt") mark(all[Math.max(0, here ? at - 1 : at)]);
+    else if (at + 1 < all.length) mark(all[at + 1]);
+    else { const every = cells(); mark(every[every.length - 1]); }
+  } else if (name === "turn-boxes") {
+    const boxes = turnParts(Math.max(0, turnOf(el))).flatMap((one) => [...(one.matches("details") ? [one] : []), ...one.querySelectorAll("details")])
+      .filter((d) => d.closest(".tool, .runs, .msg.report"));
+    const open = boxes.some((d) => !d.open);
+    for (const d of boxes) d.open = open;
+  } else return false;
+  return true;
+}
 document.addEventListener("keydown", (ev) => {
-  if (ev.metaKey || ev.altKey) return;
   const t = ev.target;
   if (t instanceof Element && t.closest("input, textarea, select, [contenteditable], dialog")) return;
   if (!menu.hidden) return;
   const key = ev.key, el = cur();
-  if (ev.ctrlKey) {
-    if (el && !ev.shiftKey && (key === "p" || key === "n")) { ev.preventDefault(); step(key === "n" ? 1 : -1); }
-    return;
-  }
-  if (ev.repeat && !(el && MOVES.includes(key))) return;
-  if (key === " " && !el && t instanceof Element && t.closest("button, a, summary")) return; // Space presses what has the focus
   if (el) {
-    let used = true;
-    if (key === "ArrowUp") step(-1);
-    else if (key === "ArrowDown") step(1);
-    else if (key === "g" || key === "Home") mark(cells()[0]);
-    else if (key === "G" || key === "End") { const all = cells(); mark(all[all.length - 1]); }
-    else if (key === " " || key === "Enter") toggle(el);
-    else if (key === "Escape" || key === "e") toLine();
-    else if (key === "/") findOpen();
-    else if ((key === "n" || key === "N") && findRe) findGo(key === "n" ? -1 : 1, curIndex(cells()) + (key === "n" ? -1 : 1));
-    else if (key === "c" || key === "C") copyCell(el, key === "C");
-    else if (key === "j" || key === "k") {
-      const all = turns(), at = turnOf(el), here = el === all[at];
-      if (key === "k") mark(all[Math.max(0, here ? at - 1 : at)]);
-      else if (at + 1 < all.length) mark(all[at + 1]);
-      else { const every = cells(); mark(every[every.length - 1]); }
-    } else if (key === "o") {
-      const boxes = turnParts(Math.max(0, turnOf(el))).flatMap((one) => [...(one.matches("details") ? [one] : []), ...one.querySelectorAll("details")])
-        .filter((d) => d.closest(".tool, .runs, .msg.report"));
-      const open = boxes.some((d) => !d.open);
-      for (const d of boxes) d.open = open;
-    } else used = false;
-    if (used) { ev.preventDefault(); return; }
+    for (const name of LOG_ACTIONS.filter((n) => bound(ev, n))) {
+      if (ev.repeat && !MOVES.includes(name)) { ev.preventDefault(); return; }
+      if (act(name, el)) { ev.preventDefault(); return; }
+    }
   }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
+  if (key === " " && !el && t instanceof Element && t.closest("button, a, summary")) return; // Space presses what has the focus
   if (key.length === 1) {
     ev.preventDefault();
     unmark();
@@ -1039,21 +1104,21 @@ document.addEventListener("keydown", (ev) => {
     box.dispatchEvent(new Event("input", { bubbles: true }));
   }
 });
-// From the line into the log: ArrowUp (or Ctrl+P) with the caret at the start (so a long line still moves
-// its caret up) goes to the last cell; Esc on an empty line (no rows, no OK?) to the prompt at the top.
+// From the line into the log: the "log" keys with the caret at the start (so a long line still moves its caret
+// up) go to the last cell; the "browse" keys on an empty line (no rows, no OK?) to the prompt at the top.
 box.addEventListener("keydown", (ev) => {
-  if (ev.defaultPrevented || ev.isComposing || !slash.hidden || ev.metaKey || ev.altKey || ev.shiftKey) return;
-  const up = (ev.key === "ArrowUp" && !ev.ctrlKey) || (ev.ctrlKey && ev.key === "p");
-  if (!up || box.selectionStart !== 0 || box.selectionEnd !== 0) return;
+  if (ev.defaultPrevented || ev.isComposing || !slash.hidden || !bound(ev, "log")) return;
+  if (box.selectionStart !== 0 || box.selectionEnd !== 0) return;
   const all = cells();
   if (!all.length) return;
   ev.preventDefault();
   mark(all[all.length - 1]);
 });
 box.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Escape" || ev.defaultPrevented || val() !== "" || !slash.hidden || asking) return;
+  if (!bound(ev, "browse") || ev.defaultPrevented || val() !== "" || !slash.hidden || asking) return;
   const all = turns();
   if (!all.length) return;
+  ev.preventDefault();
   const at = turnAt();
   mark(all[at < 0 ? all.length - 1 : at]);
 });
@@ -1072,7 +1137,7 @@ function mdOf(node) {
   const inline = (n) => [...n.childNodes].map(mdInline).join("");
   function mdInline(n) {
     if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, " ");
-    if (n.nodeType !== 1 || SKIP.test(n.tagName)) return "";
+    if (n.nodeType !== 1 || SKIP.test(n.tagName) || n.id === "cellbar" || n.id === "codebar") return "";
     const tag = n.tagName.toLowerCase(), inner = () => inline(n);
     if (tag === "br") return "  \n";
     if (tag === "strong" || tag === "b") return "**" + inner().trim() + "**";
@@ -1086,7 +1151,7 @@ function mdOf(node) {
   }
   function fence(pre) {
     const code = pre.querySelector("code"), m = /language-([\w+-]+)/.exec(code ? code.className : "");
-    const text = pre.textContent.replace(/\n$/, "");
+    const text = textOf(pre).replace(/\n$/, "");
     const ticks = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((x) => x[0].length + 1)));
     return ticks + (m ? m[1] : "") + "\n" + text + "\n" + ticks;
   }
@@ -1123,7 +1188,7 @@ function mdOf(node) {
     let run = "";
     const flush = () => { if (run.trim()) out.push(run.trim()); run = ""; };
     for (const c of n.childNodes) {
-      if (c.nodeType === 1 && SKIP.test(c.tagName)) continue;
+      if (c.nodeType === 1 && (SKIP.test(c.tagName) || c.id === "cellbar" || c.id === "codebar")) continue;
       if (c.nodeType === 1 && (BLOCK.test(c.tagName) || c.tagName === "DIV" || c.tagName === "DETAILS")) { flush(); const b = block(c, depth); if (b.trim()) out.push(b.replace(/\s+$/, "")); }
       else run += mdInline(c);
     }
@@ -1138,7 +1203,7 @@ const SKIP = /^(BUTTON|INPUT|TEMPLATE|SCRIPT|STYLE|SVG|svg|TIME)$/;
 function htmlOf(el) {
   const c = el.cloneNode(true);
   for (const d of [c, ...c.querySelectorAll("details")]) if (d.tagName === "DETAILS") d.setAttribute("open", "");
-  for (const one of c.querySelectorAll("button, input, template, script, time.ts")) one.remove();
+  for (const one of c.querySelectorAll("button, input, template, script, time.ts, #cellbar, #codebar")) one.remove();
   for (const one of [c, ...c.querySelectorAll("[id], [tabindex], [hx-swap-oob]")]) { one.removeAttribute("id"); one.removeAttribute("tabindex"); one.removeAttribute("hx-swap-oob"); }
   c.classList.remove("cur", "hit");
   // Read out, never written in: XMLSerializer gives the markup (the page itself takes markup from the server only).
@@ -1185,20 +1250,32 @@ codebar.hidden = true;
 codebar.append(barButton("code", "copy", "Copy the code"));
 document.body.append(cellbar, codebar);
 let barCell = null, barPre = null;
+// A bar goes in its cell (a shut group's in its row), at the top right, in the gap above the cell: it scrolls
+// with the cell, as the cell's own part, and nothing moves it.
 function place(bar, el) {
-  const r = el.getBoundingClientRect(), view = scrolls().getBoundingClientRect();
-  if (r.bottom < view.top + 8 || r.top > view.bottom - 8) { bar.hidden = true; return; }
+  // The live answer is redrawn as it streams: it has no bar.
+  if (el.id === "live") { bar.hidden = true; return; }
+  const cls = bar === cellbar ? "barhost" : "codehost";
+  const host = el.matches("details") ? el.querySelector(":scope > summary") || el : el;
+  for (const one of document.querySelectorAll("." + cls)) if (one !== host) one.classList.remove(cls);
+  host.classList.add(cls);
+  if (bar.parentElement !== host) host.append(bar);
   bar.hidden = false;
-  bar.style.top = Math.max(r.top, view.top) + 4 + "px";
-  bar.style.right = Math.max(4, innerWidth - r.right) + 4 + "px";
+}
+// A cell's words, not its bars'.
+function textOf(el) {
+  if (!el.querySelector("#cellbar, #codebar")) return el.textContent;
+  const c = el.cloneNode(true);
+  for (const one of c.querySelectorAll("#cellbar, #codebar")) one.remove();
+  return c.textContent;
 }
 function cellBar(el) {
   barCell = el;
-  if (el) place(cellbar, el); else cellbar.hidden = true;
+  if (el) place(cellbar, el); else { cellbar.hidden = true; for (const one of document.querySelectorAll(".barhost")) one.classList.remove("barhost"); }
   // times.js puts the cell's time on the bar.
   document.dispatchEvent(new CustomEvent("cellbar", { detail: { bar: cellbar, cell: el } }));
 }
-function codeBar(pre) { barPre = pre; if (pre) place(codebar, pre); else codebar.hidden = true; }
+function codeBar(pre) { barPre = pre; if (pre) place(codebar, pre); else { codebar.hidden = true; for (const one of document.querySelectorAll(".codehost")) one.classList.remove("codehost"); } }
 const fine = matchMedia("(hover: hover) and (pointer: fine)");
 function cellUnder(t) {
   if (!(t instanceof Element) || t.closest("#cellbar, #codebar")) return undefined;
@@ -1214,13 +1291,14 @@ document.addEventListener("pointerover", (ev) => {
   const pre = ev.target.closest(".md pre");
   if (pre !== barPre) codeBar(pre);
 });
-for (const t of [scroller, $("past")]) t.addEventListener("scroll", () => { if (barCell) place(cellbar, barCell); if (barPre) place(codebar, barPre); }, { passive: true });
 cellbar.addEventListener("click", (ev) => {
   const b = ev.target instanceof Element ? ev.target.closest("button") : null;
+  ev.preventDefault(); // in a group's row, a click would open or shut the group
   if (b && barCell) copyCell(barCell, b.classList.contains("html"), b);
 });
-codebar.addEventListener("click", async () => {
-  if (barPre && await clip(barPre.textContent.replace(/\n$/, ""), null)) flash(codebar.firstElementChild, "copied");
+codebar.addEventListener("click", async (ev) => {
+  ev.preventDefault();
+  if (barPre && await clip(textOf(barPre).replace(/\n$/, ""), null)) flash(codebar.firstElementChild, "copied");
 });
 for (const b of [cellbar, codebar]) b.addEventListener("pointerdown", (ev) => ev.preventDefault());
 // The current cell shows its bar too, so the keys' copy has a place to say "copied".

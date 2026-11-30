@@ -1,6 +1,7 @@
 --- The HTML of the page of `cosmic agent serve` ([`build.agent_view`]).
 
 local Json = require("cosmic.json")
+local Time = require("cosmic.time")
 local View = require("build.agent_view")
 
 local function test_text_is_escaped_and_cut_at_a_characters_edge()
@@ -21,7 +22,7 @@ local function test_a_turn_sets_the_buttons_and_its_end_sets_them_back()
   assert(not state.busy and ended[1]!.data:find('<div class="note">stopped</div>', 1, true) ~= nil, ended[1]!.data)
   assert(ended[1]!.data:find('aria-label="Send"', 1, true) ~= nil and ended[1]!.data:find('id="stop"', 1, true) == nil)
   local failed = View.render(state, '{"type":"end","ok":false,"error":"429 <slow>"}')
-  assert(failed[1]!.data:find('<div class="msg bad">429 &lt;slow&gt;</div>', 1, true) ~= nil, failed[1]!.data)
+  assert(failed[1]!.data:find('<div class="detail">429 &lt;slow&gt;</div>', 1, true) ~= nil, failed[1]!.data)
 end
 
 local function test_a_steer_shows_after_the_results_it_rode_with()
@@ -94,8 +95,8 @@ local function test_a_run_shows_its_code_output_value_and_changes()
   assert(html:find('<span class="meta">2 lines, returned</span>', 1, true) ~= nil, html)
   assert(html:find('<span class="path">a.md</span> <span class="add">+1</span> <span class="del">−1</span>', 1, true) ~= nil, html)
   -- a.md is Markdown, so its diff is colored as Markdown.
-  assert(html:find('<span class="del"><span class="mk">-</span>teh</span>', 1, true) ~= nil, html)
-  assert(html:find('<span class="add"><span class="mk">+</span>the</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="row del"><span class="mk">-</span>teh\n</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="row add"><span class="mk">+</span>the\n</span>', 1, true) ~= nil, html)
   assert(html:find('<pre class="diff hl lang">', 1, true) ~= nil, html)
   assert(html:find("written, 2 lines", 1, true) ~= nil and html:find("and 1 more change", 1, true) ~= nil, html)
   assert(next(state.changes) == nil)
@@ -149,6 +150,19 @@ local function test_consecutive_runs_are_one_group_live()
   assert(later:find('<details class="runs" id="g-2">', 1, true) ~= nil, later)
 end
 
+--- An action that joins a group whose others have answered keeps the row's "Ran 1 action" for a moment (the
+--- page's CSS shows Running after it), so a fast one goes from Ran 1 to Ran 2 with no blip.
+local function test_an_action_joining_an_answered_group_keeps_its_ran_line()
+  local state = View.new()
+  View.render(state, run_call("a", "return 1"))
+  View.render(state, run_result("a", false))
+  local joined = View.render(state, run_call("b", "return 2"))[1]!.data
+  assert(joined:find('<span class="gs running was-ok" id="g-1-sum" hx-swap-oob="outerHTML"><span class="st">✓</span><span class="name">' ..
+      '<span class="was">Ran 1 action</span><span class="now">Running 2 actions</span></span></span>', 1, true) ~= nil, joined)
+  local done = View.render(state, run_result("b", true))[1]!.data
+  assert(done:find('<span class="gs bad" id="g-1-sum" hx-swap-oob="outerHTML"><span class="st">✗</span><span class="name">Ran 2 actions (1 failed)</span>', 1, true) ~= nil, done)
+end
+
 --- A kept session shows the same groups; another tool or a prompt between runs splits them.
 local function test_consecutive_runs_are_one_group_in_a_kept_session()
   local function call(id: string, name: string): Json.Value
@@ -165,12 +179,42 @@ local function test_consecutive_runs_are_one_group_in_a_kept_session()
   assert(html:find("Running", 1, true) == nil, html)
 end
 
+--- A change with long lines (a test's source, with \n escapes in its strings) and indented ones: every line is a row
+--- with its +/- mark in the gutter and its whole text after it, indent and escapes kept, its code colored; no row
+--- is wrapped or cut.
+local function test_a_change_with_long_indented_lines_keeps_each_line_whole()
+  local state = View.new()
+  View.render(state, RUN_CALL)
+  View.render(state, '{"type":"tool","name":"run","input":{}}')
+  local old = '  eq(rewritten("local a = false\\nlocal b = false\\nlocal s: string? = nil\\n" ..\n    "if a or b or s then print(1) end\\n"), text)\n'
+  local new = '  eq(rewritten("local function f(a: boolean, b: boolean, s: string?)\\n" ..\n    "  if a or b or s then print(1) end\\nend\\n"), text)\n'
+  View.render(state, '{"type":"result","name":"run","is_error":false,"changes":[{"path":"lang/rewrite_test.tl","edits":[{"old":' ..
+      Json.encode(old)! .. ',"new":' .. Json.encode(new)! .. '}]}]}')
+  local html = View.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result",' ..
+      '"tool_use_id":"r1","is_error":false,"content":[{"type":"text","text":"ok"}]}]}}')[1]!.data
+  local body = html:match('<pre class="diff hl lang">(.-)</pre>')
+  assert(body ~= nil, html)
+  assert(body:sub(1, 19) == '<span class="rows">', body)
+  local rows: mut {string} = {}
+  for row in body:gmatch('<span class="row%f[ "][^"]*">(.-)\n</span>') do rows[#rows + 1] = row end
+  assert(#rows == 4, body)
+  local text: mut {string} = {}
+  for i, row in ipairs(rows) do
+    assert(row:match('^<span class="mk">[-+]</span>') ~= nil, row)
+    text[i] = (row:gsub("<[^>]+>", ""):gsub("&quot;", '"'))
+  end
+  assert(text[1] == '-  eq(rewritten("local a = false\\nlocal b = false\\nlocal s: string? = nil\\n" ..', text[1])
+  assert(text[2] == '-    "if a or b or s then print(1) end\\n"), text)', text[2])
+  assert(text[4] == '+    "  if a or b or s then print(1) end\\nend\\n"), text)', text[4])
+  assert(rows[1]!:find('<span class="f">rewritten</span>', 1, true) ~= nil, rows[1])
+end
+
 local function test_a_kept_sessions_edit_tool_is_a_diff()
   local html = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "e", name = "edit",
     input = { path = "x.tl", old_string = "a\n", new_string = "b\n" } } } } }, { "" })
   -- x.tl is Teal: the diff colors its code, the marks apart.
   assert(html:find('<pre class="diff hl lang">', 1, true) ~= nil, html)
-  assert(html:find('<span class="del"><span class="mk">-</span>a</span>', 1, true) ~= nil and html:find('<span class="add"><span class="mk">+</span>b</span>', 1, true) ~= nil, html)
+  assert(html:find('<span class="row del"><span class="mk">-</span>a\n</span>', 1, true) ~= nil and html:find('<span class="row add"><span class="mk">+</span>b\n</span>', 1, true) ~= nil, html)
   local bash = View.past(1, "m", { { role = "assistant", content = { { type = "tool_use", id = "s", name = "bash",
     input = { command = "ls 'a b'" } } } } }, { "" })
   assert(bash:find('<span class="c">$ </span>ls <span class="s">&#39;a b&#39;</span>', 1, true) ~= nil, bash)
@@ -211,7 +255,8 @@ local function test_a_turn_that_did_not_end_well_offers_to_go_on()
   local state = View.new()
   View.render(state, '{"type":"message","message":{"role":"user","content":"hi"}}')
   local failed = View.render(state, '{"type":"end","ok":false,"error":"429 rate limited: try again in 20 s"}')[1]!.data
-  assert(failed:find('id="resume" class="note again"', 1, true) ~= nil and failed:find('data-wait="20">Retry<', 1, true) ~= nil, failed)
+  assert(failed:find('<details class="runs err" id="err-1">', 1, true) ~= nil and failed:find('data-wait="20">Retry<', 1, true) ~= nil, failed)
+  assert(failed:find(">Rate limited by Anthropic<", 1, true) ~= nil and failed:find('<div id="resume" hx-swap-oob="true"></div>', 1, true) ~= nil, failed)
   View.render(state, '{"type":"message","message":{"role":"user","content":"again"}}')
   local stopped = View.render(state, '{"type":"end","ok":false,"error":"aborted"}')[1]!.data
   assert(stopped:find(">Continue<", 1, true) ~= nil, stopped)
@@ -219,6 +264,55 @@ local function test_a_turn_that_did_not_end_well_offers_to_go_on()
   View.render(state, '{"type":"message","message":{"role":"user","content":"x"}}')
   local quiet = View.render(state, '{"type":"end","ok":true}')[1]!.data
   assert(quiet:find("no reply", 1, true) ~= nil and quiet:find('<div id="resume" hx-swap-oob="true"></div>', 1, true) ~= nil, quiet)
+end
+
+--- A provider's error is said by what went wrong, with the link that fixes it where there is one.
+local function test_a_failure_is_said_by_what_went_wrong()
+  local credit = View.failure("OpenRouter has no credit for this request (HTTP 402): add credit at https://openrouter.ai/credits " ..
+      "or pick a cheaper --model. 402: This request would exceed your available credits.")
+  assert(credit.head == "Out of OpenRouter credit" and credit.link == "Add credit" and credit.url:find("^https://openrouter%.ai/") ~= nil, credit.head)
+  local low = View.failure('HTTP 400: {"type":"error","error":{"message":"Your credit balance is too low to access the Anthropic API."}}')
+  assert(low.head == "Out of Anthropic credit" and low.url:find("console.anthropic.com", 1, true) ~= nil, low.head)
+  assert(View.failure("HTTP 401: bad key", "openai/gpt-5").head == "OpenRouter refused the key")
+  assert(View.failure("HTTP 429: slow down").head == "Rate limited by Anthropic")
+  assert(View.failure("HTTP 529: Overloaded").head == "Anthropic is overloaded")
+  assert(View.failure("HTTP 502: bad gateway", "x/y").head == "OpenRouter had a server error")
+  assert(View.failure("connect: connection refused", "claude-opus-4-5").head == "Could not reach Anthropic")
+  assert(View.failure("the stream failed: the model stopped with an error").head == "The reply stopped part way")
+  assert(View.failure("the model is not available").head == "The turn failed")
+end
+
+--- A failed turn is one cell: a retry updates it in place (Retrying, then Recovered after retry, shut), a retry that fails
+--- before it shows anything counts one more try in the same cell, and the failed turn's groups stop saying Running.
+local function test_a_retry_updates_the_failed_cell_in_place()
+  local state = View.new()
+  View.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
+  local call = View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"run","input":{"code":"print(1)"}}]}}')[1]!.data
+  assert(call:find("Running 1 action", 1, true) ~= nil, call)
+  local why = "OpenRouter has no credit for this request (HTTP 402): add credit at https://openrouter.ai/credits or pick a cheaper --model."
+  local failed = View.render(state, '{"type":"end","ok":false,"error":"' .. why .. '"}')[1]!.data
+  assert(failed:find('id="g-1-sum" hx-swap-oob="outerHTML"', 1, true) ~= nil and failed:find("Ran 1 action (1 failed)", 1, true) ~= nil, failed)
+  assert(failed:find(">Out of OpenRouter credit<", 1, true) ~= nil and failed:find('class="fix" href="https://openrouter.ai/settings/credits"', 1, true) ~= nil, failed)
+  -- The raw words are inside, their URL a link named by its host.
+  assert(failed:find('<a href="https://openrouter.ai/credits" target="_blank" rel="noopener">openrouter.ai</a> or pick', 1, true) ~= nil, failed)
+  assert(next(state.tools) == nil and #state.pending == 0)
+  local retrying = View.render(state, '{"type":"retry"}')[1]!.data
+  assert(state.busy and retrying:find('id="err-1" hx-swap-oob="outerHTML"', 1, true) ~= nil and retrying:find(">Retrying<", 1, true) ~= nil, retrying)
+  -- The retry fails before it shows anything: the same cell, two tries.
+  local again = View.render(state, '{"type":"end","ok":false,"error":"HTTP 503: unavailable"}')[1]!.data
+  assert(again:find('id="err-1" hx-swap-oob="outerHTML"', 1, true) ~= nil and again:find(">Anthropic had a server error<", 1, true) ~= nil, again)
+  assert(again:find(">2 tries<", 1, true) ~= nil and again:find("err-2", 1, true) == nil, again)
+  View.render(state, '{"type":"retry"}')
+  local outs = View.render(state, '{"type":"delta","text":"Back.\\n\\n"}')
+  assert(#outs == 2 and outs[1]!.event == "log" and outs[2]!.event == "delta", tostring(#outs))
+  local back = outs[1]!.data
+  assert(back:find('<details class="runs err" id="err-1" hx-swap-oob="outerHTML">', 1, true) ~= nil and back:find(" open", 1, true) == nil, back)
+  assert(back:find(">Recovered after retry<", 1, true) ~= nil and back:find("Anthropic had a server error, 2 tries", 1, true) ~= nil, back)
+  assert(back:find("Retry<", 1, true) == nil and state.err == nil, back)
+  -- A new prompt after a failure takes the Retry off its cell.
+  View.render(state, '{"type":"end","ok":false,"error":"HTTP 500: oops"}')
+  local prompt = View.render(state, '{"type":"message","message":{"role":"user","content":"next"}}')[1]!.data
+  assert(prompt:find('id="err-2" hx-swap-oob="outerHTML"', 1, true) ~= nil and prompt:find("Retry<", 1, true) == nil, prompt)
 end
 
 local function test_an_unfinished_session_offers_to_finish()
@@ -420,6 +514,8 @@ local function test_a_proposal_shows_a_card_and_its_answer_replaces_it()
   assert(done:find("approved", 1, true) ~= nil and done:find("<button", 1, true) == nil, done)
   local new = View.render(state, '{"type":"propose","id":5,"kind":"new","target":0,"task":"fix it","reason":"","lines":[],"wider":[]}')[1]!.data
   assert(new:find("start a session", 1, true) ~= nil and new:find("fix it", 1, true) ~= nil and new:find("wider than", 1, true) == nil, new)
+  local project = View.render(state, '{"type":"propose","id":6,"kind":"project","target":0,"task":"docs","reason":"","lines":[],"wider":[]}')[1]!.data
+  assert(project:find('data-what="make a project: docs"', 1, true) ~= nil, project)
 end
 
 local function test_a_prompt_shows_the_calls_ran_before_it_as_quiet_lines()
@@ -523,4 +619,31 @@ local function test_history_stamps_each_message_with_its_kept_time()
   assert(select(2, html:gsub("<time ", "")) == 2, "a message with no time has no stamp")
   local report = View.stamp(View.user("[child #9 · lint] finished its turn. Its last words:\n\nall good"), 1795990740)
   assert(report:find("<summary><time ", 1, true) ~= nil, report)
+end
+
+--- A session's day is the reader's: in their zone, not UTC's.
+local function test_a_sessions_day_is_in_the_readers_zone()
+  local la = assert(Time.zone("America/Los_Angeles"))
+  local now = 1795990740 + 30 * 86400
+  assert(View.ago("2026-11-30 03:00:00", now) == "2026-11-30")
+  assert(View.ago("2026-11-30 03:00:00", now, la) == "2026-11-29", View.ago("2026-11-30 03:00:00", now, la))
+end
+
+--- A box or a group the reader opened or shut stays so; a New line goes above the first message after a read.
+local function test_opened_boxes_and_the_new_line()
+  View.opened = { ["t-a:code"] = false, ["g:t-a"] = true }
+  local messages: {Json.Value} = {
+    { role = "user", content = "go" },
+    { role = "assistant", content = { { type = "tool_use", id = "a", name = "run", input = { code = "1" } } } },
+    { role = "user", content = { { type = "tool_result", tool_use_id = "a", content = "1" } } },
+    { role = "assistant", content = { { type = "text", text = "done" } } },
+  }
+  local html = View.history(5, messages, {}, { 100, 101, 102, 200 })
+  assert(html:find('<details class="runs" id="g%-%d+" open>') ~= nil, html)
+  assert(html:find('<details class="code">', 1, true) ~= nil, html)
+  View.opened = {}
+  local parts = table.concat(View.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 150))
+  local unread = parts:find('<div id="unread" class="unread" data-after="200">New</div>', 1, true)
+  assert(unread ~= nil and unread < (parts:find('<div class="msg assistant md">', 1, true) or 0) and unread > (parts:find('id="t-a"', 1, true) or 0), parts)
+  assert(table.concat(View.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 300)):find("unread", 1, true) == nil)
 end

@@ -54,7 +54,8 @@ button, summary, a, label { touch-action: manipulation; }
 .touch { display: none; }
 :root { --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  /* The type scale, after Butterick: body, controls, captions; code is the mono at the controls' size. */
+  /* The type scale, after Butterick: body, controls, captions. Code blocks are the mono at the controls' size;
+     code inside a line of text is the mono at that line's size (Plex Mono and Sans share x-height .531em, cap height .703em). */
   --t-body: 16px; --t-ui: 14px; --t-small: 12px; --col: 50rem;
   /* Corners: small boxes, controls (buttons, dialogs), the composer field. Pills (999px) and dots (50%) are shapes. */
   --radius: 6px; --radius-ctl: 10px; --radius-field: 12px; }
@@ -167,11 +168,11 @@ html[data-reveal="words"] .msg.live > :not(.typing), html[data-reveal="words"] .
 .msg.md { white-space: normal; }
 .msg.md > :first-child { margin-top: 0; }
 /* Times (times.js): a prompt's or a reply's stamp, at the right of its first line, quiet. Every one shows after
-   /times on (html.times); else the hovered or current cell's shows on its copy bar, or, on a touch screen, a
+   /times on (html[data-times=on]); else the hovered or current cell's shows on its copy bar, or, on a touch screen, a
    tapped message's shows in place. */
 time.ts { display: none; float: right; margin: 0 0 0 12px; color: var(--dim); font: var(--t-small)/1.9 var(--sans);
   white-space: nowrap; user-select: none; -webkit-user-select: none; }
-html.times time.ts { display: inline; }
+html[data-times="on"] time.ts { display: inline; }
 @media (hover: none) { .msg:hover > time.ts, details.msg.report:hover > summary > time.ts { display: inline; } }
 /* A day's line (times.js): the day's name, then a rule to the edge. */
 .day { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; color: var(--dim); font: var(--t-small)/1.4 var(--sans);
@@ -179,6 +180,10 @@ html.times time.ts { display: inline; }
 .day::after { content: ""; flex: 1; border-top: 1px solid var(--line-muted); }
 #log > .day:first-child, #past > .day:first-of-type { margin-top: 0; }
 .day + .msg.user, .day + details.calls { margin-top: 4px; }
+/* The New line: above what came after the reader last read (the server on a load, times.js on a return). */
+#unread { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; color: var(--accent-muted); font: var(--t-small)/1.4 var(--sans);
+  user-select: none; -webkit-user-select: none; }
+#unread::after { content: ""; flex: 1; border-top: 1px solid var(--accent-muted-bg); }
 #cellbar .when { padding: 1px 7px; font: var(--t-small) var(--sans); color: var(--dim); white-space: nowrap; }
 #cellbar .when[hidden] { display: none; }
 .msg.md > time.ts:first-child + * { margin-top: 0; }
@@ -190,7 +195,7 @@ html.times time.ts { display: inline; }
 .msg.md ul, .msg.md ol { padding-left: 1.4em; }
 .msg.md li::marker { color: var(--dim); }
 .msg.md li > p { margin: 4px 0; }
-.msg.md code { font: var(--t-ui) var(--mono); background: var(--bg-subtle); padding: 1px 4px; border-radius: var(--radius); }
+.msg.md code { font-family: var(--mono); font-size: inherit; background: var(--bg-subtle); padding: 1px 4px; border-radius: var(--radius); }
 .msg.md pre { background: var(--bg-inset); border-left: 2px solid var(--line); padding: 10px 14px; white-space: pre; }
 .msg.md pre code { background: none; padding: 0; font-size: inherit; }
 .msg.md blockquote { border-left: 2px solid var(--line); padding-left: 12px; color: var(--dim); }
@@ -246,6 +251,20 @@ a.sref:hover { border-color: var(--accent-muted); }
 .runs:has(.gs.running) > summary::before { content: ""; position: absolute; left: calc(12px + .5em - 4px); top: 50%; width: 8px; height: 8px; margin-top: -4px;
   border-radius: 50%; background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 .runs .gs .name { font-weight: 600; flex: none; }
+/* An action that joins a group whose others have answered: for 300 ms the row still says "Ran 2 actions" with its ✓,
+   then "Running 3 actions" with the dot; a fast one has answered by then, so the row goes from Ran 2 to Ran 3. */
+.runs .gs[class*="was-"] .name { display: inline-grid; }
+.runs .gs[class*="was-"] .name > span { grid-area: 1 / 1; }
+.runs .gs[class*="was-"] .name > .was { animation: late-hide .3s steps(1) forwards; }
+.runs .gs[class*="was-"] .name > .now { visibility: hidden; animation: late-show .3s steps(1) forwards; }
+.runs .gs.was-ok .st { animation: late-ok .3s steps(1) forwards; }
+.runs .gs.was-bad .st { animation: late-bad .3s steps(1) forwards; }
+.runs:has(.gs[class*="was-"]) > summary::before { animation: late-hold .3s steps(1), pulse 1s ease-in-out .3s infinite; }
+@keyframes late-hide { from { visibility: visible; } to { visibility: hidden; } }
+@keyframes late-show { from { visibility: hidden; } to { visibility: visible; } }
+@keyframes late-ok { from { color: var(--ok); } to { color: transparent; } }
+@keyframes late-bad { from { color: var(--bad); } to { color: transparent; } }
+@keyframes late-hold { from { opacity: 0; } to { opacity: 0; } }
 .runs .gs .hint { min-height: 1.4em; color: var(--dim); font: var(--t-ui) var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .runs .gs .meta { color: var(--dim); flex: none; font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 .runs > summary { display: flex; align-items: center; }
@@ -289,13 +308,21 @@ a.sref:hover { border-color: var(--accent-muted); }
 .tool div.change { padding: 5px 14px; font: var(--t-small) var(--sans); color: var(--dim); }
 .tool .change .add { color: var(--add-fg); }
 .tool .change .del { color: var(--del-fg); }
-pre.diff span.add { display: inline-block; min-width: 100%; background: var(--add-bg); color: var(--add-fg); }
-pre.diff span.del { display: inline-block; min-width: 100%; background: var(--del-bg); color: var(--del-fg); }
-pre.diff span.hunk, .hl .hunk { color: var(--dim); }
-pre.diff.lang span.add, pre.diff.lang span.del { color: var(--fg); }
-pre.diff .mk { color: var(--dim); user-select: none; }
-pre.diff span.add > .mk { color: var(--add-fg); }
-pre.diff span.del > .mk { color: var(--del-fg); }
+/* A diff is rows (build/agent_highlight.tl): the block is as wide as its widest row, so each row's color spans it all;
+   a long line scrolls and keeps its indent; the +/- gutter sticks to the left edge while it scrolls. */
+pre.diff, .msg.md pre:has(> code > .rows) { padding-left: 0; padding-right: 0; white-space: pre; }
+.rows { display: inline-block; min-width: 100%; white-space: pre; --under: var(--bg); }
+.msg.md .rows { --under: var(--bg-inset); }
+.rows > .row { display: block; padding: 0 14px; --row: transparent; }
+.rows > .row.add { --row: var(--add-bg); background: var(--row); }
+.rows > .row.del { --row: var(--del-bg); background: var(--row); }
+.rows > .row.hunk { color: var(--dim); }
+.rows .mk { display: inline-block; position: sticky; left: 0; margin-left: -14px; padding: 0 1ch 0 14px; color: var(--dim);
+  user-select: none; background: linear-gradient(var(--row), var(--row)), var(--under); }
+.rows > .row.add > .mk { color: var(--add-fg); }
+.rows > .row.del > .mk { color: var(--del-fg); }
+pre.diff:not(.lang) .row.add { color: var(--add-fg); }
+pre.diff:not(.lang) .row.del { color: var(--del-fg); }
 
 /* syntax colors */
 .hl .k { color: var(--hl-k); } .hl .s { color: var(--hl-s); } .hl .n { color: var(--hl-n); }
@@ -465,6 +492,9 @@ header#top #session { color: var(--fg); font: var(--t-ui) var(--sans); flex: 0 1
 .sid { color: var(--dim); font-variant-numeric: tabular-nums; }
 header#top #meta { font-variant-numeric: tabular-nums; }
 .sid::before { content: "#"; }
+/* A session of a project other than the first: the project's name, quiet, ahead of its number. */
+#session .proj { color: var(--dim); margin-right: 6px; }
+#session .proj::after { content: " /"; }
 #link::before { width: 8px; height: 8px; }
 
 /* Notes that come one after another read as one block. */
@@ -473,6 +503,18 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 /* A turn that did not end well: what happened, and the button that goes on. */
 #resume.again { display: flex; align-items: center; gap: 8px; }
 #resume.again button { margin-left: 0; background: none; color: var(--accent-muted); border-color: var(--line); }
+
+/* A failed turn is one cell: what went wrong, the link that fixes it, Retry; the raw words shut inside. A retry updates it
+   in place (Retrying, then Recovered after retry). */
+.runs.err .gs .name { font-weight: 400; color: var(--dim); }
+.runs.err .gs.bad .name { color: var(--fg); }
+.runs.err .gs .meta { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.runs.err .gs .fix { color: var(--accent-muted); font-size: var(--t-small); flex: none; }
+.runs.err .gs .retry { flex: none; margin-left: 0; padding: 1px 10px; background: none; color: var(--accent-muted); border-color: var(--line);
+  font: var(--t-small)/1.4 var(--sans); }
+.runs.err .detail { color: var(--dim); font: var(--t-small)/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch;
+  padding: 2px 12px 4px 1.5em; }
+.runs.err .detail a { color: var(--accent-muted); }
 
 /* The session list: groups, a dot for a live session, and a bar of flat buttons over it. */
 .sgroup { font: var(--t-small) var(--sans); color: var(--dim); padding: 14px 0 2px; }
@@ -503,7 +545,6 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   .field { background: var(--bg-subtle); border: 1px solid var(--line-muted); border-radius: var(--radius-field); }
   #send, #stop { border-radius: var(--radius-ctl); }
   .bar #model-chip, .bar #effort-chip { height: 44px; min-height: 44px; padding: 0 6px; }
-  .tool pre.diff { white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
   #pastbar button.flat { min-width: var(--tap); min-height: var(--tap); }
   #model-chip { min-width: var(--tap); }
@@ -532,12 +573,17 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #find input { flex: 1; min-width: 0; border: 0; background: none; color: var(--fg); font: var(--t-ui) var(--mono); padding: 0; }
 #find input:focus-visible { outline: none; }
 #find .count { color: var(--dim); font-size: var(--t-small); flex: none; }
-/* Copy bars: over the hovered (or current) cell, over a code block in an answer. */
+/* Copy bars: in the hovered (or current) cell, in the gap above its top right; over a code block's top right.
+   They are parts of what they copy, so they scroll with it. */
+:where(.barhost, .codehost) { position: relative; }
 #cellbar[hidden], #codebar[hidden] { display: none; }
-#cellbar, #codebar { position: fixed; z-index: 6; display: flex; gap: 2px; padding: 2px; background: var(--bg-subtle);
-  border: 1px solid var(--line); border-radius: var(--radius); }
-#cellbar button, #codebar button { border: 0; background: none; padding: 1px 7px; font: var(--t-small) var(--sans); color: var(--dim); }
-#cellbar button:hover, #codebar button:hover { background: var(--pick); color: var(--fg); }
+#cellbar { position: absolute; bottom: 100%; right: 0; z-index: 3; display: flex; align-items: center; gap: 2px; height: 14px;
+  white-space: nowrap; user-select: none; -webkit-user-select: none; font-weight: 400; }
+#codebar { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; padding: 1px; background: var(--bg-subtle);
+  border: 1px solid var(--line); border-radius: var(--radius); user-select: none; -webkit-user-select: none; white-space: nowrap; }
+#cellbar button, #codebar button { border: 0; background: none; padding: 0 6px; font: var(--t-small) var(--sans); line-height: 14px; color: var(--dim); }
+#codebar button { line-height: 18px; }
+#cellbar button:hover, #codebar button:hover { color: var(--fg); background: none; text-decoration: underline; }
 #cellbar button.done, #codebar button.done { color: var(--accent-muted); }
 /* The line grows up into its rows: they are the top of the composer's own box, not a box over it. */
 #slash { max-height: min(18rem, 45dvh); overflow-y: auto; border-bottom: 1px solid var(--line-muted); padding: 4px 0;
@@ -613,7 +659,7 @@ body.nocursor, body.nocursor * { cursor: none !important; }
 .connections p:last-child { margin-bottom: 0; }
 .connections p.sub { color: var(--dim); font-size: var(--t-ui); }
 .connections strong { font-weight: 600; }
-.connections code { font-family: var(--mono); font-size: var(--t-ui); }
+.connections code { font-family: var(--mono); font-size: inherit; }
 .connections .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .connections .note { margin-top: 6px; }
 /* The sign-in's code: a tap selects all of it, and the copy button copies it. */

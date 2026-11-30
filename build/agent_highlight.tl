@@ -14,6 +14,7 @@ local record Highlight
   code: function(lang: string, text: string): string
   markdown: function(html: string): string
   diff_line: function(line: string, lang?: string): string
+  diff_rows: function(lines: {string}, lang?: string): string
   lang_of: function(path: string): string?
 end
 
@@ -72,26 +73,36 @@ end
 
 local LANG_OF_LINE: mut {string: function(string): string} = { teal = teal }
 
---- A line of a diff, `+`, `-`, ` ` or `@@`. Given a language, the text after its mark is colored as that
---- language, line by line (so a string or comment that spans lines is colored only on its first).
+--- A line of a diff, `+`, `-`, ` ` or `@@`, as one row: `<span class="row add|del|hunk">`, its mark in a
+--- `<span class="mk">` gutter, then its text and a newline (so the rows copy as the lines). Given a language, the text
+--- after the mark is colored as that language, line by line (so a string or comment that spans lines is colored only
+--- on its first). A line with no mark (a header such as `diff --git`) is a row with no gutter.
 function Highlight.diff_line(line: string, lang?: string): string
   local first = line:sub(1, 1)
-  local class = if line:sub(1, 2) == "@@" then "hunk" elseif first == "+" then "add" elseif first == "-" then "del" else "" end
-  local by = if lang ~= nil and class ~= "hunk" then LANG_OF_LINE[lang] else nil end
-  if by ~= nil then
-    local inner = '<span class="mk">' .. esc(first) .. "</span>" .. by(line:sub(2))
-    if class == "" then return inner end
-    return '<span class="' .. class .. '">' .. inner .. "</span>"
+  if line:sub(1, 2) == "@@" then return '<span class="row hunk">' .. esc(line) .. "\n</span>" end
+  local class = if first == "+" then "row add" elseif first == "-" then "row del" else "row" end
+  if first ~= "+" and first ~= "-" and first ~= " " then
+    return '<span class="row">' .. esc(line) .. "\n</span>"
   end
-  if class == "" then return esc(line) end
-  return span(class, line)
+  local by = if lang ~= nil then LANG_OF_LINE[lang] else nil end
+  local text = line:sub(2)
+  return '<span class="' .. class .. '"><span class="mk">' .. esc(first) .. "</span>" ..
+    (if by ~= nil then by(text) else esc(text) end) .. "\n</span>"
+end
+
+--- Rows of a diff (see [`Highlight.diff_line`]) in one block as wide as its widest row, so every row's color
+--- spans the whole block and a long line scrolls rather than wraps.
+function Highlight.diff_rows(lines: {string}, lang?: string): string
+  local out: mut {string} = {}
+  for _, line in ipairs(lines) do out[#out + 1] = Highlight.diff_line(line, lang) end
+  return '<span class="rows">' .. table.concat(out) .. "</span>"
 end
 
 local function diff(text: string): string
-  local out: mut {string} = {}
-  for line in (text .. "\n"):gmatch("(.-)\n") do out[#out + 1] = Highlight.diff_line(line) end
-  if out[#out] == "" then out[#out] = nil end
-  return table.concat(out, "\n")
+  local lines: mut {string} = {}
+  for line in (text .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+  if lines[#lines] == "" then lines[#lines] = nil end
+  return Highlight.diff_rows(lines)
 end
 
 --- JSON: keys, strings, numbers and the three words, by patterns, with all else escaped.

@@ -14,6 +14,7 @@ local type Sessions = require("cosmic.agent.sessions")
 
 local port = math.tointeger(tonumber(arg[1] or "8099")) or 8099
 local set: mut {string: boolean} = { ANTHROPIC_API_KEY = true }
+local values: mut {string: string} = {}
 -- FAKE_BROKEN=1: the library fails, to see how the page tells it.
 local broken = Env.get("FAKE_BROKEN") == "1"
 
@@ -56,6 +57,8 @@ local function kept_sessions(): mut {Sessions.Summary}
 end
 
 local forks = 0
+-- The projects made by /project, in memory: ids from 3.
+local made_projects: mut {string} = {}
 -- Proposals: the fake root's propose events name ids only, so each is "start a session that says hello", its status kept here.
 local decided: mut {integer: string} = {}
 local noted: mut {integer: string} = {}
@@ -72,9 +75,42 @@ local library: Serve.Library = {
       { id = 3, started = "2026-11-27 08:00:00", model = "claude-haiku-4-5", messages = 0, first = "Draft the release notes", cost = 0, context = 0 },
       -- The phone test's kept session: archived, and never continued, so it is always a kept page.
       { id = 2, started = "2026-11-26 08:00:00", model = "claude-opus-4-5", messages = 4, first = "Sketch the cache eviction", cost = 0.2, context = 5000, archived = true },
+      -- Project 2, "web": its meta session 8 and a session 9, both asleep; /project web goes there.
+      { id = 9, started = "2026-11-28 21:00:00", model = "claude-haiku-4-5", messages = 4, first = "Restyle the login form", cost = 0.05, context = 2000, project = 2 },
+      { id = 8, started = "2026-11-28 20:58:00", model = "claude-haiku-4-5", messages = 4, first = "Manage the web project", cost = 0.01, context = 1000, project = 2, meta = true },
     }
-    for _, one in ipairs(fixed) do out[#out + 1] = one end
+    -- A fixed session the fake kept a prompt of is listed once, in its own project.
+    local fixed_by: mut {integer: Sessions.Summary} = {}
+    for _, one in ipairs(fixed) do fixed_by[one.id] = one end
+    local all: mut {Sessions.Summary} = {}
+    for _, k in ipairs(out) do
+      local one = fixed_by[k.id]
+      if one ~= nil then
+        fixed_by[k.id] = nil
+        all[#all + 1] = { id = k.id, started = k.started, model = k.model, messages = k.messages, first = k.first, cost = k.cost,
+          context = k.context, parent = k.parent, name = k.name, project = one.project, meta = one.meta }
+      else
+        all[#all + 1] = k
+      end
+    end
+    for _, one in ipairs(fixed) do
+      if fixed_by[one.id] ~= nil then all[#all + 1] = one end
+    end
+    return all, ""
+  end,
+  projects = function(): {Sessions.Project}?, string
+    if broken then return nil, "the sessions store is locked" end
+    local out: mut {Sessions.Project} = { { id = 1, name = "home", started = 0, archived = false, sessions = 3 },
+      { id = 2, name = "web", started = 0, archived = false, sessions = 2 } }
+    for i, name in ipairs(made_projects) do
+      out[#out + 1] = { id = 2 + i, name = name, started = 0, archived = false, sessions = 0 }
+    end
     return out, ""
+  end,
+  new_project = function(name: string): integer?, string
+    if broken then return nil, "the sessions store is locked" end
+    made_projects[#made_projects + 1] = name
+    return 2 + #made_projects, ""
   end,
   rename = function(id: integer, name: string): boolean, string
     if kept_at == nil then return false, "set FAKE_SESSIONS to keep names" end
@@ -102,7 +138,7 @@ local library: Serve.Library = {
       end
       return { model = "claude-sonnet-4-5", restarts = 0, ended = true, messages = many }, ""
     end
-    if (id < 4 and id ~= 2) or id > 6 then return nil, "no session " .. tostring(id) end
+    if (id < 4 and id ~= 2) or (id > 6 and id ~= 8 and id ~= 9) then return nil, "no session " .. tostring(id) end
     return { model = "claude-opus-4-5", restarts = 0, ended = true, messages = {
       { role = "user", content = "Question of session " .. tostring(id) },
       { role = "assistant", content = { { type = "text", text = "Here is **session " .. tostring(id) .. "**:\n\n```\nold output\n```" },
@@ -130,8 +166,10 @@ local library: Serve.Library = {
   set = function(name: string, value?: string): boolean, string
     if broken then return false, "the settings file is read only" end
     set[name] = value ~= nil
+    if value == nil then values[name] = nil else values[name] = value end
     return true, ""
   end,
+  value = function(name: string): string? return values[name] end,
   models = function(): {Json.Value}?, string
     if broken then return nil, "OpenRouter: HTTP 503" end
     return { { id = "openai/gpt-5", name = "GPT-5", prompt = 1.25, completion = 10 },

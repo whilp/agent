@@ -31,11 +31,13 @@ local Child = require("cosmic.child")
 local Config = require("cosmic.agent.config")
 local Codec = require("cosmic.codec")
 local Cookies = require("cosmic.web.cookies")
+local Time = require("cosmic.time")
 local Csp = require("cosmic.web.csp")
 local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
+local Keys = require("build.agent_keys")
 local Line = require("build.agent_line")
 local Palette = require("build.agent_palette")
 local Tutorial = require("build.agent_tutorial")
@@ -61,10 +63,17 @@ local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local type Tailscale = require("cosmic.tailscale")
 local type Sessions = require("cosmic.agent.sessions")
+
+--- The first project's id ([`Sessions.HOME`]): the one a session the store names no project of is in.
+local HOME <const> = 1
+--- The role of a project's meta session ([`Sessions.META`]).
+local META_ROLE <const> = "meta"
 local Settings = require("cosmic.agent.settings")
 
 local record Serve
   --- What [`Serve.build`] takes.
+  --- The line serve puts last in a prompt from the page: the reader's local time ("" where no zone is known).
+  sent_line: function(ns: integer, zone?: Time.Zone, name?: string): string
   record Options
     --- The secret of the URL that `serve` prints: its holder may log in.
     token: string
@@ -99,10 +108,13 @@ local record Serve
     assets?: Assets.Source
     --- As in [`Web.TailnetOptions`]: a test's stand-in for the daemon.
     whois?: function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
-    --- Starts a session, a sibling of the meta session (`parent` is not used: sessions are no one's children), and
+    --- Starts a session, a sibling of the meta session `parent` (0: the first one), in its project, and
     --- gives it `task` as its first prompt ("" for none), with `with` (a role, say) added to its config: its session's
     --- id, or nil and why. Nil where the page may start none.
     spawn?: function(task: string, parent: integer, with?: Config.Settings): integer?, string
+    --- Starts a new meta session for project `project` ([`Sessions.projects`]), which manages that project's
+    --- sessions: its id, or nil and why. Nil where the page may start none.
+    found?: function(project: integer): integer?, string
     --- Starts session `id` again, one that is not live (a server that started again leaves its sessions asleep);
     --- `parent` is not used: true, or false and why. Nil where the page starts none.
     wake?: function(id: integer, parent: integer): boolean, string
@@ -161,6 +173,10 @@ local record Serve
     value?: function(name: string): string?
     --- Archives session `id`, or unarchives it where `on` is false: true, or false and why. Nil where none may be.
     archive?: function(id: integer, on: boolean): boolean, string
+    --- The projects not archived, the first first ([`Sessions.projects`]). Nil where the page has none.
+    projects?: function(): {Sessions.Project}?, string
+    --- Makes a project named `name` ([`Sessions.new_project`]): its id, or nil and why. Nil where none may be made.
+    new_project?: function(name: string): integer?, string
     --- Names session `id` `name` ("" lets its name go): true, or false and why. Nil where none may be.
     rename?: function(id: integer, name: string): boolean, string
     --- A new session (a child of `parent` where it is not 0), that holds the first `keep` messages of session `id` and goes on with
@@ -235,6 +251,10 @@ local record Serve
     busy_of: function(id: integer): boolean
     --- The root session's id, 0 until its child names it.
     root: function(): integer
+    --- The meta session of session `id`'s project ([`Sessions.projects`]), 0 for none.
+    meta_of: function(id: integer): integer
+    --- Takes one line of live session `id`'s (the root's where it is not live).
+    feed_of: function(id: integer, line: string)
   end
 
   --- What takes the lines of one live child session.
@@ -276,7 +296,7 @@ local record Serve
   build: function(options: Serve.Options): Serve.Built
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
   words: function(content?: Json.Value): string
-  --- The sessions ⌘2 to ⌘9 go to, in order: the ids of `rows` but the meta session's and the archived ones,
+  --- The sessions Ctrl+2 to Ctrl+9 go to, in order: the ids of `rows` but the meta session's and the archived ones,
   --- lowest first.
   slots: function(meta: integer, rows: {View.Row}): {integer}
   --- `html` with each `#123` of its text that `known` takes as a session made a link to that session's page (the
@@ -418,10 +438,71 @@ function Serve.assets(dir?: string): Assets.Source
   return Assets.directory(DIRECTORY)
 end
 
+--- What a page tells the server of its reader, from its cookies and headers: each a choice the reader made, or the
+--- browser's, that the server renders with.
+local record Prefs
+  --- The theme's name ([`View.theme`]).
+  theme: string
+  --- "off" where replies show in whole blocks, else "words" (one by one).
+  reveal: string
+  --- "on" where every message shows its time, else "off".
+  times: string
+  --- "12" or "24" for the clock, "" for the locale's own.
+  clock: string
+  --- "reduce" where the device asks for less motion, else "".
+  motion: string
+  --- The reader's language, the first of Accept-Language ("en-US"), "en" where it names none.
+  lang: string
+  --- The device's time zone name ("America/Los_Angeles"), "" where it is not known.
+  tz: string
+end
+
+--- The first language of an Accept-Language header, as a tag safe to write in an attribute, "en" where none is.
+local function lang_of(header?: string): string
+  local first = (header or ""):match("^%s*([%a%d%-]+)")
+  if first == nil or #first < 2 or #first > 20 or first == "*" then return "en" end
+  return first
+end
+
+--- The reader's [`Prefs`], from the request's cookies (agent_theme, agent_reveal, agent_times, agent_clock,
+--- agent_motion, agent_tz) and its Accept-Language.
+local function prefs_of(req: Web.Request): Prefs
+  local jar = Cookies.parse(req:header("cookie"))
+  local function one(name: string, allowed: {string: boolean}): string
+    local v = jar[name]
+    return if v ~= nil and allowed[v] == true then v else "" end
+  end
+  local tz = jar["agent_tz"] or ""
+  if #tz > 64 or tz:match("^[%w_+%-/]*$") == nil then tz = "" end
+  local motion = one("agent_motion", { reduce = true })
+  return {
+    theme = View.theme(jar["agent_theme"]),
+    -- Less motion asked for: replies show whole, as reveal.js would show them.
+    reveal = if jar["agent_reveal"] == "off" or motion == "reduce" then "off" else "words" end,
+    times = if jar["agent_times"] == "on" then "on" else "off" end,
+    clock = one("agent_clock", { ["12"] = true, ["24"] = true }),
+    motion = motion,
+    lang = lang_of(req:header("accept-language")),
+    tz = tz,
+  }
+end
+
+local DAY_NAMES <const> = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+
+--- The line serve puts last in a prompt from the page, "[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]": the
+--- reader's local time at `ns`, in `zone` (named `name`); "" where no zone is known.
+function Serve.sent_line(ns: integer, zone?: Time.Zone, name?: string): string
+  if zone == nil then return "" end
+  local c = Time.civil(ns, zone)
+  local where = if name ~= nil and name ~= "" then ", " .. name else "" end
+  return string.format("[sent %s %04d-%02d-%02d %02d:%02d %s%s]", DAY_NAMES[c.weekday] or "", c.year, c.month, c.day, c.hour, c.minute,
+    c.abbreviation, where)
+end
+
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
-local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, theme?: string, status?: integer): Web.Response
+local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, prefs?: Prefs, status?: integer): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -436,8 +517,13 @@ local function page(source: Assets.Source, name: string, content_type: string, p
     end
     local _ = put("<!--htmx-->", Html.raw(Htmx.head{ sse = true }))
     local _ = put("<!--past-->", past or "")
-    -- The theme from the page's cookie, so the first paint has its colors (View.theme names only known ones).
-    local _ = put('data-theme="github-dark-colorblind"', 'data-theme="' .. View.theme(theme) .. '"')
+    -- The reader's choices from the page's cookies, so the first paint has them: its colors (View.theme names only
+    -- known ones), its language, whether replies show word by word, whether times show, its clock, less motion.
+    local p = prefs or { theme = View.theme(nil), reveal = "words", times = "off", clock = "", motion = "", lang = "en", tz = "" }
+    local _ = put('lang="en"', 'lang="' .. Html.raw_attr(Html.escape_attr(p.lang)) .. '"')
+    local _ = put('data-theme="github-dark-colorblind"', 'data-theme="' .. p.theme .. '"')
+    local _ = put('data-reveal="words"', 'data-reveal="' .. p.reveal .. '" data-times="' .. p.times .. '" data-clock="' .. p.clock ..
+        '" data-motion="' .. p.motion .. '"')
     if live ~= nil then
       -- A child session's own page: its events and its commands name it, so they reach its child.
       local n = tostring(live)
@@ -713,6 +799,13 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
   local keyed_set: {string: boolean} = {}
   local keyed_at = -1
+  --- The reader's key bindings ([`build.agent_keys`]): the AGENT_KEYS setting, nil where none.
+  local function keys_value(): string?
+    local value = options.library.value
+    if value == nil then return nil end
+    return value("AGENT_KEYS")
+  end
+
   local function settings_set(): {string: boolean}
     local now = Clock.monotonic_ns()
     if keyed_at < 0 or now - keyed_at > 1500 * 1000 * 1000 then
@@ -722,6 +815,67 @@ function Serve.build(options: Serve.Options): Serve.Built
     return keyed_set
   end
   local function forget_list() listed_at, keyed_at = -1, -1 end
+
+  -- The projects, read again at most once in 1.5 s, as the sessions are.
+  local projects_rows: {Sessions.Project} = {}
+  local projects_at = -1
+  local function projects(): {Sessions.Project}
+    local read = options.library.projects
+    if read == nil then return {} end
+    local now = Clock.monotonic_ns()
+    if projects_at < 0 or now - projects_at > 1500 * 1000 * 1000 then
+      local list, _ = read()
+      projects_rows, projects_at = list or {}, now
+    end
+    return projects_rows
+  end
+
+  --- The kept summary of session `id`; nil where none is kept. A session made a moment ago is read afresh.
+  local function summary(id: integer): Sessions.Summary?
+    if id <= 0 then return nil end
+    for _, one in ipairs(listed()) do
+      if one.id == id then return one end
+    end
+    listed_at = -1
+    for _, one in ipairs(listed()) do
+      if one.id == id then return one end
+    end
+    return nil
+  end
+
+  --- The project session `id` is in: the first where none is known.
+  local function project_of(id: integer): integer
+    local one = summary(id)
+    return if one ~= nil then one.project or HOME else HOME end
+  end
+
+  --- The meta session of project `p`: the server's first (the root lane) for its own project, else the newest kept
+  --- one its config marks; 0 for none.
+  local function meta_of(p: integer): integer
+    local first = root.view.session
+    if first > 0 and project_of(first) == p then return first end
+    local found = 0
+    for _, one in ipairs(listed()) do
+      if one.meta == true and one.archived ~= true and (one.project or HOME) == p and one.id > found then
+        found = one.id
+      end
+    end
+    return found
+  end
+
+  --- The page's address of session `id`: `/` for the server's first meta session.
+  local function url_of(id: integer): string
+    if id == root.view.session then return "/" end
+    return "/s/" .. tostring(id)
+  end
+
+  --- The name of project `p`: "" where it is not known.
+  local function project_name(p: integer): string
+    for _, one in ipairs(projects()) do
+      if one.id == p then return one.name end
+    end
+    return ""
+  end
 
   -- The ids of the sessions a page may link to: the live ones and the kept ones of this directory, read again at
   -- most once a second.
@@ -760,6 +914,24 @@ function Serve.build(options: Serve.Options): Serve.Built
     hub:publish(lane.topic, ev)
   end
 
+  --- The pages connected now, by id (/ui/events gives each its own), and the lane each shows; the newest
+  --- PAGES are remembered.
+  local PAGES <const> = 200
+  local pages: mut {string: Lane} = {}
+  local page_order: mut {string} = {}
+  local function remember_page(id: string, lane: Lane)
+    pages[id] = lane
+    page_order[#page_order + 1] = id
+    while #page_order > PAGES do
+      local gone = table.remove(page_order, 1)
+      if gone ~= nil then pages[gone] = nil end
+    end
+  end
+  --- Sends `ev` to one page only: what is for its reader alone, not kept for replay by others.
+  local function page_publish(id: string, ev: Sse.Event)
+    hub:publish("page:" .. id, ev)
+  end
+
   --- Shows a lane's header: its session and its name.
   local function header_html(lane: Lane): string
     local id = lane.view.session
@@ -767,7 +939,10 @@ function Serve.build(options: Serve.Options): Serve.Built
     -- The header names the session; the model, size and cost are the composer's and the meter's.
     -- The id's "#" is the stylesheet's, so it is not linked to the page it is on.
     local text = if lane.name ~= "" then " " .. View.escape(lane.name) else "" end
-    return '<span id="session" hx-swap-oob="true"><span class="sid">' .. tostring(id) .. "</span>" .. text .. "</span>"
+    -- A session of another project than the first says which, ahead of its number.
+    local p = project_of(id)
+    local where = if p ~= HOME and project_name(p) ~= "" then '<span class="proj">' .. View.escape(project_name(p)) .. "</span>" else "" end
+    return '<span id="session" hx-swap-oob="true">' .. where .. '<span class="sid">' .. tostring(id) .. "</span>" .. text .. "</span>"
   end
   local function header(lane: Lane)
     if lane.view.session <= 0 then return end
@@ -779,6 +954,61 @@ function Serve.build(options: Serve.Options): Serve.Built
   local history_html: function(id: integer): string = function(_id: integer): string return "" end
 
   local store = options.events
+
+  -- What the reader read and opened, kept for the server in settings.db (Library.hold, a JSON value each), so a
+  -- reload, another device and a restart know it. Where the library keeps nothing, they last as long as the server.
+  --- A JSON object the server keeps as `name`, read once.
+  local function kept_object(name: string): mut {string: Json.Value}
+    local held = options.library.held
+    local text = if held ~= nil then held(name) else nil end
+    if text == nil then return {} end
+    local object, _ = Json.decode_object(text)
+    local out: mut {string: Json.Value} = {}
+    for k, v in pairs(object or {}) do out[k] = v end
+    return out
+  end
+  local function keep_object(name: string, object: {string: Json.Value})
+    local hold = options.library.hold
+    if hold == nil then return end
+    local text, _ = Json.encode(object)
+    if text ~= nil then local _, _ = hold(name, text) end
+  end
+  --- When the reader last read each session (Unix seconds, by its id as text): what the page saw last of it.
+  local reads: mut {string: Json.Value} = kept_object("ui_read")
+  local function read_of(id: integer): integer
+    return Json.integer_of(reads[tostring(id)]) or 0
+  end
+  --- What the reader opened (true) or shut (false) by hand ([`View.opened`]), the newest last; at most OPENED kept.
+  local OPENED <const> = 2000
+  local open_order: mut {string} = {}
+  do
+    local saved = kept_object("ui_open")
+    local list = Json.array_of(saved["order"]) or {}
+    local by = Json.object_of(saved["open"]) or {}
+    local into: mut {string: boolean} = {}
+    for _, one in ipairs(list) do
+      if one is string and by[one] is boolean then
+        open_order[#open_order + 1] = one
+        into[one] = by[one] == true
+      end
+    end
+    View.opened = into
+  end
+
+  --- What the reader opened or shut by hand, the newest SHOWN_OPENED, for a page to apply to what it was sent drawn
+  --- before (kept events): `<span id="opened" data-keys="{...}">`.
+  local SHOWN_OPENED <const> = 300
+  local function opened_span(): string
+    local recent: mut {string: Json.Value} = {}
+    for i = math.max(1, #open_order - SHOWN_OPENED + 1), #open_order do
+      local key = open_order[i]
+      local v = if key ~= nil then View.opened[key] else nil end
+      if key ~= nil and v ~= nil then recent[key] = v end
+    end
+    local text = Json.encode(recent) or "{}"
+    if text == "[]" then text = "{}" end
+    return '<span id="opened" hidden hx-swap-oob="true" data-keys="' .. Html.raw_attr(Html.escape_attr(text)) .. '"></span>'
+  end
 
   --- A turn's times, as the server sees them: from the page's send (or the turn's start) to its first words,
   --- and to its end.
@@ -868,7 +1098,8 @@ function Serve.build(options: Serve.Options): Serve.Built
           if one.id == lane.view.session and one.name ~= nil then lane.name = assert(one.name) end
         end
       end
-      if lane.name ~= "" then header(lane) end
+      -- A session of another project names it in the header, as a named one its name.
+      if lane.name ~= "" or project_of(lane.view.session) ~= HOME then header(lane) end
     end
   end
 
@@ -924,12 +1155,15 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   --- The sessions that are kept, not archived and not live, newest first, by id, with their first prompt: siblings of
   --- the meta session (the root lane), each of which wakes as its page opens.
-  local function asleep(): {Sessions.Summary}
+  --- Those of project `p` alone (less its meta session), where it is given.
+  local function asleep(p?: integer): {Sessions.Summary}
     local out: mut {Sessions.Summary} = {}
     local id = root.view.session
     if id == 0 then return out end
+    local meta = if p ~= nil then meta_of(p) else id end
     for _, one in ipairs(listed()) do
-      if one.id ~= id and live(one.id) == nil and one.archived ~= true then
+      if one.id ~= id and one.id ~= meta and live(one.id) == nil and one.archived ~= true and
+          (p == nil or (one.project or HOME) == p) then
         out[#out + 1] = one
       end
     end
@@ -998,6 +1232,15 @@ function Serve.build(options: Serve.Options): Serve.Built
     return Web.text(what .. " comes from the page\n", { status = 403 })
   end
 
+  --- The page's time zone, from its agent_tz cookie (times.js sets it to the device's zone name): nil where it has
+  --- none or names no zone the binary carries, which is UTC.
+  local function zone_of(req: Web.Request): Time.Zone?
+    local name = Cookies.parse(req:header("cookie"))["agent_tz"]
+    if name == nil or name == "" or #name > 64 then return nil end
+    local zone, _ = Time.zone(name)
+    return zone
+  end
+
   --- The page's theme, from its cookie (the browser's choice, not the server's).
   local function theme_of(req: Web.Request): string
     return View.theme(Cookies.parse(req:header("cookie"))["agent_theme"])
@@ -1020,6 +1263,41 @@ function Serve.build(options: Serve.Options): Serve.Built
     local res, bad = Htmx.redirect_to(req, url)
     if res == nil then return ui_fail(tostring(bad)) end
     return res
+  end
+
+  --- To the page of the project `given` names (its id, or its name in any case): its meta session's, which starts
+  --- where it has none. A name no project has makes one, unless `found_only` (a link, not a command).
+  local function to_project(req: Web.Request, given: string, found_only?: boolean): Web.Response
+    local wanted = given:match("^%s*(.-)%s*$") or ""
+    if wanted == "" then return ui_fail("name a project: /projects lists them") end
+    local p = 0
+    for _, one in ipairs(projects()) do
+      if p == 0 and (tostring(one.id) == wanted or one.name:lower() == wanted:lower()) then
+        p = one.id
+      end
+    end
+    if p == 0 then
+      local make = options.library.new_project
+      if found_only == true or make == nil then
+        if Htmx.partial(req) then return ui_fail("no project " .. wanted) end
+        return Web.text("no project " .. wanted .. "\n", { status = 404 })
+      end
+      local made, why = make(wanted)
+      if made == nil then return ui_fail("the project: " .. why) end
+      p = made
+      projects_at = -1
+      ran(req, "/project " .. wanted .. " (made project " .. tostring(made) .. ")")
+    end
+    local meta = meta_of(p)
+    if meta == 0 then
+      local found = options.found
+      if found == nil then return ui_fail("this page starts no meta session") end
+      local id, why = found(p)
+      if id == nil then return ui_fail("the project's meta session: " .. why) end
+      meta = id
+      forget_list()
+    end
+    return go_to(req, url_of(meta))
   end
 
   --- A fork from a prompt: a new session that holds what came before the prompt, opened live. `given`
@@ -1120,8 +1398,11 @@ function Serve.build(options: Serve.Options): Serve.Built
     local line = if text == nil then Json.encode({ type = kind })
       elseif images ~= nil and #images > 0 then Json.encode({ type = kind, text = text, images = Json.array(images) })
       else Json.encode({ type = kind, text = text }) end
+    if kind == "resume" and lane.view.busy then return ui_fail("a turn is on") end
     local ok, trouble = lane.send(assert(line))
     if not ok then return ui_fail("the session: " .. trouble) end
+    -- The rpc tells no start of a resumed turn: the view hears of it here, so a failed turn's cell says Retrying.
+    if kind == "resume" then ui_feed(lane, '{"type":"retry"}') end
     return Web.empty(204)
   end
 
@@ -1171,7 +1452,8 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What /connect prints with no token: where each service stands, or one service's, with what connects it.
-  local function connections(only?: string, said?: string): string?, string
+  --- `saved` names the service whose secret was just saved: its row says new sessions use it.
+  local function connections(only?: string, saved?: string): string?, string
     local set, why = options.library.settings()
     if set == nil then return nil, "the settings: " .. why end
     local rows: mut {View.Connection} = {}
@@ -1198,10 +1480,13 @@ function Serve.build(options: Serve.Options): Serve.Built
           row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then run " ..
             View.cmd("/connect anthropic <key>") .. "."
         end
+        if has and saved == name then
+          row.action = "New sessions use it. " .. (row.action or "")
+        end
         rows[#rows + 1] = row
       end
     end
-    local note = said or ""
+    local note = ""
     if note == "" and options.started ~= nil and not options.started() then
       note = "The session starts once an API key is set: /connect anthropic <key>."
     end
@@ -1224,7 +1509,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if spec == nil then
       return ui_fail("/connect knows github, openrouter and anthropic, not " .. service)
     end
-    local setting, label, secret = spec[1]!, spec[2]!, spec[3]!
+    local setting, secret = spec[1]!, spec[3]!
     local changed = options.changed
     if rest == "off" then
       ran(req, "/connect " .. service .. " off")
@@ -1236,7 +1521,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         if not out_ok then return ui_fail(out_why) end
       end
       if changed ~= nil then changed() end
-      local html, hwhy = connections(service, label .. " is disconnected.")
+      local html, hwhy = connections(service)
       if html == nil then return ui_fail(hwhy) end
       return to_log(req, "connect " .. service, html)
     end
@@ -1252,7 +1537,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local ok, why = options.library.set(setting, rest)
       if not ok then return ui_fail(why) end
       if changed ~= nil then changed() end
-      local html, hwhy = connections(service, "The " .. label .. " " .. secret .. " is saved. Sessions started from now on use it.")
+      local html, hwhy = connections(service, service)
       if html == nil then return ui_fail(hwhy) end
       return to_log(req, "connect " .. service, html)
     end
@@ -1389,7 +1674,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         chunk, size = {}, 0
       end
       local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-      for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end)) do
+      for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end, read_of(id))) do
         if #chunk > 0 and size + #part > Serve.MAX_EVENT // 2 then emit() end
         chunk[#chunk + 1] = part
         size = size + #part
@@ -1402,30 +1687,37 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- Every session as the list and detail views show it: the live ones, then the asleep ones, then the archived ones.
-  local function session_rows(archived_too: boolean, here: integer): {View.Row}
+  --- Those of project `p` alone, where it is given.
+  local function session_rows(archived_too: boolean, here: integer, p?: integer): {View.Row}
     local out: mut {View.Row} = {}
-    local list, _ = options.library.list()
+    local all, _ = options.library.list()
+    local list: mut {Sessions.Summary} = {}
+    for _, one in ipairs(all or {}) do
+      if p == nil or (one.project or HOME) == p then list[#list + 1] = one end
+    end
     local by: mut {integer: Sessions.Summary} = {}
-    for _, one in ipairs(list or {}) do by[one.id] = one end
+    for _, one in ipairs(all or {}) do by[one.id] = one end
     local seen: mut {integer: boolean} = {}
     local can_archive = options.library.archive ~= nil
     for _, lane in ipairs(lanes) do
       local id = lane.view.session
-      if id > 0 then
-        local k = by[id]
+      local k = by[id]
+      if id > 0 and (p == nil or (if k ~= nil then k.project or HOME else project_of(id) end) == p) then
         seen[id] = true
         out[#out + 1] = { id = id, title = called(lane.name, if k ~= nil then k.first else "" end), kind = "live", state = state_of(lane),
           started = if k ~= nil then k.started else "" end, model = lane.view.model, messages = if k ~= nil then k.messages else 0 end,
           cost = if k ~= nil then k.cost else 0 end, context = if k ~= nil then k.context else 0 end, first = if k ~= nil then k.first else "" end,
-          parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here }
+          parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here,
+          url = url_of(id), unread = k ~= nil and (k.last or 0) > read_of(id) }
       end
     end
-    for _, one in ipairs(list or {}) do
+    for _, one in ipairs(list) do
       if seen[one.id] == nil and (archived_too or one.archived ~= true) then
         local kind = if one.archived == true then "archived" elseif one.id ~= root.view.session then "asleep" else "" end
         out[#out + 1] = { id = one.id, title = called(one.name, one.first), kind = kind, state = "", started = one.started, model = one.model,
           messages = one.messages, cost = one.cost, context = one.context, first = one.first, parent = one.parent,
-          can_continue = options.wake ~= nil, can_archive = can_archive, here = false }
+          can_continue = options.wake ~= nil, can_archive = can_archive, here = false,
+          unread = (one.last or 0) > read_of(one.id) }
       end
     end
     return out
@@ -1441,22 +1733,39 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What the palette offers now ([`build.agent_palette`]), from what this request's page and the server hold.
+  --- The project of the session a request's page shows.
+  local function request_project(req: Web.Request): integer
+    return project_of(viewing(req, lane_of(req) or root))
+  end
+
   local function palette_input(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
+    -- The page's project alone: its meta session first, then its other live sessions.
+    local p = project_of(viewing(req, lane))
+    local meta = meta_of(p)
     local live_rows: mut {Palette.Live} = {}
     local working = 0
-    for i, one in ipairs(lanes) do
-      if one.view.session > 0 then
-        live_rows[#live_rows + 1] = { id = one.view.session, name = one.name, task = one.task, state = state_of(one) }
+    for _, one in ipairs(lanes) do
+      local id = one.view.session
+      if id > 0 and project_of(id) == p then
+        local row: Palette.Live = { id = id, name = one.name, task = one.task, state = state_of(one) }
+        if id == meta then table.insert(live_rows, 1, row) else live_rows[#live_rows + 1] = row end
+        if id ~= meta and one.view.busy and not one.ended then working = working + 1 end
       end
-      if i > 1 and one.view.busy and not one.ended then working = working + 1 end
     end
-    local sessions = listed()
+    local sessions: mut {Sessions.Summary} = {}
+    for _, one in ipairs(listed()) do
+      if (one.project or HOME) == p then sessions[#sessions + 1] = one end
+    end
+    local shown_projects: mut {Palette.Project} = {}
+    for _, one in ipairs(projects()) do
+      shown_projects[#shown_projects + 1] = { id = one.id, name = one.name, sessions = one.sessions, here = one.id == p }
+    end
     local settings = settings_set()
     return {
       q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
-      times = Cookies.parse(req:header("cookie"))["agent_times"], view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
-      live = live_rows, working = working, asleep = asleep(), sessions = sessions, shown = viewing(req, lane),
-      root = root.view.session, models = options.library.models,
+      times = Cookies.parse(req:header("cookie"))["agent_times"], keys = keys_value(), clock = prefs_of(req).clock, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
+      live = live_rows, working = working, asleep = asleep(p), sessions = sessions, shown = viewing(req, lane),
+      root = meta, models = options.library.models, projects = shown_projects, can_project = options.library.new_project ~= nil,
       keyed = settings["OPENROUTER_API_KEY"] == true,
       can_wake = options.wake ~= nil, can_archive = options.library.archive ~= nil,
       can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil, usage = options.library.usage ~= nil,
@@ -1530,20 +1839,24 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.get("/ui/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
-      local initial: {Sse.Event} = {}
       local lane = lane_for(req)
       if lane == nil then return Web.text("no such live session\n", { status = 404 }) end
+      -- Each connection is a page of its own: its id comes first (into <span id="page">), the page sends it back
+      -- as x-agent-page, and its own topic reaches it alone ([`page_publish`]).
+      local page_id = random_text():sub(1, 16):gsub("[^%w]", "x")
+      remember_page(page_id, lane)
+      local initial: mut {Sse.Event} = { { event = "log", data = '<span id="page" hidden data-page="' .. page_id .. '" hx-swap-oob="true"></span>' ..
+          opened_span() } }
       -- An id past the lane's last is a server's that ran before this one (or a lane's that ended): the page
       -- starts again from what is kept, or it would skip this server's first events.
       local last = if after ~= nil then math.tointeger(tonumber(after)) else nil end
       if last ~= nil and last > lane.seq then after = nil end
       if after == nil then
-        local copy: mut {Sse.Event} = { { event = "log", data = View.clear() } }
-        for _, ev in ipairs(snapshot(lane)) do copy[#copy + 1] = ev end
-        for _, ev in ipairs(lane.kept.events) do copy[#copy + 1] = ev end
-        initial = copy
+        initial[#initial + 1] = { event = "log", data = View.clear() }
+        for _, ev in ipairs(snapshot(lane)) do initial[#initial + 1] = ev end
+        for _, ev in ipairs(lane.kept.events) do initial[#initial + 1] = ev end
       end
-      local sub, why = hub:subscribe({ lane.topic }, { after = after })
+      local sub, why = hub:subscribe({ lane.topic, "page:" .. page_id }, { after = after })
       if sub == nil then
         return Web.text(tostring(why), { status = 503, headers = { ["Retry-After"] = "5" } })
       end
@@ -1574,6 +1887,9 @@ function Serve.build(options: Serve.Options): Serve.Built
         text = table.concat(lines, "\n") .. "\n" .. text
         lane.ran = {}
       end
+      -- When and where the reader sent it, so the session knows their local time: a last line the log does not show.
+      local sent = Serve.sent_line(Clock.now_ns(), zone_of(req), prefs_of(req).tz)
+      if sent ~= "" then text = text .. "\n\n" .. sent end
       return ui_send(lane, if lane.view.busy then "steer" else "prompt" end, text, images)
     end),
     -- A picture for the composer: its bytes as the body, its type from its first bytes. The answer is its sha, which the page makes a chip of.
@@ -1604,6 +1920,67 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if held == nil then return Web.text("no such picture\n", { status = 404 }) end
       return Web.text(held.data, { headers = { ["content-type"] = held.media, ["cache-control"] = "private, max-age=86400, immutable" } })
+    end),
+    -- What the page read of a session: the newest stamp it has shown, in view, while visible (times.js). Every
+    -- other page of that session drops its "New" line, since the reader has seen what follows it.
+    Web.post("/ui/read", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("a read") end
+      local form = ui_form(req)
+      if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      local id = id_of(Url.query_first(form, "session") or "")
+      local at = math.tointeger(tonumber(Url.query_first(form, "at") or ""))
+      local now = Clock.now_ns() // 1000000000
+      if id == nil or id <= 0 or at == nil or at <= 0 then
+        return Web.text("name a session and a time\n", { status = 400 })
+      end
+      if at > now then at = now end
+      if at > read_of(id) then
+        reads[tostring(id)] = at
+        keep_object("ui_read", reads)
+        forget_list()
+      end
+      local from = req:header("x-agent-page") or ""
+      for one, lane in pairs(pages) do
+        if one ~= from and lane.view.session == id then
+          -- Into <span id="read">, which every page has (an oob swap that finds no target reloads the page).
+          page_publish(one, { event = "log", data = '<span id="read" hidden hx-swap-oob="true" data-at="' .. tostring(at) .. '"></span>' })
+        end
+      end
+      return Web.empty(204)
+    end),
+    -- A box or a group the reader opened or shut by hand (key as [`View.opened`] says), drawn so from then on.
+    Web.post("/ui/open", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("an open") end
+      local form = ui_form(req)
+      if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      local key = Url.query_first(form, "key") or ""
+      local open = Url.query_first(form, "open")
+      if #key > 200 or key:match("^g?:?t%-[%w_%-]+:?%a*$") == nil or (open ~= "1" and open ~= "0") then
+        return Web.text("name a box and open 1 or 0\n", { status = 400 })
+      end
+      for i, one in ipairs(open_order) do
+        if one == key then
+          table.remove(open_order, i)
+          break
+        end
+      end
+      open_order[#open_order + 1] = key
+      local by = View.opened
+      by[key] = open == "1"
+      while #open_order > OPENED do
+        local gone = table.remove(open_order, 1)
+        if gone ~= nil then by[gone] = nil end
+      end
+      local object: mut {string: Json.Value} = {}
+      for k, v in pairs(by) do object[k] = v end
+      keep_object("ui_open", { order = Json.array(open_order), open = object })
+      -- The reader's other pages open or shut it too.
+      local from = req:header("x-agent-page") or ""
+      local span = opened_span()
+      for one, _ in pairs(pages) do
+        if one ~= from then page_publish(one, { event = "log", data = span }) end
+      end
+      return Web.empty(204)
     end),
     Web.post("/ui/stop", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a command") end
@@ -1645,6 +2022,20 @@ function Serve.build(options: Serve.Options): Serve.Built
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end
+      if cmd == "clock" then
+        -- How times are written: "12", "24", or "auto" (the locale's own); times.js reads <html data-clock>.
+        if given ~= "12" and given ~= "24" and given ~= "auto" then
+          return ui_fail("clock is 12, 24 or auto, not " .. given)
+        end
+        local res = ui_html("")
+        local value = if given == "auto" then "" else given end
+        local ok, trouble = Cookies.set(res, "agent_clock", value, { secure = secure, same_site = "Strict", path = "/",
+          max_age = if value == "" then 0 else 400 * 86400 end, http_only = false })
+        if not ok then return ui_fail(tostring(trouble)) end
+        local applied, bad = Htmx.apply(res, { trigger = { { name = "clock", detail = { clock = value } } } })
+        if applied == nil then return ui_fail(tostring(bad)) end
+        return applied
+      end
       if cmd == "times" then
         -- Every message's time shown ("on"), or only on hover and on the marked prompt ("off"); times.js reads the cookie.
         if given ~= "on" and given ~= "off" then
@@ -1654,6 +2045,47 @@ function Serve.build(options: Serve.Options): Serve.Built
         local ok, trouble = Cookies.set(res, "agent_times", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = false })
         if not ok then return ui_fail(tostring(trouble)) end
         local applied, bad = Htmx.apply(res, { trigger = { { name = "times", detail = { on = given == "on" } } } })
+        if applied == nil then return ui_fail(tostring(bad)) end
+        return applied
+      end
+      if cmd == "keys" then
+        -- "/keys up C-k ArrowUp" binds an action's keys ("/keys up" alone gives back its defaults), "/keys reset [up]"
+        -- gives back one or all. They are the AGENT_KEYS setting (settings.db), so every browser has them; the page
+        -- gets the new table now.
+        local over: mut {string: {string}} = {}
+        for k, list in pairs(Keys.parse(keys_value())) do over[k] = list end
+        local name, found_rest = given:match("^(%S+)%s*(.-)%s*$")
+        local rest = found_rest or ""
+        if name == "reset" then
+          if rest == "" then
+            over = {}
+          elseif Keys.find(rest) ~= nil then
+            over[rest] = nil
+          else
+            return ui_fail("no action " .. rest)
+          end
+        elseif name ~= nil and Keys.find(name) ~= nil then
+          local keys: mut {string} = {}
+          for spec in rest:gmatch("%S+") do
+            if not Keys.valid(spec) then return ui_fail("not a key: " .. spec) end
+            keys[#keys + 1] = spec
+          end
+          if #keys == 0 then over[name] = nil else over[name] = keys end
+        else
+          return ui_fail("no action " .. tostring(name))
+        end
+        local value = Keys.format(over)
+        local ok, trouble = options.library.set("AGENT_KEYS", if value == "" then nil else value end)
+        if not ok then return ui_fail("the key bindings: " .. trouble) end
+        local res = ui_html("")
+        local merged = Keys.merged(value)
+        local detail: mut {string: Json.Value} = {}
+        for k, list in pairs(merged) do
+          local l: mut {Json.Value} = {}
+          for i, s in ipairs(list) do l[i] = s end
+          detail[k] = l
+        end
+        local applied, bad = Htmx.apply(res, { trigger = { { name = "keys", detail = detail } } })
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end
@@ -1704,8 +2136,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if cmd == "continue" or cmd == "archive" or cmd == "unarchive" then
         local n = id_of(given)
-        if n == nil or n == root.view.session then
-          return ui_fail("the meta session is always live: name another session")
+        if n == nil or n == root.view.session or n == meta_of(project_of(n)) then
+          return ui_fail("a project's meta session is always there: name another session")
         end
         local found: Sessions.Summary? = nil
         local list, _ = options.library.list()
@@ -1723,8 +2155,8 @@ function Serve.build(options: Serve.Options): Serve.Built
             local close = assert(open.close)
             close()
           end
-          -- The page goes to the meta session, which an archived session's page is no longer worth showing over.
-          return go_to(req, if cmd == "archive" then "/" else "/s/" .. given end)
+          -- The page goes to its project's meta session, which an archived session's page is no longer worth showing over.
+          return go_to(req, if cmd == "archive" then url_of(meta_of(project_of(n))) else "/s/" .. given end)
         end
         -- Continue: an archived session comes back, and its process starts.
         if found.archived == true and archive ~= nil then local _, _ = archive(n, false) end
@@ -1737,8 +2169,12 @@ function Serve.build(options: Serve.Options): Serve.Built
         return go_to(req, "/s/" .. given)
       end
       if cmd == "stop-children" then
-        for i, one in ipairs(lanes) do
-          if i > 1 and one.view.busy and not one.ended then
+        -- The other sessions of the page's project.
+        local p = request_project(req)
+        local meta = meta_of(p)
+        for _, one in ipairs(lanes) do
+          local id = one.view.session
+          if id ~= meta and project_of(id) == p and one.view.busy and not one.ended then
             local _, _ = one.send('{"type":"abort"}')
           end
         end
@@ -1748,14 +2184,16 @@ function Serve.build(options: Serve.Options): Serve.Built
         local close = lane.close
         if lane == root or close == nil then return ui_fail("the meta session never sleeps") end
         if lane.view.busy then return ui_fail("stop its turn first") end
+        local meta = meta_of(project_of(lane.view.session))
         close()
-        return go_to(req, "/")
+        return go_to(req, if meta > 0 and meta ~= lane.view.session then url_of(meta) else "/" end)
       end
       if cmd == "tutorial" then
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no session") end
-        if root.view.session == 0 then return ui_fail("the meta session has not started") end
-        local id, why = spawn(Tutorial.BEGIN, 0, { role = Tutorial.NAME })
+        local meta = meta_of(request_project(req))
+        if meta == 0 then return ui_fail("the meta session has not started") end
+        local id, why = spawn(Tutorial.BEGIN, meta, { role = Tutorial.NAME })
         if id == nil then return ui_fail("the tutorial: " .. why) end
         local rename = options.library.rename
         if rename ~= nil then
@@ -1769,14 +2207,16 @@ function Serve.build(options: Serve.Options): Serve.Built
         return go_to(req, "/s/" .. tostring(id))
       end
       if cmd == "connect" then return connect(req, given) end
+      if cmd == "project" then return to_project(req, given) end
       if cmd == "context" then return context_target(req, given) end
       if cmd == "branch-prefix" then return branch_prefix(req, given) end
       if cmd == "child" then
         local spawn = options.spawn
         if spawn == nil then return ui_fail("this page starts no session") end
-        if root.view.session == 0 then return ui_fail("the meta session has not started") end
+        local meta = meta_of(request_project(req))
+        if meta == 0 then return ui_fail("the meta session has not started") end
         local task = given:match("^%s*(.-)%s*$") or ""
-        local id, why = spawn(task, 0)
+        local id, why = spawn(task, meta)
         if id == nil then return ui_fail("the new session: " .. why) end
         ran(req, "/new " .. task .. " (started #" .. tostring(id) .. ")")
         return go_to(req, "/s/" .. tostring(id))
@@ -1786,9 +2226,22 @@ function Serve.build(options: Serve.Options): Serve.Built
     -- A function's result, for the page to add to its log: `/sessions`, `/settings`, `/events`.
     Web.get("/ui/fn/:name", function(req: Web.Request): Web.Response
       local name = req.params["name"] or ""
-      if name == "sessions" or name == "events" then ran(req, "/" .. name) end
+      if name == "sessions" or name == "events" or name == "projects" then ran(req, "/" .. name) end
       if name == "sessions" then
-        return ui_html(fn_html(req, name, View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session), Clock.now_ns() // 1000000000)))
+        -- The page's project's sessions; /projects lists the others.
+        local p = request_project(req)
+        local list = View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session, p), Clock.now_ns() // 1000000000, zone_of(req))
+        if #projects() > 1 then
+          list = '<div class="dim">' .. View.escape(project_name(p)) .. " · /projects for the others</div>" .. list
+        end
+        return ui_html(fn_html(req, name, list))
+      elseif name == "projects" then
+        local p = request_project(req)
+        local shown: mut {View.Project} = {}
+        for _, one in ipairs(projects()) do
+          shown[#shown + 1] = { id = one.id, name = one.name, sessions = one.sessions, here = one.id == p }
+        end
+        return ui_html(fn_html(req, name, View.fn_projects(shown)))
       elseif name == "usage" then
         local read = options.library.usage
         if read == nil then return ui_fail("this page shows no usage") end
@@ -1820,14 +2273,15 @@ function Serve.build(options: Serve.Options): Serve.Built
     Web.get("/ui/sessions", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session), archived_too, Clock.now_ns() // 1000000000))
+      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session, request_project(req)), archived_too,
+        Clock.now_ns() // 1000000000, zone_of(req)))
     end),
     Web.get("/list", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      local html = View.sessions(session_rows(archived_too, root.view.session), archived_too, Clock.now_ns() // 1000000000)
+      local html = View.sessions(session_rows(archived_too, root.view.session), archived_too, Clock.now_ns() // 1000000000, zone_of(req))
       if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
     end),
     Web.get("/ui/info/:id", function(req: Web.Request): Web.Response
       local n = id_of(req.params["id"])
@@ -1842,7 +2296,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         if r.id == n then
           local html = View.info(r)
           if Htmx.partial(req) then return ui_html(html) end
-          return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+          return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
         end
       end
       return Web.text("no such session\n", { status = 404 })
@@ -1855,21 +2309,26 @@ function Serve.build(options: Serve.Options): Serve.Built
       return ui_html(html)
     end),
     -- To a live session's own page, as a whole page: its events are another stream.
-    -- ⌘1 to ⌘9 on the page: slot 1 is the meta session, and slot n the (n-1)th lowest-numbered of the other sessions
-    -- not archived. A slot with no session is a 204, so the page stays where it is; so is the slot of the session
-    -- the page already shows (its path in `at`), so ⌘1 on the meta session neither reloads nor scrolls.
+    -- Ctrl+1 to Ctrl+9 on the page, within the project of the session it shows (its path in `at`): slot 1 is the
+    -- project's meta session, and slot n the (n-1)th lowest-numbered of its other sessions not archived. A slot with
+    -- no session is a 204, so the page stays where it is; so is the slot of the session the page already shows, so
+    -- Ctrl+1 on the meta session neither reloads nor scrolls.
     Web.get("/slot/:n", function(req: Web.Request): Web.Response
       local n = id_of(req.params["n"])
       if n == nil or n < 1 then return Web.empty(204) end
       local query, _ = req:query()
       local at = if query ~= nil then Url.query_first(query, "at") else nil end
-      local meta = root.view.session
+      local shown = id_of((at or ""):match("^/s/(%d+)$")) or root.view.session
+      local p = project_of(shown)
+      local meta = meta_of(p)
       if n == 1 then
-        if at == "/" or at == "/s/" .. tostring(meta) then return Web.empty(204) end
-        return Web.redirect("/")
+        if meta == 0 or at == url_of(meta) or at == "/s/" .. tostring(meta) then
+          return Web.empty(204)
+        end
+        return Web.redirect(url_of(meta))
       end
       local ids: mut {integer} = {}
-      for _, id in ipairs(Serve.slots(meta, session_rows(false, meta))) do ids[#ids + 1] = id end
+      for _, id in ipairs(Serve.slots(meta, session_rows(false, meta, p))) do ids[#ids + 1] = id end
       local id = ids[n - 1]
       if id == nil or at == "/s/" .. tostring(id) then return Web.empty(204) end
       ran(req, "/go " .. tostring(id))
@@ -1880,6 +2339,10 @@ function Serve.build(options: Serve.Options): Serve.Built
       local target = if given == tostring(root.view.session) then "/" else "/s/" .. given end
       ran(req, "/go " .. given)
       return go_to(req, target)
+    end),
+    -- A project's page: its meta session's, started where it has none yet. `id` is the project's id or its name.
+    Web.get("/p/:id", function(req: Web.Request): Web.Response
+      return to_project(req, req.params["id"] or "", true)
     end),
     -- A session's own URL: a live child's page, or a kept session's, the whole page with it shown, or for htmx the
     -- kept view alone.
@@ -1901,19 +2364,19 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
       end
       if n ~= nil and live(n) ~= nil and not Htmx.partial(req) then
-        return page(files, "index.html", "text/html; charset=utf-8", nil, n, theme_of(req))
+        return page(files, "index.html", "text/html; charset=utf-8", nil, n, prefs_of(req))
       end
       local html, why = past_view(given)
       if html == nil then
         -- No such session (an old link, a store made afresh): the whole page still, its line and its keys, with
         -- why and the way back; a 404, so a script still sees it is not there.
-        local list = View.fn_sessions(session_rows(false, root.view.session), Clock.now_ns() // 1000000000)
+        local list = View.fn_sessions(session_rows(false, root.view.session), Clock.now_ns() // 1000000000, zone_of(req))
         local shown = Serve.link_sessions(View.missing(given, why, list), known, root.view.session)
         if Htmx.partial(req) then return ui_html(shown) end
-        return page(files, "index.html", "text/html; charset=utf-8", shown, nil, theme_of(req), 404)
+        return page(files, "index.html", "text/html; charset=utf-8", shown, nil, prefs_of(req), 404)
       end
       if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
     end),
     -- The page's events, in batches: on the cookie and the Origin alone, as a beacon (sent as the page is hidden)
     -- carries no header of the page's.
@@ -1936,7 +2399,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if store == nil then return Web.text("this server keeps no events\n", { status = 404 }) end
       local html = Events.html(Events.summary(store))
       if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html, nil, theme_of(req))
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
     end),
     -- The latest events as JSON (`?n=` how many, at most 1000; `?kind=` one kind), for a script.
     Web.get("/events/recent.json", function(req: Web.Request): Web.Response
@@ -2037,10 +2500,15 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
   }
 
+  -- The key table, with the reader's keys from the AGENT_KEYS setting, as a script app.js finds already run.
+  routes[#routes + 1] = Web.get("/keys.js", function(_req: Web.Request): Web.Response
+    return Web.text(Keys.script(keys_value()),
+      { headers = { ["content-type"] = "text/javascript; charset=utf-8", ["cache-control"] = "no-store" } })
+  end)
   for _, one in ipairs(FILES) do
     local path, name, kind = one[1] or "", one[2] or "", one[3] or ""
     routes[#routes + 1] = Web.get(path, function(req: Web.Request): Web.Response
-      return page(files, name, kind, nil, nil, theme_of(req))
+      return page(files, name, kind, nil, nil, prefs_of(req))
     end)
   end
 
@@ -2133,6 +2601,11 @@ function Serve.build(options: Serve.Options): Serve.Built
       }
     end,
     root = function(): integer return root.view.session end,
+    meta_of = function(id: integer): integer return meta_of(project_of(id)) end,
+    feed_of = function(id: integer, line: string)
+      local lane = if id == root.view.session then root else live(id) end
+      ui_feed(lane or root, line)
+    end,
     busy_of = function(id: integer): boolean
       local lane = live(id)
       return lane ~= nil and lane.view.busy and not lane.ended
@@ -2248,9 +2721,11 @@ function Serve.main(setup: Serve.Setup): integer
 
   -- A server that starts again (deploy/neo/dev-reload.sh) leaves its sessions asleep: each starts again when a
   -- session tells it something or its page opens, so no idle session holds memory.
-  --- Starts a sibling of the meta session with `task` as its first prompt ("" for none): a new one, or session `id`
-  --- where given (one a session made, or one that ended). `parent` is not used. Its id, or nil and why.
-  local function start_child(task: string, parent: integer, id?: integer, with?: Config.Settings): integer?, string
+  --- Starts a sibling of meta session `parent` (0: the first) with `task` as its first prompt ("" for none): a new one,
+  --- in that meta session's project, or session `id` where given (one a session made, or one that ended), under its
+  --- own project's meta session. A session whose config's role is the meta session's is one: a new one is made in
+  --- `project`. Its id, or nil and why.
+  local function start_child(task: string, parent: integer, id?: integer, with?: Config.Settings, project?: integer): integer?, string
     local built = made
     local child_command = setup.child
     if built == nil or over then return nil, "the server is stopping" end
@@ -2274,11 +2749,22 @@ function Serve.main(setup: Serve.Setup): integer
       argv[#argv + 1] = "--session"
       argv[#argv + 1] = tostring(id)
     end
-    -- A sibling of the meta session: it may start sessions, tell them things, and name itself, and asks the meta
-    -- session for a config.
-    if built.root() ~= 0 then
-      argv[#argv + 1] = "--root"
-      argv[#argv + 1] = tostring(built.root())
+    if config.role == META_ROLE then
+      -- A project's meta session: it starts, tells and configures its project's sessions.
+      argv[#argv + 1] = "--children"
+      if id == nil and project ~= nil then
+        argv[#argv + 1] = "--project"
+        argv[#argv + 1] = tostring(project)
+      end
+    else
+      -- A sibling of its project's meta session: it may start sessions, tell them things, and name itself, and asks
+      -- the meta session for a config.
+      local under = if id ~= nil then built.meta_of(id) else parent end
+      if under == 0 then under = built.root() end
+      if under ~= 0 then
+        argv[#argv + 1] = "--root"
+        argv[#argv + 1] = tostring(under)
+      end
     end
     local started, why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
     if started == nil then return nil, tostring(why) end
@@ -2466,8 +2952,21 @@ function Serve.main(setup: Serve.Setup): integer
         else
           note = table.concat(lines, "; ")
         end
+      elseif one.kind == "project" then
+        -- A project, and its meta session, which starts at once so its page is there.
+        local make = setup.library.new_project
+        local p, why: integer?, string = nil, "this server makes no project"
+        if make ~= nil then p, why = make(one.task) end
+        if p == nil then
+          status, note = "failed", why
+        else
+          local meta, meta_why = start_child("", 0, nil, { role = META_ROLE }, p)
+          note = "made project " .. tostring(p) .. " (" .. one.task .. ")" ..
+            (if meta ~= nil then ", its meta session #" .. tostring(meta) else "; its meta session did not start: " .. meta_why end)
+        end
       else
-        local started, why = start_child(one.task, owner.root(), nil, diff)
+        -- In the project of the meta session that asked.
+        local started, why = start_child(one.task, one.session, nil, diff)
         if started == nil then
           status, note = "failed", why
         else
@@ -2477,14 +2976,25 @@ function Serve.main(setup: Serve.Setup): integer
     end
     local done, done_why = resolve(id, status, note)
     if not done then return false, done_why end
+    -- The meta session that asked is told, and the card in its log answers: the root's, or another project's.
     local line = Json.encode({ type = "proposal", id = id, status = status, note = note })
-    if line ~= nil then owner.feed(line) end
-    report("[proposal #" .. tostring(id) .. "] " .. status .. (if note ~= "" then ": " .. note else "" end))
+    local answer = "[proposal #" .. tostring(id) .. "] " .. status .. (if note ~= "" then ": " .. note else "" end)
+    local asker = tells[one.session]
+    if one.session ~= owner.root() and asker ~= nil then
+      if line ~= nil then owner.feed_of(one.session, line) end
+      local _, _ = asker(assert(Json.encode({ type = "prompt", text = answer })))
+    else
+      if line ~= nil then owner.feed(line) end
+      report(answer)
+    end
     return true, ""
   end
 
   local built = Serve.build{
     spawn = if setup.child ~= nil then spawn else nil end,
+    found = if setup.child ~= nil then function(project: integer): integer?, string
+      return start_child("", 0, nil, { role = META_ROLE }, project)
+    end else nil end,
     wake = if setup.child ~= nil then function(id: integer, parent: integer): boolean, string
       local _, why = start_child("", parent, id)
       if why ~= "" then return false, why end

@@ -13,7 +13,8 @@ end
 
 local function test_a_diff_json_and_shell_and_any_other_language()
   assert(Highlight.code("diff", "@@ -1 +1 @@\n-a\n+b\n c") ==
-      '<span class="hunk">@@ -1 +1 @@</span>\n<span class="del">-a</span>\n<span class="add">+b</span>\n c')
+      '<span class="rows"><span class="row hunk">@@ -1 +1 @@\n</span><span class="row del"><span class="mk">-</span>a\n</span>' ..
+      '<span class="row add"><span class="mk">+</span>b\n</span><span class="row"><span class="mk"> </span>c\n</span></span>')
   assert(Highlight.code("json", '{"a": [1, true, "x"]}') ==
       '{<span class="p">&quot;a&quot;</span>: [<span class="n">1</span>, <span class="n">true</span>, <span class="s">&quot;x&quot;</span>]}')
   assert(Highlight.code("sh", "$ echo 'hi' # say") ==
@@ -24,11 +25,12 @@ end
 local function test_a_diff_of_a_known_language_colors_each_lines_code()
   assert(Highlight.lang_of("src/a.TL") == "teal" and Highlight.lang_of("x.json") == "json" and Highlight.lang_of("README") == nil)
   local added = Highlight.diff_line("+local n = 5", "teal")
-  assert(added == '<span class="add"><span class="mk">+</span><span class="k">local</span> n = <span class="n">5</span></span>', added)
+  assert(added == '<span class="row add"><span class="mk">+</span><span class="k">local</span> n = <span class="n">5</span>\n</span>', added)
   local same = Highlight.diff_line(" end", "teal")
-  assert(same == '<span class="mk"> </span><span class="k">end</span>', same)
-  assert(Highlight.diff_line("@@", "teal") == '<span class="hunk">@@</span>')
-  assert(Highlight.diff_line("-x <y>") == '<span class="del">-x &lt;y&gt;</span>')
+  assert(same == '<span class="row"><span class="mk"> </span><span class="k">end</span>\n</span>', same)
+  assert(Highlight.diff_line("@@", "teal") == '<span class="row hunk">@@\n</span>')
+  assert(Highlight.diff_line("-x <y>") == '<span class="row del"><span class="mk">-</span>x &lt;y&gt;\n</span>')
+  assert(Highlight.diff_line("diff --git a b") == '<span class="row">diff --git a b\n</span>')
 end
 
 local function test_raw_markdown_is_colored_and_its_fences_by_their_language()
@@ -39,7 +41,7 @@ local function test_raw_markdown_is_colored_and_its_fences_by_their_language()
     'plain <span class="i">*em*</span>'
   assert(html == want, html)
   assert(Highlight.lang_of("README.md") == "markdown")
-  assert(Highlight.diff_line("+## New", "markdown") == '<span class="add"><span class="mk">+</span><span class="h">## New</span></span>')
+  assert(Highlight.diff_line("+## New", "markdown") == '<span class="row add"><span class="mk">+</span><span class="h">## New</span>\n</span>')
 end
 
 local function test_markdowns_blocks_of_a_known_language_are_colored()

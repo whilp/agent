@@ -3,6 +3,7 @@
 
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
+local Time = require("cosmic.time")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Serve = require("build.agent_serve")
@@ -857,6 +858,26 @@ local function test_the_server_paints_the_theme_of_its_cookie_and_the_picker_run
   end)
 end
 
+--- The page is painted with the reader's choices: language, times, clock and less motion (which sends replies whole).
+local function test_the_server_paints_the_readers_prefs()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local plain = get(client, "/").body
+    assert(plain:find('<html lang="en" ', 1, true) ~= nil and plain:find('data-reveal="words" data-times="off" data-clock="" data-motion=""', 1, true) ~= nil, plain)
+    local mine = get(client, "/", { headers = { cookie = "agent_times=on; agent_clock=24; agent_motion=reduce; agent_tz=America/Los_Angeles",
+      ["accept-language"] = "en-GB,en;q=0.8" } }).body
+    assert(mine:find('<html lang="en-GB" ', 1, true) ~= nil, mine)
+    assert(mine:find('data-reveal="off" data-times="on" data-clock="24" data-motion="reduce"', 1, true) ~= nil, mine)
+    local odd = get(client, "/", { headers = { cookie = "agent_clock=13", ["accept-language"] = '"><script>' } }).body
+    assert(odd:find('<html lang="en" ', 1, true) ~= nil and odd:find('data-clock=""', 1, true) ~= nil, odd)
+    local res = ui_post(client, "/ui/do", { cmd = "clock", arg = "12" })
+    assert((res.headers["set-cookie"] or ""):find("agent_clock=12", 1, true) ~= nil, tostring(res.headers["set-cookie"]))
+    assert((res.headers["hx-trigger"] or ""):find('"clock":"12"', 1, true) ~= nil, tostring(res.headers["hx-trigger"]))
+    assert(ui_post(client, "/ui/do", { cmd = "clock", arg = "13" }).headers["hx-retarget"] == "#notice")
+  end)
+end
+
 local function test_a_missing_session_still_gets_the_whole_page_and_a_way_back()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
@@ -866,7 +887,7 @@ local function test_a_missing_session_still_gets_the_whole_page_and_a_way_back()
     assert(res.status == 404, tostring(res.status))
     assert((res.headers["content-type"] or ""):find("text/html", 1, true) ~= nil)
     for _, want in ipairs({ "<!doctype html>", 'id="text"', "app.js", 'sse-connect="/ui/events"', "No session", "is not here",
-        'hx-get="/ui/past/0"', 'hx-push-url="/"', "⌘1", 'href="/s/4"' }) do
+        'hx-get="/ui/past/0"', 'hx-push-url="/"', "Ctrl+1", 'href="/s/4"' }) do
       assert(res.body:find(want, 1, true) ~= nil, want .. "\n" .. res.body)
     end
     assert(res.body:find("<!--past-->", 1, true) == nil, res.body)
@@ -903,7 +924,7 @@ local function test_connect_saves_a_key_and_tells_no_one_it()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     local saved = connecting(client, "anthropic sk-ant-1")
-    assert(saved.body:find("The Anthropic key is saved.", 1, true) ~= nil, saved.body)
+    assert(saved.body:find("connected (a key is saved). New sessions use it.", 1, true) ~= nil and saved.body:find("The Anthropic key", 1, true) == nil, saved.body)
     assert(store["ANTHROPIC_API_KEY"] == "sk-ant-1" and calls == 1)
     assert(saved.body:find("sk-ant-1", 1, true) == nil, saved.body)
     local token = connecting(client, "GitHub ghp_abc")
@@ -914,7 +935,7 @@ local function test_connect_saves_a_key_and_tells_no_one_it()
     assert(said:find("/connect anthropic (a key was saved)", 1, true) ~= nil and said:find("sk-ant-1", 1, true) == nil, said)
     assert(said:find("ghp_abc", 1, true) == nil, said)
     local forgot = connecting(client, "anthropic off")
-    assert(forgot.body:find("Anthropic is disconnected.", 1, true) ~= nil and store["ANTHROPIC_API_KEY"] == nil and calls == 3)
+    assert(forgot.body:find("not connected", 1, true) ~= nil and store["ANTHROPIC_API_KEY"] == nil and calls == 3)
     -- /context shows and sets the target.
     local target = ui_post(client, "/ui/do", { cmd = "context", arg = "300,000" })
     assert(target.body:find("now 300000 tokens", 1, true) ~= nil and store["CONTEXT_TARGET"] == "300000", target.body)
@@ -964,7 +985,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     local made = ui_post(client, "/ui/do", { cmd = "child", arg = " fix the bug " }, { ["x-agent-ui"] = "1", origin = ORIGIN,
       ["hx-request"] = "true" })
     assert(made.headers["hx-redirect"] == "/s/8", made.body)
-    assert(asked[1] == "fix the bug@0", tostring(asked[1]))
+    assert(asked[1] == "fix the bug@7", tostring(asked[1]))
     local lane = assert(feed)
     lane.feed('{"type":"message","message":{"role":"user","content":"child words"}}')
     -- Its page names it in its events and its commands.
@@ -1004,7 +1025,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     -- /tutorial starts a session of role tutorial, begun by "[begin]", and goes to it.
     local tut = ui_post(client, "/ui/do", { cmd = "tutorial" }, { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" })
     assert(tut.headers["hx-redirect"] == "/s/8", tut.body)
-    assert(asked[#asked] == "[begin]@0 as tutorial", asked[#asked])
+    assert(asked[#asked] == "[begin]@7 as tutorial", asked[#asked])
   end)
 end
 
@@ -1076,7 +1097,7 @@ local function test_clear_empties_a_sessions_log_on_its_cleared_event()
   end)
 end
 
---- ⌘1 goes to the meta session; ⌘2 on to the other sessions not archived, lowest number first, live or asleep; a slot
+--- Ctrl+1 goes to the meta session; Ctrl+2 on to the other sessions not archived, lowest number first, live or asleep; a slot
 --- with no session is a 204, so the page stays.
 local function test_a_slot_goes_to_the_meta_session_then_the_lowest_numbered()
   local library: Serve.Library = {
@@ -1112,6 +1133,89 @@ local function test_a_slot_goes_to_the_meta_session_then_the_lowest_numbered()
     end
     assert(from(1, "/") == "stay" and from(1, "/s/7") == "stay" and from(2, "/s/3") == "stay", from(1, "/"))
     assert(from(1, "/s/3") == "/" and from(2, "/") == "/s/3" and from(3, "/s/3") == "/s/11")
+  end)
+end
+
+--- A project scopes the page: Ctrl+1 is its meta session and Ctrl+2 on its other sessions, /sessions and the picker
+--- list its sessions alone, /p/<id> and /project go to a project's meta session, and /project makes one where none
+--- is named so.
+local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
+  local made: mut {string} = {}
+  local founded: mut {integer} = {}
+  local spawned: mut {string} = {}
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return {
+        { id = 25, started = "s", model = "m", messages = 1, first = "old web", cost = 0, context = 0, project = 2, archived = true },
+        { id = 23, started = "s", model = "m", messages = 1, first = "web late", cost = 0, context = 0, project = 2 },
+        { id = 21, started = "s", model = "m", messages = 1, first = "web early", cost = 0, context = 0, project = 2 },
+        { id = 20, started = "s", model = "m", messages = 1, first = "web meta", cost = 0, context = 0, project = 2, meta = true },
+        { id = 7, started = "s", model = "m", messages = 1, first = "meta", cost = 0, context = 0, project = 1, meta = true },
+        { id = 3, started = "s", model = "m", messages = 1, first = "home early", cost = 0, context = 0, project = 1 },
+      }, ""
+    end,
+    projects = function(): {Sessions.Project}?, string
+      return { { id = 1, name = "home", started = 0, archived = false, sessions = 2 },
+        { id = 2, name = "web", started = 0, archived = false, sessions = 3 } }, ""
+    end,
+    new_project = function(name: string): integer?, string
+      made[#made + 1] = name
+      return 3, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+  }
+  local fx = Serve.build{ token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end,
+    spawn = function(task: string, parent: integer, _with?: Config.Settings): integer?, string
+      local said = task .. "@" .. tostring(parent)
+      spawned[#spawned + 1] = said
+      return 40, ""
+    end,
+    found = function(project: integer): integer?, string
+      founded[#founded + 1] = project
+      return 30, ""
+    end }
+  fx.feed('{"type":"session","id":7}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local function from(n: integer, at: string): string
+      local res = get(client, "/slot/" .. tostring(n) .. "?at=" .. at)
+      if res.status == 204 then return "stay" end
+      return res.headers["location"] or tostring(res.status)
+    end
+    assert(from(1, "/s/21") == "/s/20" and from(2, "/s/23") == "/s/21" and from(3, "/s/21") == "/s/23", from(1, "/s/21"))
+    assert(from(4, "/s/21") == "stay" and from(1, "/s/20") == "stay" and from(2, "/s/21") == "stay")
+    assert(from(2, "/") == "/s/3" and from(3, "/") == "stay" and from(1, "/s/3") == "/")
+    -- A project's page is its meta session's.
+    assert(get(client, "/p/2").headers["location"] == "/s/20")
+    assert(get(client, "/p/web").headers["location"] == "/s/20")
+    assert(get(client, "/p/1").headers["location"] == "/")
+    assert(get(client, "/p/nope").status == 404 and #made == 0)
+    local page: {string: string} = { ["x-agent-ui"] = "1", ["origin"] = ORIGIN, ["hx-request"] = "true",
+      ["hx-current-url"] = "http://127.0.0.1:8765/s/21" }
+    local went = ui_post(client, "/ui/do", { cmd = "project", arg = "WEB" }, page)
+    assert(went.headers["hx-redirect"] == "/s/20" and #made == 0, went.body)
+    local fresh = ui_post(client, "/ui/do", { cmd = "project", arg = " docs " }, page)
+    assert(fresh.headers["hx-redirect"] == "/s/30" and made[1] == "docs" and founded[1] == 3, fresh.body)
+    -- A new session of the page's project is a sibling of its meta session.
+    local child = ui_post(client, "/ui/do", { cmd = "child", arg = "fix it" }, page)
+    assert(child.headers["hx-redirect"] == "/s/40" and spawned[1] == "fix it@20", tostring(spawned[1]))
+    -- The lists and the picker are of the page's project.
+    local on21 = { headers = { ["hx-request"] = "true", ["hx-current-url"] = "http://127.0.0.1:8765/s/21" } }
+    local listed = get(client, "/ui/fn/sessions", on21).body
+    assert(listed:find('href="/s/23"', 1, true) ~= nil and listed:find('href="/s/3"', 1, true) == nil, listed)
+    assert(listed:find("/projects for the others", 1, true) ~= nil, listed)
+    -- The page's own project's: the earlier list is folded in ahead of it.
+    local whole = get(client, "/ui/fn/sessions").body
+    local home = whole:sub(whole:find('id="fn-2"', 1, true) or 1)
+    assert(home:find('href="/s/3"', 1, true) ~= nil and home:find('href="/s/23"', 1, true) == nil, home)
+    local projects = get(client, "/ui/fn/projects", on21).body
+    assert(projects:find('href="/p/2"', 1, true) ~= nil and projects:find("here", 1, true) ~= nil, projects)
+    local picked = get(client, "/ui/palette", on21).body:gsub("</?b>", "")
+    assert(picked:find("web late", 1, true) ~= nil and picked:find("home early", 1, true) == nil, picked)
+    assert(picked:find("/p/1", 1, true) ~= nil and picked:find("/p/2", 1, true) == nil, picked)
+    local line = get(client, "/ui/line", { query = { text = "project do" }, headers = on21.headers }).body
+    assert(line:find("New project: do", 1, true) ~= nil, line)
   end)
 end
 
@@ -1730,8 +1834,64 @@ local function test_your_functions_are_kept_for_a_reload_without_a_secret()
       assert(chunk is string, tostring(why) .. ": " .. text)
       text = text .. chunk
     end
-    assert(text:find("The Anthropic key is saved.", 1, true) ~= nil, text)
+    assert(text:find("New sessions use it.", 1, true) ~= nil, text)
     assert(text:find("sk-ant-12345678", 1, true) == nil and text:find("OpenRouter", 1, true) == nil, text)
     assert(body:close())
   end)
+end
+
+--- What the page read is kept: a session with messages after it says "new" in the list until a read covers them;
+--- each event stream names its own page first.
+local function test_reads_and_opened_boxes_are_kept_and_each_page_has_an_id()
+  local held: mut {string: string} = {}
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return { { id = 4, started = "2026-11-28 18:00:00", model = "m", messages = 3, first = "hi", cost = 0, context = 9, last = 1795990740 } }, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+    held = function(name: string): string? return held[name] end,
+    hold = function(name: string, value?: string): boolean, string
+      if value == nil then held[name] = nil else held[name] = value end
+      return true, ""
+    end,
+  }
+  Web.with_client(fixture(library).built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local before = get(client, "/ui/sessions").body
+    assert(before:find("new · m", 1, true) ~= nil, before)
+    assert(ui_post(client, "/ui/read", { session = "4", at = "1795990740" }).status == 204)
+    assert(get(client, "/ui/sessions").body:find("new ·", 1, true) == nil, "a read session does not")
+    assert((held["ui_read"] or ""):find('"4":1795990740', 1, true) ~= nil, tostring(held["ui_read"]))
+    assert(ui_post(client, "/ui/read", { session = "x", at = "1" }).status == 400)
+    assert(ui_post(client, "/ui/open", { key = "t-t1:code", open = "0" }).status == 204)
+    assert(ui_post(client, "/ui/open", { key = "<b>", open = "1" }).status == 400)
+    assert((held["ui_open"] or ""):find('"t-t1:code":false', 1, true) ~= nil, tostring(held["ui_open"]))
+    local res = get(client, "/ui/events", { stream = true })
+    local first = ui_wrote(assert(res.stream), 2)
+    assert(first:find('<span id="page" hidden data%-page="[%w]+" hx%-swap%-oob="true"></span>') ~= nil, first)
+  end)
+  -- A server built afresh draws the box as the reader left it.
+  local View = require("build.agent_view")
+  View.opened = {}
+  Web.with_client(fixture(library).built.app, function(_client: Web.TestClient)
+    assert(View.opened["t-t1:code"] == false)
+  end)
+  View.opened = {}
+end
+
+--- A prompt from a page that named its zone ends with the reader's local time, which the log does not show.
+local function test_a_prompt_carries_the_readers_local_time()
+  local la = assert(Time.zone("America/Los_Angeles"))
+  assert(Serve.sent_line(1795997820 * 1000000000, la, "America/Los_Angeles") == "[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]",
+    Serve.sent_line(1795997820 * 1000000000, la, "America/Los_Angeles"))
+  assert(Serve.sent_line(1795997820 * 1000000000) == "")
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(ui_post(client, "/ui/send", { text = "hi" }, { ["x-agent-ui"] = "1", origin = ORIGIN, cookie = "agent_tz=America/Los_Angeles" }).status == 204)
+    local sent = fx.sent[#fx.sent] or ""
+    assert(sent:find("hi\\n\\n[sent ", 1, true) ~= nil and sent:find("America/Los_Angeles]", 1, true) ~= nil, sent)
+  end)
+  local View = require("build.agent_view")
+  assert(View.user("hi\n\n[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]") == '<div class="msg user">hi</div>')
 end
