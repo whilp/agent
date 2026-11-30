@@ -68,6 +68,7 @@ local FixRead = require("build.fix.read")
 local ReadMemo = require("build.fix.read_memo")
 local FixRewrites = require("build.fix.rewrites")
 local Format = require("build.fix.format")
+local LongStrings = require("build.fix.long_strings")
 local link_files = require("build.link_files")
 local link_resolve = require("build.link_resolve")
 local links = require("build.links")
@@ -111,6 +112,10 @@ local record fix
   --- [`build.fix.format`]'s `format`, as [`format_text`], the way in for what is not inside `build/fix/`, such as the language server's
   --- formatting ([`build.lsp.session`]).
   format_text: function(source: string, name: string): Format.Result
+  --- [`format_text`] of `source` with its strings of several lines first written as long strings
+  --- ([`build.fix.long_strings`]), as cosmic agent lays out a run's code; where the formatter refuses that, the
+  --- [`format_text`] of `source` as it is.
+  format_snippet: function(source: string, name: string): Format.Result
   --- The verb's registration: see build/verb_spec.tl.
   spec: verb_spec.Spec
   --- The files one invocation covers, and the named paths it will not
@@ -2539,6 +2544,15 @@ end
 
 --- [`build.fix.format`]'s `format` of `source`, the contents of the file `name`.
 function fix.format_text(source: string, name: string): Format.Result
+  return Format.format(source, name)
+end
+
+function fix.format_snippet(source: string, name: string): Format.Result
+  local long = LongStrings.rewrite(source, name)
+  if long.rewritten > 0 then
+    local long_laid = Format.format(long.text, name)
+    if long_laid.text ~= nil then return long_laid end
+  end
   return Format.format(source, name)
 end
 
