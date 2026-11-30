@@ -1087,7 +1087,7 @@ function Sessions.rename(db: Sqlite.Handle, id: integer, name?: string): boolean
 end
 
 --- What a summary reads of a session `s`, from its first column ([`summary_of`]).
-local SUMMARY_COLUMNS <const> = [[s.id, datetime(s.started, 'unixepoch', 'localtime'), s.model,
+local SUMMARY_COLUMNS <const> = [[s.id, datetime(s.started, 'unixepoch'), s.model,
       (SELECT count(*) FROM messages m WHERE m.session = s.id),
       coalesce((SELECT message FROM messages m WHERE m.session = s.id AND m.seq = 1), '{}'),
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0),

@@ -406,3 +406,12 @@ local function test_a_session_past_the_list_is_summed_up_by_its_id()
   assert(none == nil and why == "", why)
   assert(db:close())
 end
+
+--- A summary's start is UTC, as its record says, whatever the host's zone.
+local function test_a_summary_starts_in_utc()
+  local db = assert(Sessions.open(":memory:"))
+  local id = assert(Sessions.start(db, "/a", "m", 86400 + 3600))
+  local one = assert(Sessions.summary(db, "/a", id))
+  assert(one.started == "1970-01-02 01:00:00", one.started)
+  assert(db:close())
+end
