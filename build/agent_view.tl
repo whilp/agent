@@ -307,6 +307,8 @@ local record View
   clear: function(): string
   --- The fragments for one line of the rpc child's events; `state` carries what spans events.
   render: function(state: View.State, line: string): {View.Out}
+  --- As `render`, for a line already decoded.
+  render_object: function(state: View.State, object: {string: Json.Value}): {View.Out}
   --- A person's message, escaped; a child session's report to the root ("[child #9 · task] finished its turn. Its
   --- last words:" and them, as serve sends it) is a card that folds: its first line, and its words as markdown.
   user: function(text: string, pictures?: string, shown?: {string: boolean}): string
@@ -1207,6 +1209,10 @@ local ROWS: {string: boolean} = { message = true, request = true, blocked = true
 function View.render(state: View.State, line: string): {View.Out}
   local object, _ = Json.decode_object(line)
   if object == nil then return {} end
+  return View.render_object(state, object)
+end
+
+function View.render_object(state: View.State, object: {string: Json.Value}): {View.Out}
   local kind = Json.string_of(object["type"]) or ""
   if ROWS[kind] == true then
     state.fn_prev, state.fn_prev_shut, state.fn_group, state.fn_n = 0, "", 0, 0
