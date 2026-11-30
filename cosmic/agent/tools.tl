@@ -502,6 +502,29 @@ local function served_git(context: Tools.Context, name: string, given: {string: 
     if made == nil then return nil, why end
     return true
   end
+  if name == "git.merge" or name == "git.rebase" then
+    local rev = given["rev"]
+    if rev ~= nil and not (rev is string) then
+      return nil, Failure.new(name .. ": the revision is no string")
+    end
+    local onto: string? = if rev is string then rev else nil end
+    if onto == nil then
+      local ref, rtrouble = repo:head_ref()
+      if ref == nil then return nil, rtrouble end
+      if ref == false or ref:sub(1, 11) ~= "refs/heads/" then
+        return nil, Failure.new(name .. ": HEAD is on no branch, so name the commit to take in")
+      end
+      onto = "refs/remotes/origin/" .. ref:sub(12)
+    end
+    if name == "git.merge" then
+      local oid, second = repo:merge(onto)
+      if oid == nil or not (second is string) then return nil, second end
+      return { oid = oid, result = second, onto = onto }
+    end
+    local oid, second = repo:rebase(onto)
+    if oid == nil or not (second is string) then return nil, second end
+    return { oid = oid, result = second, onto = onto }
+  end
   local message = given["message"]
   if not (message is string) then return nil, Failure.new("git.commit: the call has no message") end
   local oid, why = repo:commit({ message = message })
@@ -621,7 +644,8 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
     end
     if name == "store.put" or name == "store.get" then return stored(context, name, given) end
     if name == "cosmic" then return ran_cosmic(context, given, budget) end
-    if name == "git.add" or name == "git.commit" or name == "git.branch" then
+    if name == "git.add" or name == "git.commit" or name == "git.branch" or name == "git.merge" or
+        name == "git.rebase" then
       return served_git(context, name, given)
     end
     if name == "git.push" or name == "github.pr" or name == "git.fetch" or name == "git.pull" or
@@ -638,7 +662,7 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
     end
     if name ~= "mcp.servers" and name ~= "mcp.tools" and name ~= "mcp.call" then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
-          ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.push, github.pr, " ..
+          ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.merge, git.rebase, git.push, github.pr, " ..
           "git.fetch, git.pull, github.comment, github.comments, github.pr_state, " ..
           "session.start, session.send, session.rename, session.configure, session.propose, project.propose, project.send, " ..
           "mcp.servers, mcp.tools, mcp.call and use")
@@ -684,7 +708,8 @@ end
 --- The calls a snippet may make of the agent, each by the name its guard and amend know it by.
 local SERVED <const>: {string: boolean} = {
   ["history"] = true, ["store.get"] = true, ["store.put"] = true, ["cosmic"] = true,
-  ["git.add"] = true, ["git.commit"] = true, ["git.branch"] = true, ["git.push"] = true, ["github.pr"] = true,
+  ["git.add"] = true, ["git.commit"] = true, ["git.branch"] = true, ["git.merge"] = true, ["git.rebase"] = true,
+  ["git.push"] = true, ["github.pr"] = true,
   ["git.fetch"] = true, ["git.pull"] = true, ["github.comment"] = true, ["github.comments"] = true,
   ["github.pr_state"] = true,
   ["session.start"] = true, ["session.send"] = true, ["session.rename"] = true, ["session.configure"] = true,
@@ -781,7 +806,7 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
 end
 
 --- What serves the calls a snippet of `context` makes of the agent (history, a read-only query of sessions.db, store.get,
---- store.put, git.add, git.commit, git.branch, git.push, github.pr, mcp.servers, mcp.tools, mcp.call, and use, a
+--- store.put, git.add, git.commit, git.branch, git.merge, git.rebase, git.push, github.pr, mcp.servers, mcp.tools, mcp.call, and use, a
 --- tool's call by [`Host.use`]), each asked of its guard first and given to its amend after, failed or not; use by the
 --- tool's own name. A call of no other name is refused before either is asked.
 local function served(context: Tools.Context): Worker.Serve
@@ -799,7 +824,7 @@ local function served(context: Tools.Context): Worker.Serve
     end
     if SERVED[name] ~= true then
       return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
-          ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.push, github.pr, " ..
+          ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.merge, git.rebase, git.push, github.pr, " ..
           "git.fetch, git.pull, github.comment, github.comments, github.pr_state, " ..
           "session.start, session.send, session.rename, session.configure, session.propose, project.propose, project.send, " ..
           "mcp.servers, mcp.tools, mcp.call, use " ..

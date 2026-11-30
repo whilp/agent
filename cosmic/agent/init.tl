@@ -325,7 +325,7 @@ local record Agent
   record Call
     --- The tool's name (a snippet's [`Host.use`] too), or the snippet's
     --- call's: history, store.get, store.put, git.add, git.commit,
-    --- git.branch, git.push, github.pr, mcp.servers, mcp.tools or mcp.call.
+    --- git.branch, git.merge, git.rebase, git.push, github.pr, mcp.servers, mcp.tools or mcp.call.
     name: string
     --- What it was given, as the tool gets it: read it, and change none of it.
     input: Tools.Object
@@ -1298,10 +1298,14 @@ local function lay_out_runs(s: Agent.Session, content?: {Json.Value}): {Json.Val
     end
     if block ~= nil and input ~= nil and laid ~= nil then
       local given: mut {string: Json.Value} = {}
-      for k, v in pairs(input) do given[k] = v end
+      for k, v in pairs(input) do
+        given[k] = v
+      end
       given["code"] = laid
       local copy: mut {string: Json.Value} = {}
-      for k, v in pairs(block) do copy[k] = v end
+      for k, v in pairs(block) do
+        copy[k] = v
+      end
       copy["input"] = given
       out[#out + 1] = copy
     else
