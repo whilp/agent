@@ -244,6 +244,20 @@ listen on a Unix socket and sign in your tailnet login from the header
 Tailscale Serve sets, `--origin` is the address your browser opens, and
 `--assets` makes serve read the page from the checkout on each request.
 
+Two other ways to reach serve:
+
+- **serve files Serve itself.** `--reach tailnet`, in place of
+  `--socket`, `--login` and `--origin`, makes serve file Tailscale Serve
+  for the node's name at a private socket, and take it down when it
+  stops. It signs in the node owner's login (a tagged node needs
+  `--login`). The `serve --bg` step below is then not needed, but
+  tailscaled must let serve's user change Serve: run
+  `tailscale set --operator=agent` once.
+- **No Tailscale.** Publish the port on the Mac's loopback alone
+  (`container run -p 127.0.0.1:8765:8765 ...`), and run serve with
+  `--bind 0.0.0.0`. Open the URL serve prints; `serve --url` prints it
+  again, and it stays the same from run to run.
+
 ### 7. start it, and join the tailnet
 
 ```text
