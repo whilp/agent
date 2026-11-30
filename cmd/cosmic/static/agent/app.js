@@ -98,6 +98,7 @@ document.body.addEventListener("htmx:sseMessage", () => {
 const vv = window.visualViewport;
 let tallest = 0;
 function fit() {
+  if (vv && box.value) grow(); // the line's cap follows the keyboard
   if (vv) {
     const root = document.documentElement.style;
     document.body.style.height = Math.round(vv.height) + "px";
@@ -290,7 +291,8 @@ addEventListener("pageshow", (ev) => { if (ev.persisted) { fit(); reload(); } })
 // with its text, and keeps a draft across reloads.
 function grow() {
   box.style.height = "auto";
-  box.style.height = Math.min(box.scrollHeight, innerHeight * 0.4) + "px";
+  // The visual viewport: iOS's keyboard shrinks only it, so a share of innerHeight would put the line under the keys.
+  box.style.height = Math.min(box.scrollHeight, (window.visualViewport ? visualViewport.height : innerHeight) * 0.4) + "px";
 }
 const DRAFT = "agent-draft";
 // Secrets: "/connect <service> <token>" is the one way a secret comes in, and the token goes only in the body of
@@ -725,7 +727,12 @@ const slashRows = () => [...slash.querySelectorAll(".item:not([disabled])")];
 function slashPick(i) {
   const all = slashRows();
   all.forEach((el, j) => el.setAttribute("aria-selected", String(j === i)));
-  if (all[i]) all[i].scrollIntoView({ block: "nearest" });
+  // Only the rows scroll: scrollIntoView would pan the page too, and on iOS, with the keyboard up, it moves the line.
+  const el = all[i];
+  if (!el) return;
+  const top = el.getBoundingClientRect().top - slash.getBoundingClientRect().top - slash.clientTop + slash.scrollTop, bottom = top + el.offsetHeight;
+  if (top < slash.scrollTop) slash.scrollTop = top;
+  else if (bottom > slash.scrollTop + slash.clientHeight) slash.scrollTop = bottom - slash.clientHeight;
 }
 const slashPicked = () => slashRows().findIndex((el) => el.getAttribute("aria-selected") === "true");
 function slashQuery() {
