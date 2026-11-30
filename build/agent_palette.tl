@@ -90,7 +90,9 @@ end
 
 function Palette.called(name?: string, first: string): string
   if name ~= nil and name ~= "" then return name end
-  return first
+  -- Not the reader's local time that serve adds last to a prompt ("[sent ...]").
+  local words = first:gsub("%s*%[sent [^%]]*%]%s*$", "")
+  return words
 end
 local called = Palette.called
 

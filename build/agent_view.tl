@@ -324,6 +324,9 @@ end
 local esc = View.escape
 
 function View.user(text: string, pictures?: string, shown?: {string: boolean}): string
+  -- The reader's local time, which serve adds last for the session ("[sent Sun 2026-11-29 16:17 PST, ...]"): the
+  -- stamp shows it already.
+  text = text:gsub("\n\n%[sent [^\n%]]*%]$", "")
   -- The calls the page ran before this prompt ("[you ran /model haiku]" lines, from serve): each a quiet line above it,
   -- but those the log shows already as function rows (`shown`).
   local calls: mut {string} = {}

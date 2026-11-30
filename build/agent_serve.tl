@@ -72,6 +72,8 @@ local Settings = require("cosmic.agent.settings")
 
 local record Serve
   --- What [`Serve.build`] takes.
+  --- The line serve puts last in a prompt from the page: the reader's local time ("" where no zone is known).
+  sent_line: function(ns: integer, zone?: Time.Zone, name?: string): string
   record Options
     --- The secret of the URL that `serve` prints: its holder may log in.
     token: string
@@ -483,6 +485,18 @@ local function prefs_of(req: Web.Request): Prefs
     lang = lang_of(req:header("accept-language")),
     tz = tz,
   }
+end
+
+local DAY_NAMES <const> = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+
+--- The line serve puts last in a prompt from the page, "[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]": the
+--- reader's local time at `ns`, in `zone` (named `name`); "" where no zone is known.
+function Serve.sent_line(ns: integer, zone?: Time.Zone, name?: string): string
+  if zone == nil then return "" end
+  local c = Time.civil(ns, zone)
+  local where = if name ~= nil and name ~= "" then ", " .. name else "" end
+  return string.format("[sent %s %04d-%02d-%02d %02d:%02d %s%s]", DAY_NAMES[c.weekday] or "", c.year, c.month, c.day, c.hour, c.minute,
+    c.abbreviation, where)
 end
 
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
@@ -1850,6 +1864,9 @@ function Serve.build(options: Serve.Options): Serve.Built
         text = table.concat(lines, "\n") .. "\n" .. text
         lane.ran = {}
       end
+      -- When and where the reader sent it, so the session knows their local time: a last line the log does not show.
+      local sent = Serve.sent_line(Clock.now_ns(), zone_of(req), prefs_of(req).tz)
+      if sent ~= "" then text = text .. "\n\n" .. sent end
       return ui_send(lane, if lane.view.busy then "steer" else "prompt" end, text, images)
     end),
     -- A picture for the composer: its bytes as the body, its type from its first bytes. The answer is its sha, which the page makes a chip of.

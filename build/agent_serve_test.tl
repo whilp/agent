@@ -3,6 +3,7 @@
 
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
+local Time = require("cosmic.time")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Serve = require("build.agent_serve")
@@ -1872,4 +1873,21 @@ local function test_reads_and_opened_boxes_are_kept_and_each_page_has_an_id()
     assert(View.opened["t-t1:code"] == false)
   end)
   View.opened = {}
+end
+
+--- A prompt from a page that named its zone ends with the reader's local time, which the log does not show.
+local function test_a_prompt_carries_the_readers_local_time()
+  local la = assert(Time.zone("America/Los_Angeles"))
+  assert(Serve.sent_line(1795997820 * 1000000000, la, "America/Los_Angeles") == "[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]",
+    Serve.sent_line(1795997820 * 1000000000, la, "America/Los_Angeles"))
+  assert(Serve.sent_line(1795997820 * 1000000000) == "")
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    assert(ui_post(client, "/ui/send", { text = "hi" }, { ["x-agent-ui"] = "1", origin = ORIGIN, cookie = "agent_tz=America/Los_Angeles" }).status == 204)
+    local sent = fx.sent[#fx.sent] or ""
+    assert(sent:find("hi\\n\\n[sent ", 1, true) ~= nil and sent:find("America/Los_Angeles]", 1, true) ~= nil, sent)
+  end)
+  local View = require("build.agent_view")
+  assert(View.user("hi\n\n[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]") == '<div class="msg user">hi</div>')
 end
