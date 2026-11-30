@@ -60,6 +60,8 @@ function follow() {
   };
   following = requestAnimationFrame(step);
 }
+// A page whose log came with it (the server's first paint) opens at its end.
+scroller.scrollTop = goal();
 // Our own easing fires scroll events too; they must not decide whether the reader is at the end.
 document.addEventListener("scroll", (ev) => { if (ev.target !== scroller || following) return; stuck = atEnd(); jump.hidden = stuck; }, { passive: true, capture: true });
 // The reader's hand takes over at once.
@@ -250,6 +252,7 @@ document.body.addEventListener("htmx:load", (ev) => {
   for (const w of watching) { w.o.disconnect(); const at = $(w.id); if (at) w.o.observe(at, w.options); }
   stuck = true;
   jump.hidden = true;
+  scroller.scrollTop = goal();
   shown = 0;
   above = null;
   if (window.agentEvent) window.agentEvent("nav", "switch", null, { to: el.dataset.session ? "s" : "root" });

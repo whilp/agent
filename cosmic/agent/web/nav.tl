@@ -28,6 +28,8 @@ local record Nav
     --- The server's own helpers, as serve has them.
     asleep: function(p?: integer): {Sessions.Summary}
     find_ref: function(given: string): integer?
+    --- A live session's page as it first paints, its log in it ([`Page.Painted`]).
+    first_paint: function(n?: integer): Page.Painted?
     go_to: function(req: Web.Request, url: string): Web.Response
     lane_of: function(req: Web.Request): Lane?
     --- HTML with its session links made ([`View.link_sessions`]).
@@ -101,7 +103,7 @@ function Nav.routes(d: Nav.Deps): {Web.Route}
       end
     end
     if n ~= nil and live(n) ~= nil and whole then
-      return page(files, "index.html", "text/html; charset=utf-8", nil, n, prefs_of(req))
+      return page(files, "index.html", "text/html; charset=utf-8", nil, n, prefs_of(req), nil, nil, d.first_paint(n))
     end
     local html, why = past_view(given)
     if html == nil then

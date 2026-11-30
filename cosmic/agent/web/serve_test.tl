@@ -900,7 +900,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     lane.feed('{"type":"message","message":{"role":"user","content":"child words"}}')
     -- Its page names it in its events and its commands.
     local page = get(client, "/s/8").body
-    assert(page:find('sse-connect="/ui/events?s=8"', 1, true) ~= nil, page)
+    assert(page:find('sse-connect="/ui/events?s=8&amp;painted=8.', 1, true) ~= nil, page)
     assert(page:find('id="view" data-session="8"', 1, true) ~= nil, page)
     local res = get(client, "/ui/events", { query = { s = "8" }, stream = true })
     local body = assert(res.stream)
@@ -979,7 +979,7 @@ local function test_an_asleep_session_shows_and_its_page_wakes_it()
       ["x-agent-session"] = "12" })
     assert(done.status == 204 and woken[1] == "12@7", done.body)
     local page = get(client, "/s/12").body
-    assert(#woken == 1 and page:find('sse-connect="/ui/events?s=12"', 1, true) ~= nil, page)
+    assert(#woken == 1 and page:find('sse-connect="/ui/events?s=12&amp;painted=12.', 1, true) ~= nil, page)
   end)
 end
 
@@ -1812,6 +1812,50 @@ local function test_a_fresh_page_gets_the_end_of_the_log_first_then_what_came_be
     -- Each message is sent once.
     local _, n = text:gsub(">answer %d+<", "")
     assert(n == 300, tostring(n))
+  end)
+end
+
+--- A page loads with its session's log already in it (the first paint): it shows the log before its stream opens,
+--- and the stream, opened with the page's mark, sends the header and what is new, not the log again. A stream whose
+--- mark is not the lane's (a page from before the context went past its limits) gets the log afresh.
+local function test_a_page_loads_with_its_log_and_its_stream_does_not_send_it_again()
+  local messages: mut {Json.Value} = {}
+  for i = 1, 3 do
+    local asked: Json.Value = { role = "user", content = "prompt " .. tostring(i) }
+    local answered: Json.Value = { role = "assistant", content = { { type = "text", text = "answer " .. tostring(i) } } }
+    messages[#messages + 1] = asked
+    messages[#messages + 1] = answered
+  end
+  local library: Serve.Library = {
+    list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set, models = LIBRARY.models,
+    load = function(id: integer): Sessions.Loaded?, string
+      if id ~= 4 then return nil, "no session " .. tostring(id) end
+      return { model = "m", restarts = 0, ended = false, messages = messages }, ""
+    end,
+  }
+  local fx = fixture(library)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    fx.built.feed('{"type":"session","id":4,"model":"m"}')
+    local page = get(client, "/").body
+    local log = assert(page:match('<div id="log" sse%-swap="log" hx%-swap="beforeend">(.-)</main>'), page)
+    assert(log:find(">answer 1<", 1, true) ~= nil and log:find(">answer 3<", 1, true) ~= nil, log)
+    local mark = assert(page:match('sse%-connect="/ui/events%?painted=([^"]+)"'), page)
+    local function opened(painted: string): string
+      local body = assert(get(client, "/ui/events", { query = { painted = painted }, stream = true }).stream)
+      local text = ""
+      while text:find('id="meta"', 1, true) == nil do
+        local chunk, why = body:read()
+        assert(chunk is string, tostring(why) .. ": " .. text)
+        text = text .. chunk
+      end
+      assert(body:close())
+      return text
+    end
+    local again = opened(mark)
+    assert(again:find(">answer ", 1, true) == nil and again:find('<div id="log" hx-swap-oob="innerHTML">', 1, true) == nil, again)
+    local stale = opened("4.0")
+    assert(stale:find(">answer 3<", 1, true) ~= nil and stale:find('<div id="log" hx-swap-oob="innerHTML">', 1, true) ~= nil, stale)
   end)
 end
 

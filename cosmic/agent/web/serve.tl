@@ -1366,40 +1366,51 @@ function Serve.build(options: Serve.Options): Serve.Built
     return Serve.link_sessions(shown_page, known, root.facts.session, refs), ""
   end
 
-  --- What a page that loads afresh is given ahead of its lane's kept events: the session's saved messages up to
-  --- where those start (the session's start in this server, or where they last went past their limits), then the header
-  --- and the totals as they are now. The messages come from the bottom up: first the last of them (at most [`Serve.TAIL`]),
-  --- which the page draws at its end, then the earlier ones, each event at most half [`Serve.MAX_EVENT`], put above
-  --- what the log has. So the page shows its end first and never scrolls there.
-  local function snapshot(lane: Lane): {Sse.Event}
-    local out: mut {Sse.Event} = {}
+  --- A lane's saved log up to where its kept events start (the session's start in this server, or where they last
+  --- went past their limits), as the page draws it: its parts, top first ("Context cleared" first where the context
+  --- was), and whether it has messages at all (without, the note is the whole log).
+  local function history(lane: Lane): {string}, boolean
+    local parts: mut {string} = {}
     local id = lane.facts.session
-    if id <= 0 then return out end
-    -- "Context cleared" is the log's first line: alone, it is the log; with messages, it goes above them.
-    local intro = if lane.intro ~= "" then Serve.link_sessions(lane.intro, known, root.facts.session, refs) else "" end
+    if id <= 0 then return parts, false end
+    local note = lane.intro:match('^<div id="log" hx%-swap%-oob="innerHTML">(.*)</div>$')
+    if note ~= nil then parts[1] = note end
     local loaded, _ = options.library.load(id)
     local messages: {Json.Value} = if loaded ~= nil then loaded.messages else {} end
-    local upto = lane.cut
     local slice: mut {Json.Value} = {}
     for i, m in ipairs(messages) do
-      if i <= upto then slice[#slice + 1] = m end
+      if i <= lane.cut then slice[#slice + 1] = m end
     end
-    if intro ~= "" and (#slice == 0 or not intro:find('^<div id="log" hx%-swap%-oob="innerHTML">')) then
-      out[#out + 1] = { event = "log", data = intro }
+    if #slice == 0 then return parts, false end
+    remember_pictures(slice)
+    local html: mut {Json.Value} = {}
+    for i, m in ipairs(slice) do
+      html[i] = message_html(m) or ""
     end
-    if #slice > 0 then
-      remember_pictures(slice)
-      local html: mut {Json.Value} = {}
-      for i, m in ipairs(slice) do
-        html[i] = message_html(m) or ""
-      end
-      local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-      local parts: mut {string} = {}
-      local note = lane.intro:match('^<div id="log" hx%-swap%-oob="innerHTML">(.*)</div>$')
-      if note ~= nil then parts[1] = note end
-      for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end, read_of(id))) do
-        parts[#parts + 1] = part
-      end
+    local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
+    for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end, read_of(id))) do
+      parts[#parts + 1] = part
+    end
+    return parts, true
+  end
+
+  --- The header and the totals as they are now, out of band.
+  local function now_html(lane: Lane): string
+    return header_html(lane) .. View.meta(lane.view) .. View.ask(lane.view)
+  end
+
+  --- What a page that loads afresh is given ahead of its lane's kept events: the lane's [`history`], then the header
+  --- and the totals as they are now. The history comes from the bottom up: first the last of it (at most
+  --- [`Serve.TAIL`]), which the page draws at its end, then the earlier parts, each event at most half
+  --- [`Serve.MAX_EVENT`], put above what the log has. So the page shows its end first and never scrolls there.
+  local function snapshot(lane: Lane): {Sse.Event}
+    local out: mut {Sse.Event} = {}
+    if lane.facts.session <= 0 then return out end
+    local parts, any = history(lane)
+    if not any then
+      -- "Context cleared" alone is the log.
+      if lane.intro ~= "" then out[#out + 1] = { event = "log", data = Serve.link_sessions(lane.intro, known, root.facts.session, refs) } end
+    else
       -- From the end: each event takes parts while they fit its limit (at least one part).
       local last, limit, bottom = #parts, Serve.TAIL, true
       while last >= 1 do
@@ -1418,9 +1429,27 @@ function Serve.build(options: Serve.Options): Serve.Built
         last, limit, bottom = first - 1, Serve.MAX_EVENT // 2, false
       end
     end
-    local now: Sse.Event = { event = "log", data = header_html(lane) .. View.meta(lane.view) .. View.ask(lane.view) }
-    out[#out + 1] = now
+    out[#out + 1] = { event = "log", data = now_html(lane) }
     return out
+  end
+
+  --- What names a lane's history as a page drew it: its session and where its kept events start. A stream that
+  --- opens with it (`?painted=`) is not sent the history again while it still names the same.
+  local function painted_mark(lane: Lane): string
+    return tostring(lane.facts.session) .. "." .. tostring(lane.cut)
+  end
+
+  --- The first paint of a live session's page (its id, or the meta session's for nil): its history in the log, and
+  --- the mark its stream opens with. Nil where the session has none yet.
+  local function first_paint(n?: integer): Page.Painted?
+    local lane = if n ~= nil then live(n) else root end
+    if lane == nil or lane.facts.session <= 0 then return nil end
+    local parts, _ = history(lane)
+    local shown: mut {string} = {}
+    for _, part in ipairs(parts) do
+      shown[#shown + 1] = if #part > Serve.MAX_EVENT then View.too_long(#part) else part end
+    end
+    return { log = Serve.link_sessions(table.concat(shown), known, root.facts.session, refs), mark = painted_mark(lane) }
   end
 
   --- Every session as the list and detail views show it: the live ones, then the asleep ones, then the archived ones.
@@ -1563,6 +1592,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.get("/ui/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
+      local fresh = after == nil
       local lane = lane_for(req)
       if lane == nil then return Web.text("no such live session\n", { status = 404 }) end
       -- Each connection is a page of its own: its id comes first (into <span id="page">), the page sends it back
@@ -1575,7 +1605,17 @@ function Serve.build(options: Serve.Options): Serve.Built
       -- starts again from what is kept, or it would skip this server's first events.
       local last = if after ~= nil then math.tointeger(tonumber(after)) else nil end
       if last ~= nil and last > lane.seq then after = nil end
-      if after == nil then
+      -- A page whose first paint has the history (`?painted=`, its mark still this lane's) is given what is new since:
+      -- the header as it is now, then the kept events. Not a stream that opens again (it names its last event): what
+      -- it shows may be a server's that ran before.
+      local query, _ = req:query()
+      local painted = if query ~= nil then Url.query_first(query, "painted") else nil end
+      if fresh and painted ~= nil and painted == painted_mark(lane) then
+        initial[#initial + 1] = { event = "log", data = now_html(lane) }
+        for _, ev in ipairs(lane.kept.events) do
+          initial[#initial + 1] = ev
+        end
+      elseif after == nil then
         initial[#initial + 1] = { event = "log", data = View.clear() }
         for _, ev in ipairs(snapshot(lane)) do
           initial[#initial + 1] = ev
@@ -1805,7 +1845,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   -- Between sessions and to them ([`cosmic.agent.web.nav`]).
   for _, r in ipairs(Nav.routes{
     root = root, files = files, wake = options.wake,
-    asleep = asleep, find_ref = find_ref, go_to = go_to, lane_of = lane_of,
+    asleep = asleep, find_ref = find_ref, first_paint = first_paint, go_to = go_to, lane_of = lane_of,
     linked = function(html: string): string return Serve.link_sessions(html, known, root.facts.session, refs) end,
     live = live, meta_of = meta_of, past_view = past_view, project_of = project_of, ran = ran,
     request_project = request_project, session_of_path = session_of_path, session_rows = session_rows,
@@ -1831,7 +1871,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     routes[#routes + 1] = Web.get(path, function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local want = if query ~= nil then Url.query_first(query, "v") else nil end
-      return page(files, name, kind, nil, nil, prefs_of(req), nil, want)
+      return page(files, name, kind, nil, nil, prefs_of(req), nil, want, if name == "index.html" then first_paint() else nil end)
     end)
   end
 

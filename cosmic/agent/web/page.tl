@@ -31,6 +31,12 @@ local record Page
     --- The device's time zone name ("America/Los_Angeles"), "" where it is not known.
     tz: string
   end
+  --- A live session's page as it first paints ([`Page.render`]): its log so far, and the mark its event stream opens
+  --- with, so the stream does not send that log again.
+  record Painted
+    log: string
+    mark: string
+  end
   --- A choice of the reader's that a cookie keeps (/theme, /reveal, /clock, /times): the cookie's value for what was
   --- given (nil and why where it is none; "" lets the cookie go), and the detail of the event the page applies it on.
   record Pref
@@ -156,7 +162,7 @@ local VERSIONED <const>: {string} = { "events.js", "app.js", "reveal.js", "times
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
 function Page.render(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, prefs?: Page.Prefs, status?: integer,
-                    want?: string): Web.Response
+                    want?: string, painted?: Page.Painted): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -203,6 +209,14 @@ function Page.render(source: Assets.Source, name: string, content_type: string, 
     local _ = put('data-theme="github-dark-colorblind"', 'data-theme="' .. p.theme .. '"')
     local _ = put('data-reveal="words"', 'data-reveal="' .. p.reveal .. '" data-times="' .. p.times .. '" data-clock="' .. p.clock ..
         '" data-motion="' .. p.motion .. '"')
+    -- A live session's log so far, in the page as it loads: the page shows it at once, not once the stream opens.
+    -- An index.html without its #log or its stream is left as it is: the stream then sends the log.
+    local log = '<div id="log" sse-swap="log" hx-swap="beforeend"></div>'
+    local drawn = painted ~= nil and data:find(log, 1, true) ~= nil and data:find('sse-connect="/ui/events"', 1, true) ~= nil
+    if painted ~= nil and drawn then
+      local _ = put(log, log:sub(1, -7) .. painted.log .. "</div>")
+      local _ = put('sse-connect="/ui/events"', 'sse-connect="/ui/events?painted=' .. Html.raw_attr(Html.escape_attr(painted.mark)) .. '"')
+    end
     if live ~= nil then
       -- A child session's own page: its events and its commands name it, so they reach its child.
       local n = tostring(live)
@@ -211,7 +225,8 @@ function Page.render(source: Assets.Source, name: string, content_type: string, 
       -- The child's events name it, and so does its view (data-session): its other requests name it by the page's
       -- address (HX-Current-URL). An edit of index.html that drops either text is an error here, not a page that
       -- quietly shows the root.
-      local connected = put('sse-connect="/ui/events"', 'sse-connect="/ui/events?s=' .. n .. '"')
+      local connected = if drawn then put('sse-connect="/ui/events?painted=', 'sse-connect="/ui/events?s=' .. n .. '&amp;painted=')
+        else put('sse-connect="/ui/events"', 'sse-connect="/ui/events?s=' .. n .. '"') end
       local viewed = put('id="view"', 'id="view" data-session="' .. n .. '"')
       if not connected or not viewed then
         return Web.text("index.html has lost sse-connect=\"/ui/events\" or id=\"view\", " ..
