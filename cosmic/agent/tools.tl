@@ -113,7 +113,7 @@ local record Tools
     --- (cosmic.agent.github), for git.push and github.pr; nil for no GitHub credential.
     github?: AgentGithub.Forge
     --- What serves session.start (`{task}`: a child session, its id) and session.send (`{id, text}`: a prompt to a
-    --- child), which the program that runs the agent does (rpc under serve, [`Agent.Options`] `sessions`); nil for
+    --- child), which the program that runs the agent does (rpc under serve, [`cosmic.agent.Options`] `sessions`); nil for
     --- none, and a snippet's call fails.
     sessions?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
     --- What serves budget (`{provider, since?, before?, by?, bucket?}`: what the provider's API says is spent and
@@ -658,7 +658,7 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       return served_github(context, name, given)
     end
     if name == "session.start" or name == "session.send" or name == "session.rename" or name == "session.configure" or
-        name == "session.propose" or name == "project.propose" or name == "project.send" then
+        name == "session.propose" or name == "project.propose" or name == "project.send" or name == "serve.restart" then
       local sessions = context.sessions
       if sessions == nil then
         return nil, Failure.new(name .. ": this session is of no tree of sessions: only serve's are")
@@ -726,7 +726,7 @@ local SERVED <const>: {string: boolean} = {
   ["git.fetch"] = true, ["git.pull"] = true, ["github.comment"] = true, ["github.comments"] = true,
   ["github.pr_state"] = true,
   ["session.start"] = true, ["session.send"] = true, ["session.rename"] = true, ["session.configure"] = true,
-  ["session.propose"] = true, ["project.propose"] = true, ["project.send"] = true,
+  ["session.propose"] = true, ["project.propose"] = true, ["project.send"] = true, ["serve.restart"] = true,
   ["budget"] = true, ["provider.get"] = true,
   ["mcp.servers"] = true, ["mcp.tools"] = true, ["mcp.call"] = true,
 }

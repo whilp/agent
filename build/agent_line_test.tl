@@ -5,10 +5,10 @@ local type Palette = require("build.agent_palette")
 local View = require("build.agent_view")
 local type Sessions = require("cosmic.agent.sessions")
 
-local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer, reveal?: string): Palette.Input
+local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer, reveal?: string, restart?: boolean): Palette.Input
   local view = View.new()
   view.session, view.model, view.busy = 7, "claude-sonnet-5-5", busy == true
-  return { q = "", theme = "system", reveal = reveal, view = view, can_sleep = false,
+  return { q = "", theme = "system", reveal = reveal, view = view, can_sleep = false, can_restart = restart,
     live = { { id = 7, name = "", task = "", state = "idle" }, { id = 8, name = "lint", task = "lint", state = "working" } },
     working = 1, asleep = {}, sessions = sessions or {}, shown = shown or 7, root = 7, keyed = false,
     can_wake = true, can_archive = true, can_rename = true, can_spawn = true }
@@ -16,7 +16,9 @@ end
 
 local function labels(rows: Line.Rows): {string: View.Item}
   local out: mut {string: View.Item} = {}
-  for _, one in ipairs(rows.items) do out[one.label] = one end
+  for _, one in ipairs(rows.items) do
+    out[one.label] = one
+  end
   return out
 end
 
@@ -27,6 +29,14 @@ local function test_the_empty_line_lists_the_common_functions_and_each_fills_or_
   assert(by["/stop"] == nil and by["/theme"] == nil, "a rare function waits for its name")
   assert(labels(Line.items(input(), "branch-prefix cosmic-agent/"))["/branch-prefix cosmic-agent/"]!.cmd == "branch-prefix")
   assert(labels(Line.items(input(true), ""))["/stop"]!.cmd == "stop", "a turn on offers /stop, which runs")
+end
+
+--- /restart is there only where something starts the server again.
+local function test_restart_is_offered_only_where_the_server_can_be_started_again()
+  local can = input(nil, nil, nil, nil, true)
+  local row = labels(Line.items(can, "restart"))["/restart"]
+  assert(row ~= nil and row.cmd == "restart" and row.method == "post")
+  assert(labels(Line.items(input(), "restart"))["/restart"] == nil)
 end
 
 --- A kept session's page talks through /continue, so it is common there; a live child's page keeps it rare.
@@ -87,7 +97,9 @@ end
 local function test_model_and_effort_list_their_values()
   local m = Line.items(input(), "model son")
   assert(m.query == "son")
-  for _, one in ipairs(m.items) do assert(one.group == "Model") end
+  for _, one in ipairs(m.items) do
+    assert(one.group == "Model")
+  end
   local e = labels(Line.items(input(), "effort "))
   assert(e["Effort: high"]!.cmd == "effort" and e["Effort: high"]!.arg == "high")
 end
@@ -124,7 +136,9 @@ end
 local function test_times_offers_on_and_off_with_off_the_default()
   local marked: mut {string: string} = {}
   local rows = Line.items(input(), "times ").items
-  for _, one in ipairs(rows) do marked[one.arg or ""] = one.hint or "" end
+  for _, one in ipairs(rows) do
+    marked[one.arg or ""] = one.hint or ""
+  end
   assert(#rows == 2 and marked["off"] == "current" and marked["on"] == "", "off is the current one")
   local on = Line.items(input(), "times on").items
   assert(#on >= 1 and on[1]!.arg == "on", "\"/times on\" picks the on row first")
@@ -148,7 +162,9 @@ end
 local function test_hours_sets_the_clock_and_cl_still_completes_to_clear()
   local rows = Line.items(input(), "hours ").items
   local completes: mut {string: boolean} = {}
-  for _, one in ipairs(rows) do completes[one.complete or ""] = true end
+  for _, one in ipairs(rows) do
+    completes[one.complete or ""] = true
+  end
   assert(completes["/hours 12"] == true and completes["/hours 24"] == true and completes["/hours auto"] == true, "/hours offers 12, 24 and auto")
   local cl = Line.items(input(), "cl").items
   local names: mut {string} = {}

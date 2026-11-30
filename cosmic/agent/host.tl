@@ -993,6 +993,23 @@ function Host.project_propose(name: string, reason: string): integer
   return made
 end
 
+--- Asks the person to restart the server, saying why: the proposal's id. Nothing restarts until the person approves;
+--- then the server lets the turns in progress end, this one too, and starts again on its release, and the page
+--- reconnects. The answer comes as a prompt that begins "[proposal #n]". Where the server has no supervisor to start
+--- it again (`serve` without `--restart-file`), approving fails and says so. Make it the last step of a turn.
+---
+---     local id = Host.restart("the new release is in /work/releases/live")
+function Host.restart(reason: string): integer
+  local got, why = Host.call("serve.restart", { reason = reason })
+  local fields, _ = Json.to_object(got)
+  local given = if fields ~= nil then fields["id"] else nil end
+  local made = if given is number then math.tointeger(given) else nil end
+  if made == nil then
+    error("host: restart: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
+  end
+  return made
+end
+
 --- Sends `text` to the meta session of project `id` ([`Host.projects`]) as its next prompt, which begins
 --- "[from #<this session>]", as [`Host.session_send`] does: so the projects work together. Only a meta session sends;
 --- it raises where the project is this one, or has no meta session.

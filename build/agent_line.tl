@@ -47,7 +47,7 @@ end
 --- The palette rows of `input` (searched as `q`) for which `keep` is true.
 local function rows_of(input: Palette.Input, q: string, keep: function(item: View.Item): boolean): {View.Item}
   local copy: Palette.Input = {
-    q = q, theme = input.theme, reveal = input.reveal, times = input.times, keys = input.keys, clock = input.clock, view = input.view, can_sleep = input.can_sleep, live = input.live,
+    q = q, theme = input.theme, reveal = input.reveal, times = input.times, keys = input.keys, clock = input.clock, view = input.view, can_sleep = input.can_sleep, can_restart = input.can_restart, live = input.live,
     working = input.working, asleep = input.asleep, sessions = input.sessions, shown = input.shown, root = input.root,
     models = input.models, keyed = input.keyed, can_wake = input.can_wake, can_archive = input.can_archive,
     can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events,
@@ -120,6 +120,9 @@ function Line.fns(input: Palette.Input): {Line.Fn}
     add("stop-children", "stop every other session's turn", false, false)
   end
   if input.can_sleep then add("sleep", "put this session to sleep", false, false) end
+  if input.can_restart == true then
+    add("restart", "restart the server once the turns end", false, false)
+  end
   -- A live session's context empties in place: its number, name and config stay.
   local shown_live = input.shown == input.root and input.root > 0
   for _, one in ipairs(input.live) do
@@ -318,7 +321,7 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
   elseif n == "context" then
     local tokens = words:match("^%s*(.-)%s*$") or ""
     return { items = { { group = "Functions", fn = true, label = "/context" .. (if tokens ~= "" then " " .. tokens else "" end),
-      hint = if tokens == "" then "show the target" else "aim for " .. tokens .. " tokens" end, words = "context",
+      hint = if tokens == "" then "show the target" else "aim for " .. tokens .. " tok" end, words = "context",
       method = "post", cmd = "context", arg = tokens } }, query = "" }
   end
   return { items = {}, query = "" }

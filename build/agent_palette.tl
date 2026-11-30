@@ -54,6 +54,8 @@ local record Palette
     view: View.State
     --- Whether the page's live session may be put to sleep (any but the meta session).
     can_sleep: boolean
+    --- Whether something starts the server again when it is asked to restart (`--restart-file`).
+    can_restart?: boolean
     --- The live sessions, the meta session first.
     live: {Palette.Live}
     --- How many sessions but the meta session have a turn on.
@@ -216,6 +218,10 @@ function Palette.items(input: Palette.Input): {View.Item}
   if input.working > 0 then
     add({ group = "Live", label = "Stop every other session's turn", hint = tostring(input.working) .. " working",
       words = "abort cancel children all", method = "post", cmd = "stop-children" })
+  end
+  if input.can_restart == true then
+    add({ group = "Server", label = "Restart the server", hint = "once the turns end",
+      words = "restart reload server serve", method = "post", cmd = "restart" })
   end
   if input.can_sleep then
     add({ group = "Live", label = "Put this session to sleep", hint = "ends its process; it wakes when opened",

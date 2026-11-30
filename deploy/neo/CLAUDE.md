@@ -29,6 +29,11 @@ What keeps you running is /work/serve-loop.sh. It runs
 Use the absolute paths below. Never signal the loop or pid 1: that stops
 the container.
 
+To ask the person to restart the server on its release (a new release is
+in place, say), call `Host.restart("why")` as the last step of a turn: it
+is a proposal, and nothing restarts until they approve. The person can also
+type `/restart`. Either way serve lets the turns end before it goes.
+
 ## The page: edit and see it at once
 
 The page is plain files in /work/cosmic/cmd/cosmic/static/agent/

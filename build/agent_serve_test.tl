@@ -69,7 +69,7 @@ local OWN <const>: Tailscale.WhoIs = {
 }
 
 local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string, sid?: string, assets?: Assets.Source,
-                       events?: Events.Store): Fixture
+                       events?: Events.Store, restart?: function(): boolean, string): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
@@ -82,6 +82,7 @@ local function fixture(library?: Serve.Library, origin?: string, changed?: funct
     sid = sid,
     assets = assets,
     events = events,
+    restart = restart,
     socket = if login ~= nil then SOCKET else nil end,
     whois = function(address: string): (Tailscale.WhoIs | false) | (nil, Failure)
       if address == "100.64.0.1" then return OWN end
@@ -907,6 +908,26 @@ local function test_a_missing_session_still_gets_the_whole_page_and_a_way_back()
     -- htmx asks for the part alone.
     local part = get(client, "/s/x", { headers = { ["hx-request"] = "true" } })
     assert(part.body:find("<!doctype", 1, true) == nil and part.body:find("is not here", 1, true) ~= nil, part.body)
+  end)
+end
+
+--- /restart is the person's own ask, so it runs at once: serve's supervisor starts it again once the turns end.
+local function test_restart_asks_the_supervisor_and_says_so_where_none_would()
+  local asked = 0
+  local fx = fixture(nil, nil, nil, nil, nil, nil, nil, function(): boolean, string
+    asked = asked + 1
+    return true, ""
+  end)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local done = ui_post(client, "/ui/do", { cmd = "restart" })
+    assert(asked == 1 and done.body:find("restarts once the turns in progress end", 1, true) ~= nil, done.body)
+  end)
+  local none = fixture()
+  Web.with_client(none.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local refused = ui_post(client, "/ui/do", { cmd = "restart" })
+    assert(refused.headers["hx-retarget"] == "#notice" and refused.body:find("--restart-file", 1, true) ~= nil, refused.body)
   end)
 end
 
@@ -1877,7 +1898,9 @@ local function test_a_fresh_page_gets_the_end_of_the_log_first_then_what_came_be
     local datas: mut {string} = {}
     for event in (text .. "\n\n"):gmatch("(.-)\n\n") do
       local lines: mut {string} = {}
-      for line in event:gmatch("data: ([^\n]*)") do lines[#lines + 1] = line end
+      for line in event:gmatch("data: ([^\n]*)") do
+        lines[#lines + 1] = line
+      end
       local data = table.concat(lines, "\n")
       if data:find(">answer ", 1, true) ~= nil then datas[#datas + 1] = data end
     end
