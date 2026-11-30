@@ -165,6 +165,8 @@ local record Serve
     --- The newest meta session of project `project` not archived ([`Sessions.meta`]): nil where none is. Nil where
     --- the library reads only `list`.
     meta?: function(project: integer): integer?, string
+    --- Lets go of what the library keeps of its reads, so the next reads the store afresh. Nil where it keeps none.
+    forget?: function()
     load: function(id: integer): Sessions.Loaded?, string
     --- Which settings ([`cosmic.agent.settings`]) are set, by name: never their values.
     settings: function(): {string: boolean}?, string
@@ -908,74 +910,43 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
   local root = new_lane(options.send, 0, "")
 
-  -- The kept sessions as the palette lists them. The page asks for its pickers ahead (four requests at once, after each
-  -- close), and each used to read the store twice; so one read serves the requests of a moment. A command that changes
-  -- the sessions (`forget_list`) drops it.
-  local listed_rows: {Sessions.Summary} = {}
-  local listed_at = -1
-  -- Sessions older than the list holds, and refs, as the library answered them since the list was read (false: none).
-  local older: mut {integer: Sessions.Summary | boolean} = {}
-  local found_refs: mut {string: integer | boolean} = {}
+  -- The kept sessions, the settings set and the projects: the library keeps each for a moment, so the many reads of
+  -- one request read the store once ([`build.agent_library`]).
   local function listed(): {Sessions.Summary}
-    local now = Clock.monotonic_ns()
-    if listed_at < 0 or now - listed_at > 1500 * 1000 * 1000 then
-      local list, _ = options.library.list()
-      listed_rows, listed_at, older, found_refs = list or {}, now, {}, {}
-    end
-    return listed_rows
+    local list, _ = options.library.list()
+    return list or {}
   end
-  local keyed_set: {string: boolean} = {}
-  local keyed_at = -1
   --- The reader's key bindings ([`build.agent_keys`]): the AGENT_KEYS setting, nil where none.
   local function keys_value(): string?
     local value = options.library.value
     if value == nil then return nil end
     return value("AGENT_KEYS")
   end
-
   local function settings_set(): {string: boolean}
-    local now = Clock.monotonic_ns()
-    if keyed_at < 0 or now - keyed_at > 1500 * 1000 * 1000 then
-      local set, _ = options.library.settings()
-      keyed_set, keyed_at = set or {}, now
-    end
-    return keyed_set
+    local set, _ = options.library.settings()
+    return set or {}
   end
-  local function forget_list() listed_at, keyed_at = -1, -1 end
-
-  -- The projects, read again at most once in 1.5 s, as the sessions are.
-  local projects_rows: {Sessions.Project} = {}
-  local projects_at = -1
+  --- Something changed the sessions outside the library (a session the server started, say): it reads them afresh.
+  local function forget_list()
+    local forget = options.library.forget
+    if forget ~= nil then forget() end
+  end
   local function projects(): {Sessions.Project}
     local read = options.library.projects
     if read == nil then return {} end
-    local now = Clock.monotonic_ns()
-    if projects_at < 0 or now - projects_at > 1500 * 1000 * 1000 then
-      local list, _ = read()
-      projects_rows, projects_at = list or {}, now
-    end
-    return projects_rows
+    local list, _ = read()
+    return list or {}
   end
 
-  --- The kept summary of session `id`, however old; nil where none is kept. A session made a moment ago is read afresh.
+  --- The kept summary of session `id`, however old; nil where none is kept.
   local function summary(id: integer): Sessions.Summary?
     if id <= 0 then return nil end
     for _, one in ipairs(listed()) do
       if one.id == id then return one end
     end
-    local memo = older[id]
-    if memo is Sessions.Summary then return memo end
-    if memo == false then return nil end
     local read = options.library.summary
-    if read == nil then
-      listed_at = -1
-      for _, one in ipairs(listed()) do
-        if one.id == id then return one end
-      end
-      return nil
-    end
+    if read == nil then return nil end
     local one, _ = read(id)
-    if one == nil then older[id] = false else older[id] = one end
     return one
   end
 
@@ -1033,12 +1004,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       for _, one in ipairs(listed()) do
         if one.ref == lower then return one.id end
       end
-      local memo = found_refs[lower]
-      if memo is integer then return memo end
       local read = options.library.find_ref
-      if memo == false or read == nil then return nil end
+      if read == nil then return nil end
       local id, _ = read(lower)
-      if id == nil then found_refs[lower] = false else found_refs[lower] = id end
       return id
     end,
   }
@@ -1455,7 +1423,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local made, why = make(wanted)
       if made == nil then return ui_fail("the project: " .. why) end
       p = made
-      projects_at = -1
+      forget_list()
       ran(req, "/project " .. wanted .. " (made project " .. tostring(made) .. ")")
     end
     local meta = meta_of(p)

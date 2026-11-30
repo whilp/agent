@@ -141,7 +141,7 @@ local Sessions = require("cosmic.agent.sessions")
 local type Serve = require("build.agent_serve")
 local Events = require("build.agent_events")
 local Settings = require("cosmic.agent.settings")
-local Usage = require("build.agent_usage")
+local Library = require("build.agent_library")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
@@ -2161,13 +2161,8 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   command = first
   -- The meta session's snippets start, message and configure the other sessions, its siblings.
   command[#command + 1] = "--children"
-  -- Each read opens the store and closes it again, so the page holds no handle while the child writes.
   local here = cwd(r)
   local Page = require("build.agent_serve")
-  local models_kept: {Json.Value}? = nil
-  local models_at = 0
-  local usage_kept: Usage.Info? = nil
-  local usage_at = 0
   -- A GitHub sign-in that waits for its code to be entered: the device code stays here, never on the page.
   local gh_pending: GithubDevice.Code? = nil
   local pending_until, polled_at = 0, 0
@@ -2310,213 +2305,12 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       return true, ""
     end,
   }
-  local library: Serve.Library = {
+  local library = Library.new{
+    sessions = function(): Sqlite.Handle?, string return store(r) end,
+    settings = function(): string?, string return settings_path(r) end,
+    here = here,
+    env = function(): function(name: string): string? return env_of(r) end,
     github = github,
-    list = function(): {Sessions.Summary}?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local list, list_why = Sessions.list(db, here, 50)
-      local _, _ = db:close()
-      if list == nil then return nil, list_why end
-      return list, ""
-    end,
-    summary = function(id: integer): Sessions.Summary?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local one, one_why = Sessions.summary(db, here, id)
-      local _, _ = db:close()
-      if one == nil then return nil, one_why end
-      return one, ""
-    end,
-    find_ref = function(ref: string): integer?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local id, id_why = Sessions.find_ref(db, ref)
-      local _, _ = db:close()
-      if id == nil then return nil, id_why end
-      return id, ""
-    end,
-    meta = function(project: integer): integer?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local id, id_why = Sessions.meta(db, here, project)
-      local _, _ = db:close()
-      if id == nil then return nil, id_why end
-      return id, ""
-    end,
-    projects = function(): {Sessions.Project}?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local list, list_why = Sessions.projects(db, here)
-      local _, _ = db:close()
-      if list == nil then return nil, list_why end
-      return list, ""
-    end,
-    new_project = function(name: string): integer?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local made, made_why = Sessions.new_project(db, name, Clock.now_ns() // Clock.seconds(1))
-      local _, _ = db:close()
-      if made == nil then return nil, made_why end
-      return made, ""
-    end,
-    archive = function(id: integer, on: boolean): boolean, string
-      local db, why = store(r)
-      if db == nil then return false, why end
-      local ok, archive_why = Sessions.archive(db, id, on)
-      local _, _ = db:close()
-      if not ok then return false, archive_why end
-      return true, ""
-    end,
-    rename = function(id: integer, name: string): boolean, string
-      local db, why = store(r)
-      if db == nil then return false, why end
-      local ok, rename_why = Sessions.rename(db, id, name)
-      local _, _ = db:close()
-      if not ok then return false, rename_why end
-      return true, ""
-    end,
-    fork = function(id: integer, keep: integer, model: string, parent: integer): integer?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local made, fork_why = Sessions.fork(db, id, here, model, Clock.now_ns() // Clock.seconds(1), keep,
-        if parent ~= 0 then parent else nil end)
-      local _, _ = db:close()
-      if made == nil then return nil, fork_why end
-      return made, ""
-    end,
-    load = function(id: integer): Sessions.Loaded?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local loaded, load_why = Sessions.load(db, id)
-      local _, _ = db:close()
-      if loaded == nil then return nil, load_why end
-      return loaded, ""
-    end,
-    config = function(id: integer): Config.Settings?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local kept, kept_why = Sessions.config(db, id)
-      local _, _ = db:close()
-      if kept == nil then return nil, kept_why end
-      return kept, ""
-    end,
-    proposal = function(id: integer): Sessions.Proposal?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local one, one_why = Sessions.proposal(db, id)
-      local _, _ = db:close()
-      if one == nil then return nil, one_why end
-      return one, ""
-    end,
-    proposals = function(status?: string): {Sessions.Proposal}?, string
-      local db, why = store(r)
-      if db == nil then return nil, why end
-      local list, list_why = Sessions.proposals(db, status)
-      local _, _ = db:close()
-      if list == nil then return nil, list_why end
-      return list, ""
-    end,
-    resolve = function(id: integer, status: string, note: string): boolean, string
-      local db, why = store(r)
-      if db == nil then return false, why end
-      local ok, resolve_why = Sessions.resolve(db, id, status, note)
-      local _, _ = db:close()
-      if not ok then return false, resolve_why end
-      return true, ""
-    end,
-    set_config = function(id: integer, config: Config.Settings): boolean, string
-      local db, why = store(r)
-      if db == nil then return false, why end
-      local ok, set_why = Sessions.set_config(db, id, config)
-      local _, _ = db:close()
-      if not ok then return false, set_why end
-      return true, ""
-    end,
-    settings = function(): {string: boolean}?, string
-      local path, why = settings_path(r)
-      if path == nil then return nil, why end
-      local db, open_why = Settings.open(path)
-      if db == nil then return nil, open_why end
-      local out: mut {string: boolean} = {}
-      for name in pairs(Settings.NAMES) do
-        local value, _ = Settings.get(db, name)
-        out[name] = value ~= nil
-      end
-      local _, _ = db:close()
-      return out, ""
-    end,
-    models = function(): {Json.Value}?, string
-      -- OpenRouter's list is public (no key), and the same for a while: it is asked for once in ten minutes.
-      if models_kept ~= nil and Clock.now_ns() - models_at < Clock.minutes(10) then
-        return models_kept, ""
-      end
-      local reply, why = Http.request("GET", Auth.OPENROUTER .. "/v1/models?supported_parameters=tools",
-        { timeout_ns = Clock.seconds(30) })
-      if reply == nil then return nil, "OpenRouter: " .. tostring(why) end
-      if reply.status ~= 200 then return nil, "OpenRouter: HTTP " .. tostring(reply.status) end
-      local list, bad = Page.models(reply.body)
-      if list == nil then return nil, "OpenRouter: " .. bad end
-      models_kept, models_at = list, Clock.now_ns()
-      return list, ""
-    end,
-    value = function(name: string): string?
-      return env_of(r)(name)
-    end,
-    usage = function(): Usage.Info?, string
-      -- The numbers change as turns run, but the page asks often: one answer is kept for a minute.
-      if usage_kept ~= nil and Clock.now_ns() - usage_at < Clock.minutes(1) then
-        return usage_kept, ""
-      end
-      local env = env_of(r)
-      local key = env("OPENROUTER_API_KEY")
-      if key == nil or key == "" then
-        return nil, "no OpenRouter key: set OPENROUTER_API_KEY with /connect openrouter <key>"
-      end
-      local root = OpenRouter.base_url(env)
-      local info, why = Usage.read(function(path: string): string?, string
-        local reply, bad = Http.request("GET", root .. path,
-          { timeout_ns = Clock.seconds(15), headers = { authorization = "Bearer " .. key } })
-        if reply == nil then return nil, tostring(bad) end
-        -- A refusal still carries OpenRouter's own words (an error object): the parser reads them.
-        if reply.status ~= 200 and #reply.body == 0 then
-          return nil, "HTTP " .. tostring(reply.status)
-        end
-        return reply.body, ""
-      end)
-      if info == nil then return nil, why end
-      usage_kept, usage_at = info, Clock.now_ns()
-      return info, ""
-    end,
-    held = function(name: string): string?
-      local path, _ = settings_path(r)
-      if path == nil or Fs.status(path) == nil then return nil end
-      local db, _ = Settings.open(path)
-      if db == nil then return nil end
-      local text, _ = Settings.kept(db, name)
-      local _, _ = db:close()
-      return text
-    end,
-    hold = function(name: string, value?: string): boolean, string
-      local path, why = settings_path(r)
-      if path == nil then return false, why end
-      local db, open_why = Settings.open(path)
-      if db == nil then return false, open_why end
-      local ok, keep_why = Settings.keep(db, name, value)
-      local _, _ = db:close()
-      if not ok then return false, keep_why end
-      return true, ""
-    end,
-    set = function(name: string, value?: string): boolean, string
-      local path, why = settings_path(r)
-      if path == nil then return false, why end
-      local db, open_why = Settings.open(path)
-      if db == nil then return false, open_why end
-      local ok, set_why = Settings.set(db, name, value)
-      local _, _ = db:close()
-      if not ok then return false, set_why end
-      return true, ""
-    end,
   }
   -- The cookie's value is kept, so a page stays signed in from run to run: one per port, as the cookie is.
   local sid: string? = nil
