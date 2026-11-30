@@ -1086,9 +1086,8 @@ function Sessions.rename(db: Sqlite.Handle, id: integer, name?: string): boolean
   return true, ""
 end
 
---- The newest `n` sessions in `cwd`, newest first, the archived ones after the rest.
-function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Summary}?, string
-  local answered, answer_why = db:map([[SELECT s.id, datetime(s.started, 'unixepoch', 'localtime'), s.model,
+--- What a summary reads of a session `s`, from its first column ([`summary_of`]).
+local SUMMARY_COLUMNS <const> = [[s.id, datetime(s.started, 'unixepoch', 'localtime'), s.model,
       (SELECT count(*) FROM messages m WHERE m.session = s.id),
       coalesce((SELECT message FROM messages m WHERE m.session = s.id AND m.seq = 1), '{}'),
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0),
@@ -1096,18 +1095,33 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
         ORDER BY id DESC LIMIT 1), 0),
       s.parent, s.archived, s.name, s.project, coalesce(json_valid(s.config) AND s.config ->> '$.role' = 'meta', 0),
       (SELECT max(at) FROM messages m WHERE m.session = s.id), s.number,
-      (SELECT p.key FROM projects p WHERE p.id = s.project) || '/' || s.number
-    FROM sessions s WHERE s.cwd = ?1 ORDER BY s.archived, s.id DESC LIMIT ?2]],
-    { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
-      return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
-        first = words(r:text(5)), cost = r:number(6), context = r:integer(7),
-        parent = if r:is_null(8) then nil else r:integer(8) end, archived = r:integer(9) ~= 0,
-        name = if r:is_null(10) then nil else r:text(10) end, project = r:integer(11), meta = r:integer(12) ~= 0,
-        last = if r:is_null(13) then nil else r:integer(13) end, number = if r:is_null(14) then nil else r:integer(14) end,
-        ref = if r:is_null(15) then nil else r:text(15) end }
-    end)
+      (SELECT p.key FROM projects p WHERE p.id = s.project) || '/' || s.number]]
+
+local function summary_of(r: Sqlite.Row): Sessions.Summary
+  return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
+    first = words(r:text(5)), cost = r:number(6), context = r:integer(7),
+    parent = if r:is_null(8) then nil else r:integer(8) end, archived = r:integer(9) ~= 0,
+    name = if r:is_null(10) then nil else r:text(10) end, project = r:integer(11), meta = r:integer(12) ~= 0,
+    last = if r:is_null(13) then nil else r:integer(13) end, number = if r:is_null(14) then nil else r:integer(14) end,
+    ref = if r:is_null(15) then nil else r:text(15) end }
+end
+
+--- The newest `n` sessions in `cwd`, newest first, the archived ones after the rest.
+function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Summary}?, string
+  local answered, answer_why = db:map("SELECT " .. SUMMARY_COLUMNS ..
+      " FROM sessions s WHERE s.cwd = ?1 ORDER BY s.archived, s.id DESC LIMIT ?2",
+    { { text = cwd }, { integer = n } }, summary_of)
   if not answered then return nil, tostring(answer_why) end
   return answered, ""
+end
+
+--- Session `id` of `cwd` as [`Sessions.list`] gives it, however old: nil where `cwd` has none of that id (why is ""
+--- then), or nil and why.
+function Sessions.summary(db: Sqlite.Handle, cwd: string, id: integer): Sessions.Summary?, string
+  local answered, answer_why = db:map("SELECT " .. SUMMARY_COLUMNS .. " FROM sessions s WHERE s.cwd = ?1 AND s.id = ?2",
+    { { text = cwd }, { integer = id } }, summary_of)
+  if not answered then return nil, tostring(answer_why) end
+  return answered[1], ""
 end
 
 --- The text of a tool result's content: a string, or the text of its blocks.

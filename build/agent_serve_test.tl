@@ -2049,3 +2049,36 @@ local function test_a_prompt_carries_the_readers_local_time()
   local View = require("build.agent_view")
   assert(View.user("hi\n\n[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]") == '<div class="msg user">hi</div>')
 end
+
+--- A session older than the library's list still has its project, and its project its meta: Ctrl+1 on its page goes
+--- to that meta, not to the first project's.
+local function test_a_session_past_the_list_keeps_its_project_and_meta()
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return {
+        { id = 7, started = "s", model = "m", messages = 1, first = "meta", cost = 0, context = 0, project = 1, meta = true },
+        { id = 3, started = "s", model = "m", messages = 1, first = "home", cost = 0, context = 0, project = 1 },
+      }, ""
+    end,
+    summary = function(id: integer): Sessions.Summary?, string
+      if id == 50 then
+        return { id = 50, started = "s", model = "m", messages = 1, first = "old web", cost = 0, context = 0, project = 2,
+          number = 2, ref = "web/2" }, ""
+      end
+      return nil, ""
+    end,
+    meta = function(project: integer): integer?, string
+      if project == 2 then return 48, "" end
+      return nil, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+  }
+  local fx = Serve.build{ token = TOKEN, port = 8765, library = library,
+    send = function(_line: string): boolean, string return true, "" end }
+  fx.feed('{"type":"session","id":7}')
+  Web.with_client(fx.app, function(client: Web.TestClient)
+    signed_in(client)
+    local res = get(client, "/slot/1?at=/s/50")
+    assert(res.headers["location"] == "/s/48", tostring(res.headers["location"]) .. " " .. tostring(res.status))
+  end)
+end

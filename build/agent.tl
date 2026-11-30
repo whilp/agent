@@ -2320,6 +2320,30 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       if list == nil then return nil, list_why end
       return list, ""
     end,
+    summary = function(id: integer): Sessions.Summary?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local one, one_why = Sessions.summary(db, here, id)
+      local _, _ = db:close()
+      if one == nil then return nil, one_why end
+      return one, ""
+    end,
+    find_ref = function(ref: string): integer?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local id, id_why = Sessions.find_ref(db, ref)
+      local _, _ = db:close()
+      if id == nil then return nil, id_why end
+      return id, ""
+    end,
+    meta = function(project: integer): integer?, string
+      local db, why = store(r)
+      if db == nil then return nil, why end
+      local id, id_why = Sessions.meta(db, here, project)
+      local _, _ = db:close()
+      if id == nil then return nil, id_why end
+      return id, ""
+    end,
     projects = function(): {Sessions.Project}?, string
       local db, why = store(r)
       if db == nil then return nil, why end

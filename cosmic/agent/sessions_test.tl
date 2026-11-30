@@ -391,3 +391,18 @@ local function test_a_session_is_named_by_its_ref_which_a_rename_keeps()
   end
   assert(db:close())
 end
+
+--- A session older than a list holds is still summed up by its id, and only in its own directory.
+local function test_a_session_past_the_list_is_summed_up_by_its_id()
+  local db = assert(Sessions.open(":memory:"))
+  local old = assert(Sessions.start(db, "/a", "m", 0))
+  assert(Sessions.rename(db, old, "first"))
+  local _ = assert(Sessions.start(db, "/a", "m", 1))
+  local list = assert(Sessions.list(db, "/a", 1))
+  assert(#list == 1 and list[1]!.id ~= old)
+  local one = assert(Sessions.summary(db, "/a", old))
+  assert(one.id == old and one.name == "first" and one.ref == Sessions.ref(db, old), one.ref)
+  local none, why = Sessions.summary(db, "/b", old)
+  assert(none == nil and why == "", why)
+  assert(db:close())
+end

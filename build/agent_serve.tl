@@ -156,6 +156,15 @@ local record Serve
   --- directory, and one by its id. Each is nil and why where it cannot.
   record Library
     list: function(): {Sessions.Summary}?, string
+    --- Session `id` of this directory as `list` gives it, however old ([`Sessions.summary`]): nil where none is.
+    --- Nil where the library reads only `list`.
+    summary?: function(id: integer): Sessions.Summary?, string
+    --- The id of the session a ref names ("web/2", [`Sessions.find_ref`]): nil where none does. Nil where the
+    --- library reads only `list`.
+    find_ref?: function(ref: string): integer?, string
+    --- The newest meta session of project `project` not archived ([`Sessions.meta`]): nil where none is. Nil where
+    --- the library reads only `list`.
+    meta?: function(project: integer): integer?, string
     load: function(id: integer): Sessions.Loaded?, string
     --- Which settings ([`cosmic.agent.settings`]) are set, by name: never their values.
     settings: function(): {string: boolean}?, string
@@ -885,11 +894,14 @@ function Serve.build(options: Serve.Options): Serve.Built
   -- the sessions (`forget_list`) drops it.
   local listed_rows: {Sessions.Summary} = {}
   local listed_at = -1
+  -- Sessions older than the list holds, and refs, as the library answered them since the list was read (false: none).
+  local older: mut {integer: Sessions.Summary | boolean} = {}
+  local found_refs: mut {string: integer | boolean} = {}
   local function listed(): {Sessions.Summary}
     local now = Clock.monotonic_ns()
     if listed_at < 0 or now - listed_at > 1500 * 1000 * 1000 then
       local list, _ = options.library.list()
-      listed_rows, listed_at = list or {}, now
+      listed_rows, listed_at, older, found_refs = list or {}, now, {}, {}
     end
     return listed_rows
   end
@@ -926,17 +938,26 @@ function Serve.build(options: Serve.Options): Serve.Built
     return projects_rows
   end
 
-  --- The kept summary of session `id`; nil where none is kept. A session made a moment ago is read afresh.
+  --- The kept summary of session `id`, however old; nil where none is kept. A session made a moment ago is read afresh.
   local function summary(id: integer): Sessions.Summary?
     if id <= 0 then return nil end
     for _, one in ipairs(listed()) do
       if one.id == id then return one end
     end
-    listed_at = -1
-    for _, one in ipairs(listed()) do
-      if one.id == id then return one end
+    local memo = older[id]
+    if memo is Sessions.Summary then return memo end
+    if memo == false then return nil end
+    local read = options.library.summary
+    if read == nil then
+      listed_at = -1
+      for _, one in ipairs(listed()) do
+        if one.id == id then return one end
+      end
+      return nil
     end
-    return nil
+    local one, _ = read(id)
+    if one == nil then older[id] = false else older[id] = one end
+    return one
   end
 
   --- The project session `id` is in: the first where none is known.
@@ -955,6 +976,12 @@ function Serve.build(options: Serve.Options): Serve.Built
       if one.meta == true and one.archived ~= true and (one.project or HOME) == p and one.id > found then
         found = one.id
       end
+    end
+    -- A project's meta older than the sessions the list holds.
+    local read = options.library.meta
+    if found == 0 and read ~= nil then
+      local id, _ = read(p)
+      found = id or 0
     end
     return found
   end
@@ -987,29 +1014,22 @@ function Serve.build(options: Serve.Options): Serve.Built
       for _, one in ipairs(listed()) do
         if one.ref == lower then return one.id end
       end
-      return nil
+      local memo = found_refs[lower]
+      if memo is integer then return memo end
+      local read = options.library.find_ref
+      if memo == false or read == nil then return nil end
+      local id, _ = read(lower)
+      if id == nil then found_refs[lower] = false else found_refs[lower] = id end
+      return id
     end,
   }
 
-  -- The ids of the sessions a page may link to: the live ones and the kept ones of this directory, read again at
-  -- most once a second.
-  local known_ids: {integer: boolean} = {}
-  local known_at = -1
+  -- Whether a page may link to session `id`: a live one, or one kept in this directory, however old.
   local function known(id: integer): boolean
-    local now = Clock.monotonic_ns()
-    if known_at < 0 or now - known_at > 1000 * 1000 * 1000 then
-      local ids: mut {integer: boolean} = {}
-      local list, _ = options.library.list()
-      for _, one in ipairs(list or {}) do
-        ids[one.id] = true
-      end
-      known_ids, known_at = ids, now
-    end
-    if known_ids[id] == true then return true end
     for _, lane in ipairs(lanes) do
       if lane.view.session == id then return true end
     end
-    return false
+    return summary(id) ~= nil
   end
 
   local function ui_publish(lane: Lane, out: View.Out)
