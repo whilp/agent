@@ -22,6 +22,31 @@ p.on("console", (m) => { if (m.type() === "error" && !m.text().includes("ERR_INT
 await p.goto(login);
 await p.waitForSelector("#link.up", { timeout: 5000 });
 check(true, "the events connect");
+
+// A page that opens a session draws the log's end first, then the earlier cells above it: no frame shows the log
+// anywhere but at its end, so it never scrolls there. The fake server sends the end in a small first part.
+{
+  const q = await ctx.newPage();
+  await q.addInitScript(() => {
+    window.frames_ = [];
+    const t0 = performance.now();
+    const tick = () => {
+      const s = document.getElementById("scroller"), log = document.getElementById("log");
+      if (s && log && log.querySelector(".msg")) window.frames_.push(Math.round(s.scrollHeight - s.clientHeight - s.scrollTop));
+      if (performance.now() - t0 < 2500) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await q.goto(origin + "/");
+  await q.waitForTimeout(2600);
+  const opened = await q.evaluate(() => ({ frames: window.frames_, jump: document.getElementById("jump").hidden,
+    cells: [...document.querySelectorAll("#log > .msg")].map((c) => c.textContent.trim()) }));
+  check(opened.frames.length > 0 && opened.frames.every((left) => left <= 1), "a session opens at its end, with no scroll to it " + JSON.stringify(opened.frames.slice(0, 8)));
+  check(opened.jump, "a session that opens at its end shows no ↓ Latest");
+  const want = Array.from({ length: 40 }, (_, i) => [`prompt ${i + 1}`, `answer ${i + 1}`]).flat();
+  check(JSON.stringify(opened.cells.slice(0, 80)) === JSON.stringify(want), "the earlier cells go above the end, in order " + opened.cells.slice(0, 4).join("|"));
+  await q.close();
+}
 const users = () => p.locator("#log .msg.user").count();
 
 // A prompt by Enter; the answer streams in whole rendered blocks, then is replaced by its message.

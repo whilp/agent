@@ -33,14 +33,15 @@ let stuck = true, following = 0;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const atEnd = () => scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 48;
 const stopFollow = () => { if (following) { cancelAnimationFrame(following); following = 0; } };
+const goal = () => scroller.scrollHeight - scroller.clientHeight;
 function follow() {
+  // A long way (a session just opened, its earlier cells put above) is a jump at once, before the page paints,
+  // even while an ease is on its way: the log shows its end, never a scroll to it. A block or two is an ease.
+  if (calm.matches || goal() - scroller.scrollTop > scroller.clientHeight) { stopFollow(); scroller.scrollTop = goal(); return; }
   if (following) return;
-  const goal = () => scroller.scrollHeight - scroller.clientHeight;
-  // A long way (a session just opened) is a jump; a block or two is an ease.
-  if (calm.matches || goal() - scroller.scrollTop > scroller.clientHeight) { scroller.scrollTop = goal(); return; }
   const step = () => {
     const left = goal() - scroller.scrollTop;
-    if (!stuck || left <= 0.5) { following = 0; if (stuck) scroller.scrollTop = goal(); return; }
+    if (!stuck || left <= 0.5 || left > scroller.clientHeight) { following = 0; if (stuck) scroller.scrollTop = goal(); return; }
     scroller.scrollTop += Math.max(1, Math.ceil(left * 0.2));
     following = requestAnimationFrame(step);
   };
@@ -77,6 +78,18 @@ document.body.addEventListener("htmx:sseMessage", (ev) => {
   shown = 0;
 });
 jump.addEventListener("click", () => { scroller.scrollTop = scroller.scrollHeight; stuck = true; jump.hidden = true; });
+// A page that opens gets the log's end first, then its earlier cells, put above. A reader not at the end keeps
+// the cells they look at where they are (Safari has no scroll anchoring of its own).
+let above = null;
+document.body.addEventListener("htmx:sseBeforeMessage", (ev) => {
+  const e = ev.detail;
+  above = e && e.type === "log" && typeof e.data === "string" && e.data.startsWith('<div id="log" hx-swap-oob="afterbegin">') ?
+    { top: scroller.scrollTop, height: scroller.scrollHeight } : null;
+});
+document.body.addEventListener("htmx:sseMessage", () => {
+  if (above && !stuck) scroller.scrollTop = above.top + scroller.scrollHeight - above.height;
+  above = null;
+});
 
 // The on-screen keyboard: iOS keeps the layout viewport and shrinks only the visual one, and pans
 // the page up to show the focused field. The body follows the visual viewport's height and the

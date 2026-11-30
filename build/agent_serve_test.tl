@@ -1844,6 +1844,66 @@ local function test_a_fresh_page_gets_the_saved_messages_then_the_events_after()
   end)
 end
 
+--- A fresh page of a long session gets the log's end first (at most [`Serve.TAIL`]), then the earlier cells, newest
+--- first, each to go above what the log has; so the page draws its end at once and never scrolls there.
+local function test_a_fresh_page_gets_the_end_of_the_log_first_then_what_came_before()
+  local messages: mut {Json.Value} = {}
+  for i = 1, 300 do
+    local asked: Json.Value = { role = "user", content = "prompt " .. tostring(i) .. " " .. ("x"):rep(200) }
+    local answered: Json.Value = { role = "assistant", content = { { type = "text", text = "answer " .. tostring(i) } } }
+    messages[#messages + 1] = asked
+    messages[#messages + 1] = answered
+  end
+  local library: Serve.Library = {
+    list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set, models = LIBRARY.models,
+    load = function(id: integer): Sessions.Loaded?, string
+      if id ~= 4 then return nil, "no session " .. tostring(id) end
+      return { model = "m", restarts = 0, ended = false, messages = messages }, ""
+    end,
+  }
+  local fx = fixture(library)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    fx.built.feed('{"type":"session","id":4,"model":"m"}')
+    local body = assert(get(client, "/ui/events", { stream = true }).stream)
+    local text = ""
+    while text:find('id="meta"', 1, true) == nil do
+      local chunk, why = body:read()
+      assert(chunk is string, tostring(why) .. ": " .. text)
+      text = text .. chunk
+    end
+    assert(body:close())
+    -- Each SSE event's data, in the order sent, from the history on.
+    local datas: mut {string} = {}
+    for event in (text .. "\n\n"):gmatch("(.-)\n\n") do
+      local lines: mut {string} = {}
+      for line in event:gmatch("data: ([^\n]*)") do lines[#lines + 1] = line end
+      local data = table.concat(lines, "\n")
+      if data:find(">answer ", 1, true) ~= nil then datas[#datas + 1] = data end
+    end
+    assert(#datas >= 2, tostring(#datas))
+    local bottom = datas[1]!
+    assert(#bottom <= Serve.TAIL + 4096, tostring(#bottom))
+    assert(bottom:find(">answer 300<", 1, true) ~= nil and bottom:find(">answer 1<", 1, true) == nil, bottom:sub(1, 200))
+    assert(bottom:find("hx-swap-oob", 1, true) == nil, bottom:sub(1, 200))
+    -- The rest goes above, each part older than the one before it, and the oldest has the first message.
+    local newest = 300
+    for i, data in ipairs(datas) do
+      if i > 1 then
+        assert(data:find('<div id="log" hx-swap-oob="afterbegin">', 1, true) == 1, data:sub(1, 80))
+        local top = assert(math.tointeger(tonumber(data:match(">answer (%d+)<"))))
+        assert(top < newest, tostring(top) .. " " .. tostring(newest))
+        newest = top
+      end
+    end
+    local oldest = datas[#datas]!
+    assert(oldest:find(">prompt 1 x", 1, true) ~= nil, oldest:sub(1, 200))
+    -- Each message is sent once.
+    local _, n = text:gsub(">answer %d+<", "")
+    assert(n == 300, tostring(n))
+  end)
+end
+
 --- What a function you run prints is kept with the session's events, so a page that loads afresh shows it too; and
 --- no secret is in it: a saved one is cut out, and a row's "<secret>" that the page did not fill is refused.
 local function test_your_functions_are_kept_for_a_reload_without_a_secret()

@@ -280,6 +280,7 @@ local record Serve
   KEPT_BYTES: integer
   --- The longest event the page is sent whole.
   MAX_EVENT: integer
+  mut TAIL: integer
   --- How long the server stays up after the session ends, so the page reads why.
   LINGER_NS: integer
   --- How long a server that is up waits for a page to come back before it opens one.
@@ -334,6 +335,8 @@ Serve.KEPT = 2000
 Serve.SECRET = Line.SECRET
 Serve.KEPT_BYTES = 8 * 1024 * 1024
 Serve.MAX_EVENT = 1024 * 1024
+--- The most of a fresh page's first part of history: the bottom of the log, sent first so the page draws it at once.
+Serve.TAIL = 32 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
 Serve.OPEN_WAIT_NS = 3 * 1000 * 1000 * 1000
 Serve.DRAIN_NS = 10 * 60 * 1000 * 1000 * 1000
@@ -1761,16 +1764,16 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- What a page that loads afresh is given ahead of its lane's kept events: the session's saved messages up to
-  --- where those start (the session's start in this server, or where they last went past their limits), in events of at most half [`Serve.MAX_EVENT`]
-  --- each, then the header and the totals as they are now.
+  --- where those start (the session's start in this server, or where they last went past their limits), then the header
+  --- and the totals as they are now. The messages come from the bottom up: first the last of them (at most [`Serve.TAIL`]),
+  --- which the page draws at its end, then the earlier ones, each event at most half [`Serve.MAX_EVENT`], put above
+  --- what the log has. So the page shows its end first and never scrolls there.
   local function snapshot(lane: Lane): {Sse.Event}
     local out: mut {Sse.Event} = {}
     local id = lane.view.session
     if id <= 0 then return out end
-    if lane.intro ~= "" then
-      local intro: Sse.Event = { event = "log", data = Serve.link_sessions(lane.intro, known, root.view.session, refs) }
-      out[#out + 1] = intro
-    end
+    -- "Context cleared" is the log's first line: alone, it is the log; with messages, it goes above them.
+    local intro = if lane.intro ~= "" then Serve.link_sessions(lane.intro, known, root.view.session, refs) else "" end
     local loaded, _ = options.library.load(id)
     local messages: {Json.Value} = if loaded ~= nil then loaded.messages else {} end
     local upto = lane.cut
@@ -1778,30 +1781,39 @@ function Serve.build(options: Serve.Options): Serve.Built
     for i, m in ipairs(messages) do
       if i <= upto then slice[#slice + 1] = m end
     end
+    if intro ~= "" and (#slice == 0 or not intro:find('^<div id="log" hx%-swap%-oob="innerHTML">')) then
+      out[#out + 1] = { event = "log", data = intro }
+    end
     if #slice > 0 then
       remember_pictures(slice)
       local html: mut {Json.Value} = {}
       for i, m in ipairs(slice) do
         html[i] = message_html(m) or ""
       end
-      local chunk: mut {string} = {}
-      local size = 0
-      local function emit()
-        if #chunk == 0 then return end
-        local data = Serve.link_sessions(table.concat(chunk), known, root.view.session, refs)
+      local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
+      local parts: mut {string} = {}
+      local note = lane.intro:match('^<div id="log" hx%-swap%-oob="innerHTML">(.*)</div>$')
+      if note ~= nil then parts[1] = note end
+      for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end, read_of(id))) do
+        parts[#parts + 1] = part
+      end
+      -- From the end: each event takes parts while they fit its limit (at least one part).
+      local last, limit, bottom = #parts, Serve.TAIL, true
+      while last >= 1 do
+        local first, size = last, #parts[last]!
+        while first > 1 and size + #parts[first - 1]! <= limit do
+          first = first - 1
+          size = size + #parts[first]!
+        end
+        local data = Serve.link_sessions(table.concat(parts, "", first, last), known, root.view.session, refs)
         if #data > Serve.MAX_EVENT then
           data = '<div class="note">(a part of ' .. tostring(#data // 1024) .. ' KiB was too long to show)</div>'
         end
+        -- The bottom goes into the empty log; what came before it goes above.
+        if not bottom then data = '<div id="log" hx-swap-oob="afterbegin">' .. data .. "</div>" end
         out[#out + 1] = { event = "log", data = data }
-        chunk, size = {}, 0
+        last, limit, bottom = first - 1, Serve.MAX_EVENT // 2, false
       end
-      local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-      for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end, read_of(id))) do
-        if #chunk > 0 and size + #part > Serve.MAX_EVENT // 2 then emit() end
-        chunk[#chunk + 1] = part
-        size = size + #part
-      end
-      emit()
     end
     local now: Sse.Event = { event = "log", data = header_html(lane) .. View.meta(lane.view) }
     out[#out + 1] = now
