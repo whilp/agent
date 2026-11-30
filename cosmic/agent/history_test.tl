@@ -58,7 +58,9 @@ local function test_messages_have_kinds_words_and_calls()
   local page = History.messages(run, { session = 0 })
   assert(#page.items == 4, #page.items)
   local kinds: mut {string} = {}
-  for _, m in ipairs(page.items) do kinds[#kinds + 1] = m.kind end
+  for _, m in ipairs(page.items) do
+    kinds[#kinds + 1] = m.kind
+  end
   assert(table.concat(kinds, ",") == "prompt,reply,results,report", table.concat(kinds, ","))
   assert(page.items[2]!.calls == 1 and page.items[2]!.text == "Starting two children.")
   assert(page.items[1]!.at ~= nil)
@@ -77,7 +79,9 @@ local function test_pages_go_on_by_cursor()
   local after: string? = nil
   repeat
     local page = History.messages(run, { tree = 0, limit = 2, after = after })
-    for _, m in ipairs(page.items) do seen[#seen + 1] = m.seq end
+    for _, m in ipairs(page.items) do
+      seen[#seen + 1] = m.seq
+    end
     after = page.next
   until after == nil
   assert(#seen == 7, #seen)
@@ -142,6 +146,7 @@ local function test_a_version_5_database_gains_typed_messages(tmp: string)
       "ALTER TABLE messages DROP COLUMN kind; ALTER TABLE messages DROP COLUMN role; " ..
       "ALTER TABLE messages DROP COLUMN text; ALTER TABLE messages DROP COLUMN at; " ..
       "ALTER TABLE outputs DROP COLUMN at; DROP TABLE proposals; ALTER TABLE sessions DROP COLUMN config; " ..
+      "DROP TRIGGER sessions_numbered; DROP INDEX sessions_by_number; ALTER TABLE sessions DROP COLUMN number; " ..
       "DROP INDEX sessions_by_project; ALTER TABLE sessions DROP COLUMN project; DROP TABLE projects; PRAGMA user_version = 5"))
   assert(db:close())
   local again = assert(Sessions.open(path))
@@ -155,7 +160,7 @@ end
 local function test_a_session_prints_as_one_line()
   local db, _, a = tree()
   local s = History.sessions(History.on(db), { session = a }).items[1]!
-  assert(History.line(s) == '#2 lexer (child of #1)  2 messages  $0.00  "write the lexer"', History.line(s))
+  assert(History.line(s) == '[#2](2) lexer (child of #1)  2 messages  $0.00  "write the lexer"', History.line(s))
 end
 
 --- Each read is of the asking session's project unless it names another, every project, or a session.
@@ -168,14 +173,18 @@ local function test_reads_are_of_the_asking_sessions_project_by_default()
   assert(Sessions.changes(db, other, out, { { path = "doc/lex.md", kind = "write", lines = 3 } }))
   local home = History.on(db, a)
   local ids: mut {integer} = {}
-  for _, s in ipairs(History.sessions(home).items) do ids[#ids + 1] = s.id end
+  for _, s in ipairs(History.sessions(home).items) do
+    ids[#ids + 1] = s.id
+  end
   assert(#ids == 2 and ids[1] == a and ids[2] == root, #ids)
   assert(History.sessions(home).items[1]!.project == Sessions.HOME)
   assert(#History.sessions(home, { project = p }).items == 1)
   assert(#History.sessions(home, { everywhere = true }).items == 3)
   assert(#History.sessions(home, { session = other }).items == 1)
   local hits = History.search(home, "lexer")
-  for _, h in ipairs(hits.items) do assert(h.session ~= other, h.session) end
+  for _, h in ipairs(hits.items) do
+    assert(h.session ~= other, h.session)
+  end
   local far = History.search(home, "lexer docs", { everywhere = true })
   assert(#far.items == 2, #far.items)
   assert(#History.changes(home, { path = "lex.md" }).items == 0)

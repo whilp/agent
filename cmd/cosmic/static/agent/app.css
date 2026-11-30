@@ -231,6 +231,14 @@ a.sref, .msg.md a.sref { display: inline-block; padding: 0 6px; border: 1px soli
   line-height: 1.5; vertical-align: baseline; }
 a.sref:hover { border-color: var(--accent-muted); }
 .msg.user a.sref { background: transparent; }
+/* a reference to a project ("project 3", shown by its name): a square chip that opens its meta session */
+a.pjref, .msg.md a.pjref { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius);
+  color: var(--fg); background: var(--pick); font: 600 var(--t-ui) var(--sans); text-decoration: none; line-height: 1.5; }
+a.pjref::before { content: "▸ "; color: var(--dim); font-weight: 400; }
+a.pjref:hover { border-color: var(--accent-muted); }
+/* a reference to a proposal ("proposal #6"): a dashed chip in the OK? line's color, to its card */
+a.pref, .msg.md a.pref { display: inline-block; padding: 0 6px; border: 1px dashed var(--warn); border-radius: 999px;
+  color: var(--warn); font: 600 var(--t-ui) var(--sans); text-decoration: none; line-height: 1.5; }
 
 /* consecutive run calls: one shut row ("Ran 3 snippets"), its boxes inside when opened */
 .runs { width: 100%; border-radius: var(--radius); overflow: clip; }
@@ -650,7 +658,10 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #form.secret #text { -webkit-text-security: disc; font-family: var(--mono); }
 #ask { display: flex; gap: 10px; align-items: baseline; padding: 10px 14px 0; min-width: 0; font-size: var(--t-ui); }
 #ask .okq { font: 600 var(--t-ui) var(--sans); color: var(--warn); flex: none; }
+#ask .asktext { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #ask .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+/* Why the session asks: quiet, under what it asks, at most three lines. */
+#ask .why { color: var(--dim); font-size: var(--t-small); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 #ask button { background: none; border: 0; padding: 0 4px; font: var(--t-small) var(--sans); color: var(--dim); flex: none; }
 #ask button.run { margin-left: auto; color: var(--warn); }
 #form.ask .field { border-color: var(--warn); }

@@ -623,7 +623,7 @@ print("message", m.kind, m.text, Host.message(0, m.seq).parts[1]!.text)
 ]]
   local ran = tools_run("run", { code = code }, context)
   assert(not ran.is_error, ran.text)
-  assert(ran.text:find("#" .. tostring(child) .. " lexer (child of #" .. tostring(root) .. ")  1 message", 1, true) ~= nil,
+  assert(ran.text:find("](" .. tostring(child) .. ") lexer (child of #" .. tostring(root) .. ")  1 message", 1, true) ~= nil,
     ran.text)
   assert(ran.text:find("children	1	lexer", 1, true) ~= nil, ran.text)
   assert(ran.text:find("hit	" .. tostring(child) .. "	reply	We chose >>a table<<.", 1, true) ~= nil, ran.text)

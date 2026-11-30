@@ -1364,7 +1364,12 @@ function askShow() {
   run.type = no.type = "button";
   run.addEventListener("click", () => answer(true));
   no.addEventListener("click", () => answer(false));
-  ask.replaceChildren(askPart("span", "okq", "OK?"), askPart("span", "what", card.dataset.what || "proposal #" + id), run, no);
+  // What it does, and under it why the session asks.
+  const text = document.createElement("span");
+  text.className = "asktext";
+  text.append(askPart("span", "what", card.dataset.what || "proposal #" + id));
+  if (card.dataset.why) text.append(askPart("span", "why", card.dataset.why));
+  ask.replaceChildren(askPart("span", "okq", "OK?"), text, run, no);
   box.placeholder = "Enter runs it · Esc says no · words say no, and why";
 }
 function answer(yes) { if (asking) command(yes ? "approve" : "deny", asking); }

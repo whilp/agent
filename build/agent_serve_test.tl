@@ -1237,10 +1237,22 @@ local function test_a_session_reference_links_to_its_page()
   local function known(id: integer): boolean return id == 7 or id == 9 end
   local html = '<p>see #9, root #7 and #8; a#9 &#9; <code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>'
   local got = Serve.link_sessions(html, known, 7)
-  assert(got == '<p>see <a class="sref" href="/s/9">#9</a>, root <a class="sref" href="/">#7</a> and #8; a#9 &#9; ' ..
-      '<code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>', got)
+  assert(got == '<p>see <a class="sref" href="/s/9" title="session 9">#9</a>, root <a class="sref" href="/" title="session 7">#7</a> ' ..
+      'and #8; a#9 &#9; <code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>', got)
   assert(Serve.link_sessions("no refs", known, 7) == "no refs")
-  assert(Serve.link_sessions("[child #9 · x] done", known, 7) == '[child <a class="sref" href="/s/9">#9</a> · x] done')
+  assert(Serve.link_sessions("[child #9 · x] done", known, 7) == '[child <a class="sref" href="/s/9" title="session 9">#9</a> · x] done')
+  -- A chip shows the session's number in its project; a Markdown link to a bare id is that chip too.
+  local refs: Serve.Refs = {
+    number = function(id: integer): integer? return if id == 9 then 2 else nil end end,
+    project = function(id: integer): string? return if id == 3 then "web <ui>" else nil end end,
+  }
+  local numbered = Serve.link_sessions('<p>#9 and <a href="9">#2</a> and <a href="8">#5</a></p>', known, 7, refs)
+  assert(numbered == '<p><a class="sref" href="/s/9" title="session 9">#2</a> and <a class="sref" href="/s/9" title="session 9">#2</a> ' ..
+      'and <a href="8">#5</a></p>', numbered)
+  -- A proposal and a project are chips of their own kinds; a proposal's number is never a session's.
+  local chips = Serve.link_sessions("[proposal #9] approved: made project 3, its meta session #9; project 4", known, 7, refs)
+  assert(chips == '[<a class="pref" href="#proposal-9">proposal #9</a>] approved: made <a class="pjref" href="/p/3" ' ..
+      'title="project 3">web &lt;ui&gt;</a>, its meta session <a class="sref" href="/s/9" title="session 9">#2</a>; project 4', chips)
 end
 
 --- A kept session can be continued (it starts live, at its own page) and archived (search shows it only when

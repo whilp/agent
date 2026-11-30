@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 9)
+  assert(version:integer(1) == 10)
   assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
   assert(assert(Fs.stat(tmp .. "/data")).mode & 0x1ff == 0x1c0)
   assert(db:close())
@@ -44,11 +44,12 @@ local function test_a_version_1_database_gains_what_version_2_adds(tmp: string)
   assert(db:exec("DROP TRIGGER messages_indexed; DROP TABLE messages_fts; DROP TABLE changes; " ..
       "ALTER TABLE messages DROP COLUMN kind; ALTER TABLE messages DROP COLUMN role; " ..
       "ALTER TABLE messages DROP COLUMN text; ALTER TABLE messages DROP COLUMN at; ALTER TABLE outputs DROP COLUMN at; " ..
+      "DROP TRIGGER sessions_numbered; DROP INDEX sessions_by_number; ALTER TABLE sessions DROP COLUMN number; " ..
       "DROP INDEX sessions_by_project; ALTER TABLE sessions DROP COLUMN project; DROP TABLE projects; " ..
       "DROP TABLE proposals; DROP TABLE kept; ALTER TABLE sessions DROP COLUMN config; ALTER TABLE sessions DROP COLUMN parent; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN name; PRAGMA user_version = 1"))
   assert(db:close())
   local again = assert(Sessions.open(path))
-  assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 9)
+  assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 10)
   assert(assert(Sessions.load(again, id)).model == "m")
   assert(Sessions.keep(again, id, "k", "1"))
   assert(again:close())
@@ -339,5 +340,23 @@ local function test_a_project_scopes_its_sessions_and_its_meta_session()
   assert(Sessions.archive_project(db, p, true))
   assert(#assert(Sessions.projects(db, "/a")) == 1)
   assert(#assert(Sessions.projects(db, "/a", true)) == 2)
+  assert(db:close())
+end
+
+--- Each project numbers its sessions from 1 in the order they were made, the meta session (made first) 1.
+local function test_each_project_numbers_its_sessions_from_one()
+  local db = assert(Sessions.open(":memory:"))
+  local home_meta = assert(Sessions.start(db, "/a", "m", 0))
+  local home_two = assert(Sessions.start(db, "/a", "m", 0))
+  local p = assert(Sessions.new_project(db, "web", 0))
+  local web_meta = assert(Sessions.start(db, "/a", "m", 0, nil, p))
+  local home_fork = assert(Sessions.fork(db, home_two, "/a", "m", 0))
+  local web_three = assert(Sessions.start(db, "/a", "m", 0, nil, p))
+  local numbers: mut {integer: integer} = {}
+  for _, one in ipairs((assert(Sessions.list(db, "/a", 10)))) do
+    numbers[one.id] = one.number or 0
+  end
+  assert(numbers[home_meta] == 1 and numbers[home_two] == 2 and numbers[home_fork] == 3, tostring(numbers[home_fork]))
+  assert(numbers[web_meta] == 1 and numbers[web_three] == 2, tostring(numbers[web_three]))
   assert(db:close())
 end

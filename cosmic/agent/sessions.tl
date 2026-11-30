@@ -18,7 +18,9 @@
 ---                   session that started it as a child, or NULL),
 ---                   archived (1 where it is put away: listed last), name
 ---                   (what it was named, by itself or the person, or NULL),
----                   project (its project's id: 1, "home", from version 9)
+---                   project (its project's id: 1, "home", from version 9),
+---                   number (its number in its project, from 1: what the page
+---                   shows; from version 10)
 ---     projects      id, name, started (Unix time), archived: a scope over a
 ---                   meta session and the sessions beside it ([`Sessions.projects`])
 ---     messages      session, seq (from 1), message (JSON), at (Unix
@@ -81,7 +83,7 @@
 ---                   store), which a resumed session reads again; the
 ---                   history call reads every session's
 ---
---- A database of an older version is made version 9 as it opens. There is no
+--- A database of an older version is made version 10 as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
 ---
 --- Ask and chat go on with the newest session in the working directory
@@ -127,6 +129,8 @@ local record Sessions
     meta?: boolean
     --- When its last message was kept (Unix seconds); nil for none.
     last?: integer
+    --- Its number in its project, from 1, as the page shows it; nil where the database had none.
+    number?: integer
   end
 
   --- A project: a scope over a meta session and the sessions beside it, as [`Sessions.projects`] lists it.
@@ -428,6 +432,18 @@ ALTER TABLE sessions ADD COLUMN project INTEGER NOT NULL DEFAULT 1;
 CREATE INDEX sessions_by_project ON sessions (project, id);
 ]]
 
+--- What version 10 adds: each session's number in its project, from 1, in the order they were made; a new session
+--- takes the next.
+local NUMBERS <const> = [[
+ALTER TABLE sessions ADD COLUMN number INTEGER;
+UPDATE sessions SET number = (SELECT count(*) FROM sessions o WHERE o.project = sessions.project AND o.id <= sessions.id);
+CREATE INDEX sessions_by_number ON sessions (project, number);
+CREATE TRIGGER sessions_numbered AFTER INSERT ON sessions WHEN new.number IS NULL BEGIN
+  UPDATE sessions SET number = (SELECT coalesce(max(number), 0) + 1 FROM sessions WHERE project = new.project AND id <> new.id)
+    WHERE id = new.id;
+END;
+]]
+
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -503,7 +519,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED, CONFIG, PROPOSALS, PROJECTS })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED, CONFIG, PROPOSALS, PROJECTS, NUMBERS })
   if migrated == nil then return refused(tostring(migrate_why)) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
@@ -1004,14 +1020,14 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
       coalesce((SELECT context FROM requests r WHERE r.session = s.id AND context IS NOT NULL
         ORDER BY id DESC LIMIT 1), 0),
       s.parent, s.archived, s.name, s.project, coalesce(json_valid(s.config) AND s.config ->> '$.role' = 'meta', 0),
-      (SELECT max(at) FROM messages m WHERE m.session = s.id)
+      (SELECT max(at) FROM messages m WHERE m.session = s.id), s.number
     FROM sessions s WHERE s.cwd = ?1 ORDER BY s.archived, s.id DESC LIMIT ?2]],
     { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
       return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
         first = words(r:text(5)), cost = r:number(6), context = r:integer(7),
         parent = if r:is_null(8) then nil else r:integer(8) end, archived = r:integer(9) ~= 0,
         name = if r:is_null(10) then nil else r:text(10) end, project = r:integer(11), meta = r:integer(12) ~= 0,
-        last = if r:is_null(13) then nil else r:integer(13) end }
+        last = if r:is_null(13) then nil else r:integer(13) end, number = if r:is_null(14) then nil else r:integer(14) end }
     end)
   if not answered then return nil, tostring(answer_why) end
   return answered, ""

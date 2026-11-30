@@ -21,6 +21,8 @@ local record Palette
     task: string
     --- working, idle, ended or starting.
     state: string
+    --- Its number in its project, which the palette shows; nil where none is known.
+    number?: integer
   end
 
   --- A project, as the palette lists it.
@@ -163,7 +165,9 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
       local current = view.model == row.id or (not row.routed and view.model:find(row.id, 1, true) ~= nil)
       local cols: mut {string} = { row.vendor .. " " .. row.tier }
       local entry = offered[row.id]
-      for _, c in ipairs(detail(entry)) do cols[#cols + 1] = c end
+      for _, c in ipairs(detail(entry)) do
+        cols[#cols + 1] = c
+      end
       local why = ""
       if row.routed and not input.keyed then
         why = "needs OPENROUTER_API_KEY"
@@ -182,7 +186,9 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
   end
   if picking and searching then
     local ids: mut {string} = {}
-    for id in pairs(offered) do ids[#ids + 1] = id end
+    for id in pairs(offered) do
+      ids[#ids + 1] = id
+    end
     table.sort(ids)
     for _, id in ipairs(ids) do
       local m = offered[id]!
@@ -218,7 +224,9 @@ function Palette.items(input: Palette.Input): {View.Item}
       words = "close end quit sleep free memory", method = "post", cmd = "sleep" })
   end
   local is_live: mut {integer: boolean} = {}
-  for _, one in ipairs(input.live) do is_live[one.id] = true end
+  for _, one in ipairs(input.live) do
+    is_live[one.id] = true
+  end
   -- What the page shows: the session of its URL (a kept one's, or a live child's), else the root.
   local shown_id = input.shown
   local shown: Sessions.Summary? = nil
@@ -226,7 +234,7 @@ function Palette.items(input: Palette.Input): {View.Item}
     if one.id == shown_id then shown = one end
   end
   if shown ~= nil and shown_id ~= root then
-    local name = "session #" .. tostring(shown_id)
+    local name = "session #" .. tostring(shown.number or shown_id)
     if is_live[shown_id] == nil and input.can_wake then
       local was = if shown.archived == true then "archived" else "" end
       add({ group = "Session", label = "Continue " .. name, hint = was,
@@ -246,15 +254,16 @@ function Palette.items(input: Palette.Input): {View.Item}
   local listed_live: mut {integer: boolean} = {}
   for i, one in ipairs(input.live) do
     listed_live[one.id] = true
-    local name = if i == 1 then ("Meta #" .. tostring(one.id) .. (if one.name ~= "" then " " .. one.name else "" end))
-      else "#" .. tostring(one.id) .. " " .. called(one.name, one.task) end
+    local n = tostring(one.number or one.id)
+    local name = if i == 1 then ("Meta #" .. n .. (if one.name ~= "" then " " .. one.name else "" end))
+      else "#" .. n .. " " .. called(one.name, one.task) end
     add({ group = "Live", label = name, hint = one.state .. (if one.id == view.session then " · here" else "" end),
       words = "live session go switch " .. (if i == 1 then "meta root" else "sibling" end), method = "get",
       url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
   for _, one in ipairs(input.asleep) do
     listed_live[one.id] = true
-    add({ group = "Live", label = "#" .. tostring(one.id) .. " " .. called(one.name, one.first), hint = "asleep", cols = session_cols(one),
+    add({ group = "Live", label = "#" .. tostring(one.number or one.id) .. " " .. called(one.name, one.first), hint = "asleep", cols = session_cols(one),
       words = "live session go switch sibling wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
   -- An archived session is found only by a search that says so.
@@ -262,7 +271,7 @@ function Palette.items(input: Palette.Input): {View.Item}
   for _, one in ipairs(input.sessions) do
     if listed_live[one.id] == nil and one.id ~= root and (one.archived ~= true or archived_too) then
       local url = "/s/" .. tostring(one.id)
-      add({ group = "Session", label = "#" .. tostring(one.id) .. " " ..
+      add({ group = "Session", label = "#" .. tostring(one.number or one.id) .. " " ..
           called(one.name, if one.first ~= "" then one.first else "(no prompt)" end) .. (if one.archived == true then " (archived)" else "" end),
         cols = session_cols(one), words = "open switch session read " .. one.model, method = "get", url = url, target = "#past", push = url })
     end
@@ -300,7 +309,9 @@ function Palette.items(input: Palette.Input): {View.Item}
   end
   add({ group = "Settings", label = "Connections", hint = "/connect", words = "settings api key token openrouter anthropic github credentials connect",
     method = "post", cmd = "connect", arg = "" })
-  for _, t in ipairs(View.theme_items(input.theme)) do add(t) end
+  for _, t in ipairs(View.theme_items(input.theme)) do
+    add(t)
+  end
   local whole = input.reveal == "off"
   add({ group = "Reveal", label = "Reveal: word by word", hint = if whole then nil else "current" end,
     words = "on reveal words stream animation motion", method = "post", cmd = "reveal", arg = "on" })

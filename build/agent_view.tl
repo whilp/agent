@@ -183,6 +183,8 @@ local record View
     url?: string
     --- Whether it holds messages kept after the reader last read it.
     unread?: boolean
+    --- Its number in its project, which the page shows in place of its unique id; nil where none is known.
+    number?: integer
   end
 
   --- A project, as `/projects` lists it.
@@ -1135,7 +1137,8 @@ function View.proposal(object: {string: Json.Value}): string
   local wider = list_items(object, "wider")
   local summary = what .. (if task ~= "" then ": " .. task else "" end)
   return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal" data-proposal="' .. tostring(id) .. '" data-what="' ..
-    Html.raw_attr(Html.escape_attr(summary)) .. '"><div class="head"><span class="who">proposal #' ..
+    Html.raw_attr(Html.escape_attr(summary)) .. '"' ..
+    (if reason ~= "" then ' data-why="' .. Html.raw_attr(Html.escape_attr(reason)) .. '"' else "" end) .. '><div class="head"><span class="who">proposal #' ..
     tostring(id) .. '</span> <span class="what">' .. esc(what) .. "</span></div>" ..
     (if task ~= "" then '<div class="task">' .. esc(task) .. "</div>" else "" end) ..
     '<ul class="lines">' .. list_items(object, "lines") .. "</ul>" ..
@@ -1632,7 +1635,7 @@ function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer, z
     local url = "/info/" .. tostring(r.id)
     table.insert(out, '<a class="srow ' .. r.kind .. (if r.kind == "live" then " " .. r.state else "" end) .. '" href="' .. url ..
         '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
-        url .. '"><span class="stitle"><b>#' .. tostring(r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
+        url .. '"><span class="stitle"><b>#' .. tostring(r.number or r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
         '</span><span class="smeta">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
@@ -1646,8 +1649,8 @@ end
 --- One session's detail: everything about it, whole, and what can be done with it.
 function View.info(r: View.Row): string
   local out: mut {string} = {}
-  table.insert(out, '<div class="note" id="pastbar"><span class="where"><span class="sid">' .. tostring(r.id) .. '</span></span> <button type="button" class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>')
-  table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
+  table.insert(out, '<div class="note" id="pastbar"><span class="where"><span class="sid">' .. tostring(r.number or r.id) .. '</span></span> <button type="button" class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>')
+  table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.number or r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
   local function fact(k: string, val: string, exact?: string)
     if val ~= "" then
       table.insert(out, "<dt>" .. k .. "</dt><dd" .. (if exact ~= nil then ' title="' .. esc(exact) .. '"' else "" end) .. ">" .. esc(val) .. "</dd>")
@@ -1941,7 +1944,7 @@ function View.fn_sessions(rows: {View.Row}, now?: integer, zone?: Time.Zone): st
   local out: mut {string} = { '<div class="flist">' }
   for _, r in ipairs(rows) do
     local url = r.url or "/s/" .. tostring(r.id)
-    table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '"><span class="sid">' .. tostring(r.id) .. '</span><span class="ft">' ..
+    table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '"><span class="sid">' .. tostring(r.number or r.id) .. '</span><span class="ft">' ..
         esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<span class="dim">no sessions yet</span>') end

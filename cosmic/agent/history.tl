@@ -82,6 +82,8 @@ local record History
     cwd: string
     --- Its project's id ([`History.projects`]).
     project: integer
+    --- Its number in its project, from 1, as the person sees it: name it as `[#number](id)`.
+    number: integer
     --- The model it used last.
     model: string
     --- When it started (Unix seconds).
@@ -418,7 +420,7 @@ function History.sessions(run: History.Run, q?: History.Query): History.Sessions
     outer[#outer + 1] = "coalesce(active, started) < " .. tostring(query.before)
   end
   local n = limit_of(query)
-  local sql = "SELECT * FROM (SELECT s.id, s.name, s.parent, s.archived, s.cwd, s.project, s.model, s.started, " ..
+  local sql = "SELECT * FROM (SELECT s.id, s.name, s.parent, s.archived, s.cwd, s.project, coalesce(s.number, s.id) AS number, s.model, s.started, " ..
     "(SELECT count(*) FROM sessions c WHERE c.parent = s.id) AS children, " ..
     "(SELECT count(*) FROM messages m WHERE m.session = s.id) AS messages, " ..
     "(SELECT max(m.at) FROM messages m WHERE m.session = s.id) AS active, " ..
@@ -441,7 +443,7 @@ function History.sessions(run: History.Run, q?: History.Query): History.Sessions
     items[#items + 1] = {
       id = int(row, "id"), name = maybe_text(row, "name"), parent = maybe_int(row, "parent"),
       children = int(row, "children"), archived = int(row, "archived") ~= 0, cwd = text(row, "cwd"),
-      project = int(row, "project"), model = text(row, "model"), started = int(row, "started"), active = maybe_int(row, "active"),
+      project = int(row, "project"), number = int(row, "number"), model = text(row, "model"), started = int(row, "started"), active = maybe_int(row, "active"),
       messages = int(row, "messages"), cost = Json.number_of(row["cost"]) or 0.0,
       first = cut(first, #first), last = if last ~= nil then cut(last, #last) else nil end,
     }
@@ -738,10 +740,11 @@ function History.projects(run: History.Run, all?: boolean): {History.Project}
   return items
 end
 
---- One line for a session: `#12 name  41 messages  $0.82  "first prompt"`, for a page printed in a few KB.
+--- One line for a session: `[#2](12) name  41 messages  $0.82  "first prompt"` (its number in its project, then its
+--- unique id: how a reply names it), for a page printed in a few KB.
 function History.line(s: History.Session): string
   local first = s.first:gsub("%s+", " ")
-  return string.format("#%d%s%s  %s  $%.2f  %s", s.id, if s.name ~= nil then " " .. s.name else "" end,
+  return string.format("[#%d](%d)%s%s  %s  $%.2f  %s", s.number, s.id, if s.name ~= nil then " " .. s.name else "" end,
     if s.parent ~= nil then " (child of #" .. tostring(s.parent) .. ")" else "" end, String.counted(s.messages, "message"), s.cost,
     Json.quote(String.cut(first, 80)))
 end

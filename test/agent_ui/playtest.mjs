@@ -1092,6 +1092,7 @@ if (process.env.SERVE_MATCH) {
   await p.keyboard.press("Enter");
   await p.waitForSelector("#form.ask #ask .okq", { timeout: 6000 }).catch(() => {});
   check(/start a session: say hello/.test(await p.textContent("#ask .what").catch(() => "")), "a proposal puts OK? and what it asks in the line");
+  check(/to try the OK line/.test(await p.textContent("#ask .why").catch(() => "")), "and under it, why the session asks");
   await idle();
   await shot(p, "ok-line");
   await p.focus("#text");
