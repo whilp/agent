@@ -125,6 +125,8 @@ local record Sessions
     project?: integer
     --- Whether its config marks it its project's meta session ([`Sessions.META`]).
     meta?: boolean
+    --- When its last message was kept (Unix seconds); nil for none.
+    last?: integer
   end
 
   --- A project: a scope over a meta session and the sessions beside it, as [`Sessions.projects`] lists it.
@@ -1001,13 +1003,15 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
       coalesce((SELECT sum(cost) FROM requests r WHERE r.session = s.id), 0.0),
       coalesce((SELECT context FROM requests r WHERE r.session = s.id AND context IS NOT NULL
         ORDER BY id DESC LIMIT 1), 0),
-      s.parent, s.archived, s.name, s.project, coalesce(json_valid(s.config) AND s.config ->> '$.role' = 'meta', 0)
+      s.parent, s.archived, s.name, s.project, coalesce(json_valid(s.config) AND s.config ->> '$.role' = 'meta', 0),
+      (SELECT max(at) FROM messages m WHERE m.session = s.id)
     FROM sessions s WHERE s.cwd = ?1 ORDER BY s.archived, s.id DESC LIMIT ?2]],
     { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
       return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
         first = words(r:text(5)), cost = r:number(6), context = r:integer(7),
         parent = if r:is_null(8) then nil else r:integer(8) end, archived = r:integer(9) ~= 0,
-        name = if r:is_null(10) then nil else r:text(10) end, project = r:integer(11), meta = r:integer(12) ~= 0 }
+        name = if r:is_null(10) then nil else r:text(10) end, project = r:integer(11), meta = r:integer(12) ~= 0,
+        last = if r:is_null(13) then nil else r:integer(13) end }
     end)
   if not answered then return nil, tostring(answer_why) end
   return answered, ""

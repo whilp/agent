@@ -142,6 +142,10 @@
       for (const line of log.querySelectorAll(":scope > .day")) if (!lines.has(line)) line.remove();
     }
     barTime();
+    applyOpened();
+    // Read on another page past the New line: it goes.
+    const read = document.getElementById("read"), line = document.getElementById("unread");
+    if (read && line && Number(read.dataset.at || 0) >= Number(line.dataset.after || Infinity)) line.remove();
   }
 
   // New stamps arrive with log events and kept-session pages; "ago" goes stale, so stamps are written again
@@ -189,5 +193,113 @@
     shown(root.dataset.times !== "on");
     fill();
   }, true);
+
+  // The page's id: the server gives each connection one (<span id="page" data-page>); every request names it, so
+  // the server can tell this page from the reader's others.
+  const pageId = () => { const el = document.getElementById("page"); return (el && el.dataset.page) || ""; };
+  document.body.addEventListener("htmx:configRequest", (ev) => { const id = pageId(); if (id && ev.detail && ev.detail.headers) ev.detail.headers["x-agent-page"] = id; });
+  const post = (path, form) => fetch(path, { method: "POST", credentials: "same-origin", keepalive: true,
+    headers: { "x-agent-ui": "1", "x-agent-page": pageId(), "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form).toString() }).catch(() => {});
+
+  // Reading. The log shown, its session, and the newest stamp scrolled into view: what the reader has seen of it.
+  const shownLog = () => { const past = document.getElementById("past"); return past && past.childElementCount ? past : document.getElementById("log"); };
+  const sessionOf = (log) => {
+    const sid = log.id === "past" ? document.querySelector("#pastbar .sid") : document.querySelector("#session .sid");
+    return sid ? sid.textContent.trim() : "";
+  };
+  const atOf = (t) => Math.floor(Date.parse(t.getAttribute("datetime") || "") / 1000) || 0;
+  function newestSeen(log) {
+    let best = 0;
+    const bottom = innerHeight;
+    for (const t of log.querySelectorAll("time.ts")) {
+      const box = (t.closest(".msg, details") || t).getBoundingClientRect();
+      if (box.top < bottom && atOf(t) > best) best = atOf(t);
+    }
+    return best;
+  }
+  const sent = {};
+  let readTimer = 0;
+  function read() {
+    if (document.hidden || readTimer) return;
+    readTimer = setTimeout(() => {
+      readTimer = 0;
+      if (document.hidden) return;
+      const log = shownLog(), session = sessionOf(log), at = newestSeen(log);
+      if (!session || !at || at <= (sent[session] || 0)) return;
+      sent[session] = at;
+      post("/ui/read", { session, at });
+    }, 1500);
+  }
+  addEventListener("scroll", read, { capture: true, passive: true });
+  document.body.addEventListener("htmx:sseMessage", read);
+  // Away and back: a New line above the first message that came while the page was hidden.
+  let leftAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    const log = document.getElementById("log");
+    if (document.hidden) {
+      leftAt = 0;
+      for (const t of log.querySelectorAll("time.ts")) leftAt = Math.max(leftAt, atOf(t));
+      return;
+    }
+    const first = leftAt ? [...log.querySelectorAll("time.ts")].find((t) => atOf(t) > leftAt) : null;
+    if (first) {
+      const old = document.getElementById("unread");
+      if (old) old.remove();
+      const line = document.createElement("div");
+      line.id = "unread";
+      line.className = "unread";
+      line.textContent = "New";
+      line.dataset.after = String(atOf(first));
+      topOf(first, log).before(line);
+    }
+    read();
+  });
+
+  // Open and shut by hand: a group of actions, a box's code or output. The server keeps it, so a reload and the
+  // reader's other devices draw it so. Only a toggle soon after a key or a click is the reader's: one the page
+  // parses open is not.
+  // What the server drew before a box was opened (the events it keeps for a reload) the page opens here, from
+  // <span id="opened" data-keys>, which the server sends each page and again when another page opens one.
+  let handAt = 0;
+  for (const name of ["pointerdown", "keydown"]) addEventListener(name, () => { handAt = Date.now(); }, { capture: true, passive: true });
+  function boxKey(d) {
+    if (d.matches("details.runs:not(.calls):not(.fns):not(.msg)")) {
+      const first = d.querySelector(".tool[id^='t-']");
+      return first ? "g:" + first.id : "";
+    }
+    if (d.matches("details.code, details.output")) {
+      const tool = d.closest(".tool[id^='t-']");
+      return tool ? tool.id + ":" + (d.classList.contains("code") ? "code" : "output") : "";
+    }
+    return "";
+  }
+  // Each box is set once, as it comes; all again only when the server's list changes (another page opened one).
+  let opened = {}, openedText = "", seen = new WeakSet();
+  function applyOpened() {
+    const el = document.getElementById("opened");
+    const text = (el && el.dataset.keys) || "";
+    if (text !== openedText) {
+      openedText = text;
+      seen = new WeakSet();
+      try { opened = JSON.parse(text || "{}") || {}; } catch { opened = {}; }
+    }
+    for (const d of document.querySelectorAll("#log details, #past details")) {
+      if (seen.has(d)) continue;
+      seen.add(d);
+      const key = boxKey(d);
+      if (key && key in opened && d.open !== !!opened[key]) d.open = !!opened[key];
+    }
+  }
+  document.addEventListener("toggle", (ev) => {
+    const d = ev.target;
+    if (!(d instanceof HTMLDetailsElement) || Date.now() - handAt > 1500) return;
+    const key = boxKey(d);
+    if (!key) return;
+    opened[key] = d.open;
+    post("/ui/open", { key, open: d.open ? "1" : "0" });
+  }, true);
+
   fill();
+  read();
 })();

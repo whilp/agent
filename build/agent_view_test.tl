@@ -578,3 +578,22 @@ local function test_a_sessions_day_is_in_the_readers_zone()
   assert(View.ago("2026-11-30 03:00:00", now) == "2026-11-30")
   assert(View.ago("2026-11-30 03:00:00", now, la) == "2026-11-29", View.ago("2026-11-30 03:00:00", now, la))
 end
+
+--- A box or a group the reader opened or shut stays so; a New line goes above the first message after a read.
+local function test_opened_boxes_and_the_new_line()
+  View.opened = { ["t-a:code"] = false, ["g:t-a"] = true }
+  local messages: {Json.Value} = {
+    { role = "user", content = "go" },
+    { role = "assistant", content = { { type = "tool_use", id = "a", name = "run", input = { code = "1" } } } },
+    { role = "user", content = { { type = "tool_result", tool_use_id = "a", content = "1" } } },
+    { role = "assistant", content = { { type = "text", text = "done" } } },
+  }
+  local html = View.history(5, messages, {}, { 100, 101, 102, 200 })
+  assert(html:find('<details class="runs" id="g%-%d+" open>') ~= nil, html)
+  assert(html:find('<details class="code">', 1, true) ~= nil, html)
+  View.opened = {}
+  local parts = table.concat(View.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 150))
+  local unread = parts:find('<div id="unread" class="unread" data-after="200">New</div>', 1, true)
+  assert(unread ~= nil and unread < (parts:find('<div class="msg assistant md">', 1, true) or 0) and unread > (parts:find('id="t-a"', 1, true) or 0), parts)
+  assert(table.concat(View.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 300)):find("unread", 1, true) == nil)
+end

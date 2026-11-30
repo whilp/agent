@@ -86,6 +86,10 @@ local record View
     boxes: mut {string}
   end
 
+  --- What the reader opened or shut by hand, by key ("t-<id>:code", "t-<id>:output", "g:t-<id>" for a group by its
+  --- first box): true open, false shut. Serve sets it from what it keeps; boxes and groups are drawn so.
+  mut opened: mut {string: boolean}
+
   --- One SSE event for the page.
   record Out
     event: string
@@ -157,6 +161,8 @@ local record View
     here: boolean
     --- The page's address of it, where it is not `/s/<id>` (`/` for the server's first meta session).
     url?: string
+    --- Whether it holds messages kept after the reader last read it.
+    unread?: boolean
   end
 
   --- A project, as `/projects` lists it.
@@ -197,7 +203,7 @@ local record View
   --- A kept session's messages as the live log draws them, with no bar.
   history: function(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): string
   --- The same, its top-level parts one by one.
-  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}): {string}
+  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {string}
   --- The session list.
   sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer, zone?: Time.Zone): string
   --- One session's detail view, with what may be done with it.
@@ -270,6 +276,8 @@ local record View
   --- How long ago a UTC time ("2026-11-28 18:00:00") was, from `now` (Unix time): "5 min ago", "3 h ago", "2 d ago",
   --- else its day; "" for "".
   ago: function(started: string, now: integer, zone?: Time.Zone): string
+  --- The line above what came after the reader last read: `<div id="unread" class="unread">`.
+  UNREAD: string
   --- A function's result added to the log: the newest of a run of them shows open, the ones before fold into one
   --- shut "Ran N actions" row (hx-swap-oob parts move them).
   fn_add: function(state: View.State, name: string, body: string): string
@@ -280,6 +288,9 @@ local record View
 end
 
 View.LIMIT = 8000
+
+View.opened = {}
+View.UNREAD = '<div id="unread" class="unread">New</div>'
 
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
@@ -763,6 +774,16 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
       meta = human.count(count_lines(text), "line")
     end
   end
+  -- What the reader opened or shut by hand stays so.
+  for _, kind in ipairs({ "code", "output" }) do
+    local want = View.opened["t-" .. id .. ":" .. kind]
+    if want ~= nil then
+      local tag = '<details class="' .. kind .. '"'
+      local with = tag .. (if want then " open" else "" end) .. ">"
+      body = body:gsub("^" .. tag .. "[^>]*>", with, 1)
+      out = out:gsub(tag:gsub("%p", "%%%0") .. "[^>]*>", (with:gsub("%%", "%%%%")), 1)
+    end
+  end
   local status = if result == nil then "…" elseif failed then "✗" else "✓" end
   return '<div class="tool ' .. state .. '" id="t-' .. id .. '"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) .. ">" ..
     '<div class="head"><span class="st">' .. status .. '</span><span class="name">' .. esc(name) .. "</span>" ..
@@ -813,7 +834,10 @@ end
 --- A closed group row around its boxes.
 local function group_html(id: integer, g: View.Group, boxes: string): string
   -- Always shut: snippets run quietly, the row says how many and what is running.
-  return '<details class="runs" id="g-' .. tostring(id) .. '"' ..
+  -- Shut unless the reader opened it by hand (by its first box: a group's id differs from run to run).
+  local first = boxes:match('id="(t%-[^"]+)"')
+  local open = first ~= nil and View.opened["g:" .. first] == true
+  return '<details class="runs" id="g-' .. tostring(id) .. '"' .. (if open then " open" else "" end) ..
     '><summary>' .. group_head(id, g) .. '</summary><div class="runbody" id="g-' ..
     tostring(id) .. '-body">' .. boxes .. "</div></details>"
 end
@@ -1336,6 +1360,7 @@ local function row_meta(r: View.Row, now: integer, zone?: Time.Zone): string
   elseif r.kind == "archived" then
     bits[#bits + 1] = "archived"
   end
+  if r.unread == true then bits[#bits + 1] = "new" end
   if r.model ~= "" then bits[#bits + 1] = model_name(r.model) end
   bits[#bits + 1] = human.count(r.messages, "msg")
   if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
@@ -1420,7 +1445,8 @@ end
 --- As [`View.history`], its top-level parts one by one, so a long session can be sent in pieces. Where `open` is
 --- given, a group of runs at the very end is drawn with that id, as the live log's open group, so the events that
 --- come after (more runs, their results) find it. `ats` holds each message's time (Unix seconds, 0 where not known).
-function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}): {string}
+--- `read` (Unix seconds, where given and above 0) puts [`View.UNREAD`] above the first message kept after it.
+function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {string}
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
     local message = Json.object_of(one)
@@ -1455,6 +1481,13 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
     if message ~= nil then
       local role = Json.string_of(message["role"])
       local at = if ats ~= nil then ats[i] or 0 else 0 end
+      -- Above the first message after it that shows (not a run's answer alone).
+      if read ~= nil and read > 0 and at > read and (role == "assistant" or words(message["content"]) ~= "") then
+        flush()
+        local line = View.UNREAD:gsub('class="unread"', 'class="unread" data-after="' .. tostring(at) .. '"')
+        parts[#parts + 1] = line
+        read = nil
+      end
       if role == "assistant" then
         for _, item in ipairs(assistant_items({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results, nil, at)) do
           if item.run then

@@ -1834,3 +1834,42 @@ local function test_your_functions_are_kept_for_a_reload_without_a_secret()
     assert(body:close())
   end)
 end
+
+--- What the page read is kept: a session with messages after it says "new" in the list until a read covers them;
+--- each event stream names its own page first.
+local function test_reads_and_opened_boxes_are_kept_and_each_page_has_an_id()
+  local held: mut {string: string} = {}
+  local library: Serve.Library = {
+    list = function(): {Sessions.Summary}?, string
+      return { { id = 4, started = "2026-11-28 18:00:00", model = "m", messages = 3, first = "hi", cost = 0, context = 9, last = 1795990740 } }, ""
+    end,
+    load = LIBRARY.load, settings = LIBRARY.settings, set = LIBRARY.set,
+    held = function(name: string): string? return held[name] end,
+    hold = function(name: string, value?: string): boolean, string
+      if value == nil then held[name] = nil else held[name] = value end
+      return true, ""
+    end,
+  }
+  Web.with_client(fixture(library).built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local before = get(client, "/ui/sessions").body
+    assert(before:find("new · m", 1, true) ~= nil, before)
+    assert(ui_post(client, "/ui/read", { session = "4", at = "1795990740" }).status == 204)
+    assert(get(client, "/ui/sessions").body:find("new ·", 1, true) == nil, "a read session does not")
+    assert((held["ui_read"] or ""):find('"4":1795990740', 1, true) ~= nil, tostring(held["ui_read"]))
+    assert(ui_post(client, "/ui/read", { session = "x", at = "1" }).status == 400)
+    assert(ui_post(client, "/ui/open", { key = "t-t1:code", open = "0" }).status == 204)
+    assert(ui_post(client, "/ui/open", { key = "<b>", open = "1" }).status == 400)
+    assert((held["ui_open"] or ""):find('"t-t1:code":false', 1, true) ~= nil, tostring(held["ui_open"]))
+    local res = get(client, "/ui/events", { stream = true })
+    local first = ui_wrote(assert(res.stream), 2)
+    assert(first:find('<span id="page" hidden data%-page="[%w]+" hx%-swap%-oob="true"></span>') ~= nil, first)
+  end)
+  -- A server built afresh draws the box as the reader left it.
+  local View = require("build.agent_view")
+  View.opened = {}
+  Web.with_client(fixture(library).built.app, function(_client: Web.TestClient)
+    assert(View.opened["t-t1:code"] == false)
+  end)
+  View.opened = {}
+end

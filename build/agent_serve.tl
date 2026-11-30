@@ -900,6 +900,24 @@ function Serve.build(options: Serve.Options): Serve.Built
     hub:publish(lane.topic, ev)
   end
 
+  --- The pages connected now, by id (/ui/events gives each its own), and the lane each shows; the newest
+  --- PAGES are remembered.
+  local PAGES <const> = 200
+  local pages: mut {string: Lane} = {}
+  local page_order: mut {string} = {}
+  local function remember_page(id: string, lane: Lane)
+    pages[id] = lane
+    page_order[#page_order + 1] = id
+    while #page_order > PAGES do
+      local gone = table.remove(page_order, 1)
+      if gone ~= nil then pages[gone] = nil end
+    end
+  end
+  --- Sends `ev` to one page only: what is for its reader alone, not kept for replay by others.
+  local function page_publish(id: string, ev: Sse.Event)
+    hub:publish("page:" .. id, ev)
+  end
+
   --- Shows a lane's header: its session and its name.
   local function header_html(lane: Lane): string
     local id = lane.view.session
@@ -922,6 +940,61 @@ function Serve.build(options: Serve.Options): Serve.Built
   local history_html: function(id: integer): string = function(_id: integer): string return "" end
 
   local store = options.events
+
+  -- What the reader read and opened, kept for the server in settings.db (Library.hold, a JSON value each), so a
+  -- reload, another device and a restart know it. Where the library keeps nothing, they last as long as the server.
+  --- A JSON object the server keeps as `name`, read once.
+  local function kept_object(name: string): mut {string: Json.Value}
+    local held = options.library.held
+    local text = if held ~= nil then held(name) else nil end
+    if text == nil then return {} end
+    local object, _ = Json.decode_object(text)
+    local out: mut {string: Json.Value} = {}
+    for k, v in pairs(object or {}) do out[k] = v end
+    return out
+  end
+  local function keep_object(name: string, object: {string: Json.Value})
+    local hold = options.library.hold
+    if hold == nil then return end
+    local text, _ = Json.encode(object)
+    if text ~= nil then local _, _ = hold(name, text) end
+  end
+  --- When the reader last read each session (Unix seconds, by its id as text): what the page saw last of it.
+  local reads: mut {string: Json.Value} = kept_object("ui_read")
+  local function read_of(id: integer): integer
+    return Json.integer_of(reads[tostring(id)]) or 0
+  end
+  --- What the reader opened (true) or shut (false) by hand ([`View.opened`]), the newest last; at most OPENED kept.
+  local OPENED <const> = 2000
+  local open_order: mut {string} = {}
+  do
+    local saved = kept_object("ui_open")
+    local list = Json.array_of(saved["order"]) or {}
+    local by = Json.object_of(saved["open"]) or {}
+    local into: mut {string: boolean} = {}
+    for _, one in ipairs(list) do
+      if one is string and by[one] is boolean then
+        open_order[#open_order + 1] = one
+        into[one] = by[one] == true
+      end
+    end
+    View.opened = into
+  end
+
+  --- What the reader opened or shut by hand, the newest SHOWN_OPENED, for a page to apply to what it was sent drawn
+  --- before (kept events): `<span id="opened" data-keys="{...}">`.
+  local SHOWN_OPENED <const> = 300
+  local function opened_span(): string
+    local recent: mut {string: Json.Value} = {}
+    for i = math.max(1, #open_order - SHOWN_OPENED + 1), #open_order do
+      local key = open_order[i]
+      local v = if key ~= nil then View.opened[key] else nil end
+      if key ~= nil and v ~= nil then recent[key] = v end
+    end
+    local text = Json.encode(recent) or "{}"
+    if text == "[]" then text = "{}" end
+    return '<span id="opened" hidden hx-swap-oob="true" data-keys="' .. Html.raw_attr(Html.escape_attr(text)) .. '"></span>'
+  end
 
   --- A turn's times, as the server sees them: from the page's send (or the turn's start) to its first words,
   --- and to its end.
@@ -1561,7 +1634,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         chunk, size = {}, 0
       end
       local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-      for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end)) do
+      for _, part in ipairs(View.history_parts(id, slice, html, open, if loaded ~= nil then loaded.ats else nil end, read_of(id))) do
         if #chunk > 0 and size + #part > Serve.MAX_EVENT // 2 then emit() end
         chunk[#chunk + 1] = part
         size = size + #part
@@ -1595,7 +1668,7 @@ function Serve.build(options: Serve.Options): Serve.Built
           started = if k ~= nil then k.started else "" end, model = lane.view.model, messages = if k ~= nil then k.messages else 0 end,
           cost = if k ~= nil then k.cost else 0 end, context = if k ~= nil then k.context else 0 end, first = if k ~= nil then k.first else "" end,
           parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here,
-          url = url_of(id) }
+          url = url_of(id), unread = k ~= nil and (k.last or 0) > read_of(id) }
       end
     end
     for _, one in ipairs(list) do
@@ -1603,7 +1676,8 @@ function Serve.build(options: Serve.Options): Serve.Built
         local kind = if one.archived == true then "archived" elseif one.id ~= root.view.session then "asleep" else "" end
         out[#out + 1] = { id = one.id, title = called(one.name, one.first), kind = kind, state = "", started = one.started, model = one.model,
           messages = one.messages, cost = one.cost, context = one.context, first = one.first, parent = one.parent,
-          can_continue = options.wake ~= nil, can_archive = can_archive, here = false }
+          can_continue = options.wake ~= nil, can_archive = can_archive, here = false,
+          unread = (one.last or 0) > read_of(one.id) }
       end
     end
     return out
@@ -1725,20 +1799,24 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.get("/ui/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
-      local initial: {Sse.Event} = {}
       local lane = lane_for(req)
       if lane == nil then return Web.text("no such live session\n", { status = 404 }) end
+      -- Each connection is a page of its own: its id comes first (into <span id="page">), the page sends it back
+      -- as x-agent-page, and its own topic reaches it alone ([`page_publish`]).
+      local page_id = random_text():sub(1, 16):gsub("[^%w]", "x")
+      remember_page(page_id, lane)
+      local initial: mut {Sse.Event} = { { event = "log", data = '<span id="page" hidden data-page="' .. page_id .. '" hx-swap-oob="true"></span>' ..
+          opened_span() } }
       -- An id past the lane's last is a server's that ran before this one (or a lane's that ended): the page
       -- starts again from what is kept, or it would skip this server's first events.
       local last = if after ~= nil then math.tointeger(tonumber(after)) else nil end
       if last ~= nil and last > lane.seq then after = nil end
       if after == nil then
-        local copy: mut {Sse.Event} = { { event = "log", data = View.clear() } }
-        for _, ev in ipairs(snapshot(lane)) do copy[#copy + 1] = ev end
-        for _, ev in ipairs(lane.kept.events) do copy[#copy + 1] = ev end
-        initial = copy
+        initial[#initial + 1] = { event = "log", data = View.clear() }
+        for _, ev in ipairs(snapshot(lane)) do initial[#initial + 1] = ev end
+        for _, ev in ipairs(lane.kept.events) do initial[#initial + 1] = ev end
       end
-      local sub, why = hub:subscribe({ lane.topic }, { after = after })
+      local sub, why = hub:subscribe({ lane.topic, "page:" .. page_id }, { after = after })
       if sub == nil then
         return Web.text(tostring(why), { status = 503, headers = { ["Retry-After"] = "5" } })
       end
@@ -1799,6 +1877,67 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if held == nil then return Web.text("no such picture\n", { status = 404 }) end
       return Web.text(held.data, { headers = { ["content-type"] = held.media, ["cache-control"] = "private, max-age=86400, immutable" } })
+    end),
+    -- What the page read of a session: the newest stamp it has shown, in view, while visible (times.js). Every
+    -- other page of that session drops its "New" line, since the reader has seen what follows it.
+    Web.post("/ui/read", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("a read") end
+      local form = ui_form(req)
+      if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      local id = id_of(Url.query_first(form, "session") or "")
+      local at = math.tointeger(tonumber(Url.query_first(form, "at") or ""))
+      local now = Clock.now_ns() // 1000000000
+      if id == nil or id <= 0 or at == nil or at <= 0 then
+        return Web.text("name a session and a time\n", { status = 400 })
+      end
+      if at > now then at = now end
+      if at > read_of(id) then
+        reads[tostring(id)] = at
+        keep_object("ui_read", reads)
+        forget_list()
+      end
+      local from = req:header("x-agent-page") or ""
+      for one, lane in pairs(pages) do
+        if one ~= from and lane.view.session == id then
+          -- Into <span id="read">, which every page has (an oob swap that finds no target reloads the page).
+          page_publish(one, { event = "log", data = '<span id="read" hidden hx-swap-oob="true" data-at="' .. tostring(at) .. '"></span>' })
+        end
+      end
+      return Web.empty(204)
+    end),
+    -- A box or a group the reader opened or shut by hand (key as [`View.opened`] says), drawn so from then on.
+    Web.post("/ui/open", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("an open") end
+      local form = ui_form(req)
+      if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      local key = Url.query_first(form, "key") or ""
+      local open = Url.query_first(form, "open")
+      if #key > 200 or key:match("^g?:?t%-[%w_%-]+:?%a*$") == nil or (open ~= "1" and open ~= "0") then
+        return Web.text("name a box and open 1 or 0\n", { status = 400 })
+      end
+      for i, one in ipairs(open_order) do
+        if one == key then
+          table.remove(open_order, i)
+          break
+        end
+      end
+      open_order[#open_order + 1] = key
+      local by = View.opened
+      by[key] = open == "1"
+      while #open_order > OPENED do
+        local gone = table.remove(open_order, 1)
+        if gone ~= nil then by[gone] = nil end
+      end
+      local object: mut {string: Json.Value} = {}
+      for k, v in pairs(by) do object[k] = v end
+      keep_object("ui_open", { order = Json.array(open_order), open = object })
+      -- The reader's other pages open or shut it too.
+      local from = req:header("x-agent-page") or ""
+      local span = opened_span()
+      for one, _ in pairs(pages) do
+        if one ~= from then page_publish(one, { event = "log", data = span }) end
+      end
+      return Web.empty(204)
     end),
     Web.post("/ui/stop", function(req: Web.Request): Web.Response
       if not from_page(req) then return not_from_page("a command") end

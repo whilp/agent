@@ -199,6 +199,20 @@ check(!(await group.evaluate((d) => d.open)) && !(await p.locator(".tool.ok").fi
 await shot(p, "run-group-shut");
 await group.locator(":scope > summary").click();
 check(await group.locator(".tool").count() === 2, "opening the group shows each snippet's box");
+// The server keeps what was opened by hand: a reload draws the group open; the page names itself on each request.
+{
+  const key = await group.evaluate((d) => "g:" + d.querySelector(".tool[id^='t-']").id);
+  const named = p.waitForRequest((r) => r.url().endsWith("/ui/open") && !!r.headers()["x-agent-page"], { timeout: 3000 }).catch(() => null);
+  await p.waitForTimeout(100);
+  check(!!(await named) || await p.evaluate(() => !!document.getElementById("page").dataset.page), "the page has an id from the server and names it");
+  await p.reload();
+  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#log details.runs");
+  const again = await p.evaluate((k) => [...document.querySelectorAll("#log details.runs")].find((d) => { const t = d.querySelector(".tool[id^='t-']"); return t && "g:" + t.id === k; })?.open, key);
+  check(again === true, "a group opened by hand is open after a reload (the server keeps it)");
+  const r = await p.evaluate(() => fetch("/ui/sessions", { headers: { "x-agent-ui": "1", "hx-request": "true" } }).then((x) => x.text()));
+  check(!/>\d+ · new|new · /.test(r.match(/class="srow live[^"]*"[\s\S]*?<\/a>/)?.[0] || ""), "the session the page shows and has read is not new");
+}
 check(await group.locator(":scope > summary").evaluate((e) => getComputedStyle(e).position === "sticky" && getComputedStyle(e.parentElement).overflow !== "hidden"), "an open group's row sticks to the top, so a long one can be shut again");
 const ok = p.locator(".tool.ok").first();
 await ok.locator("details.output > summary").click();
@@ -232,6 +246,9 @@ await p.fill("#text", "long output");
 await p.keyboard.press("Enter");
 await p.waitForFunction(() => document.body.textContent.includes("bytes more"), null, { timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
+
+// The group opened by hand above stays open on the server: shut it by hand, as the key checks below expect.
+if (await group.evaluate((d) => d.open)) { await group.locator(":scope > summary").click(); await p.waitForTimeout(300); }
 
 // Steer and stop a slow turn.
 await p.fill("#text", "slow please");

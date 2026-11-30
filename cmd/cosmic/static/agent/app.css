@@ -180,6 +180,10 @@ html[data-times="on"] time.ts { display: inline; }
 .day::after { content: ""; flex: 1; border-top: 1px solid var(--line-muted); }
 #log > .day:first-child, #past > .day:first-of-type { margin-top: 0; }
 .day + .msg.user, .day + details.calls { margin-top: 4px; }
+/* The New line: above what came after the reader last read (the server on a load, times.js on a return). */
+#unread { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; color: var(--accent-muted); font: var(--t-small)/1.4 var(--sans);
+  user-select: none; -webkit-user-select: none; }
+#unread::after { content: ""; flex: 1; border-top: 1px solid var(--accent-muted-bg); }
 #cellbar .when { padding: 1px 7px; font: var(--t-small) var(--sans); color: var(--dim); white-space: nowrap; }
 #cellbar .when[hidden] { display: none; }
 .msg.md > time.ts:first-child + * { margin-top: 0; }
