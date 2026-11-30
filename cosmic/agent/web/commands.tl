@@ -1,6 +1,6 @@
 --- The routes of the page's commands and functions: stop and resume a turn, a command by name (POST /ui/do: a
 --- reader's choice a cookie keeps, else [`cosmic.agent.web.calls`]), a function's result for the log, and the line's
---- and the palette's rows. Each answers through what the server lends it ([`Commands.Deps`]).
+--- and the palette's rows. Each answers from the server's state and what serve lends it ([`Commands.Deps`]).
 
 local Calls = require("cosmic.agent.web.calls")
 local Clock = require("cosmic.clock")
@@ -15,47 +15,33 @@ local Palette = require("cosmic.agent.web.palette")
 local Url = require("cosmic.url")
 local View = require("cosmic.agent.web.view")
 local Web = require("cosmic.web")
-local type Sessions = require("cosmic.agent.sessions")
-local type Time = require("cosmic.time")
+local Request = require("cosmic.agent.web.request")
+local Server = require("cosmic.agent.web.server")
 
 local PREFS = Page.PREFS
 
 local record Commands
-  --- What the server lends the routes.
+  --- What serve lends the routes beyond its state: the calls by name, and its own helpers.
   record Deps
-    --- The meta session's lane; the calls by name; where events are kept; whether cookies are https only.
-    root: Lane
     calls: {string: function(c: Calls.Call): Web.Response}
-    store?: Events.Store
-    secure: boolean
-    --- The server's own helpers, as serve has them.
     fn_html: function(req: Web.Request, name: string, body: string): string
-    forget_list: function()
-    from_page: function(req: Web.Request): boolean
     lane_for: function(req: Web.Request): Lane?
-    lane_of: function(req: Web.Request): Lane?
-    not_from_page: function(what: string): Web.Response
     palette_input: function(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
-    project_name: function(p: integer): string
-    projects: function(): {Sessions.Project}
     ran: function(req: Web.Request, call: string)
-    request_project: function(req: Web.Request): integer
     session_rows: function(archived_too: boolean, here: integer, p?: integer): {View.Row}
-    theme_of: function(req: Web.Request): string
-    ui_fail: function(why: string): Web.Response
-    ui_form: function(req: Web.Request): Url.Query?
-    ui_html: function(body: string): Web.Response
     ui_send: function(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
-    zone_of: function(req: Web.Request): Time.Zone?
   end
 end
 
---- The routes, over `d`.
-function Commands.routes(d: Commands.Deps): {Web.Route}
-  local root, calls, store, secure = d.root, d.calls, d.store, d.secure
-  local fn_html, forget_list, from_page, lane_for, lane_of, not_from_page = d.fn_html, d.forget_list, d.from_page, d.lane_for, d.lane_of, d.not_from_page
-  local palette_input, project_name, projects, ran, request_project = d.palette_input, d.project_name, d.projects, d.ran, d.request_project
-  local session_rows, theme_of, ui_fail, ui_form, ui_html, ui_send, zone_of = d.session_rows, d.theme_of, d.ui_fail, d.ui_form, d.ui_html, d.ui_send, d.zone_of
+--- The routes of server `s`, over `d`.
+function Commands.routes(s: Server, d: Commands.Deps): {Web.Route}
+  local root, store, secure, dir = s.root, s.store, s.secure, s.directory
+  local calls, fn_html, lane_for, palette_input, ran, session_rows, ui_send = d.calls, d.fn_html, d.lane_for, d.palette_input, d.ran, d.session_rows, d.ui_send
+  local forget_list, project_name, projects = dir.forget_list, dir.project_name, dir.projects
+  local not_from_page, theme_of, ui_fail, ui_form, ui_html, zone_of = Request.not_from_page, Request.theme, Request.fail, Request.form, Request.html, Request.zone
+  local function from_page(req: Web.Request): boolean return Request.from_page(s, req) end
+  local function lane_of(req: Web.Request): Lane? return Request.lane_of(s, req) end
+  local function request_project(req: Web.Request): integer return Request.project(s, req) end
 
   return {
     Web.post("/ui/stop", function(req: Web.Request): Web.Response

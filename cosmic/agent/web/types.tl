@@ -2,7 +2,7 @@
 --- the kept sessions it reads, the setup of its process) and the page it builds. Apart, so the modules serve is made of
 --- can name them without requiring serve.
 
-local type Account = require("cosmic.agent.web.account")
+local type View = require("cosmic.agent.web.view")
 local type Assets = require("cosmic.web.assets")
 local type Children = require("cosmic.agent.web.children")
 local type Config = require("cosmic.agent.config")
@@ -15,6 +15,20 @@ local type Usage = require("cosmic.agent.web.usage")
 local type Web = require("cosmic.web")
 
 local record Types
+  --- The GitHub sign-in by the device flow ([`cosmic.github_device`]): the token is kept in settings.db and never
+  --- reaches the page.
+  record GithubSignIn
+    --- Where things stand; `fresh` asks GitHub again in place of a recent answer.
+    state: function(fresh?: boolean): View.GithubState
+    --- Starts a sign-in: a code to show, or nil and why.
+    start: function(): View.GithubState?, string
+    --- Asks GitHub once whether the code was entered (no more often than it allows): where things stand, or nil
+    --- and why (the code expired, say).
+    poll: function(): View.GithubState?, string
+    --- Signs out, or ends a sign-in that waits: true, or false and why.
+    logout: function(): boolean, string
+  end
+
   record Options
     --- The secret of the URL that `serve` prints: its holder may log in.
     token: string
@@ -97,7 +111,7 @@ local record Types
     --- Sets a setting, or lets it go with no value: true, or false and why.
     set: function(name: string, value?: string): boolean, string
     --- The GitHub sign-in; nil where the page offers none.
-    github?: Account.GithubSignIn
+    github?: Types.GithubSignIn
     --- The secret `name` the server keeps for itself (in settings.db, never listed or shown): nil where none.
     --- Nil where the server keeps such secrets in memory only.
     held?: function(name: string): string?

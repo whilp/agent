@@ -1,5 +1,5 @@
 --- The account's routes: the budget the composer bar shows, and the OpenRouter and GitHub sign-ins. Each answers
---- through what the server lends it ([`Account.Deps`]); serve adds them to its routes.
+--- from the server's state ([`cosmic.agent.web.server`]); serve adds them to its routes.
 
 local Clock = require("cosmic.clock")
 local Json = require("cosmic.json")
@@ -8,48 +8,41 @@ local Url = require("cosmic.url")
 local Usage = require("cosmic.agent.web.usage")
 local View = require("cosmic.agent.web.view")
 local Web = require("cosmic.web")
+local Request = require("cosmic.agent.web.request")
+local Server = require("cosmic.agent.web.server")
+local type Types = require("cosmic.agent.web.types")
 
 local record Account
-  --- The GitHub sign-in by the device flow ([`cosmic.github_device`]): the token is kept in settings.db and never
-  --- reaches the page.
-  record GithubSignIn
-    --- Where things stand; `fresh` asks GitHub again in place of a recent answer.
-    state: function(fresh?: boolean): View.GithubState
-    --- Starts a sign-in: a code to show, or nil and why.
-    start: function(): View.GithubState?, string
-    --- Asks GitHub once whether the code was entered (no more often than it allows): where things stand, or nil
-    --- and why (the code expired, say).
-    poll: function(): View.GithubState?, string
-    --- Signs out, or ends a sign-in that waits: true, or false and why.
-    logout: function(): boolean, string
-  end
-
-  --- What the server lends the routes.
-  record Deps
-    --- The budget, where it can be read; the GitHub sign-in, where the server offers one.
-    usage?: function(): Usage.Info?, string
-    github?: Account.GithubSignIn
-    --- Keeps a setting (the OpenRouter key), and tells the server its settings changed.
-    set: function(name: string, value?: string): boolean, string
-    changed?: function()
-    --- Where OpenRouter sends the browser back to (this server's public origin).
-    back: string
-    --- Keeps the OpenRouter sign-in that waits (nil lets it go), and reads it.
-    hold: function(value?: string): boolean, string
-    held: function(): string?
-    --- The server's own helpers, as serve has them.
-    from_page: function(req: Web.Request): boolean
-    not_from_page: function(what: string): Web.Response
-    ui_fail: function(why: string): Web.Response
-    ui_html: function(body: string): Web.Response
-  end
+  --- The GitHub sign-in by the device flow ([`Types.GithubSignIn`]).
+  type GithubSignIn = Types.GithubSignIn
 end
 
---- The routes, over `d`.
-function Account.routes(d: Account.Deps): {Web.Route}
-  local github, set, back = d.github, d.set, d.back
-  local openrouter_hold, openrouter_held = d.hold, d.held
-  local from_page, not_from_page, ui_fail, ui_html = d.from_page, d.not_from_page, d.ui_fail, d.ui_html
+--- Where an OpenRouter sign-in that waits for the browser to come back is held (its PKCE verifier and when it ends):
+--- the library's, so a restart before the callback loses nothing.
+local OPENROUTER_HELD <const> = "openrouter-verifier"
+
+--- The routes of server `s`.
+function Account.routes(s: Server): {Web.Route}
+  local lib = s.options.library
+  local github, set, back = lib.github, lib.set, s.public or s.origin_name
+  local ui_fail, ui_html, not_from_page = Request.fail, Request.html, Request.not_from_page
+  local function from_page(req: Web.Request): boolean return Request.from_page(s, req) end
+  -- Where the library keeps nothing, the sign-in that waits lasts as long as the server; it is never sent to the page.
+  local kept_here: string? = nil
+  local function openrouter_hold(value?: string): boolean, string
+    local hold = lib.hold
+    if hold ~= nil then
+      kept_here = nil
+      return hold(OPENROUTER_HELD, value)
+    end
+    kept_here = value
+    return true, ""
+  end
+  local function openrouter_held(): string?
+    local held = lib.held
+    if held ~= nil then return held(OPENROUTER_HELD) end
+    return kept_here
+  end
 
   --- The settings' GitHub part as it stands (`st`, else asked afresh), with why where `st` is nil.
   local function ui_github(st: View.GithubState?, why?: string): Web.Response
@@ -62,7 +55,7 @@ function Account.routes(d: Account.Deps): {Web.Route}
   return {
     Web.get("/ui/balance", function(_req: Web.Request): Web.Response
       -- The composer bar's short form: empty where it is not known (no key, no network), so the bar shows nothing.
-      local read = d.usage
+      local read = lib.usage
       local info: Usage.Info? = nil
       if read ~= nil then
         local got, _ = read()
@@ -110,7 +103,7 @@ function Account.routes(d: Account.Deps): {Web.Route}
       if not ok then
         return Web.text("the key is not kept: " .. set_why .. "\n", { status = 500 })
       end
-      local changed = d.changed
+      local changed = s.options.changed
       if changed ~= nil then changed() end
       return Web.redirect("/")
     end),
@@ -127,7 +120,7 @@ function Account.routes(d: Account.Deps): {Web.Route}
       if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
       local st, why = sign_in.poll()
       if st ~= nil and st.state == "in" then
-        local changed = d.changed
+        local changed = s.options.changed
         if changed ~= nil then changed() end
       end
       return ui_github(st, why)

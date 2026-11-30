@@ -1,52 +1,34 @@
 --- The routes that move between sessions and show them: the session list and a session's info, a kept session's
 --- view, Ctrl+1..9's slots and the steps between them, /go, a project's page and a session's own URL. Each answers
---- through what the server lends it ([`Nav.Deps`]); serve adds them to its routes.
+--- from the server's state and what serve lends it ([`Nav.Deps`]); serve adds them to its routes.
 
-local Assets = require("cosmic.web.assets")
 local Clock = require("cosmic.clock")
 local Htmx = require("cosmic.web.htmx")
 local Lane = require("cosmic.agent.web.lane")
 local Page = require("cosmic.agent.web.page")
+local Request = require("cosmic.agent.web.request")
+local Server = require("cosmic.agent.web.server")
 local Url = require("cosmic.url")
 local View = require("cosmic.agent.web.view")
 local Web = require("cosmic.web")
 local type Sessions = require("cosmic.agent.sessions")
-local type Time = require("cosmic.time")
 
 local id_of = Lane.id_of
 local page = Page.render
 local prefs_of = Page.prefs_of
 
 local record Nav
-  --- What the server lends the routes.
+  --- What serve lends the routes beyond its state: its own helpers.
   record Deps
-    --- The meta session's lane, and the page's files.
-    root: Lane
-    files: Assets.Source
-    --- Starts an asleep session again, where the server can.
-    wake?: function(id: integer, parent: integer): boolean, string
-    --- The server's own helpers, as serve has them.
     asleep: function(p?: integer): {Sessions.Summary}
-    find_ref: function(given: string): integer?
     --- A live session's page as it first paints, its log in it ([`Page.Painted`]).
     first_paint: function(n?: integer): Page.Painted?
-    go_to: function(req: Web.Request, url: string): Web.Response
-    lane_of: function(req: Web.Request): Lane?
     --- HTML with its session links made ([`View.link_sessions`]).
     linked: function(html: string): string
-    live: function(n: integer): Lane?
-    meta_of: function(p: integer): integer
     past_view: function(given: string): string?, string
-    project_of: function(id: integer): integer
     ran: function(req: Web.Request, call: string)
-    request_project: function(req: Web.Request): integer
-    session_of_path: function(path?: string): integer?
     session_rows: function(archived_too: boolean, here: integer, p?: integer): {View.Row}
     to_project: function(req: Web.Request, given: string, found_only?: boolean): Web.Response
-    ui_fail: function(why: string): Web.Response
-    ui_html: function(body: string): Web.Response
-    url_of: function(id: integer): string
-    zone_of: function(req: Web.Request): Time.Zone?
   end
 end
 
@@ -65,13 +47,16 @@ function Nav.slots(meta: integer, rows: {View.Row}): {integer}
   return out
 end
 
---- The routes, over `d`.
-function Nav.routes(d: Nav.Deps): {Web.Route}
-  local root, files = d.root, d.files
-  local asleep, find_ref, go_to, lane_of, linked, live = d.asleep, d.find_ref, d.go_to, d.lane_of, d.linked, d.live
-  local meta_of, past_view, project_of, ran = d.meta_of, d.past_view, d.project_of, d.ran
-  local request_project, session_of_path, session_rows, to_project = d.request_project, d.session_of_path, d.session_rows, d.to_project
-  local ui_fail, ui_html, url_of, zone_of = d.ui_fail, d.ui_html, d.url_of, d.zone_of
+--- The routes of server `s`, over `d`.
+function Nav.routes(s: Server, d: Nav.Deps): {Web.Route}
+  local root, files, dir = s.root, s.files, s.directory
+  local asleep, first_paint, linked, past_view, ran, session_rows, to_project = d.asleep, d.first_paint, d.linked, d.past_view, d.ran, d.session_rows, d.to_project
+  local find_ref, meta_of, project_of, session_of_path, url_of = dir.find_ref, dir.meta_of, dir.project_of, dir.session_of_path, dir.url_of
+  local ui_fail, ui_html, zone_of = Request.fail, Request.html, Request.zone
+  local function go_to(req: Web.Request, url: string): Web.Response return Request.go_to(s, req, url) end
+  local function lane_of(req: Web.Request): Lane? return Request.lane_of(s, req) end
+  local function live(n: integer): Lane? return Server.live(s, n) end
+  local function request_project(req: Web.Request): integer return Request.project(s, req) end
 
   --- The page's project's sessions (with the archived ones where `?archived=1`): a fragment for htmx, else the whole page.
   local function list_sessions(req: Web.Request): Web.Response
@@ -87,7 +72,7 @@ function Nav.routes(d: Nav.Deps): {Web.Route}
   --- only (a fragment for htmx), or why it is not there.
   local function show_session(req: Web.Request, given: string): Web.Response
     local n = id_of(given)
-    local wake = d.wake
+    local wake = s.options.wake
     -- A whole page: a load, or htmx's swap of the page's #view (a move to the session, by HX-Location).
     local whole = not Htmx.partial(req) or req:header("hx-target") == "view"
     if n ~= nil and wake ~= nil and live(n) == nil and whole then
@@ -103,7 +88,7 @@ function Nav.routes(d: Nav.Deps): {Web.Route}
       end
     end
     if n ~= nil and live(n) ~= nil and whole then
-      return page(files, "index.html", "text/html; charset=utf-8", nil, n, prefs_of(req), nil, nil, d.first_paint(n))
+      return page(files, "index.html", "text/html; charset=utf-8", nil, n, prefs_of(req), nil, nil, first_paint(n))
     end
     local html, why = past_view(given)
     if html == nil then

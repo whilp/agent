@@ -92,7 +92,7 @@ local record Serve
   type GithubState = View.GithubState
 
   --- The GitHub sign-in by the device flow ([`cosmic.agent.web.account`]).
-  type GithubSignIn = Account.GithubSignIn
+  type GithubSignIn = Types.GithubSignIn
 
   type Library = Types.Library
 
@@ -316,25 +316,6 @@ function Serve.build(options: Serve.Options): Serve.Built
   local hub, origin, origin_name, public, secure = s.hub, s.origin, s.origin_name, s.public, s.secure
   local hosts: mut {string} = { "127.0.0.1", "localhost" }
   if public ~= nil then hosts[#hosts + 1] = assert(Url.parse(public)).host end
-  -- An OpenRouter sign-in that waits for the browser to come back: its PKCE verifier and when it ends (wall clock),
-  -- never sent to the page. The library keeps it where it can, so a restart before the callback loses nothing.
-  local openrouter_waits: string? = nil
-  local OPENROUTER_HELD <const> = "openrouter-verifier"
-  local function openrouter_hold(value?: string): boolean, string
-    local hold = options.library.hold
-    if hold ~= nil then
-      openrouter_waits = nil
-      return hold(OPENROUTER_HELD, value)
-    end
-    openrouter_waits = value
-    return true, ""
-  end
-  local function openrouter_held(): string?
-    local held = options.library.held
-    if held ~= nil then return held(OPENROUTER_HELD) end
-    return openrouter_waits
-  end
-
   local lanes, root, directory = s.lanes, s.root, s.directory
   local function context_target_now(): integer return Server.context_target(s) end
   local listed = directory.listed
@@ -347,9 +328,7 @@ function Serve.build(options: Serve.Options): Serve.Built
   local meta_of = directory.meta_of
   local url_of = directory.url_of
   local project_name = directory.project_name
-  local find_ref = directory.find_ref
   local refs = directory.refs
-  local session_of_path = directory.session_of_path
   local known = directory.known
 
   local function ui_publish(lane: Lane, out: View.Out)
@@ -636,7 +615,6 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   local zone_of = Request.zone
 
-  local theme_of = Request.theme
 
   local ui_html = Request.html
 
@@ -1138,7 +1116,6 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   local function viewing(req: Web.Request, lane: Lane): integer return Request.viewing(s, req, lane) end
 
-  local function request_project(req: Web.Request): integer return Request.project(s, req) end
 
 
   local function palette_input(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
@@ -1179,32 +1156,10 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- The page's calls by name (POST /ui/do), over what this server lends them ([`cosmic.agent.web.calls`]).
-  local calls = Calls.new{
-    lanes = lanes, root = root,
-    spawn = options.spawn, restart = options.restart, wake = options.wake, decide = options.decide,
-    archive = options.library.archive, rename = options.library.rename, set = options.library.set,
-    branch_prefix = branch_prefix,
-    connect = connect,
-    context_target = context_target,
-    fork_from = fork_from,
-    go_to = go_to,
-    header = header,
-    keys_value = keys_value,
-    lane_for = lane_for,
-    live = live,
-    meta_of = meta_of,
-    project_of = project_of,
-    ran = ran,
-    request_project = request_project,
-    saved_default = saved_default,
-    summary = summary,
-    to_log = to_log,
-    to_project = to_project,
-    ui_fail = ui_fail,
-    ui_html = ui_html,
-    ui_send = ui_send,
-    url_of = url_of,
-  }
+  local calls = Calls.new(s, {
+    branch_prefix = branch_prefix, connect = connect, context_target = context_target, fork_from = fork_from, header = header,
+    lane_for = lane_for, ran = ran, saved_default = saved_default, to_log = to_log, to_project = to_project, ui_send = ui_send,
+  })
 
 
   local routes: mut {Web.Route} = {
@@ -1368,13 +1323,10 @@ function Serve.build(options: Serve.Options): Serve.Built
     routes[#routes + 1] = r
   end
   -- The page's commands and functions ([`cosmic.agent.web.commands`]).
-  for _, r in ipairs(Commands.routes{
-    root = root, calls = calls, store = store, secure = secure,
-    fn_html = fn_html, forget_list = forget_list, from_page = from_page, lane_for = lane_for, lane_of = lane_of,
-    not_from_page = not_from_page, palette_input = palette_input, project_name = project_name, projects = projects,
-    ran = ran, request_project = request_project, session_rows = session_rows, theme_of = theme_of, ui_fail = ui_fail,
-    ui_form = ui_form, ui_html = ui_html, ui_send = ui_send, zone_of = zone_of,
-  }) do
+  for _, r in ipairs(Commands.routes(s, {
+    calls = calls, fn_html = fn_html, lane_for = lane_for, palette_input = palette_input, ran = ran,
+    session_rows = session_rows, ui_send = ui_send,
+  })) do
     routes[#routes + 1] = r
   end
   -- The page's events and what they say ([`cosmic.agent.web.events`]).
@@ -1385,22 +1337,14 @@ function Serve.build(options: Serve.Options): Serve.Built
     routes[#routes + 1] = r
   end
   -- Between sessions and to them ([`cosmic.agent.web.nav`]).
-  for _, r in ipairs(Nav.routes{
-    root = root, files = files, wake = options.wake,
-    asleep = asleep, find_ref = find_ref, first_paint = first_paint, go_to = go_to, lane_of = lane_of,
+  for _, r in ipairs(Nav.routes(s, {
+    asleep = asleep, first_paint = first_paint, past_view = past_view, ran = ran, session_rows = session_rows, to_project = to_project,
     linked = function(html: string): string return Serve.link_sessions(html, known, root.facts.session, refs) end,
-    live = live, meta_of = meta_of, past_view = past_view, project_of = project_of, ran = ran,
-    request_project = request_project, session_of_path = session_of_path, session_rows = session_rows,
-    to_project = to_project, ui_fail = ui_fail, ui_html = ui_html, url_of = url_of, zone_of = zone_of,
-  }) do
+  })) do
     routes[#routes + 1] = r
   end
   -- The account's: the budget, and the OpenRouter and GitHub sign-ins ([`cosmic.agent.web.account`]).
-  for _, r in ipairs(Account.routes{
-    usage = options.library.usage, github = options.library.github, set = options.library.set, changed = options.changed,
-    back = public or origin_name, hold = openrouter_hold, held = openrouter_held,
-    from_page = from_page, not_from_page = not_from_page, ui_fail = ui_fail, ui_html = ui_html,
-  }) do
+  for _, r in ipairs(Account.routes(s)) do
     routes[#routes + 1] = r
   end
   -- The key table, with the reader's keys from the AGENT_KEYS setting, as a script app.js finds already run.

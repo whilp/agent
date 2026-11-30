@@ -1,5 +1,5 @@
 --- The page's calls (POST /ui/do: "/model haiku" is cmd "model", arg "haiku"), by name: each answers its request,
---- through what the server lends it ([`Calls.Deps`]). Serve builds the table once and dispatches to it.
+--- from the server's state and what serve lends it ([`Calls.Deps`]). Serve builds the table once and dispatches to it.
 
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
@@ -8,8 +8,8 @@ local Keys = require("cosmic.agent.web.keys")
 local Lane = require("cosmic.agent.web.lane")
 local Tutorial = require("cosmic.agent.web.tutorial")
 local Web = require("cosmic.web")
-local type Config = require("cosmic.agent.config")
-local type Sessions = require("cosmic.agent.sessions")
+local Request = require("cosmic.agent.web.request")
+local Server = require("cosmic.agent.web.server")
 
 local id_of = Lane.id_of
 
@@ -20,68 +20,33 @@ local record Calls
     cmd: string
     given: string
   end
-  --- What the server lends the calls.
+  --- What serve lends the calls beyond its state: its own helpers.
   record Deps
-    --- The live sessions, and the first of them (the meta session).
-    lanes: {Lane}
-    root: Lane
-    --- What the server can do, where it can (`Serve.Options`, its library).
-    spawn?: function(task: string, parent: integer, with?: Config.Settings): integer?, string
-    restart?: function(tool?: string): string?, string
-    wake?: function(id: integer, parent: integer): boolean, string
-    decide?: function(id: integer, approve: boolean): boolean, string
-    archive?: function(id: integer, on: boolean): boolean, string
-    rename?: function(id: integer, name: string): boolean, string
-    set: function(name: string, value?: string): boolean, string
-    --- The server's own helpers, as serve has them.
     branch_prefix: function(req: Web.Request, given: string): Web.Response
     connect: function(req: Web.Request, given: string): Web.Response
     context_target: function(req: Web.Request, given: string): Web.Response
     fork_from: function(req: Web.Request, given: string): Web.Response
-    go_to: function(req: Web.Request, url: string): Web.Response
     header: function(lane: Lane)
-    keys_value: function(): string?
     lane_for: function(req: Web.Request): Lane?
-    live: function(n: integer): Lane?
-    meta_of: function(p: integer): integer
-    project_of: function(id: integer): integer
     ran: function(req: Web.Request, call: string)
-    request_project: function(req: Web.Request): integer
     saved_default: function(req: Web.Request, cmd: string, rest: string): Web.Response
-    summary: function(id: integer): Sessions.Summary?
     to_log: function(req: Web.Request, name: string, body: string): Web.Response
     to_project: function(req: Web.Request, given: string, found_only?: boolean): Web.Response
-    ui_fail: function(why: string): Web.Response
-    ui_html: function(body: string): Web.Response
     ui_send: function(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
-    url_of: function(id: integer): string
   end
 end
 
---- The calls by name, over `d`.
-function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Response}
-  local branch_prefix = d.branch_prefix
-  local connect = d.connect
-  local context_target = d.context_target
-  local fork_from = d.fork_from
-  local go_to = d.go_to
-  local header = d.header
-  local keys_value = d.keys_value
-  local lane_for = d.lane_for
-  local live = d.live
-  local meta_of = d.meta_of
-  local project_of = d.project_of
-  local ran = d.ran
-  local request_project = d.request_project
-  local saved_default = d.saved_default
-  local summary = d.summary
-  local to_log = d.to_log
-  local to_project = d.to_project
-  local ui_fail = d.ui_fail
-  local ui_html = d.ui_html
-  local ui_send = d.ui_send
-  local url_of = d.url_of
-  local lanes, root = d.lanes, d.root
+--- The calls by name of server `s`, over `d`.
+function Calls.new(s: Server, d: Calls.Deps): {string: function(c: Calls.Call): Web.Response}
+  local o, dir = s.options, s.directory
+  local lanes, root = s.lanes, s.root
+  local branch_prefix, connect, context_target, fork_from, header = d.branch_prefix, d.connect, d.context_target, d.fork_from, d.header
+  local lane_for, ran, saved_default, to_log, to_project, ui_send = d.lane_for, d.ran, d.saved_default, d.to_log, d.to_project, d.ui_send
+  local keys_value, meta_of, project_of, summary, url_of = dir.keys_value, dir.meta_of, dir.project_of, dir.summary, dir.url_of
+  local ui_fail, ui_html = Request.fail, Request.html
+  local function go_to(req: Web.Request, url: string): Web.Response return Request.go_to(s, req, url) end
+  local function live(n: integer): Lane? return Server.live(s, n) end
+  local function request_project(req: Web.Request): integer return Request.project(s, req) end
   local calls: mut {string: function(c: Calls.Call): Web.Response} = {}
   --- A call that needs its session live is given its lane.
   local function on_lane(f: function(c: Calls.Call, lane: Lane): Web.Response): function(c: Calls.Call): Web.Response
@@ -121,15 +86,15 @@ function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Respons
       return ui_fail("no action " .. tostring(name))
     end
     local value = Keys.format(over)
-    local ok, trouble = d.set("AGENT_KEYS", if value == "" then nil else value end)
+    local ok, trouble = o.library.set("AGENT_KEYS", if value == "" then nil else value end)
     if not ok then return ui_fail("the key bindings: " .. trouble) end
     local res = ui_html("")
     local merged = Keys.merged(value)
     local detail: mut {string: Json.Value} = {}
     for k, list in pairs(merged) do
       local l: mut {Json.Value} = {}
-      for i, s in ipairs(list) do
-        l[i] = s
+      for i, key in ipairs(list) do
+        l[i] = key
       end
       detail[k] = l
     end
@@ -140,7 +105,7 @@ function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Respons
   calls["rename"] = function(c: Calls.Call): Web.Response
     local id_text, wanted = c.given:match("^(%d+)%s+(.-)%s*$")
     local n = if id_text ~= nil then math.tointeger(tonumber(id_text)) else nil end
-    local rename = d.rename
+    local rename = o.library.rename
     if rename == nil then return ui_fail("sessions are not named here") end
     if n == nil or wanted == nil then return ui_fail("name a session, then its new name") end
     local ok, why = rename(n, wanted)
@@ -156,7 +121,7 @@ function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Respons
     return fork_from(c.req, c.given)
   end
   calls["approve"] = function(c: Calls.Call): Web.Response
-    local decide = d.decide
+    local decide = o.decide
     if decide == nil then return ui_fail("this page answers no proposal") end
     local n = id_of(c.given)
     if n == nil then return ui_fail("name a proposal") end
@@ -198,7 +163,7 @@ function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Respons
     end
     local found = summary(n)
     if found == nil then return ui_fail("no session #" .. c.given .. " here") end
-    local archive = d.archive
+    local archive = o.library.archive
     if c.cmd ~= "continue" then
       if archive == nil then return ui_fail("sessions are not archived here") end
       local ok, why = archive(n, c.cmd == "archive")
@@ -213,7 +178,7 @@ function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Respons
     end
     -- Continue: an archived session comes back, and its process starts.
     if found.archived == true and archive ~= nil then local _, _ = archive(n, false) end
-    local wake = d.wake
+    local wake = o.wake
     if wake == nil then return ui_fail("this page continues no session") end
     if live(n) == nil then
       local ok, why = wake(n, found.parent or 0)
@@ -225,7 +190,7 @@ function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Respons
   calls["unarchive"] = calls["continue"]!
   calls["restart"] = function(c: Calls.Call): Web.Response
     -- The person's own ask: no proposal. The server ends its turns, then starts again; the page reconnects.
-    local restart = d.restart
+    local restart = o.restart
     if restart == nil then
       return ui_fail("this server has nothing to start it again (no --restart-file)")
     end
@@ -259,13 +224,13 @@ function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Respons
     return go_to(c.req, if meta > 0 and meta ~= lane.facts.session then url_of(meta) else "/" end)
   end)
   calls["tutorial"] = function(c: Calls.Call): Web.Response
-    local spawn = d.spawn
+    local spawn = o.spawn
     if spawn == nil then return ui_fail("this page starts no session") end
     local meta = meta_of(request_project(c.req))
     if meta == 0 then return ui_fail("the meta session has not started") end
     local id, why = spawn(Tutorial.BEGIN, meta, { role = Tutorial.NAME })
     if id == nil then return ui_fail("the tutorial: " .. why) end
-    local rename = d.rename
+    local rename = o.library.rename
     if rename ~= nil then
       local _, _ = rename(id, Tutorial.NAME)
       local open = live(id)
@@ -289,7 +254,7 @@ function Calls.new(d: Calls.Deps): {string: function(c: Calls.Call): Web.Respons
     return branch_prefix(c.req, c.given)
   end
   calls["child"] = function(c: Calls.Call): Web.Response
-    local spawn = d.spawn
+    local spawn = o.spawn
     if spawn == nil then return ui_fail("this page starts no session") end
     local meta = meta_of(request_project(c.req))
     if meta == 0 then return ui_fail("the meta session has not started") end
