@@ -1499,7 +1499,9 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
 // The line takes a secret: "/connect <service> " (typed, or completed with Tab) locks it for that one value. A lock
 // and the service's name show over it, the text is masked, spaces are dropped, and nothing of it is kept as a draft
 // or asked of the server for rows. Enter (or Send) saves it with /connect; Esc, or Backspace on an empty line, leaves.
-const SERVICES = { github: ["GitHub", "token"], openrouter: ["OpenRouter", "key"], anthropic: ["Anthropic", "key"] };
+// As build/agent_line.tl's Line.SERVICES and serve's CONNECT: each one /connect saves a secret for.
+const SERVICES = { github: ["GitHub", "token"], openrouter: ["OpenRouter", "key"], anthropic: ["Anthropic", "key"],
+  "anthropic-admin": ["Anthropic admin", "key"] };
 const lock = document.createElement("div");
 lock.id = "secret";
 lock.hidden = true;
