@@ -583,7 +583,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
   }
 }
 
-// The balance loader sits in the stats button, whose target is the log: it must swap only itself. It inherited the
+// The balance loader sits in the stats button, which once targeted the log: it must swap only itself. It inherited the
 // log as its target, and every 2 minutes replaced the whole log with the balance (the page "went blank").
 {
   await p.goto(origin + "/");

@@ -188,7 +188,7 @@ function showModel() {
 }
 // The footer's indicators, in whole percent: the context against the session's target length (a setting), the
 // share of input read from the cache, and the budget spent. The meta has the first two; the balance fragment
-// (#bal, in the hidden #st-load) has the target and the budget. A tap shows the budget's details.
+// (#bal, in the hidden #st-load) has the target and the budget; the budget's title has its details.
 function showStats() {
   // A kept session's page leaves out the live session's context and cache; the budget is the account's.
   const meta = form.classList.contains("kept") ? null : $("meta"), bal = $("bal");
