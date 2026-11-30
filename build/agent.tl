@@ -1302,6 +1302,16 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       emit(r, { type = "name", id = own, name = (given:gsub("%s+", " "):match("^%s*(.-)%s*$") or "") })
       return true
     end
+    if name == "serve.restart" then
+      -- Any session of serve's may ask; the person decides, and serve restarts once its turns end.
+      local reason = args["reason"]
+      local asked = if reason is string then reason else "" end
+      local made, made_why = Sessions.propose(db, own, "restart", nil, "", "{}", asked, Clock.now_ns() // Clock.seconds(1))
+      if made == nil then return nil, Failure.new("serve.restart: " .. made_why) end
+      emit(r, { type = "propose", id = made, kind = "restart", target = 0, task = "", reason = asked,
+        lines = Json.array({}), wider = Json.array({}) })
+      return { id = made, status = "pending" }
+    end
     if name == "project.propose" or name == "project.send" then
       -- A meta session's: the person makes a project, and one project's meta session tells another's.
       if root ~= nil then

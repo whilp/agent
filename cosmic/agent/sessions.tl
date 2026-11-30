@@ -324,8 +324,8 @@ local record Sessions
     id: integer
     --- The session that asked.
     session: integer
-    --- "change" (of `target`'s config), "new" (a session that starts with `task`) or "project" (a project named `task`,
-    --- with its own meta session).
+    --- "change" (of `target`'s config), "new" (a session that starts with `task`), "project" (a project named `task`,
+    --- with its own meta session) or "restart" (of the server, once its turns end).
     kind: string
     --- The session a change is of; nil for a new session.
     target?: integer
@@ -846,15 +846,15 @@ end
 local MAX_PROPOSAL <const> = 8192
 
 --- Keeps what session `id` asks of the person: a "change" of session `target`'s config by `config` (JSON, the
---- fields to change), a "new" session with `task` and `config`, or a "project" named `task`. Its id as a proposal, or
---- nil and why.
+--- fields to change), a "new" session with `task` and `config`, a "project" named `task`, or a "restart" of the
+--- server. Its id as a proposal, or nil and why.
 function Sessions.propose(db: Sqlite.Handle, id: integer, kind: string, target?: integer, task: string, config: string,
                           reason: string, seconds: integer): integer?, string
-  if kind ~= "change" and kind ~= "new" and kind ~= "project" then
-    return nil, "a proposal is a change, a new session or a project"
+  if kind ~= "change" and kind ~= "new" and kind ~= "project" and kind ~= "restart" then
+    return nil, "a proposal is a change, a new session, a project or a restart"
   end
   if (kind == "change") ~= (target ~= nil) then
-    return nil, "a change names its session, a new session or project none"
+    return nil, "a change names its session, a new session, project or restart none"
   end
   if kind == "project" and task:match("^%s*$") ~= nil then return nil, "a project has a name" end
   if #reason > MAX_PROPOSAL or #task > MAX_PROPOSAL then

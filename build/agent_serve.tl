@@ -115,6 +115,9 @@ local record Serve
     --- Starts a new meta session for project `project` ([`Sessions.projects`]), which manages that project's
     --- sessions: its id, or nil and why. Nil where the page may start none.
     found?: function(project: integer): integer?, string
+    --- Asks the supervisor to start this server again (`--restart-file`): the server lets its turns end, then exits,
+    --- and the page reconnects. True, or false and why. Nil where nothing would start it again.
+    restart?: function(): boolean, string
     --- Starts session `id` again, one that is not live (a server that started again leaves its sessions asleep);
     --- `parent` is not used: true, or false and why. Nil where the page starts none.
     wake?: function(id: integer, parent: integer): boolean, string
@@ -1903,6 +1906,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return {
       q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
       times = Cookies.parse(req:header("cookie"))["agent_times"], keys = keys_value(), clock = prefs_of(req).clock, view = lane.view, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
+      can_restart = options.restart ~= nil,
       live = live_rows, working = working, asleep = asleep(p), sessions = sessions, shown = viewing(req, lane),
       root = meta, models = options.library.models, projects = shown_projects, can_project = options.library.new_project ~= nil,
       keyed = settings["OPENROUTER_API_KEY"] == true,
@@ -2324,6 +2328,17 @@ function Serve.build(options: Serve.Options): Serve.Built
           if not ok then return ui_fail("session #" .. given .. " did not start: " .. why) end
         end
         return go_to(req, "/s/" .. given)
+      end
+      if cmd == "restart" then
+        -- The person's own ask: no proposal. The server ends its turns, then starts again; the page reconnects.
+        local restart = options.restart
+        if restart == nil then
+          return ui_fail("this server has nothing to start it again (no --restart-file)")
+        end
+        ran(req, "/restart")
+        local ok, why = restart()
+        if not ok then return ui_fail(why) end
+        return to_log(req, "restart", "<p>The server restarts once the turns in progress end; the page reconnects.</p>")
       end
       if cmd == "stop-children" then
         -- The other sessions of the page's project.
@@ -3018,6 +3033,16 @@ function Serve.main(setup: Serve.Setup): integer
     return lines, ""
   end
 
+  --- Leaves the restart request for the watcher ([`Serve.Setup.restart_file`]), which ends the turns, then the server.
+  local function request_restart(): boolean, string
+    local path = setup.restart_file
+    if path == nil then
+      return false, "this server was started without --restart-file: nothing would start it again"
+    end
+    local ok, why = Fs.write(path, "")
+    if not ok then return false, "the restart file: " .. tostring(why) end
+    return true, ""
+  end
   local decide: function(id: integer, approve: boolean): boolean, string = function(_id: integer, _approve: boolean): boolean, string
     return false, "this server keeps no proposal"
   end
@@ -3113,6 +3138,14 @@ function Serve.main(setup: Serve.Setup): integer
         else
           note = table.concat(lines, "; ")
         end
+      elseif one.kind == "restart" then
+        -- The request is left now; the watcher ends the turns first, and this answer's own with them.
+        local ok, why = request_restart()
+        if ok then
+          note = "the server restarts once the turns end"
+        else
+          status, note = "failed", why
+        end
       elseif one.kind == "project" then
         -- A project, and its meta session, which starts at once so its page is there.
         local make = setup.library.new_project
@@ -3162,6 +3195,7 @@ function Serve.main(setup: Serve.Setup): integer
       return true, ""
     end else nil end,
     reconfigure = if setup.child ~= nil then reconfigure else nil end,
+    restart = if setup.restart_file ~= nil then request_restart else nil end,
     decide = if setup.child ~= nil then function(id: integer, approve: boolean): boolean, string return decide(id, approve) end else nil end,
     token = token,
     port = port,
