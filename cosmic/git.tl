@@ -291,6 +291,14 @@ local record Git
     --- no error names. It does not delete refs, push tags, follow
     --- redirects, or push to a shallow remote.
     push: function(Repo, url: string, updates: {Update}, opts: PushOptions): (true) | (nil, Failure)
+    --- The refs of the repository at `url` as a push sees them (its first
+    --- request, which `push` makes too): full ref name to oid, so a caller
+    --- learns before pushing whether a branch exists and where. Refused as
+    --- `push` refuses a URL with credentials, a status of 401, 403 or 404
+    --- ("refused the credentials, or there is no such repository (status
+    --- N)"), a redirect, and a server that is no smart-HTTP receive-pack.
+    --- `opts.script` and `opts.sent` serve this one request.
+    remote_refs: function(Repo, url: string, opts: PushOptions): ({string:string}) | (nil, Failure)
     --- Reads refs of the repository at `url` and the objects they reach
     --- that the store lacks, as `git fetch` does over smart HTTP (protocol
     --- version 0, no side band): each of `refs` is a full ref name or
@@ -3716,6 +3724,63 @@ local class Repository is Git.Repo
     end
     if #refused > 0 then return refuse(url .. " refused " .. table.concat(refused, ", ")) end
     return true
+  end
+
+  function remote_refs(self, url: string, opts: Git.PushOptions): ({string:string}) | (nil, Failure)
+    local Http = require("cosmic.http")
+    local scheme, userinfo, rest = url:match("^(%a[%w+.-]*://)([^/@]*)@(.*)$")
+    if scheme ~= nil and userinfo ~= nil and rest ~= nil then
+      return refuse(scheme .. rest .. " has credentials in its URL; send them in opts.headers")
+    end
+    local base = (url:gsub("/+$", ""))
+    local headers: mut {string:string} = { ["User-Agent"] = "git/cosmic" }
+    for k, v in pairs(opts.headers or {}) do
+      headers[k] = v
+    end
+    local target = base .. "/info/refs?service=git-receive-pack"
+    local response, trouble = Http.open(target, {
+      headers = headers, timeout_ns = opts.timeout_ns, script = opts.script, follow = false,
+    })
+    if response == nil then return nil, trouble end
+    local parts: mut {string} = {}
+    local got = 0
+    while true do
+      local chunk, rtrouble = response:read(65536)
+      if chunk == nil then
+        local _, _ = response:close()
+        return nil, rtrouble
+      end
+      if chunk == false then break end
+      got = got + #chunk
+      if got > MAX_REPLY then
+        local _, _ = response:close()
+        return refuse(target .. " sent more than " .. tostring(MAX_REPLY // (1 << 20)) .. " MiB")
+      end
+      parts[#parts + 1] = chunk
+    end
+    local record_to = opts.sent
+    if record_to ~= nil then
+      local wrote = response:sent()
+      record_to[#record_to + 1] = wrote
+    end
+    local _, _ = response:close()
+    local status = response.status
+    if status // 100 == 3 then
+      return refuse(target .. " redirects to " .. tostring(response.headers["location"]) .. "; use that URL")
+    end
+    if status == 401 or status == 403 or status == 404 then
+      -- GitHub answers 404 for a repository the credentials cannot see.
+      return refuse(url .. " refused the credentials, or there is no such repository (status " ..
+          tostring(status) .. ")")
+    end
+    if status ~= 200 then return refuse(url .. " answered status " .. tostring(status)) end
+    if (response.headers["content-type"] or ""):find("^application/x%-git%-receive%-pack%-advertisement") == nil then
+      return refuse(url .. " is not a git smart-HTTP server (content-type " ..
+          tostring(response.headers["content-type"]) .. ")")
+    end
+    local ad, atrouble = parse_advertisement(table.concat(parts), url)
+    if ad == nil then return nil, atrouble end
+    return ad.refs
   end
 
   function index_pack(self, pack: string): (integer) | (nil, Failure)

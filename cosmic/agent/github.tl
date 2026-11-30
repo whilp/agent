@@ -288,7 +288,7 @@ end
 --- it or fetched from it (`refs/remotes/origin/<branch>`). Refused where the branch does not start with the prefix,
 --- where it exists on the remote and this session neither pushed nor fetched it, where it is the origin's default
 --- branch, or where HEAD does not descend from the commit pushed or fetched. Never forced.
---- A refusal by the remote says its own reason: the branch exists on origin and was neither pushed nor fetched (fetch
+--- The origin's refs are read first ([`Git.Repo.remote_refs`]), so a refusal says its own reason: the branch exists on origin and was neither pushed nor fetched (fetch
 --- it first), or origin's branch moved since the commit pushed or fetched (fetch and merge again). Only a refused
 --- credential (401, 403, 404) adds the guess that the App is not installed on the repository.
 function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: string): (AgentGithub.Pushed) | (nil, Failure)
@@ -329,31 +329,36 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   end
   local token, token_why = forge.token(remote)
   if token == nil then return nil, token_why end
+  local url = forge.url or remote.url
   local opts: Git.PushOptions = { headers = Github.push_headers(token), timeout_ns = forge.timeout_ns,
     script = forge.script, sent = forge.sent }
-  local done, push_why = repo:push(forge.url or remote.url, { { ref = "refs/heads/" .. branch, new = head, old = old } }, opts)
-  if done == nil then
-    -- Repo.push's refusals are told apart by their wording (cosmic/git.tl, `push`): a ref already on the remote that
-    -- the push did not expect, a ref that moved, and a refused credential (status 401, 403 or 404).
-    local text = tostring(push_why)
-    local there = text:match(" is on .- already, at (%x+)$")
-    if old == nil and there ~= nil then
+  -- What the origin holds now, read before pushing: the push itself would refuse a branch that is there already or
+  -- has moved, in words that say nothing of why. Its advertisement is the script's first reply in a test.
+  local first: {string}? = nil
+  if forge.script ~= nil then first = { forge.script[1]! } end
+  local there_refs, refs_why = repo:remote_refs(url, { headers = opts.headers, timeout_ns = opts.timeout_ns, script = first })
+  if there_refs == nil then
+    -- A 401, 403 or 404 is how GitHub answers for an App that cannot see the repository, among other causes.
+    if forge.user == true and tostring(refs_why):find("refused the credentials, or there is no such repository", 1, true) ~= nil then
+      return refuse(tostring(refs_why) .. " (a guess: the a-cosmic-agent App may not be installed on " .. remote.owner ..
+          "/" .. remote.name .. "; if so the person installs it: /settings shows how, or " .. AgentGithub.INSTALL .. ")")
+    end
+    return nil, refs_why
+  end
+  local there = there_refs["refs/heads/" .. branch]
+  if there ~= nil and there ~= head then
+    if old == nil then
       return refuse("the branch " .. branch .. " exists on origin at " .. there .. "; this session has neither pushed " ..
           "nor fetched it: Host.git_fetch(\"" .. branch .. "\") first, then push again from a HEAD that descends from " ..
           "it (Host.git_merge or Host.git_rebase if it has moved), or push to a new branch")
-    end
-    local moved = text:match(" is at (%x+) on .-, not " .. (old or "") .. "$")
-    if old ~= nil and moved ~= nil then
+    elseif there ~= old then
       local kind = if forge.pushed[branch] ~= nil then "pushed" else "fetched" end
-      return refuse("origin's " .. branch .. " is at " .. moved .. ", not the " .. kind .. " " .. old ..
+      return refuse("origin's " .. branch .. " is at " .. there .. ", not the " .. kind .. " " .. old ..
           ": fetch and merge again")
     end
-    if forge.user == true and text:find("refused the credentials, or there is no such repository", 1, true) ~= nil then
-      return refuse(text .. " (a guess: the a-cosmic-agent App may not be installed on " .. remote.owner .. "/" ..
-          remote.name .. "; if so the person installs it: /settings shows how, or " .. AgentGithub.INSTALL .. ")")
-    end
-    return nil, push_why
   end
+  local done, push_why = repo:push(url, { { ref = "refs/heads/" .. branch, new = head, old = old } }, opts)
+  if done == nil then return nil, push_why end
   forge.pushed[branch] = head
   return { branch = branch, oid = head }
 end
