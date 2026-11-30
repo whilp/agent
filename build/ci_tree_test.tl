@@ -91,11 +91,13 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["cosmic/agent/github_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   -- The settings name the GitHub ones as what a person may set, and the page shows them; neither reads the env.
   ["cosmic/agent/settings.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
-  ["build/agent_view.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
-  ["build/agent_view_test.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
+  ["cosmic/agent/web/view.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
+  ["cosmic/agent/web/view_test.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
   -- /connect github keeps a token as the setting GITHUB_TOKEN; serve never reads the env for it.
-  ["build/agent_serve.tl"] = { GITHUB_TOKEN = true },
-  ["build/agent_serve_test.tl"] = { GITHUB_TOKEN = true },
+  ["cosmic/agent/web/serve.tl"] = { GITHUB_TOKEN = true },
+  ["cosmic/agent/web/serve_test.tl"] = { GITHUB_TOKEN = true },
+  -- /connect's services name the setting each keeps its secret in (Line.SERVICES); the line never reads the env.
+  ["cosmic/agent/web/line.tl"] = { GITHUB_TOKEN = true },
   ["cosmic/agent/tools.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["cosmic/cli/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["build/ceilings_base_test.tl"] = { COSMIC_CEILINGS_BASE = true, COSMIC_CI_BASE_SHA = true, COSMIC_CI_EVENT = true, GITHUB_EVENT_NAME = true,

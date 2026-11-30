@@ -1,4 +1,4 @@
-local human = require("build.human")
+local human = require("cosmic.agent.web.human")
 
 --- Under a thousand the number is exact; above, a short form that rounds.
 local function test_short_form()

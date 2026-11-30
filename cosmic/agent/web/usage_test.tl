@@ -1,4 +1,4 @@
-local Usage = require("build.agent_usage")
+local Usage = require("cosmic.agent.web.usage")
 
 local KEY <const> = '{"data":{"label":"sk-or-v1-abc...xyz","usage":12.5,"usage_daily":1.25,"usage_weekly":4,' ..
   '"usage_monthly":12.5,"limit":50,"limit_remaining":37.5,"is_free_tier":false,"rate_limit":{"requests":-1,"interval":"10s"}}}'

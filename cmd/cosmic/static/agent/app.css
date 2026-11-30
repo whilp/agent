@@ -326,7 +326,7 @@ a.pref, .msg.md a.pref { display: inline-block; padding: 0 6px; border: 1px dash
 .tool div.change { padding: 5px 14px; font: var(--t-small) var(--sans); color: var(--dim); }
 .tool .change .add { color: var(--add-fg); }
 .tool .change .del { color: var(--del-fg); }
-/* A diff is rows (build/agent_highlight.tl): the block is as wide as its widest row, so each row's color spans it all;
+/* A diff is rows (cosmic/agent/web/highlight.tl): the block is as wide as its widest row, so each row's color spans it all;
    a long line scrolls and keeps its indent; the +/- gutter sticks to the left edge while it scrolls. */
 pre.diff, .msg.md pre:has(> code > .rows) { padding-left: 0; padding-right: 0; white-space: pre; }
 .rows { display: inline-block; min-width: 100%; white-space: pre; --under: var(--bg); }

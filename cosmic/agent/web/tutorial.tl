@@ -2,13 +2,14 @@
 --- kept in its config, so a restart keeps it). Its system prompt ends with [`Tutorial.BRIEF`], so the model knows it
 --- runs the tutorial, and its first prompt is [`Tutorial.BEGIN`], which the log does not show: the page opens on an
 --- empty session whose first message is the tutorial's welcome.
+--- @public
 
 local record Tutorial
   --- The name the tutorial session gets, and its role.
   NAME: string
   --- What follows the system prompt in a session of role "tutorial".
   BRIEF: string
-  --- The first prompt, which the log leaves out ([`build.agent_view`]): it asks for the welcome.
+  --- The first prompt, which the log leaves out ([`cosmic.agent.web.view`]): it asks for the welcome.
   BEGIN: string
 end
 

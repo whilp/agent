@@ -1,6 +1,6 @@
---- The events of `cosmic agent serve`'s page ([`build.agent_events`]): what a batch keeps, and what the summary says.
+--- The events of `cosmic agent serve`'s page ([`cosmic.agent.web.events`]): what a batch keeps, and what the summary says.
 
-local Events = require("build.agent_events")
+local Events = require("cosmic.agent.web.events")
 local Json = require("cosmic.json")
 
 local function store(): Events.Store

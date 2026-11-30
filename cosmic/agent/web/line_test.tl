@@ -1,8 +1,8 @@
---- The line's "/" calls ([`build.agent_line`]).
+--- The line's "/" calls ([`cosmic.agent.web.line`]).
 
-local Line = require("build.agent_line")
-local type Palette = require("build.agent_palette")
-local View = require("build.agent_view")
+local Line = require("cosmic.agent.web.line")
+local type Palette = require("cosmic.agent.web.palette")
+local View = require("cosmic.agent.web.view")
 local type Sessions = require("cosmic.agent.sessions")
 
 local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer, reveal?: string, restart?: boolean): Palette.Input

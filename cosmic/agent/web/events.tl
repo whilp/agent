@@ -17,13 +17,14 @@
 ---
 --- Nothing leaves the machine. No text a person typed is kept: a field's content never, a search's
 --- length only. Events older than [`Events.KEEP_DAYS`] days are dropped as the file opens.
+--- @public
 
 local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
-local View = require("build.agent_view")
-local plural = require("build.plural")
+local View = require("cosmic.agent.web.view")
+local String = require("cosmic.string")
 
 local record Events
   --- One event, as it is kept.
@@ -399,8 +400,8 @@ function Events.html(s: Events.Summary): string
   out[#out + 1] = '<div class="note" id="pastbar">events ' ..
     '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Live session</button></div>'
   out[#out + 1] = '<div class="evstats" data-a="off"><p class="smeta">' ..
-    esc(plural.count(s.events, "event") .. " from " .. plural.count(s.pages, "page visit") .. " in the last " ..
-        plural.count(Events.WINDOW_DAYS, "day")) .. "</p>"
+    esc(String.counted(s.events, "event") .. " from " .. String.counted(s.pages, "page visit") .. " in the last " ..
+        String.counted(Events.WINDOW_DAYS, "day")) .. "</p>"
   out[#out + 1] = "<h3>Timings</h3>"
   if #s.timings == 0 then
     out[#out + 1] = '<p class="smeta">none yet</p>'

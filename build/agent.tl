@@ -132,16 +132,16 @@ local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local Prompt = require("cosmic.agent.prompt")
-local Tutorial = require("build.agent_tutorial")
+local Tutorial = require("cosmic.agent.web.tutorial")
 local Meta = require("build.agent_meta")
-local Models = require("build.agent_models")
+local Models = require("cosmic.agent.web.models")
 local Name = require("build.agent_name")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
-local type Serve = require("build.agent_serve")
-local Events = require("build.agent_events")
+local type Serve = require("cosmic.agent.web.serve")
+local Events = require("cosmic.agent.web.events")
 local Settings = require("cosmic.agent.settings")
-local Library = require("build.agent_library")
+local Library = require("cosmic.agent.web.library")
 local Show = require("cosmic.agent.show")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
@@ -2047,7 +2047,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   return code
 end
 
---- `serve`: the page of one rpc session ([`build.agent_serve`]). The session is
+--- `serve`: the page of one rpc session ([`cosmic.agent.web.serve`]). The session is
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
 --- to the sandbox the line names, as any rpc is.
 --- The options of `serve` alone, which its rpc child is not given.
@@ -2162,7 +2162,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   -- The meta session's snippets start, message and configure the other sessions, its siblings.
   command[#command + 1] = "--children"
   local here = cwd(r)
-  local Page = require("build.agent_serve")
+  local Page = require("cosmic.agent.web.serve")
   -- A GitHub sign-in that waits for its code to be entered: the device code stays here, never on the page.
   local gh_pending: GithubDevice.Code? = nil
   local pending_until, polled_at = 0, 0
@@ -2340,7 +2340,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       end
     end
   end
-  -- The page's events and the server's own, in a file of their own beside settings.db ([`build.agent_events`]).
+  -- The page's events and the server's own, in a file of their own beside settings.db ([`cosmic.agent.web.events`]).
   local events: Events.Store? = nil
   if kept_path ~= nil then
     local opened, why = Events.open(Fs.dirname(kept_path) .. "/events.db", r.complain)
@@ -2408,7 +2408,7 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "build.agent_test", "build.agent_held_test", "build.agent_serve_test" },
+  tests = { "build.agent_test", "build.agent_held_test", "cosmic.agent.web.serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",

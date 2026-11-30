@@ -5,7 +5,7 @@
 // The pace follows the stream: a steady rate, faster when words wait, so the reveal is never far behind.
 // It is on unless <html data-reveal> is "off" (the /reveal function, kept in a cookie) or the reader asks for
 // less motion. Replays and reloads come as messages, not deltas, so they show at once.
-// To remove it: delete this file, its <script> in index.html, its FILES row in agent_serve.tl, and the
+// To remove it: delete this file, its <script> in index.html, its FILES row in cosmic/agent/web/serve.tl, and the
 // "Word reveal" block of app.css.
 (() => {
   let live = document.getElementById("live");

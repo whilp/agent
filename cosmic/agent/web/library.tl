@@ -5,6 +5,7 @@
 --- it, and an open runs the migrations, which a read need not run again. A call that fails lets its handle go, so the
 --- next call opens it afresh. The list of sessions, the projects and which settings are set are kept for a moment
 --- ([`Library.FRESH_NS`]): the page asks for them several times a request; a change made here drops them at once.
+--- @public
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -16,8 +17,8 @@ local OpenRouter = require("cosmic.agent.openrouter")
 local Sessions = require("cosmic.agent.sessions")
 local Settings = require("cosmic.agent.settings")
 local Sqlite = require("cosmic.sqlite")
-local Serve = require("build.agent_serve")
-local Usage = require("build.agent_usage")
+local Serve = require("cosmic.agent.web.serve")
+local Usage = require("cosmic.agent.web.usage")
 
 local record Library
   --- What [`Library.new`] takes.

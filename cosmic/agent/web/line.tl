@@ -1,13 +1,13 @@
 --- The line: the composer's "/" calls. A line that starts with "/" names a function, then its arguments; the
 --- rows over the composer are the functions whose names fit, or once a space follows a name, that function's
---- argument values. They are the palette's own rows ([`build.agent_palette`]), sorted under the function they
+--- argument values. They are the palette's own rows ([`cosmic.agent.web.palette`]), sorted under the function they
 --- belong to, so the palette and the line offer the same things.
 ---
 --- [`Line.items`] is pure: the rows for a line, and the words to search them with.
 
-local Keys = require("build.agent_keys")
-local Palette = require("build.agent_palette")
-local type View = require("build.agent_view")
+local Keys = require("cosmic.agent.web.keys")
+local Palette = require("cosmic.agent.web.palette")
+local type View = require("cosmic.agent.web.view")
 
 local record Line
   --- A function the line offers.

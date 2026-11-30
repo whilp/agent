@@ -5,6 +5,7 @@
 --- cosmic.agent maps to the current Claude ids. The other rows are OpenRouter ids (`vendor/name`) and
 --- need OPENROUTER_API_KEY. Check an id against https://openrouter.ai/api/v1/models; the picker also
 --- flags an id that the live list does not have.
+--- @public
 
 local record Models
   record Row

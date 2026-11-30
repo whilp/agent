@@ -1,6 +1,6 @@
---- The page's key table and the reader's own keys ([`build.agent_keys`]).
+--- The page's key table and the reader's own keys ([`cosmic.agent.web.keys`]).
 
-local Keys = require("build.agent_keys")
+local Keys = require("cosmic.agent.web.keys")
 
 local function test_a_key_is_modifiers_then_a_name_or_one_sign()
   for _, ok in ipairs({ "ArrowUp", "C-p", "S-Space", "G", "/", "M-k", "C-A-x", "F5" }) do assert(Keys.valid(ok), ok) end

@@ -13,14 +13,14 @@
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
-local Models = require("build.agent_models")
+local Models = require("cosmic.agent.web.models")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
-local Highlight = require("build.agent_highlight")
+local Highlight = require("cosmic.agent.web.highlight")
 local Show = require("cosmic.agent.show")
 local Time = require("cosmic.time")
-local plural = require("build.plural")
-local human = require("build.human")
+local String = require("cosmic.string")
+local human = require("cosmic.agent.web.human")
 
 local record View
   --- A proposal not yet answered: its id, what it would do, and why the session asks.
@@ -155,7 +155,7 @@ local record View
     cmd?: string
     arg?: string
     disabled?: boolean
-    --- A row of the line ([`build.agent_line`]) that puts this text in the composer, not a request.
+    --- A row of the line ([`cosmic.agent.web.line`]) that puts this text in the composer, not a request.
     fill?: string
     --- What Tab puts in the line for this row, shell style ("/model claude-haiku-4-5"), where it is not `fill`.
     mut complete?: string
@@ -644,7 +644,7 @@ end
 function View.meter(state: View.State): string
   local target = if state.target > 0 then state.target else 250000 end
   local pct = if state.context > 0 then math.floor(100 * state.context / target + 0.5) else -1 end
-  local ctx_title = "context: " .. human.exact(state.context) .. " " .. plural.noun(state.context, "token") .. "; the target is " .. human.exact(target) .. " (setting CONTEXT_TARGET)"
+  local ctx_title = "context: " .. human.exact(state.context) .. " " .. human.noun(state.context, "token") .. "; the target is " .. human.exact(target) .. " (setting CONTEXT_TARGET)"
   local ctx = '<span id="st-ctx" hx-swap-oob="true" title="' .. esc(ctx_title) .. '"' ..
       (if pct < 0 then " hidden" elseif pct >= 100 then ' class="warn"' else "" end) ..
       '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" opacity=".3"/>' ..
@@ -689,7 +689,7 @@ function View.meta(state: View.State): string
   -- The model and effort as data, for a script that asks (the composer bar's buttons are View.chips).
   return '<span id="meta" hx-swap-oob="true" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) ..
     '" data-model="' .. Html.raw_attr(Html.escape_attr(state.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.model))) ..
-    '"' .. (if state.tokens > 0 then ' title="' .. human.exact(state.tokens) .. " " .. plural.noun(state.tokens, "token") .. '"' else "" end) .. '>' .. table.concat(spans) .. "</span>" ..
+    '"' .. (if state.tokens > 0 then ' title="' .. human.exact(state.tokens) .. " " .. human.noun(state.tokens, "token") .. '"' else "" end) .. '>' .. table.concat(spans) .. "</span>" ..
     View.chips(state.model, state.effort, false) .. View.meter(state)
 end
 
@@ -982,7 +982,7 @@ function View.actions_name(n: integer, done: boolean, failures?: integer, secs?:
   local bits: mut {string} = {}
   if failures ~= nil and failures > 0 then bits[#bits + 1] = tostring(failures) .. " failed" end
   if secs ~= nil and secs >= 0 then bits[#bits + 1] = View.took(secs) end
-  return "Ran " .. plural.count(n, "action") .. (if #bits > 0 then " (" .. table.concat(bits, ", ") .. ")" else "" end)
+  return "Ran " .. String.counted(n, "action") .. (if #bits > 0 then " (" .. table.concat(bits, ", ") .. ")" else "" end)
 end
 
 function View.took(secs: integer): string
@@ -1111,9 +1111,9 @@ local function failure_cell(f: View.Failure, mode: string, oob?: boolean, retry?
   local cls = if mode == "retrying" then "running" elseif mode == "recovered" then "ok" else "bad" end
   local st = if mode == "retrying" then "…" elseif mode == "recovered" then "✓" else "✗" end
   local head = if mode == "retrying" then "Retrying" elseif mode == "recovered" then "Recovered after retry" else f.head end
-  local tries = if f.tries > 1 then '<span class="meta">' .. plural.count(f.tries, "try", "tries") .. "</span>" else "" end
+  local tries = if f.tries > 1 then '<span class="meta">' .. String.counted(f.tries, "try", "tries") .. "</span>" else "" end
   if mode == "recovered" then
-    tries = '<span class="meta">' .. esc(f.head) .. (if f.tries > 1 then ", " .. plural.count(f.tries, "try", "tries") else "" end) .. "</span>"
+    tries = '<span class="meta">' .. esc(f.head) .. (if f.tries > 1 then ", " .. String.counted(f.tries, "try", "tries") else "" end) .. "</span>"
   end
   local acts = ""
   if mode == "failed" then
@@ -1509,7 +1509,7 @@ function View.render_object(state: View.State, object: {string: Json.Value}): {V
     state.open = 0
     return log(bad(Json.string_of(object["error"]) or "error"))
   elseif kind == "large" then
-    return log(note("(an event of " .. plural.count(Json.integer_of(object["bytes"]) or 0, "byte") .. " was not sent)"))
+    return log(note("(an event of " .. String.counted(Json.integer_of(object["bytes"]) or 0, "byte") .. " was not sent)"))
   elseif kind == "propose" then
     state.open = 0
     local _, summary = proposal_what(object)
@@ -1818,7 +1818,7 @@ function View.info(r: View.Row): string
   fact("started", r.started)
   fact("messages", human.number(r.messages), tostring(r.messages))
   fact("cost", if r.cost > 0 then string.format("$%.2f", r.cost) else "" end)
-  fact("context", if r.context > 0 then human.count(r.context, "token") else "" end, plural.count(r.context, "token"))
+  fact("context", if r.context > 0 then human.count(r.context, "token") else "" end, String.counted(r.context, "token"))
   fact("under", if r.parent ~= nil then "#" .. tostring(r.parent) else "" end)
   table.insert(out, "</dl>")
   if r.first ~= "" then table.insert(out, '<div class="sfirst">' .. esc(r.first) .. "</div>") end
@@ -2248,7 +2248,7 @@ end
 function View.fn_projects(projects: {View.Project}): string
   local out: mut {string} = { '<div class="flist">' }
   for _, p in ipairs(projects) do
-    local meta = plural.count(p.sessions, "session") .. (if p.here then " · here" else "" end)
+    local meta = String.counted(p.sessions, "session") .. (if p.here then " · here" else "" end)
     table.insert(out, '<a class="frow" href="/p/' .. tostring(p.id) .. '"><span class="sid ref">' .. esc(p.key or tostring(p.id)) ..
         '</span><span class="ft">' .. esc(p.name) .. '</span><span class="fm">' .. esc(meta) .. "</span></a>")
   end

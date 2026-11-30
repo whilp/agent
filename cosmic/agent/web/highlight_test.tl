@@ -1,6 +1,6 @@
---- Syntax highlighting for the page of `cosmic agent serve` ([`build.agent_highlight`]).
+--- Syntax highlighting for the page of `cosmic agent serve` ([`cosmic.agent.web.highlight`]).
 
-local Highlight = require("build.agent_highlight")
+local Highlight = require("cosmic.agent.web.highlight")
 
 local function test_teal_is_colored_by_the_lexer_and_escaped()
   local html = Highlight.code("teal", 'local s = "<a>" -- a note\nprint(#s, true, Host.read(1.5))')

@@ -8,8 +8,8 @@ local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
-local Serve = require("build.agent_serve")
-local Events = require("build.agent_events")
+local Serve = require("cosmic.agent.web.serve")
+local Events = require("cosmic.agent.web.events")
 local type Sessions = require("cosmic.agent.sessions")
 
 local port = math.tointeger(tonumber(arg[1] or "8099")) or 8099

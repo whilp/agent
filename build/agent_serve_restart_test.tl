@@ -1,4 +1,4 @@
---- `cosmic agent serve --restart-file` ([`build.agent_serve`]): a supervisor's
+--- `cosmic agent serve --restart-file` ([`cosmic.agent.web.serve`]): a supervisor's
 --- reload by a file, which serve consumes, ending its rpc child, before it exits 0.
 --- A module of its own, since it starts the tool and its child (a program and
 --- loopback), which the page's other tests do not.

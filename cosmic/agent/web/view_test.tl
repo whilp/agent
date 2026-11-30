@@ -1,8 +1,8 @@
---- The HTML of the page of `cosmic agent serve` ([`build.agent_view`]).
+--- The HTML of the page of `cosmic agent serve` ([`cosmic.agent.web.view`]).
 
 local Json = require("cosmic.json")
 local Time = require("cosmic.time")
-local View = require("build.agent_view")
+local View = require("cosmic.agent.web.view")
 
 local function test_text_is_escaped_and_cut_at_a_characters_edge()
   assert(View.escape("<a href='x'>&</a>") == "&lt;a href=&#39;x&#39;&gt;&amp;&lt;/a&gt;", View.escape("<a href='x'>&</a>"))
@@ -690,4 +690,18 @@ local function test_opened_boxes_and_the_new_line()
   local unread = parts:find('<div id="unread" class="unread" data-after="200">New</div>', 1, true)
   assert(unread ~= nil and unread < (parts:find('<div class="msg assistant md">', 1, true) or 0) and unread > (parts:find('id="t-a"', 1, true) or 0), parts)
   assert(table.concat(View.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 300)):find("unread", 1, true) == nil)
+end
+
+--- A proposal puts its OK? bar in the line, out of band, the newest one waiting; an answer takes it away.
+local function test_the_ok_bar_is_the_newest_proposal_waiting()
+  local state = View.new()
+  local first = View.render(state, '{"type":"propose","id":3,"kind":"session","task":"say hi","reason":"to try it"}')[1]!.data
+  assert(first:find('<div id="ask" hx-swap-oob="true" data-proposal="3"><span class="okq">OK?</span><span class="asktext"><span class="what">start a session: say hi</span><span class="why">to try it</span></span>', 1, true) ~= nil, first)
+  assert(first:find([[hx-vals='{"cmd":"approve","arg":"3"}'>Run</button>]], 1, true) ~= nil, first)
+  local second = View.render(state, '{"type":"propose","id":4,"kind":"restart"}')[1]!.data
+  assert(second:find('data-proposal="4"', 1, true) ~= nil, second)
+  local answered = View.render(state, '{"type":"proposal","id":4,"status":"approved"}')[1]!.data
+  assert(answered:find('data-proposal="3"', 1, true) ~= nil, answered)
+  local none = View.render(state, '{"type":"proposal","id":3,"status":"denied"}')[1]!.data
+  assert(none:find('<div id="ask" hx-swap-oob="true" hidden></div>', 1, true) ~= nil, none)
 end

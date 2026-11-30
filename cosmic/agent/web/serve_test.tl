@@ -1,4 +1,4 @@
---- The page of `cosmic agent serve` ([`build.agent_serve`]): who may open it,
+--- The page of `cosmic agent serve` ([`cosmic.agent.web.serve`]): who may open it,
 --- what a command must come with, and what a page that loads late is given.
 
 local Codec = require("cosmic.codec")
@@ -6,9 +6,9 @@ local Hash = require("cosmic.hash")
 local Time = require("cosmic.time")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
-local Serve = require("build.agent_serve")
-local Usage = require("build.agent_usage")
-local Events = require("build.agent_events")
+local Serve = require("cosmic.agent.web.serve")
+local Usage = require("cosmic.agent.web.usage")
+local Events = require("cosmic.agent.web.events")
 local type Sessions = require("cosmic.agent.sessions")
 local type Config = require("cosmic.agent.config")
 local Stream = require("cosmic.stream")
@@ -1877,7 +1877,7 @@ local function test_reads_and_opened_boxes_are_kept_and_each_page_has_an_id()
     assert(first:find('<span id="page" hidden data%-page="[%w]+" hx%-swap%-oob="true"></span>') ~= nil, first)
   end)
   -- A server built afresh draws the box as the reader left it.
-  local View = require("build.agent_view")
+  local View = require("cosmic.agent.web.view")
   View.opened = {}
   Web.with_client(fixture(library).built.app, function(_client: Web.TestClient)
     assert(View.opened["t-t1:code"] == false)
@@ -1898,7 +1898,7 @@ local function test_a_prompt_carries_the_readers_local_time()
     local sent = fx.sent[#fx.sent] or ""
     assert(sent:find("hi\\n\\n[sent ", 1, true) ~= nil and sent:find("America/Los_Angeles]", 1, true) ~= nil, sent)
   end)
-  local View = require("build.agent_view")
+  local View = require("cosmic.agent.web.view")
   assert(View.user("hi\n\n[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]") == '<div class="msg user">hi</div>')
 end
 

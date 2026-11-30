@@ -1,8 +1,8 @@
---- The rows of the command palette ([`build.agent_palette`]).
+--- The rows of the command palette ([`cosmic.agent.web.palette`]).
 
 local type Json = require("cosmic.json")
-local Palette = require("build.agent_palette")
-local View = require("build.agent_view")
+local Palette = require("cosmic.agent.web.palette")
+local View = require("cosmic.agent.web.view")
 local type Sessions = require("cosmic.agent.sessions")
 
 --- What a test changes of [`input`]'s root page with nothing on.

@@ -1,14 +1,14 @@
 --- The rows of the command palette of `cosmic agent serve`: what a page may do now, in the order it shows them.
 ---
 --- [`Palette.items`] is a pure function of a [`Palette.Input`], the state serve reads for one request (the
---- page's live session, the live tree, the kept sessions, what the server may do). [`build.agent_view`]'s
+--- page's live session, the live tree, the kept sessions, what the server may do). [`cosmic.agent.web.view`]'s
 --- [`View.palette`] searches and draws the rows; serve's `/ui/do` runs the `post` ones.
 
 local Json = require("cosmic.json")
-local Models = require("build.agent_models")
-local View = require("build.agent_view")
-local plural = require("build.plural")
-local human = require("build.human")
+local Models = require("cosmic.agent.web.models")
+local View = require("cosmic.agent.web.view")
+local String = require("cosmic.string")
+local human = require("cosmic.agent.web.human")
 local type Sessions = require("cosmic.agent.sessions")
 
 local record Palette
@@ -48,7 +48,7 @@ local record Palette
     --- Whether every message shows its time ("on") or only on hover and on the marked prompt ("off", the default),
     --- from the page's cookie.
     times?: string
-    --- The AGENT_KEYS setting: the reader's own keys ([`build.agent_keys`]).
+    --- The AGENT_KEYS setting: the reader's own keys ([`cosmic.agent.web.keys`]).
     keys?: string
     --- How times are written: "12", "24", or "" (the locale's own), from the page's cookie.
     clock?: string
@@ -79,7 +79,7 @@ local record Palette
     can_archive: boolean
     can_rename: boolean
     can_spawn: boolean
-    --- Whether the server keeps events ([`build.agent_events`]): the Events row shows them.
+    --- Whether the server keeps events ([`cosmic.agent.web.events`]): the Events row shows them.
     events?: boolean
     --- The projects, the page's marked `here`; nil or empty where the server keeps none.
     projects?: {Palette.Project}
@@ -125,7 +125,7 @@ local function detail(m?: {string: Json.Value}): {string}
   return out
 end
 
---- The Model rows: a free id typed after "model", the short list (build/agent_models.tl), and OpenRouter's whole
+--- The Model rows: a free id typed after "model", the short list (cosmic/agent/web/models.tl), and OpenRouter's whole
 --- list to a search inside the "model " scope. Its reply tells what each model costs and holds, and which curated
 --- ids it does not know.
 local function model_rows(input: Palette.Input, add: function(item: View.Item))
@@ -183,7 +183,7 @@ local function model_rows(input: Palette.Input, add: function(item: View.Item))
     end
   end
   if locked > 0 then
-    add({ group = "Model", label = plural.count(locked, "more model"), hint = "add an OpenRouter key",
+    add({ group = "Model", label = String.counted(locked, "more model"), hint = "add an OpenRouter key",
       words = "openrouter key luna sol neon unlock connect", method = "post", cmd = "connect", arg = "openrouter" })
   end
   if picking and searching then
@@ -285,7 +285,7 @@ function Palette.items(input: Palette.Input): {View.Item}
   -- The other projects: each opens its meta session's page.
   for _, one in ipairs(input.projects or {}) do
     if not one.here then
-      add({ group = "Project", label = one.name, hint = plural.count(one.sessions, "session"),
+      add({ group = "Project", label = one.name, hint = String.counted(one.sessions, "session"),
         words = "project switch go open", method = "get", url = "/p/" .. tostring(one.id), target = "#past" })
     end
   end

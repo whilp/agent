@@ -1,8 +1,6 @@
 --- Big numbers in short form for people to read: 16934 is 17k, 1234567 is 1.2M. Under 1000 the
 --- number is exact. The exact number belongs in a `title` (a span's).
 
-local plural = require("build.plural")
-
 local record human
 end
 
@@ -33,7 +31,7 @@ end
 
 --- `n` with its noun, short: "17k tokens", "1 token".
 function human.count(n: integer, singular: string, several?: string): string
-  return human.number(n) .. " " .. plural.noun(n, singular, several)
+  return human.number(n) .. " " .. human.noun(n, singular, several)
 end
 
 --- A count of tokens, short: "850 tok", "3.7 ktok", "1.2 Mtok".
@@ -50,6 +48,11 @@ function human.exact(n: integer): string
   local out = text:reverse():gsub("(%d%d%d)", "%1,"):reverse()
   if out:sub(1, 1) == "," then out = out:sub(2) end
   return (if n < 0 then "-" else "" end) .. out
+end
+
+--- `singular`, or its plural (an `s` added, or `several`), as `count` asks: for a line that writes the number itself.
+function human.noun(count: integer, singular: string, several?: string): string
+  return if count == 1 then singular else several or singular .. "s" end
 end
 
 return human

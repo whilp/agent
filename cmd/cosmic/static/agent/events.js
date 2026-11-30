@@ -1,6 +1,6 @@
 "use strict";
 // Events: what the page does and how fast, sent to the server in batches (POST /events/batch), which keeps
-// them in events.db (build/agent_events.tl) and shows them at /events/view. Nothing here is per element:
+// them in events.db (cosmic/agent/web/events.tl) and shows them at /events/view. Nothing here is per element:
 // one set of listeners on the document names whatever was used.
 //   - An element's name is its data-a attribute where it (or an element around it) has one, else its tag,
 //     id or first class, after the nearest container with an id ("results>button.item"). data-a="off" on an

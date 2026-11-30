@@ -26,6 +26,7 @@
 --- browser opens (`https://pi.example.ts.net`): its host is taken as a Host
 --- too, its Origin as the page's, the printed URL is at it, and an https
 --- origin gives a Secure cookie.
+--- @public
 
 local Child = require("cosmic.child")
 local Config = require("cosmic.agent.config")
@@ -37,16 +38,16 @@ local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
-local Keys = require("build.agent_keys")
-local Line = require("build.agent_line")
-local Palette = require("build.agent_palette")
-local Tutorial = require("build.agent_tutorial")
-local Usage = require("build.agent_usage")
-local Events = require("build.agent_events")
+local Keys = require("cosmic.agent.web.keys")
+local Line = require("cosmic.agent.web.line")
+local Palette = require("cosmic.agent.web.palette")
+local Tutorial = require("cosmic.agent.web.tutorial")
+local Usage = require("cosmic.agent.web.usage")
+local Events = require("cosmic.agent.web.events")
 local OpenrouterAuth = require("cosmic.openrouter_auth")
-local View = require("build.agent_view")
+local View = require("cosmic.agent.web.view")
 local Json = require("cosmic.json")
-local plural = require("build.plural")
+local String = require("cosmic.string")
 local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
@@ -131,7 +132,7 @@ local record Serve
     --- child's config changed, or a child started); denied, it is not. True, or false and why not (it is not pending,
     --- or the session it changes is working). Nil where the page answers none.
     decide?: function(id: integer, approve: boolean): boolean, string
-    --- Where the page's events and the server's own are kept ([`build.agent_events`]); nil for none.
+    --- Where the page's events and the server's own are kept ([`cosmic.agent.web.events`]); nil for none.
     events?: Events.Store
   end
 
@@ -181,7 +182,7 @@ local record Serve
     hold?: function(name: string, value?: string): boolean, string
     --- The OpenRouter models a session may use, as [`Serve.models`] gives them; nil where none are offered.
     models?: function(): {Json.Value}?, string
-    --- What OpenRouter says of the key's budget and the account's credits ([`build.agent_usage`]), or nil and why;
+    --- What OpenRouter says of the key's budget and the account's credits ([`cosmic.agent.web.usage`]), or nil and why;
     --- the library keeps an answer for a short while. Nil where the page shows none.
     usage?: function(): Usage.Info?, string
     --- The setting `name` ([`cosmic.agent.settings`]), or the environment's: nil where neither is set.
@@ -775,7 +776,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return openrouter_waits
   end
 
-  -- The page's own events: HTML fragments (build.agent_view) of the same lines, kept the same way, one lane a
+  -- The page's own events: HTML fragments (cosmic.agent.web.view) of the same lines, kept the same way, one lane a
   -- live session. The first lane is the root session, which the command line started; each other is a child.
   local record Lane
     mut view: View.State
@@ -836,12 +837,12 @@ function Serve.build(options: Serve.Options): Serve.Built
   local root = new_lane(options.send, 0, "")
 
   -- The kept sessions, the settings set and the projects: the library keeps each for a moment, so the many reads of
-  -- one request read the store once ([`build.agent_library`]).
+  -- one request read the store once ([`cosmic.agent.web.library`]).
   local function listed(): {Sessions.Summary}
     local list, _ = options.library.list()
     return list or {}
   end
-  --- The reader's key bindings ([`build.agent_keys`]): the AGENT_KEYS setting, nil where none.
+  --- The reader's key bindings ([`cosmic.agent.web.keys`]): the AGENT_KEYS setting, nil where none.
   local function keys_value(): string?
     local value = options.library.value
     if value == nil then return nil end
@@ -1664,7 +1665,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if given == "" then
       ran(req, "/context")
       local now = context_target_now()
-      return to_log(req, "context", '<p>The session length to aim for is ' .. plural.count(now, "token") .. '. /context &lt;tokens&gt; sets it.</p>')
+      return to_log(req, "context", '<p>The session length to aim for is ' .. String.counted(now, "token") .. '. /context &lt;tokens&gt; sets it.</p>')
     end
     local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
     if n == nil or n <= 0 then
@@ -1677,7 +1678,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if changed ~= nil then changed() end
     -- Every live session's bar measures by it from now on: the next header it sends shows the new share.
     for _, lane in ipairs(lanes) do lane.view.target = n end
-    return to_log(req, "context", "<p>The session length to aim for is now " .. plural.count(n, "token") .. ".</p>")
+    return to_log(req, "context", "<p>The session length to aim for is now " .. String.counted(n, "token") .. ".</p>")
   end
 
   --- /model --default [name] and /effort --default [value]: the default of new sessions, shown, set or (as `reset`)
@@ -1858,7 +1859,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return session_of_path(current) or lane.view.session
   end
 
-  --- What the palette offers now ([`build.agent_palette`]), from what this request's page and the server hold.
+  --- What the palette offers now ([`cosmic.agent.web.palette`]), from what this request's page and the server hold.
   --- The project of the session a request's page shows.
   local function request_project(req: Web.Request): integer
     return project_of(viewing(req, lane_of(req) or root))
@@ -2226,7 +2227,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if text:match("^%s*$") and #shas == 0 then return Web.empty(204) end
       if #text > MAX_COMMAND then return ui_fail("that command is too long") end
       if #shas > MAX_IMAGES then
-        return ui_fail("at most " .. plural.count(MAX_IMAGES, "picture") .. " to a message")
+        return ui_fail("at most " .. String.counted(MAX_IMAGES, "picture") .. " to a message")
       end
       local images: mut {Json.Value} = {}
       for _, sha in ipairs(shas) do
@@ -2402,7 +2403,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       return ui_fail("not a function: /" .. name)
     end),
-    -- The line's rows ([`build.agent_line`]): `text` is what follows the composer's "/".
+    -- The line's rows ([`cosmic.agent.web.line`]): `text` is what follows the composer's "/".
     Web.get("/ui/line", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local text = if query ~= nil then Url.query_first(query, "text") or "" else "" end
@@ -2413,7 +2414,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       return ui_html(View.palette(rows.items, rows.query))
     end),
     -- The session list, and one session's detail: as fragments for htmx, as whole pages for a load.
-    -- The palette's rows for `q` ([`build.agent_palette`]): what the line's rows are drawn from, and what tests read.
+    -- The palette's rows for `q` ([`cosmic.agent.web.palette`]): what the line's rows are drawn from, and what tests read.
     Web.get("/ui/palette", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end

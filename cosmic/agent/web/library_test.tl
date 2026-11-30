@@ -1,4 +1,4 @@
-local Library = require("build.agent_library")
+local Library = require("cosmic.agent.web.library")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
 
