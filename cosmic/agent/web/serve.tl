@@ -48,6 +48,8 @@ local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Facts = require("cosmic.agent.web.facts")
 local Lane = require("cosmic.agent.web.lane")
+local Children = require("cosmic.agent.web.children")
+local Release = require("cosmic.agent.web.release")
 local Page = require("cosmic.agent.web.page")
 local Nav = require("cosmic.agent.web.nav")
 local Account = require("cosmic.agent.web.account")
@@ -64,7 +66,6 @@ local Net = require("cosmic.net")
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
-local Stream = require("cosmic.stream")
 local Url = require("cosmic.url")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
@@ -276,14 +277,7 @@ local record Serve
   end
 
   --- What takes the lines of one live child session.
-  record Feed
-    --- Takes one line of the child's standard output.
-    feed: function(line: string)
-    --- Tells the page that the child ended, and with what text.
-    finish: function(why: string)
-    --- The child's session id, 0 until it names it.
-    session: function(): integer
-  end
+  type Feed = Children.Feed
 
   --- The most events kept for a page that loads late.
   KEPT: integer
@@ -342,7 +336,7 @@ Serve.TAIL = 32 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
 Serve.OPEN_WAIT_NS = 3 * 1000 * 1000 * 1000
 Serve.DRAIN_NS = 10 * 60 * 1000 * 1000 * 1000
-Serve.START_NS = 30 * 1000 * 1000 * 1000
+Serve.START_NS = Children.START_NS
 
 --- How often a drain looks again for the turn's end.
 local DRAIN_STEP_NS <const> = 100 * 1000 * 1000
@@ -1981,45 +1975,14 @@ function Serve.main(setup: Serve.Setup): integer
   -- Whether a turn is in progress: from a command the page sends to the child's `end`.
   local busy = false
 
-  --- The `type` of a JSON line, or "".
-  local function kind_of(line: string): string
-    local object, _ = Json.decode_object(line)
-    local kind = if object ~= nil then object["type"] else nil end
-    return if kind is string then kind else "" end
-  end
-
-  -- What the root's `spawn` and `tell` events go to: set below, once the children's code is made.
-  local on_asked: function(line: string) = function(_line: string) end
-
-  --- Passes a `spawn` or `tell` line of any session of the tree to [`on_asked`], in a task of its own.
-  local function hand_on(line: string)
-    if line:find('"spawn"', 1, true) == nil and line:find('"tell"', 1, true) == nil then return end
-    local kind = kind_of(line)
-    if kind == "spawn" or kind == "tell" then Poll.spawn(function() on_asked(line) end) end
-  end
-
-  --- Gives each line of `running`'s standard output to `each` until it ends, then waits for it: how it ended,
-  --- in words for the page, its result, and why the read was cut ("" where it was not). A line past the most
-  --- the read holds ends it with the rest unread, and a child left writing to a pipe nobody reads never ends:
-  --- such a child is stopped first. `done`, where given, is called as the output ends, before the wait.
-  local function read_out(running: Child.Handle, each: function(line: string), done?: function()): string, Child.Result?, string
-    local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
-    for line in lines:each() do
-      each(line)
-    end
-    if done ~= nil then done() end
-    local cut = lines:failure()
-    if cut ~= "" then local _, _ = running:stop() end
-    local result = running:wait()
-    local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
-    return (if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end), result, cut
-  end
+  -- Where each line of the root's goes once its pump has read it: the child sessions' pool, once it is made.
+  local hand_on: function(line: string) = function(_line: string) end
 
   --- The pump of the child's lines to `built`, until it ends; then the server goes too.
   local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
-    local why, result, cut = read_out(running, function(line: string)
+    local why, result, cut = Children.read_out(running, function(line: string)
       built.feed(line)
-      if line:find('"end"', 1, true) ~= nil and kind_of(line) == "end" then busy = false end
+      if line:find('"end"', 1, true) ~= nil and Children.kind_of(line) == "end" then busy = false end
       hand_on(line)
     end)
     over = true
@@ -2050,236 +2013,6 @@ function Serve.main(setup: Serve.Setup): integer
     return true, ""
   end
 
-  -- The child sessions the page started, each its own rpc child: they end with the server.
-  local children: mut {Child.Handle} = {}
-
-  --- The send of each live child session, by its id: where a `tell` of the root goes.
-  local tells: mut {integer: function(line: string): boolean, string} = {}
-  --- What ends the process of each live child session, by its id: the session sleeps.
-  local sleepers: mut {integer: function()} = {}
-  -- Set once the root's send is made, below: where a child's report goes.
-  local report: function(text: string) = function(_text: string) end
-
-  --- The pump of a session's lines to its lane, until it ends; the server stays.
-  local function child_pump(running: Child.Handle, lane: Serve.Feed)
-    local why, _, _ = read_out(running, function(line: string)
-      lane.feed(line)
-      hand_on(line)
-    end, function() tells[lane.session()] = nil end)
-    Events.note(setup.events, "rpc", "child_exit", nil, lane.session(), { why = why })
-    lane.finish(why)
-  end
-
-  -- A server that starts again (deploy/neo/dev-reload.sh) leaves its sessions asleep: each starts again when a
-  -- session tells it something or its page opens, so no idle session holds memory.
-  --- Starts a sibling of meta session `parent` (0: the first) with `task` as its first prompt ("" for none): a new one,
-  --- in that meta session's project, or session `id` where given (one a session made, or one that ended), under its
-  --- own project's meta session. A session whose config's role is the meta session's is one: a new one is made in
-  --- `project`. Its id, or nil and why.
-  local function start_child(task: string, parent: integer, id?: integer, with?: Config.Settings, project?: integer): integer?, string
-    local built = made
-    local child_command = setup.child
-    if built == nil or over then return nil, "the server is stopping" end
-    if child_command == nil then return nil, "this server starts no child session" end
-    -- The config kept for the session, and what this start adds, hold in place of the root's flags.
-    local config: Config.Settings = {}
-    local lookup = setup.library.config
-    if id ~= nil and lookup ~= nil then
-      local kept, kept_why = lookup(id)
-      if kept == nil then return nil, kept_why end
-      config = kept
-    end
-    if with ~= nil then config = Config.merge(config, with) end
-    local words: mut {string} = {}
-    for _, word in ipairs(child_command) do
-      if id == nil or word ~= "--new" then words[#words + 1] = word end
-    end
-    local argv: mut {string} = {}
-    for _, word in ipairs(Config.apply(words, config)) do
-      argv[#argv + 1] = word
-    end
-    if id ~= nil then
-      argv[#argv + 1] = "--session"
-      argv[#argv + 1] = tostring(id)
-    end
-    if config.role == META_ROLE then
-      -- A project's meta session: it starts, tells and configures its project's sessions.
-      argv[#argv + 1] = "--children"
-      if id == nil and project ~= nil then
-        argv[#argv + 1] = "--project"
-        argv[#argv + 1] = tostring(project)
-      end
-    else
-      -- A sibling of its project's meta session: it may start sessions, tell them things, and name itself, and asks
-      -- the meta session for a config.
-      local under = if id ~= nil then built.meta_of(id) else parent end
-      if under == 0 then under = built.root() end
-      if under ~= 0 then
-        argv[#argv + 1] = "--root"
-        argv[#argv + 1] = tostring(under)
-      end
-    end
-    local started, why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
-    if started == nil then return nil, tostring(why) end
-    local running = started
-    children[#children + 1] = running
-    local gone = false
-    local function send(line: string): boolean, string
-      if gone then return false, "its process ended" end
-      local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
-      if ok == nil then return false, tostring(trouble) end
-      return true, ""
-    end
-    local function sleep()
-      local stdin = running.stdin_stream
-      if stdin ~= nil then local _, _ = stdin:close() end
-    end
-    local lane = built.lane(send, parent, task, sleep)
-    Poll.spawn(function()
-      child_pump(running, lane)
-      gone = true
-    end)
-    -- Its first event names its session, which is the page's address of it.
-    local waited = 0
-    while lane.session() == 0 and not gone do
-      if waited >= Serve.START_NS then return nil, "it named no session in time" end
-      local _, _ = Clock.sleep(DRAIN_STEP_NS)
-      waited = waited + DRAIN_STEP_NS
-    end
-    if lane.session() == 0 then return nil, "its process ended before it started" end
-    Events.note(setup.events, "rpc", "child_start", waited / 1e6, lane.session(), { woke = id ~= nil })
-    tells[lane.session()] = send
-    sleepers[lane.session()] = sleep
-    -- What a start asked is kept with the session, so the next start holds it too.
-    local keep = setup.library.set_config
-    if with ~= nil and keep ~= nil then
-      local kept, kept_why = keep(lane.session(), config)
-      if not kept then
-        say("serve: the config of #" .. tostring(lane.session()) .. " was not kept: " .. kept_why)
-      end
-    end
-    if task ~= "" then
-      local ok, trouble = send(assert(Json.encode({ type = "prompt", text = task })))
-      if not ok then return nil, "its first prompt: " .. trouble end
-    end
-    return lane.session(), ""
-  end
-
-  local function spawn(task: string, parent: integer, with?: Config.Settings): integer?, string
-    return start_child(task, parent, nil, with)
-  end
-
-  --- Changes child session `id`'s config by `diff`: what it changed, as [`Config.describe`] says, and why not. A model
-  --- or effort change goes to the live session as a command; a change to a held field ends its process and starts it
-  --- again (the caller sees that the turn is over), which runs under the new flags.
-  local function reconfigure(id: integer, diff: Config.Settings): {string}?, string
-    local lookup, keep = setup.library.config, setup.library.set_config
-    if lookup == nil or keep == nil then return nil, "this server keeps no config" end
-    local was, was_why = lookup(id)
-    if was == nil then return nil, was_why end
-    local want = Config.merge(was, diff)
-    local ok, bad = Config.check(want)
-    if not ok then return nil, bad end
-    local lines = Config.describe(was, diff)
-    local stored, stored_why = keep(id, want)
-    if not stored then return nil, stored_why end
-    local send = tells[id]
-    if send == nil then return lines, "" end
-    if Config.restarts(was, diff) then
-      local sleep = sleepers[id]
-      if sleep ~= nil then sleep() end
-      local waited = 0
-      while tells[id] ~= nil and waited < Serve.START_NS do
-        local _, _ = Clock.sleep(DRAIN_STEP_NS)
-        waited = waited + DRAIN_STEP_NS
-      end
-      if tells[id] ~= nil then return nil, "its process did not end" end
-      local owner = made
-      local parent = if owner ~= nil then owner.root() else 0 end
-      local _, why = start_child("", parent, id)
-      if why ~= "" then return nil, why end
-      return lines, ""
-    end
-    local model, effort = diff.model, diff.effort
-    if model ~= nil and model ~= was.model then
-      local _, _ = send(assert(Json.encode({ type = "model", text = model })))
-    end
-    if effort ~= nil and effort ~= was.effort then
-      local _, _ = send(assert(Json.encode({ type = "effort", text = effort })))
-    end
-    return lines, ""
-  end
-
-  --- Keeps `tool` as a release under [`Serve.Setup.releases`] and points `live` at it, `previous` at what `live` was:
-  --- the release's name (its digest's first 12 digits), or nil and why. The tool must answer `--version`.
-  local function install_release(tool: string): string?, string
-    local dir = setup.releases
-    if dir == nil then
-      return nil, "this server keeps no releases (serve --releases): it restarts on the tool it runs"
-    end
-    local ran, ran_why = Child.run({ tool, "--version" }, { timeout_ns = Clock.seconds(30), stdout = "capture" })
-    if ran == nil then return nil, tool .. " did not run: " .. tostring(ran_why) end
-    local said = ran.stdout or ""
-    local digest = said:match("^cosmic%s+(%x+)")
-    if ran.code ~= 0 or digest == nil then
-      return nil, tool .. " --version said no digest (code " .. tostring(ran.code) .. "): " .. said:sub(1, 200)
-    end
-    local id = digest:sub(1, 12)
-    local home = dir .. "/" .. id
-    local dir_made, dir_why = Fs.mkdirs(home, tonumber("700", 8))
-    if dir_made == nil then return nil, tostring(dir_why) end
-    -- A release of this digest is the same tool, and may be the one running now, which a write over it would
-    -- refuse (text file busy): it is kept as it is. A new one is written beside it and renamed in, so `live` never
-    -- names half a file.
-    local there, _ = Fs.status(home .. "/cosmic")
-    if there == nil or not there.exists then
-      local body, read_why = Fs.read(tool)
-      if body == nil then return nil, tostring(read_why) end
-      local wrote, write_why = Fs.write(home .. "/cosmic.new", body, tonumber("700", 8))
-      if wrote == nil then return nil, tostring(write_why) end
-      local moved, move_why = Fs.rename(home .. "/cosmic.new", home .. "/cosmic")
-      if moved == nil then return nil, tostring(move_why) end
-    end
-    -- Each link changes by a rename, so the supervisor never reads one half made.
-    local function point(name: string, target: string): boolean, string
-      local staged = dir .. "/" .. name .. ".new"
-      local _, _ = Fs.remove(staged)
-      local linked, link_why = Fs.symlink(target, staged)
-      if linked == nil then return false, tostring(link_why) end
-      local moved, move_why = Fs.rename(staged, dir .. "/" .. name)
-      if moved == nil then return false, tostring(move_why) end
-      return true, ""
-    end
-    local was, _ = Fs.readlink(dir .. "/live")
-    if was ~= nil and was ~= home .. "/cosmic" then
-      local ok, why = point("previous", was)
-      if not ok then return nil, "the previous link: " .. why end
-    end
-    local ok, why = point("live", home .. "/cosmic")
-    if not ok then return nil, "the live link: " .. why end
-    return id, ""
-  end
-  --- Leaves the restart request for the watcher ([`Serve.Setup.restart_file`]), which ends the turns, then the server,
-  --- on `tool` where given: a note of what it did, or nil and why.
-  local function request_restart(tool?: string): string?, string
-    local path = setup.restart_file
-    if path == nil then
-      return nil, "this server was started without --restart-file: nothing would start it again"
-    end
-    local note = "the server restarts once the turns end"
-    if tool ~= nil and tool ~= "" then
-      local id, why = install_release(tool)
-      if id == nil then return nil, why end
-      note = "release " .. id .. " is live; " .. note
-    end
-    local ok, why = Fs.write(path, "")
-    if not ok then return nil, "the restart file: " .. tostring(why) end
-    return note, ""
-  end
-  local decide: function(id: integer, approve: boolean): boolean, string = function(_id: integer, _approve: boolean): boolean, string
-    return false, "this server keeps no proposal"
-  end
-
   --- Passes one line to the root's child.
   local function send_root(line: string): boolean, string
     local running = child
@@ -2290,141 +2023,35 @@ function Serve.main(setup: Serve.Setup): integer
     local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
     if ok == nil then return false, tostring(trouble) end
     -- Only a turn's start makes it busy: a command between turns (model, effort, clear) has no end to wait for.
-    local kind = kind_of(line)
+    local kind = Children.kind_of(line)
     if kind == "prompt" or kind == "steer" or kind == "follow_up" or kind == "resume" then
       busy = true
     end
     return true, ""
   end
 
-  --- What a `spawn` or `tell` event of a session of the tree asks: a child of the root started, or a prompt sent
-  --- to the root or a child, which begins "[from #<ref>]" ("[from #web/2]") to name the session that sent it.
-  local function asked(line: string)
-    local object, _ = Json.decode_object(line)
-    if object == nil then return end
-    local kind, given, sender = object["type"], object["id"], object["from"]
-    local said = if object["task"] ~= nil then object["task"] else object["text"] end
-    local id = if given is number then math.tointeger(given) else nil end
-    local from = if sender is number then math.tointeger(sender) else nil end
-    if id == nil or not (said is string) then return end
-    local text = said
-    -- The sender by its ref ("[from #web/2]"); "#" keeps the message's kind `from` (sessions.db's messages.kind).
-    local from_ref = object["from_ref"]
-    local sender_name = if from_ref is string and from_ref ~= "" then from_ref elseif from ~= nil then tostring(from) else "?" end
-    if kind == "tell" and from ~= nil then text = "[from #" .. sender_name .. "] " .. said end
-    local b = made
-    if b == nil then return end
-    local parent = b.root()
-    if kind == "tell" and id == parent then
-      local ok, trouble = send_root(assert(Json.encode({ type = "prompt", text = text })))
-      if not ok then
-        say("serve: a message from #" .. tostring(from or 0) .. " did not reach the root: " .. trouble)
-      end
-      return
-    end
-    if kind == "spawn" then
-      local _, why = start_child(text, parent, id)
-      if why ~= "" then report("[child #" .. tostring(id) .. "] did not start: " .. why) end
-      return
-    end
-    local send = tells[id]
-    if send == nil then
-      -- A child that ended (or a server that started again) is started again, and the prompt is its first.
-      local _, why = start_child(text, parent, id)
-      if why ~= "" then report("[child #" .. tostring(id) .. "] did not start again: " .. why) end
-      return
-    end
-    local ok, trouble = send(assert(Json.encode({ type = "prompt", text = text })))
-    if not ok then report("[child #" .. tostring(id) .. "] was not told: " .. trouble) end
+  --- Leaves the restart request for the watcher, on `tool` where given ([`Release.request`]).
+  local function request_restart(tool?: string): string?, string
+    return Release.request(setup.restart_file, setup.releases, tool)
   end
 
-  on_asked = asked
-
-  --- Answers proposal `id`: see [`Serve.Options`] `decide`. The root is told, and the card in its log answers.
-  decide = function(id: integer, approve: boolean): boolean, string
-    local get, resolve = setup.library.proposal, setup.library.resolve
-    local owner = made
-    if get == nil or resolve == nil or owner == nil then
-      return false, "this server keeps no proposal"
-    end
-    local one, one_why = get(id)
-    if one == nil then return false, one_why end
-    if one.status ~= "pending" then
-      return false, "proposal " .. tostring(id) .. " is " .. one.status
-    end
-    local diff, diff_why = Config.decode(one.config)
-    if diff == nil then return false, diff_why end
-    local status, note = "denied", ""
-    if approve then
-      status = "approved"
-      local target = one.target
-      if one.kind == "change" and target ~= nil then
-        local lookup = setup.library.config
-        local was: Config.Settings = {}
-        if lookup ~= nil then
-          local kept, _ = lookup(target)
-          if kept ~= nil then was = kept end
-        end
-        if Config.restarts(was, diff) and owner.busy_of(target) then
-          return false, "session #" .. tostring(target) .. " is working: approve once its turn ends"
-        end
-        local lines, why = reconfigure(target, diff)
-        if lines == nil then
-          status, note = "failed", why
-        else
-          note = table.concat(lines, "; ")
-        end
-      elseif one.kind == "restart" then
-        -- The request is left now; the watcher ends the turns first, and this answer's own with them.
-        local done, why = request_restart(one.task)
-        if done ~= nil then note = done else status, note = "failed", why end
-      elseif one.kind == "project" then
-        -- A project, and its meta session, which starts at once so its page is there.
-        local make = setup.library.new_project
-        local p, why: integer?, string = nil, "this server makes no project"
-        if make ~= nil then p, why = make(one.task) end
-        if p == nil then
-          status, note = "failed", why
-        else
-          local meta, meta_why = start_child("", 0, nil, { role = META_ROLE }, p)
-          note = "made project " .. tostring(p) ..
-            (if meta ~= nil then ", its meta session #" .. tostring(meta) else "; its meta session did not start: " .. meta_why end)
-        end
-      else
-        -- In the project of the meta session that asked.
-        local started, why = start_child(one.task, one.session, nil, diff)
-        if started == nil then
-          status, note = "failed", why
-        else
-          note = "started #" .. tostring(started)
-        end
-      end
-    end
-    local done, done_why = resolve(id, status, note)
-    if not done then return false, done_why end
-    -- The meta session that asked is told, and the card in its log answers: the root's, or another project's.
-    local line = Json.encode({ type = "proposal", id = id, status = status, note = note })
-    local answer = "[proposal #" .. tostring(id) .. "] " .. status .. (if note ~= "" then ": " .. note else "" end)
-    local asker = tells[one.session]
-    if one.session ~= owner.root() and asker ~= nil then
-      if line ~= nil then owner.feed_of(one.session, line) end
-      local _, _ = asker(assert(Json.encode({ type = "prompt", text = answer })))
-    elseif one.session ~= owner.root() then
-      -- Another project's meta session that went to sleep since it asked: it starts again with the answer as its first
-      -- prompt, as a `tell` to it would, not the root's (whose log has no such card).
-      local _, why = start_child(answer, 0, one.session)
-      if why ~= "" then
-        say("serve: the answer to proposal #" .. tostring(id) .. " did not reach #" .. tostring(one.session) .. ": " .. why)
-      end
-    else
-      if line ~= nil then owner.feed(line) end
-      report(answer)
-    end
-    return true, ""
-  end
+  -- The child sessions the page started, each its own rpc child: they end with the server ([`cosmic.agent.web.children`]).
+  local pool = Children.new{
+    command = setup.child, say = say, events = setup.events, send_root = send_root, restart = request_restart,
+    over = function(): boolean return over end,
+    host = function(): Children.Host?
+      local b = made
+      if b == nil then return nil end
+      return { lane = b.lane, root = b.root, meta_of = b.meta_of, busy_of = b.busy_of, feed = b.feed, feed_of = b.feed_of }
+    end,
+    config = setup.library.config, set_config = setup.library.set_config, proposal = setup.library.proposal,
+    resolve = setup.library.resolve, new_project = setup.library.new_project,
+  }
+  local start_child = pool.start
+  hand_on = pool.hand_on
 
   local built = Serve.build{
-    spawn = if setup.child ~= nil then spawn else nil end,
+    spawn = if setup.child ~= nil then pool.spawn else nil end,
     found = if setup.child ~= nil then function(project: integer): integer?, string
       return start_child("", 0, nil, { role = META_ROLE }, project)
     end else nil end,
@@ -2433,9 +2060,9 @@ function Serve.main(setup: Serve.Setup): integer
       if why ~= "" then return false, why end
       return true, ""
     end else nil end,
-    reconfigure = if setup.child ~= nil then reconfigure else nil end,
+    reconfigure = if setup.child ~= nil then pool.reconfigure else nil end,
     restart = if setup.restart_file ~= nil then request_restart else nil end,
-    decide = if setup.child ~= nil then function(id: integer, approve: boolean): boolean, string return decide(id, approve) end else nil end,
+    decide = if setup.child ~= nil then pool.decide else nil end,
     token = token,
     port = port,
     library = setup.library,
@@ -2453,10 +2080,6 @@ function Serve.main(setup: Serve.Setup): integer
     send = send_root,
   }
   made = built
-  report = function(text: string)
-    local ok, trouble = send_root(assert(Json.encode({ type = "prompt", text = text })))
-    if not ok then say("serve: a child's report did not reach the root: " .. trouble) end
-  end
   local failed = ""
   local listener = Net.tcp(setup.bind or "127.0.0.1", port)
   if socket ~= nil then
@@ -2542,10 +2165,7 @@ function Serve.main(setup: Serve.Setup): integer
                 -- The rpc children end as at a signal: their input closes, so the pump's read
                 -- ends, and with it `over` and every task that waits on it. A signal reaches
                 -- them; this file does not, and serve would wait on them for good.
-                for _, one in ipairs(children) do
-                  local stdin = one.stdin_stream
-                  if stdin ~= nil then local _, _ = stdin:close() end
-                end
+                pool.close()
                 local running = child
                 if running ~= nil then
                   local stdin = running.stdin_stream
@@ -2591,11 +2211,7 @@ function Serve.main(setup: Serve.Setup): integer
     if stdin ~= nil then local _, _ = stdin:close() end
     local _, _ = running:close()
   end
-  for _, one in ipairs(children) do
-    local stdin = one.stdin_stream
-    if stdin ~= nil then local _, _ = stdin:close() end
-    local _, _ = one:close()
-  end
+  pool.stop()
   if guard ~= nil then local _, _ = guard:release() end
   local kept_events = setup.events
   if kept_events ~= nil then local _, _ = Events.flush(kept_events) end
