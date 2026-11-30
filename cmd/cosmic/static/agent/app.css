@@ -131,6 +131,8 @@ header#top > span:empty:not(#link) { display: none; }
 main#scroller, #past { --pad-top: 20px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 32px; overscroll-behavior: contain;
   padding: 20px max(16px, calc((100% - var(--col)) / 2)) 28px; }
 #log { display: contents; }
+/* A log that came with the page shows once app.js has put it at its end, so no frame shows its top. */
+html:not(.ready) #log { display: none; }
 main#scroller > *, #log > *, #past > * { flex-shrink: 0; }
 #past:empty { display: none; }
 body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { display: none !important; }

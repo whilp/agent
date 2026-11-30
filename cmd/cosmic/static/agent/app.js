@@ -60,7 +60,8 @@ function follow() {
   };
   following = requestAnimationFrame(step);
 }
-// A page whose log came with it (the server's first paint) opens at its end.
+// A page whose log came with it (the server's first paint) shows it now, at its end (app.css hides it till then).
+document.documentElement.classList.add("ready");
 scroller.scrollTop = goal();
 // Our own easing fires scroll events too; they must not decide whether the reader is at the end.
 document.addEventListener("scroll", (ev) => { if (ev.target !== scroller || following) return; stuck = atEnd(); jump.hidden = stuck; }, { passive: true, capture: true });

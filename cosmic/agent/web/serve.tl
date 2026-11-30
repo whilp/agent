@@ -49,12 +49,13 @@ local String = require("cosmic.string")
 local Facts = require("cosmic.agent.web.facts")
 local Lane = require("cosmic.agent.web.lane")
 local Children = require("cosmic.agent.web.children")
+local Commands = require("cosmic.agent.web.commands")
+local Pictures = require("cosmic.agent.web.pictures")
 local Release = require("cosmic.agent.web.release")
 local Page = require("cosmic.agent.web.page")
 local Nav = require("cosmic.agent.web.nav")
 local Account = require("cosmic.agent.web.account")
 local FILES = Page.FILES
-local PREFS = Page.PREFS
 local prefs_of = Page.prefs_of
 local page = Page.render
 local version = Page.version
@@ -359,23 +360,8 @@ local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmani
 --- The paths whose requests are not timed: the page's polling and its event batches (its files, with a dot, neither).
 local UNTIMED <const>: {string: boolean} = { ["/version"] = true, ["/events/batch"] = true }
 local MAX_COMMAND <const> = 256 * 1024
---- The most pictures to a message, and the bytes of pictures the server keeps for the page.
-local record Picture
-  media: string
-  data: string
-end
-
+--- The most pictures to a message.
 local MAX_IMAGES <const> = 6
-local IMAGE_CACHE <const> = 96 * 1024 * 1024
-
---- The media type of a picture from its first bytes, or nil where it is none the model takes.
-local function sniff_image(bytes: string): string?
-  if bytes:sub(1, 3) == "\255\216\255" then return "image/jpeg" end
-  if bytes:sub(1, 8) == "\137PNG\r\n\26\n" then return "image/png" end
-  if bytes:sub(1, 4) == "GIF8" then return "image/gif" end
-  if bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 12) == "WEBP" then return "image/webp" end
-  return nil
-end
 
 --- An event whose line is too long for the page, as a small one that says so.
 local function stub(line: string): string
@@ -1038,45 +1024,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     return form
   end
 
-  -- The pictures of the page, by the SHA-256 of their bytes: what the composer uploaded, and what a kept session holds
-  -- (the page asks for it by the sha its events carry). The oldest go when the cache is over IMAGE_CACHE bytes.
-  local pictures: mut {string: Picture} = {}
-  local picture_order: mut {string} = {}
-  local picture_bytes = 0
-  local function remember_picture(media: string, data: string): string
-    local sha = Hash.hex_sha256(data)
-    if pictures[sha] == nil then
-      pictures[sha] = { media = media, data = data }
-      picture_order[#picture_order + 1] = sha
-      picture_bytes = picture_bytes + #data
-      while picture_bytes > IMAGE_CACHE and #picture_order > 1 do
-        local old = table.remove(picture_order, 1)
-        local gone = if old ~= nil then pictures[old] else nil end
-        if old ~= nil and gone ~= nil then
-          picture_bytes = picture_bytes - #gone.data
-          pictures[old] = nil
-        end
-      end
-    end
-    return sha
-  end
-
-  --- The images of a kept session's messages, put in the cache (so the page can ask for them).
-  local function remember_pictures(messages: {Json.Value})
-    for _, m in ipairs(messages) do
-      local message = Json.object_of(m)
-      local blocks = if message ~= nil then Json.array_of(message["content"]) else nil end
-      for _, b in ipairs(blocks or {}) do
-        local block = Json.object_of(b)
-        local source = if block ~= nil then Json.object_of(block["source"]) else nil end
-        local media = if source ~= nil then Json.string_of(source["media_type"]) else nil end
-        local data = if source ~= nil then Json.string_of(source["data"]) else nil end
-        if block ~= nil and block["type"] == "image" and media ~= nil and data ~= nil then
-          local _ = remember_picture(media, (Codec.unbase64(data)) or "")
-        end
-      end
-    end
-  end
+  -- The pictures of the page ([`cosmic.agent.web.pictures`]).
+  local pics = Pictures.new()
+  local remember_pictures = pics.remember_all
 
   local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
     if store ~= nil then
@@ -1637,7 +1587,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       local images: mut {Json.Value} = {}
       for _, sha in ipairs(shas) do
-        local held = pictures[sha]
+        local held = pics.get(sha)
         if held == nil then return ui_fail("a picture is gone from the server: add it again") end
         images[#images + 1] = { media_type = held.media, data = Codec.base64(held.data) }
       end
@@ -1655,36 +1605,6 @@ function Serve.build(options: Serve.Options): Serve.Built
       local sent = Serve.sent_line(Clock.now_ns(), zone_of(req), prefs_of(req).tz)
       if sent ~= "" then text = text .. "\n\n" .. sent end
       return ui_send(lane, if lane.facts.busy then "steer" else "prompt" end, text, images)
-    end),
-    -- A picture for the composer: its bytes as the body, its type from its first bytes. The answer is its sha, which the page makes a chip of.
-    Web.post("/ui/image", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a picture") end
-      local body, _ = req:bytes()
-      if body == nil or #body == 0 then return Web.text("no picture came\n", { status = 400 }) end
-      local media = sniff_image(body)
-      if media == nil then
-        return Web.text("that is not a jpeg, png, gif or webp picture\n", { status = 415 })
-      end
-      local sha = remember_picture(media, body)
-      -- Its chip for the composer (View.picture_chip), which names it by its sha.
-      return Web.text(View.picture_chip(sha), { headers = { ["content-type"] = "text/html; charset=utf-8", ["cache-control"] = "no-store" } })
-    end),
-    Web.get("/ui/img/:sha", function(req: Web.Request): Web.Response
-      local sha = req.params["sha"] or ""
-      local held = pictures[sha]
-      if held == nil then
-        -- A kept session's picture, after the server started again: read it from the session the page names.
-        local query, _ = req:query()
-        local given = if query ~= nil then Url.query_first(query, "s") else nil end
-        local id = id_of(given)
-        if id ~= nil then
-          local loaded, _ = options.library.load(id)
-          if loaded ~= nil then remember_pictures(loaded.messages) end
-          held = pictures[sha]
-        end
-      end
-      if held == nil then return Web.text("no such picture\n", { status = 404 }) end
-      return Web.text(held.data, { headers = { ["content-type"] = held.media, ["cache-control"] = "private, max-age=86400, immutable" } })
     end),
     -- What the page read of a session: the newest stamp it has shown, in view, while visible (times.js). Every
     -- other page of that session drops its "New" line, since the reader has seen what follows it.
@@ -1749,86 +1669,25 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       return Web.empty(204)
     end),
-    Web.post("/ui/stop", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a command") end
-      local lane = lane_for(req)
-      if lane == nil then return ui_fail("that session is not live") end
-      return ui_send(lane, "abort")
-    end),
-    Web.post("/ui/resume", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a command") end
-      local lane = lane_for(req)
-      if lane == nil then return ui_fail("that session is not live") end
-      return ui_send(lane, "resume")
-    end),
-    Web.post("/ui/do", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a command") end
-      local form = ui_form(req)
-      if form == nil then return Web.text("not a form\n", { status = 400 }) end
-      forget_list()
-      local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
-      local pref = PREFS[cmd]
-      if pref ~= nil then
-        local value, bad_value = pref.value(given)
-        if value == nil then return ui_fail(bad_value) end
-        local res = ui_html("")
-        local ok, trouble = Cookies.set(res, pref.cookie, value, { secure = secure, same_site = "Strict", path = "/",
-          max_age = if value == "" then 0 else 400 * 86400 end, http_only = false })
-        if not ok then return ui_fail(tostring(trouble)) end
-        -- The page applies it at once on this event; the next load has it from the cookie.
-        local applied, bad = Htmx.apply(res, { trigger = { { name = cmd, detail = pref.detail(value) } } })
-        if applied == nil then return ui_fail(tostring(bad)) end
-        return applied
-      end
-      local call = calls[cmd]
-      if call == nil then return ui_fail("not a command: " .. cmd) end
-      return call({ req = req, cmd = cmd, given = given })
-    end),
-    -- A function's result, for the page to add to its log: `/sessions`, `/settings`, `/events`.
-    Web.get("/ui/fn/:name", function(req: Web.Request): Web.Response
-      local name = req.params["name"] or ""
-      if name == "sessions" or name == "events" or name == "projects" then ran(req, "/" .. name) end
-      if name == "sessions" then
-        -- The page's project's sessions; /projects lists the others.
-        local p = request_project(req)
-        local list = View.fn_sessions(session_rows(false, (lane_of(req) or root).facts.session, p), Clock.now_ns() // 1000000000, zone_of(req))
-        if #projects() > 1 then
-          list = View.project_line(project_name(p)) .. list
-        end
-        return ui_html(fn_html(req, name, list))
-      elseif name == "projects" then
-        local p = request_project(req)
-        local shown: mut {View.Project} = {}
-        for _, one in ipairs(projects()) do
-          shown[#shown + 1] = { id = one.id, key = one.key, name = one.name, sessions = one.sessions, here = one.id == p }
-        end
-        return ui_html(fn_html(req, name, View.fn_projects(shown)))
-      elseif name == "events" then
-        if store == nil then return ui_fail("this server keeps no events") end
-        return ui_html(fn_html(req, name, Events.html(Events.summary(store))))
-      end
-      return ui_fail("not a function: /" .. name)
-    end),
-    -- The line's rows ([`cosmic.agent.web.line`]): `text` is what follows the composer's "/".
-    Web.get("/ui/line", function(req: Web.Request): Web.Response
-      local query, _ = req:query()
-      local text = if query ~= nil then Url.query_first(query, "text") or "" else "" end
-      local lane = lane_of(req) or root
-      local input = palette_input(req, "", lane, theme_of(req))
-      local rows = Line.items(input, text)
-      if #rows.items == 0 then return ui_html("") end
-      return ui_html(View.palette(rows.items, rows.query))
-    end),
-    -- The session list, and one session's detail: as fragments for htmx, as whole pages for a load.
-    -- The palette's rows for `q` ([`cosmic.agent.web.palette`]): what the line's rows are drawn from, and what tests read.
-    Web.get("/ui/palette", function(req: Web.Request): Web.Response
-      local query, _ = req:query()
-      local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
-      local lane = lane_of(req) or root
-      return ui_html(View.palette(Palette.items(palette_input(req, q, lane, theme_of(req))), q))
-    end),
   }
 
+  -- A picture's ([`cosmic.agent.web.pictures`]).
+  for _, r in ipairs(pics.routes(from_page, not_from_page, function(id: integer): {Json.Value}?
+    local loaded, _ = options.library.load(id)
+    return if loaded ~= nil then loaded.messages else nil end
+  end)) do
+    routes[#routes + 1] = r
+  end
+  -- The page's commands and functions ([`cosmic.agent.web.commands`]).
+  for _, r in ipairs(Commands.routes{
+    root = root, calls = calls, store = store, secure = secure,
+    fn_html = fn_html, forget_list = forget_list, from_page = from_page, lane_for = lane_for, lane_of = lane_of,
+    not_from_page = not_from_page, palette_input = palette_input, project_name = project_name, projects = projects,
+    ran = ran, request_project = request_project, session_rows = session_rows, theme_of = theme_of, ui_fail = ui_fail,
+    ui_form = ui_form, ui_html = ui_html, ui_send = ui_send, zone_of = zone_of,
+  }) do
+    routes[#routes + 1] = r
+  end
   -- The page's events and what they say ([`cosmic.agent.web.events`]).
   for _, r in ipairs(Events.routes{
     store = store, files = files, origins = { origin, origin_name, public or origin },
