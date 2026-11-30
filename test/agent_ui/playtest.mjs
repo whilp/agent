@@ -389,8 +389,8 @@ check(true, "a session's URL loads it directly");
 check(!(await p.locator("#pastbar button", { hasText: "live session" }).count()), "a session's page has no back-to-live button");
 const earlier = await p.locator("#past .msg").count();
 check(!(await p.locator("#pastbar button:has-text('Continue')").count()), "a kept session's page has no Continue button");
-check(await p.evaluate(() => document.getElementById("model-chip").textContent === document.getElementById("pastbar").dataset.name),
-  "a kept session's page shows its own model on the bar");
+check(await p.evaluate(() => document.getElementById("kept-model-chip").textContent === document.getElementById("pastbar").dataset.name) &&
+  await p.isVisible("#kept-model-chip") && !(await p.isVisible("#model-chip")), "a kept session's page shows its own model on the bar");
 await p.click("#text");
 await p.keyboard.type("/continue");
 await p.waitForSelector("#slash .item.fn >> text=/continue");

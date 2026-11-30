@@ -587,7 +587,17 @@ local function page(source: Assets.Source, name: string, content_type: string, p
         local _ = put(attr .. one .. '"', attr .. one .. "?v=" .. got.sha256:sub(1, 16) .. '"')
       end
     end
-    local _ = put("<!--past-->", past or "")
+    -- A kept session's own composer buttons come in its view out of band (View.chips), for htmx to move; a whole page
+    -- has them in their place in the bar already.
+    local shown = past or ""
+    local from = shown:find('<span id="kept-chips"', 1, true)
+    local _, to = shown:find("</svg></button></span>", from or 1, true)
+    if from ~= nil and to ~= nil then
+      local chips = shown:sub(from, to):gsub(' hx%-swap%-oob="true"', "", 1)
+      shown = shown:sub(1, from - 1) .. shown:sub(to + 1)
+      local _ = put('<span id="kept-chips" class="set"></span>', chips)
+    end
+    local _ = put("<!--past-->", shown)
     -- The reader's choices from the page's cookies, so the first paint has them: its colors (View.theme names only
     -- known ones), its language, whether replies show word by word, whether times show, its clock, less motion.
     local p = prefs or { theme = View.theme(nil), reveal = "words", times = "off", clock = "", motion = "", lang = "en", tz = "" }
@@ -797,9 +807,20 @@ function Serve.build(options: Serve.Options): Serve.Built
   local lanes: mut {Lane} = {}
   -- How many lanes were made: each lane's topic is its own number, never reused, as an ended child leaves `lanes`.
   local made_lanes = 0
+  --- The session length to aim for (the CONTEXT_TARGET setting), which a lane's composer bar measures the context by.
+  local function context_target_now(): integer
+    local value = options.library.value
+    return Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
+  end
+  --- A lane's view, new: its target is the setting's now.
+  local function new_view(): View.State
+    local view = View.new()
+    view.target = context_target_now()
+    return view
+  end
   local function new_lane(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Lane
     made_lanes = made_lanes + 1
-    local lane: Lane = { view = View.new(), kept = new_kept(), seq = 0,
+    local lane: Lane = { view = new_view(), kept = new_kept(), seq = 0,
       topic = if made_lanes == 1 then "ui" else "ui:" .. tostring(made_lanes) end, send = send, ended = false,
       parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {}, ran_call = "", intro = "",
       saved = 0, cut = 0, cut_open = 0 }
@@ -1107,7 +1128,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       -- The context is empty again: the log starts over, on every page that shows it, and a page that loads late
       -- is given only what came after.
       local was = lane.view
-      local fresh = View.new()
+      local fresh = new_view()
       fresh.session, fresh.model, fresh.effort = was.session, was.model, was.effort
       lane.view, lane.kept, lane.ran = fresh, new_kept(), {}
       lane.saved, lane.cut, lane.cut_open = 0, 0, 0
@@ -1638,10 +1659,9 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   --- /context [tokens]: the session length to aim for, shown or set.
   local function context_target(req: Web.Request, given: string): Web.Response
-    local value = options.library.value
     if given == "" then
       ran(req, "/context")
-      local now = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
+      local now = context_target_now()
       return to_log(req, "context", '<p>The session length to aim for is ' .. plural.count(now, "token") .. '. /context &lt;tokens&gt; sets it.</p>')
     end
     local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
@@ -1653,6 +1673,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     if not ok then return ui_fail(why) end
     local changed = options.changed
     if changed ~= nil then changed() end
+    -- Every live session's bar measures by it from now on: the next header it sends shows the new share.
+    for _, lane in ipairs(lanes) do lane.view.target = n end
     return to_log(req, "context", "<p>The session length to aim for is now " .. plural.count(n, "token") .. ".</p>")
   end
 
@@ -2547,13 +2569,10 @@ function Serve.build(options: Serve.Options): Serve.Built
         local got, _ = read()
         info = got
       end
-      local value = options.library.value
-      local target = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
       local budget = if info ~= nil then Usage.percent(info) else nil end
-      local left = if info ~= nil then Usage.short(info) else "" end
-      -- Nothing but data: the page's script writes the indicators from it and from the header's meta.
-      return ui_html('<i id="bal" data-target="' .. tostring(target) .. '" data-budget="' .. (if budget ~= nil then tostring(budget) else "" end) ..
-          '" data-left="' .. View.escape(left) .. '"></i>')
+      local left = if info ~= nil then Usage.short(info) else nil end
+      -- The budget indicator, out of band; the context and the cache come with the session's header.
+      return ui_html(View.budget(budget, left))
     end),
     Web.get("/ui/openrouter/start", function(_req: Web.Request): Web.Response
       -- A sign-in: the browser goes to OpenRouter, which sends it back to /openrouter/callback with a code.

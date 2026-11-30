@@ -242,16 +242,37 @@ local function test_the_totals_add_up()
   local state = View.new()
   View.render(state, '{"type":"request","request":{"model":"m","input_tokens":10,"output_tokens":5,"cost":0.5}}')
   local second = View.render(state, '{"type":"request","request":{"input_tokens":1,"output_tokens":0,"cost":0.25}}')
-  assert(second[1]!.data == '<span id="meta" hx-swap-oob="true" data-context="1" data-window="200000" data-cache="0" data-effort="" data-model="m" ' ..
-      'data-name="m" title="16 tokens"><span>16 tok</span><span>$0.7500</span></span>', second[1]!.data)
+  local head = '<span id="meta" hx-swap-oob="true" data-effort="" data-model="m" data-name="m" title="16 tokens"><span>16 tok</span><span>$0.7500</span></span>'
+  assert(second[1]!.data:sub(1, #head) == head, second[1]!.data)
 end
 
 local function test_the_cache_hit_rate_is_the_share_of_input_read_from_the_cache()
   local state = View.new()
-  assert(View.render(state, '{"type":"request","request":{"model":"m","input_tokens":100,"output_tokens":5}}')[1]!.data:find('data-cache="0"', 1, true) ~= nil)
+  local first = View.render(state, '{"type":"request","request":{"model":"m","input_tokens":100,"output_tokens":5}}')[1]!.data
+  assert(first:find('<span id="st-cache" hx-swap-oob="true" title="cache: share of input tokens read from the cache"><svg', 1, true) ~= nil, first)
+  assert(first:find("<span>0%</span>", 1, true) ~= nil, first)
   local second = View.render(state, '{"type":"request","request":{"input_tokens":10,"cache_read":290,"output_tokens":5}}')
-  assert(second[1]!.data:find('data-cache="73"', 1, true) ~= nil, second[1]!.data)
-  assert(View.meta(View.new()):find('data-cache=""', 1, true) ~= nil)
+  assert(second[1]!.data:find("<span>73%</span>", 1, true) ~= nil, second[1]!.data)
+  assert(View.meta(View.new()):find('<span id="st-cache" hx-swap-oob="true" title="cache: share of input tokens read from the cache" hidden>', 1, true) ~= nil)
+end
+
+--- The composer bar's buttons and indicators are the server's: the model by name, the effort's bars, the context
+--- against the target, the budget; a kept session's buttons are its own set and say /continue.
+local function test_the_composer_bar_is_drawn_by_the_server()
+  local state = View.new()
+  state.model, state.effort, state.context, state.target = "anthropic/claude-sonnet-4.5", "medium", 300000, 250000
+  local meta = View.meta(state)
+  assert(meta:find('<span id="live-chips" class="set" hx-swap-oob="true"><button id="model-chip" type="button" class="model-chip" data-line="/model "', 1, true) ~= nil, meta)
+  assert(meta:find('data-level="medium"', 1, true) ~= nil and select(2, meta:gsub('class="on"', "")) == 2, meta)
+  assert(meta:find('<span id="st-ctx" hx-swap-oob="true" title="context: 300,000 tokens; the target is 250,000 (setting CONTEXT_TARGET)" class="warn">', 1, true) ~= nil, meta)
+  assert(meta:find('stroke-dasharray="100 100"', 1, true) ~= nil and meta:find("<span>120%</span>", 1, true) ~= nil, meta)
+  local unset = View.chips("", "", false)
+  assert(unset:find("hidden><span></span></button>", 1, true) ~= nil and unset:find('class="effort-chip unset"', 1, true) ~= nil, unset)
+  local kept = View.chips("m", "", true)
+  assert(kept:find('<span id="kept-chips"', 1, true) ~= nil and kept:find('id="kept-model-chip"', 1, true) ~= nil, kept)
+  assert(kept:find('data-line="/continue"', 1, true) ~= nil and kept:find("/model ", 1, true) == nil, kept)
+  assert(View.budget(85, "$3 left"):find('title="budget: $3 left" class="warn">', 1, true) ~= nil)
+  assert(View.budget(nil, nil):find(' hidden>', 1, true) ~= nil)
 end
 
 local function test_a_model_is_named_as_people_say_it()

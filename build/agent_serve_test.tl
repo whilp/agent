@@ -1597,15 +1597,15 @@ local function test_the_balance_is_data_for_the_footer_and_there_is_no_usage_fun
     signed_in(client)
     assert(get(client, "/ui/fn/usage").headers["hx-retarget"] == "#notice")
     local bal = get(client, "/ui/balance").body
-    assert(bal:find('data-target="100000"', 1, true) ~= nil and bal:find('data-budget="25"', 1, true) ~= nil and
-        bal:find('data-left="$30.00 left"', 1, true) ~= nil, bal)
+    assert(bal:find('<span id="st-budget" hx-swap-oob="true" title="budget: $30.00 left">', 1, true) ~= nil and
+        bal:find("<span>25%</span>", 1, true) ~= nil, bal)
     assert(get(client, "/ui/line", { query = { text = "usa" } }).body:find("/usage", 1, true) == nil)
   end)
   local plain = fixture()
   Web.with_client(plain.built.app, function(client: Web.TestClient)
     signed_in(client)
     local bal = get(client, "/ui/balance").body
-    assert(bal:find('data-target="250000"', 1, true) ~= nil and bal:find('data-budget=""', 1, true) ~= nil, bal)
+    assert(bal:find('<span id="st-budget" hx-swap-oob="true" title="budget: " hidden>', 1, true) ~= nil, bal)
     assert(get(client, "/ui/fn/usage").headers["hx-retarget"] == "#notice")
   end)
 end

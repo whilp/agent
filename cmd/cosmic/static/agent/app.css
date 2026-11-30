@@ -370,22 +370,28 @@ header#top, .field > :not(#slash) { flex: none; }
 #attach, #fn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
   border-radius: var(--radius-ctl); box-shadow: inset 0 0 0 1px var(--line); }
 #attach .ico, #fn .ico { width: 16px; height: 16px; }
-#model-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
-#model-chip[hidden] { display: none; }
-#model-chip > span { overflow: hidden; text-overflow: ellipsis; }
-#effort-chip { display: inline-flex; align-items: center; }
+:is(#model-chip, #kept-model-chip) { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
+:is(#model-chip, #kept-model-chip)[hidden] { display: none; }
+:is(#model-chip, #kept-model-chip) > span { overflow: hidden; text-overflow: ellipsis; }
+:is(#effort-chip, #kept-effort-chip) { display: inline-flex; align-items: center; }
 /* the footer's icons: one box, the text color, centered on the line */
 .ico { width: 14px; height: 14px; flex: none; display: block; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .ico .solid, .ico rect { fill: currentColor; stroke: none; }
-#effort-chip rect { opacity: .28; }
-#effort-chip[data-level=auto] rect { opacity: .45; }
-#effort-chip rect.on { opacity: 1; }
-#ring { stroke-dasharray: 0 100; }
-#effort-chip { flex: none; }
-#effort-chip { color: var(--fg); }
+:is(#effort-chip, #kept-effort-chip) rect { opacity: .28; }
+:is(#effort-chip, #kept-effort-chip)[data-level=auto] rect { opacity: .45; }
+:is(#effort-chip, #kept-effort-chip) rect.on { opacity: 1; }
+/* The bar's buttons are the server's (View.chips): the live session's set, or on a kept session's page its own. */
+.set { display: contents; }
+body:has(#pastbar[data-model]) #live-chips, body:not(:has(#pastbar[data-model])) #kept-chips { display: none; }
+:is(#effort-chip, #kept-effort-chip) { flex: none; }
+:is(#effort-chip, #kept-effort-chip) { color: var(--fg); }
 /* the footer's indicators: ctx, cache and budget, in percent; warm from the limit (orange), nothing where unknown */
 #stats { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 12px; padding: 4px 8px; color: var(--dim); font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #stats[hidden], #stats > [hidden] { display: none; }
+/* No number to show (each indicator hidden by the server), or a kept session's page, whose context is not the live one's. */
+#stats:not(:has(> span:not([hidden]))) { display: none; }
+body:has(#pastbar[data-model]) :is(#st-ctx, #st-cache) { display: none; }
+body:has(#pastbar[data-model]) #stats:not(:has(> #st-budget:not([hidden]))) { display: none; }
 #stats > span { display: inline-flex; align-items: center; gap: 4px; line-height: 1; }
 #stats .warn { color: var(--bad); }
 
@@ -570,10 +576,10 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   :root { --radius-field: 18px; }
   .field { background: var(--bg-subtle); border: 1px solid var(--line-muted); border-radius: var(--radius-field); }
   #send, #stop { border-radius: var(--radius-ctl); }
-  .bar #model-chip, .bar #effort-chip { height: 44px; min-height: 44px; padding: 0 6px; }
+  .bar :is(#model-chip, #kept-model-chip), .bar :is(#effort-chip, #kept-effort-chip) { height: 44px; min-height: 44px; padding: 0 6px; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
   #pastbar button.flat { min-width: var(--tap); min-height: var(--tap); }
-  #model-chip { min-width: var(--tap); }
+  :is(#model-chip, #kept-model-chip) { min-width: var(--tap); }
 }
 /* A phone on its side with the keyboard up has no height to spare for the header. */
 @media (orientation: landscape) and (max-height: 500px) {

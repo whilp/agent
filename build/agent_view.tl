@@ -35,6 +35,8 @@ local record View
     mut inputs: integer
     --- The effort the next turn thinks at, once one is chosen here ("" for the model's own).
     mut effort: string
+    --- The session length to aim for (the CONTEXT_TARGET setting): the composer bar shows the context as a share of it.
+    mut target: integer
     mut busy: boolean
     --- Whether the turn on has shown any words or tool call yet.
     mut replied: boolean
@@ -361,7 +363,7 @@ View.opened = {}
 View.UNREAD = '<div id="unread" class="unread">New</div>'
 
 function View.new(): View.State
-  return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
+  return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", target = 250000, busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
     changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, now = 0,
     fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {}, err_seq = 0, retrying = false }
 end
@@ -596,6 +598,67 @@ function View.ago(started: string, now: integer, zone?: Time.Zone): string
   return day
 end
 
+local EFFORT_BARS <const> = { low = 1, medium = 2, high = 3, xhigh = 4, max = 4 }
+
+--- The composer bar's model and effort buttons for a session, swapped in out of band: the model by name (its id in
+--- the title; hidden where `model` is ""), the effort as four bars, as many filled as its level (outlined for the
+--- model's own, `effort` ""). `kept`: a kept session's, which its read-only page shows in place of the live
+--- session's (#kept-chips; the page's style shows one set), and whose tap says /continue first. A tap puts
+--- `data-line` in the composer.
+function View.chips(model: string, effort: string, kept: boolean): string
+  local name = if model ~= "" then model_name(model) else "" end
+  local level = if effort ~= "" then effort else "auto" end
+  local filled = EFFORT_BARS[level] or 0
+  local bars: mut {string} = {}
+  for i, x in ipairs({ "2.5", "5.9", "9.3", "12.7" }) do
+    local y = tostring(13 - 3 * i)
+    bars[i] = '<rect x="' .. x .. '" y="' .. y .. '" width="2" height="' .. tostring(4 + 3 * (i - 1)) .. '" rx=".8"' ..
+        (if i <= filled then ' class="on"' else "" end) .. "/>"
+  end
+  local model_title = if kept then (if model ~= "" then model .. " · " else "" end) .. "/continue first to change it"
+    elseif model ~= "" then model .. " (change the model)" else "Change the model" end
+  local effort_title = if kept then "effort " .. level .. " · /continue first to change it"
+    else "effort " .. level .. " (change how hard the next turn thinks)" end
+  local wrap = if kept then "kept-chips" else "live-chips" end
+  local prefix = if kept then "kept-" else "" end
+  return '<span id="' .. wrap .. '" class="set" hx-swap-oob="true">' ..
+      '<button id="' .. prefix .. 'model-chip" type="button" class="model-chip" data-line="' .. (if kept then "/continue" else "/model " end) ..
+      '" title="' .. esc(model_title) .. '"' .. (if name == "" then " hidden" else "" end) .. "><span>" .. esc(name) .. "</span></button>" ..
+      '<button id="' .. prefix .. 'effort-chip" type="button" class="effort-chip' .. (if effort == "" then " unset" else "" end) ..
+      '" data-line="' .. (if kept then "/continue" else "/effort " end) .. '" data-level="' .. esc(level) .. '" title="' .. esc(effort_title) ..
+      '" aria-label="' .. esc(effort_title) .. '"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true">' .. table.concat(bars) ..
+      "</svg></button></span>"
+end
+
+--- The composer bar's context and cache indicators for the live session, swapped in out of band, in whole percent:
+--- the context against the session length to aim for (`state.target`; a ring and its share, marked past 100%), and
+--- the share of input read from the cache. Each is hidden while it has no number.
+function View.meter(state: View.State): string
+  local target = if state.target > 0 then state.target else 250000 end
+  local pct = if state.context > 0 then math.floor(100 * state.context / target + 0.5) else -1 end
+  local ctx_title = "context: " .. human.exact(state.context) .. " " .. plural.noun(state.context, "token") .. "; the target is " .. human.exact(target) .. " (setting CONTEXT_TARGET)"
+  local ctx = '<span id="st-ctx" hx-swap-oob="true" title="' .. esc(ctx_title) .. '"' ..
+      (if pct < 0 then " hidden" elseif pct >= 100 then ' class="warn"' else "" end) ..
+      '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" opacity=".3"/>' ..
+      '<circle id="ring" cx="8" cy="8" r="5.5" transform="rotate(-90 8 8)" pathLength="100" stroke-dasharray="' ..
+      tostring(math.min(100, math.max(pct, 0))) .. ' 100"/></svg><span>' .. (if pct >= 0 then tostring(pct) .. "%" else "" end) .. "</span></span>"
+  local hit = if state.inputs > 0 then math.floor(state.cached * 100 / state.inputs + 0.5) else -1 end
+  local cache = '<span id="st-cache" hx-swap-oob="true" title="cache: share of input tokens read from the cache"' ..
+      (if hit < 0 then " hidden" else "" end) .. '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true">' ..
+      '<path d="M3 8a5 5 0 0 1 8.6-3.4M13 8a5 5 0 0 1-8.6 3.4M12 2.2v2.8H9.2M4 13.8V11h2.8"/></svg><span>' ..
+      (if hit >= 0 then tostring(hit) .. "%" else "" end) .. "</span></span>"
+  return ctx .. cache
+end
+
+--- The composer bar's budget indicator, swapped in out of band: the share of the budget spent (`percent`, nil where
+--- it is not known, which hides it; marked from 80%), and what is left in its title.
+function View.budget(percent?: integer, left?: string): string
+  return '<span id="st-budget" hx-swap-oob="true" title="' .. esc("budget: " .. (left or "")) .. '"' ..
+      (if percent == nil then " hidden" elseif percent >= 80 then ' class="warn"' else "" end) ..
+      '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v6.4M9.8 6.4c-.4-.7-1.1-1-1.8-1-1 0-1.8.5-1.8 1.3 0 1.9 3.6.9 3.6 2.8 0 .8-.8 1.4-1.8 1.4-.8 0-1.5-.4-1.9-1"/></svg><span>' ..
+      (if percent ~= nil then tostring(percent) .. "%" else "" end) .. "</span></span>"
+end
+
 function View.meta(state: View.State): string
   local parts: mut {string} = {}
   if state.tokens > 0 then
@@ -607,13 +670,11 @@ function View.meta(state: View.State): string
   for i, part in ipairs(parts) do
     spans[i] = "<span>" .. esc(part) .. "</span>"
   end
-  -- The composer's model chip reads these: the context used against the model's window, and the effort.
-  local hit = if state.inputs > 0 then tostring(math.floor(state.cached * 100 / state.inputs + 0.5)) else "" end
-  local window = if state.model:find("[1m]", 1, true) ~= nil then 1000000 else 200000 end
-  return '<span id="meta" hx-swap-oob="true" data-context="' .. tostring(state.context) .. '" data-window="' .. tostring(window) .. '" data-cache="' .. hit ..
-    '" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) ..
+  -- The model and effort as data, for a script that asks (the composer bar's buttons are View.chips).
+  return '<span id="meta" hx-swap-oob="true" data-effort="' .. Html.raw_attr(Html.escape_attr(state.effort)) ..
     '" data-model="' .. Html.raw_attr(Html.escape_attr(state.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.model))) ..
-    '"' .. (if state.tokens > 0 then ' title="' .. human.exact(state.tokens) .. " " .. plural.noun(state.tokens, "token") .. '"' else "" end) .. '>' .. table.concat(spans) .. "</span>"
+    '"' .. (if state.tokens > 0 then ' title="' .. human.exact(state.tokens) .. " " .. plural.noun(state.tokens, "token") .. '"' else "" end) .. '>' .. table.concat(spans) .. "</span>" ..
+    View.chips(state.model, state.effort, false) .. View.meter(state)
 end
 
 --- The send and stop buttons and the status line, by whether a turn is on; `live` is false once
@@ -1829,14 +1890,15 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
     (if model ~= "" then " · " .. esc(model_name(model)) else "" end) .. "</span>" ..
     ' <button type="button" class="flat" hx-get="/ui/info/' .. tostring(id) ..
     '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button></div>'
-  return bar .. View.history(id, messages, html, ats)
+  return bar .. View.history(id, messages, html, ats) .. View.chips(model, effort or "", true)
 end
 
 --- What a page that connects afresh is sent first, before the kept events: an empty log, so a
 --- reconnect that gets every kept event again shows each of them once.
 function View.clear(): string
   return '<div id="log" hx-swap-oob="innerHTML"></div>' .. clear_live() .. clear_resume() .. View.actions(View.new(), true) ..
-    '<span id="meta" hx-swap-oob="true"></span><span id="session" hx-swap-oob="true"></span>'
+    '<span id="meta" hx-swap-oob="true"></span><span id="session" hx-swap-oob="true"></span>' ..
+    View.chips("", "", false) .. View.meter(View.new())
 end
 
 --- A session's page whose session is not there (an old link, a store made afresh): the bar with the way back, why,
