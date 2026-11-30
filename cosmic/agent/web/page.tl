@@ -60,6 +60,9 @@ end
 Page.FILES = {
   { "/", "index.html", "text/html; charset=utf-8" },
   { "/app.js", "app.js", "text/javascript; charset=utf-8" },
+  { "/composer.js", "composer.js", "text/javascript; charset=utf-8" },
+  { "/line.js", "line.js", "text/javascript; charset=utf-8" },
+  { "/cells.js", "cells.js", "text/javascript; charset=utf-8" },
   { "/events.js", "events.js", "text/javascript; charset=utf-8" },
   { "/reveal.js", "reveal.js", "text/javascript; charset=utf-8" },
   { "/times.js", "times.js", "text/javascript; charset=utf-8" },
@@ -156,7 +159,7 @@ Page.PREFS = {
 }
 
 --- The page's files index.html names by their content ([`page`]).
-local VERSIONED <const>: {string} = { "events.js", "app.js", "reveal.js", "times.js", "app.css" }
+local VERSIONED <const>: {string} = { "events.js", "app.js", "composer.js", "line.js", "cells.js", "reveal.js", "times.js", "app.css" }
 
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says

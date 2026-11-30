@@ -102,7 +102,12 @@ local function test_the_script_writes_no_markup_but_the_servers()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local script = get(client, "/app.js").body
+    local script = ""
+    for _, name in ipairs({ "/app.js", "/composer.js", "/line.js", "/cells.js" }) do
+      local res = get(client, name)
+      assert(res.status == 200, name)
+      script = script .. res.body
+    end
     for _, word in ipairs({ "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(",
         "createContextualFragment" }) do
       assert(script:find(word, 1, true) == nil, word)
