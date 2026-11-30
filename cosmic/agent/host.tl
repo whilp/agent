@@ -81,7 +81,7 @@
 ---     for _, u in ipairs(Host.usage({ everywhere = true, by = { "model" } })) do print(u.model, u.cost) end
 ---     print(Host.budget("openrouter").balance)
 ---
---- [`Host.find`], [`Host.grep`] and [`Host.lines`] are [`cosmic.shell`]'s calls, run in the snippet's own process,
+--- [`Host.find`], [`Host.grep`] (regular expressions, [`cosmic.regex`]) and [`Host.lines`] are [`cosmic.shell`]'s calls, run in the snippet's own process,
 --- raising where they fail. For the rest of what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), a snippet
 --- requires the module of the same work: [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is read with
 --- [`Host.read`] and changed with [`Host.edit`] (exact text) or [`Host.write`] (the whole of it).
@@ -101,6 +101,7 @@ local type Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Proc = require("cosmic.proc")
+local Regex = require("cosmic.regex")
 local Shell = require("cosmic.shell")
 local Json = require("cosmic.json")
 local McpModule = require("cosmic.agent.mcp_module")
@@ -1221,13 +1222,27 @@ function Host.write(path: string, text: string | {string})
   end
 end
 
---- The lines of `paths` that hold `pattern` ([`Shell.grep`]); `pattern` is a Lua pattern, not a
---- regular expression (`|` does not mean alternation). Use `plain = true` for literal text. Raises where a file
---- cannot be read or the pattern is malformed.
+--- The lines of `paths` that hold `pattern`, a regular expression ([`cosmic.regex`]'s syntax, which is RE2's:
+--- `\d`, `\bword\b`, `a|b`, `(?i)`), or plain text where `plain`, as `grep -nP` finds them: in the order of
+--- `paths`, then of lines. A line is searched without its newline or a `\r` before it, so `^` and `$` hold at its
+--- ends. Raises where a file cannot be read or the pattern is malformed.
 function Host.grep(pattern: string, paths: {string}, plain?: boolean): mut {Host.Hit}
-  local hits, why = Shell.grep(pattern, paths, plain)
-  if hits == nil then raise("grep", why) end
-  return hits
+  if plain == true then
+    local hits, why = Shell.grep(pattern, paths, true)
+    if hits == nil then raise("grep", why) end
+    return hits
+  end
+  local compiled, bad = Regex.compile(pattern)
+  if compiled == nil then raise("grep", Failure.new(pattern .. ": " .. tostring(bad))) end
+  local out: mut {Host.Hit} = {}
+  for _, path in ipairs(paths) do
+    local lines, why = Shell.lines(path)
+    if lines == nil then raise("grep", why) end
+    for i, held in ipairs(lines) do
+      if compiled:test(held) then out[#out + 1] = { path = path, line = i, text = held } end
+    end
+  end
+  return out
 end
 
 --- Like [`Host.grep`], with the `context` lines before and after each match too, each as a hit whose `context` is
