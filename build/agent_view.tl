@@ -1775,7 +1775,8 @@ function View.past(id: integer, model: string, messages: {Json.Value}, html: {Js
   local kept = if can_continue == true then ' data-kept="' .. tostring(id) .. '"' else "" end
   local own = ' data-model="' .. esc(model) .. '" data-name="' .. esc(if model ~= "" then model_name(model) else "" end) ..
     '" data-effort="' .. esc(effort or "") .. '"'
-  local bar = '<div class="note" id="pastbar"' .. kept .. own .. '><span class="where">Read only · <span class="sid">' .. tostring(id) .. "</span>" ..
+  -- Its unique id as data, for the page's script: the bar shows its number in its project (serve rewrites the sid).
+  local bar = '<div class="note" id="pastbar"' .. kept .. own .. ' data-id="' .. tostring(id) .. '"><span class="where">Read only · <span class="sid">' .. tostring(id) .. "</span>" ..
     (if model ~= "" then " · " .. esc(model_name(model)) else "" end) .. "</span>" ..
     ' <button type="button" class="flat" hx-get="/ui/info/' .. tostring(id) ..
     '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button></div>'

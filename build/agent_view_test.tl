@@ -509,6 +509,8 @@ local function test_a_prompt_names_its_turn_for_a_fork()
   local kept = View.past(4, "claude-haiku-4-5", {}, {}, true, "high")
   assert(kept:find('data-model="claude-haiku-4-5"', 1, true) ~= nil and kept:find('data-effort="high"', 1, true) ~= nil, kept)
   assert(kept:find('id="pastbar" data-kept="4"', 1, true) ~= nil and kept:find(">Continue<", 1, true) == nil, kept)
+  -- Its unique id as data: times.js names the session by it, not by the number its bar shows.
+  assert(kept:find('data-id="4"', 1, true) ~= nil, kept)
 end
 
 --- The page's start of the tutorial ("[begin]") leaves the log empty.

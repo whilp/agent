@@ -1033,7 +1033,8 @@ function Serve.build(options: Serve.Options): Serve.Built
     -- Its number in its project, not its unique id.
     local one = summary(id)
     local n = if one ~= nil then one.number or id else id end
-    return '<span id="session" hx-swap-oob="true" title="session ' .. tostring(id) .. '">' .. where .. '<span class="sid">' ..
+    -- data-id is the unique id, which the page's script names the session by (times.js's reads): the sid is its number.
+    return '<span id="session" hx-swap-oob="true" title="session ' .. tostring(id) .. '" data-id="' .. tostring(id) .. '">' .. where .. '<span class="sid">' ..
       tostring(n) .. "</span>" .. text .. "</span>"
   end
   local function header(lane: Lane)

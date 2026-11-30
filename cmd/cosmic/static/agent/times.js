@@ -213,9 +213,10 @@
 
   // Reading. The log shown, its session, and the newest stamp scrolled into view: what the reader has seen of it.
   const shownLog = () => { const past = document.getElementById("past"); return past && past.childElementCount ? past : document.getElementById("log"); };
+  // By its unique id (data-id), not the number its bar shows, which counts within its project.
   const sessionOf = (log) => {
-    const sid = log.id === "past" ? document.querySelector("#pastbar .sid") : document.querySelector("#session .sid");
-    return sid ? sid.textContent.trim() : "";
+    const el = log.id === "past" ? document.querySelector("#pastbar[data-id]") : document.querySelector("#session[data-id]");
+    return el ? el.dataset.id : "";
   };
   const atOf = (t) => Math.floor(Date.parse(t.getAttribute("datetime") || "") / 1000) || 0;
   function newestSeen(log) {
