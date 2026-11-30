@@ -291,7 +291,8 @@ and raise where they fail:
 - [`Host.show`]: any value, a record too, as readable JSON.
 - `Host.grep_context(pattern, paths, n, plain?)`: as [`Host.grep`], with the `n` lines
   around each match too, each marked `context = true`.
-- `Host.grep(pattern, paths, plain?)`: the lines that hold a pattern,
+- `Host.grep(pattern, paths, plain?)`: the lines that hold a regular expression
+  ([`cosmic.regex`], not a Lua pattern) or, with `plain`, a text,
   each as `{path, line, text}`.
 - [`Fetch.request`] (`url, options?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
@@ -625,6 +626,7 @@ written before it is shown.
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
 [`cosmic.child`]: ../../cosmic/child/init.tl
+[`cosmic.regex`]: ../../cosmic/regex.tl
 [`Fetch.request`]: ../../cosmic/fetch.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl

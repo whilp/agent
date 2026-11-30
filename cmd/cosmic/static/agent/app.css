@@ -173,7 +173,9 @@ html[data-reveal="words"] .msg.live > :not(.typing), html[data-reveal="words"] .
 time.ts { display: none; float: right; margin: 0 0 0 12px; color: var(--dim); font: var(--t-small)/1.9 var(--sans);
   white-space: nowrap; user-select: none; -webkit-user-select: none; }
 html[data-times="on"] time.ts { display: inline; }
-@media (hover: none) { .msg:hover > time.ts, details.msg.report:hover > summary > time.ts { display: inline; } }
+/* Not :hover: iOS takes a tap that shows something on hover as the hover alone, and the tap's click (a link, a
+   report's row) never comes. times.js marks the tapped message after its click instead. */
+.msg.stamped > time.ts, details.msg.report.stamped > summary > time.ts { display: inline; }
 /* A day's line (times.js): the day's name, then a rule to the edge. */
 .day { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; color: var(--dim); font: var(--t-small)/1.4 var(--sans);
   user-select: none; -webkit-user-select: none; }
@@ -345,6 +347,13 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
    the picture button and the model on the left, Stop and Send on the right. */
 #form { padding: 10px max(16px, calc((100% - var(--col)) / 2)) calc(12px + env(safe-area-inset-bottom)); }
 .field { position: relative; background: var(--bg-subtle); border-top: 1px solid var(--line-muted); display: flex; flex-direction: column; min-width: 0; }
+/* With the keyboard up (iOS shrinks only the visual viewport, which the body follows; dvh stays the whole screen),
+   the header and the line keep their size and the "/" rows give way: they shrink and scroll, so the line and Send
+   stay above the keyboard. */
+header#top, .field > :not(#slash) { flex: none; }
+#form { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.field { flex: 0 1 auto; min-height: 0; }
+#slash { flex: 0 1 auto; min-height: 0; }
 #form #text { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none !important; caret-color: var(--accent-muted);
   padding: 12px 14px 4px; resize: none; display: block; min-height: 40px; overscroll-behavior: contain; }
 .bar { display: flex; align-items: center; gap: 4px; padding: 0 6px 6px; min-width: 0; }
@@ -595,7 +604,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #cellbar button.done, #codebar button.done { color: var(--accent-muted); }
 #cellbar > :first-child:not([hidden]), #cellbar > [hidden] + * { padding-left: 0; }
 /* The line grows up into its rows: they are the top of the composer's own box, not a box over it. */
-#slash { max-height: min(18rem, 45dvh); overflow-y: auto; border-bottom: 1px solid var(--line-muted); padding: 4px 0;
+#slash { max-height: min(18rem, calc(var(--vvh, 100dvh) * .45)); overflow-y: auto; border-bottom: 1px solid var(--line-muted); padding: 4px 0;
   border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 #form.picking .field { border-color: var(--accent-muted); }
 #slash .item.fn .label { font: var(--t-ui) var(--mono); }
@@ -676,3 +685,5 @@ body.nocursor, body.nocursor * { cursor: none !important; }
 .connections .note { margin-top: 6px; }
 /* The sign-in's code: a tap selects all of it, and the copy button copies it. */
 .devcode { user-select: all; -webkit-user-select: all; font-weight: 600; letter-spacing: 0.05em; }
+/* Picking with the keyboard up on a phone: the log gives its padding to the rows too. */
+html.kb body:has(#form.picking) main#scroller { padding-top: 0; padding-bottom: 0; }

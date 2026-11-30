@@ -154,7 +154,16 @@
   const soon = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; fill(); }); };
   document.body.addEventListener("htmx:afterSettle", soon);
   document.body.addEventListener("htmx:sseMessage", soon);
-  document.addEventListener("pointerover", (ev) => { if (ev.target instanceof Element && ev.target.closest(".msg")) soon(); }, { passive: true });
+  // A mouse only: on iOS a tap's hover that changes the page (a day's line, the New line) eats the tap.
+  document.addEventListener("pointerover", (ev) => { if (ev.pointerType === "mouse" && ev.target instanceof Element && ev.target.closest(".msg")) soon(); }, { passive: true });
+  // On a touch screen a tap on a message shows its time (one at a time); a second tap hides it.
+  document.addEventListener("click", (ev) => {
+    if (!matchMedia("(hover: none)").matches || !(ev.target instanceof Element)) return;
+    const el = ev.target.closest("#log > .msg, #past > .msg");
+    if (el && !el.querySelector(":scope > time.ts, :scope > summary > time.ts")) return;
+    for (const one of document.querySelectorAll(".msg.stamped")) if (one !== el) one.classList.remove("stamped");
+    if (el) { fill(); el.classList.toggle("stamped"); }
+  });
   setInterval(() => { if (!document.hidden) fill(); }, 30e3);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) fill(); });
   // The /times function, from its answer's HX-Trigger: the cookie is set already.

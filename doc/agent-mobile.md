@@ -9,6 +9,15 @@ palette rows, folds, settings, kept-session buttons); 16 px text in fields; swip
 button, code blocks scrolling inside themselves; the palette by touch; the viewport shrinking (the
 keyboard); offline and back with the draft kept; the installable parts of the head and manifest.
 
+iOS behavior it copies, since Chromium does not have it:
+
+- The keyboard: iOS keeps the layout viewport (innerHeight, dvh) and shrinks only `visualViewport`.
+  The test gives the page a `visualViewport` that shrinks by itself (`window.__kb(px)`), then checks
+  that the line, Send and the "/" rows stay above the keys and the header keeps its height.
+- Taps eaten by hover: iOS takes a tap on something whose hover shows more (a `:hover` rule that
+  turns an element on) as the hover alone, and sends no click. The test hovers prompts, replies,
+  report and group rows, and links, and checks that nothing new shows.
+
 What only a real iPhone shows:
 
 - The real keyboard: iOS pans the page and shrinks only the visual viewport. `fit()` in app.js
