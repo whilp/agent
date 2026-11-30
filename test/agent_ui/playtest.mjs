@@ -436,13 +436,17 @@ check(!(await p.textContent("#log")).includes("sk-test-secret"), "the log never 
 await shot(p, "4-desktop-connect");
 // Functions run in a row: the newest shows open, the ones before fold into one shut "Ran N actions" row, yours.
 for (const n of [1, 2]) {
-  const lists = await p.locator("#log .msg.fn[open] .flist").count();
+  // Each run's row is new (its own id), and the second folds the one before it: wait for both, not for a time.
+  const before = await p.evaluate(() => [...document.querySelectorAll("#log .msg.fn[open]")].map((e) => e.id).join(" "));
   await p.fill("#text", "/sessions");
   await p.dispatchEvent("#text", "input");
   await p.waitForSelector("#slash:not([hidden]) .item");
   await p.keyboard.press("Enter");
-  await p.waitForFunction(([k, n]) => document.querySelectorAll("#log details.fns").length === (n > 1 ? 1 : 0) || document.querySelectorAll("#log .msg.fn[open] .flist").length > k, [lists, n], { timeout: 5000 });
-  await p.waitForTimeout(300);
+  await p.waitForFunction(([was, n]) => {
+    const open = [...document.querySelectorAll("#log .msg.fn[open]")];
+    const fresh = open.length > 0 && !was.split(" ").includes(open[open.length - 1].id) && open[open.length - 1].querySelector(".flist");
+    return fresh && (n < 2 || document.querySelector("#log details.fns.by-user") !== null);
+  }, [before, n], { timeout: 5000 });
 }
 const fold = p.locator("#log details.fns.by-user").last();
 check((await fold.locator(":scope > summary .name").textContent()) === "Ran 2 actions", "functions run in a row fold into one row: Ran 2 actions (/connect, then the first /sessions)");
