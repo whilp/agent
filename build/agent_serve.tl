@@ -256,8 +256,6 @@ local record Serve
     feed: function(line: string)
     --- Tells the page that the child ended, and with what text.
     finish: function(why: string)
-    --- How many events are kept for a page that loads.
-    kept: function(): integer
     --- How many pages are reading the events now, of any live session.
     watchers: function(): integer
     --- Adds a live session but the meta session, whose commands go to `send`: what takes its lines. `parent` is not
@@ -285,8 +283,6 @@ local record Serve
     session: function(): integer
   end
 
-  --- The commands a page may send, and whether each takes text.
-  COMMANDS: {string: boolean}
   --- The most events kept for a page that loads late.
   KEPT: integer
   --- What the line's rows carry in place of a secret typed after /connect <service>: the page puts the secret
@@ -335,8 +331,6 @@ local record Serve
   --- is a proposal's chip (`a.pref`, to its card) and "project 3" a project's (`a.pjref`, its name, to `/p/3`). Text
   --- in a tag, an entity, a word (`a#1`), code, pre or another link is left as it is.
   link_sessions: function(html: string, known: function(id: integer): boolean, root: integer, refs?: Serve.Refs): string
-  --- `line` with an `html` member where it is an assistant's message with words, else as it is.
-  with_html: function(line: string): string
   --- The models of OpenRouter's /v1/models reply `body` that take tools, each as {id, name, context, prompt,
   --- completion} (USD a million tokens), by id. Nil and why where it is not that reply.
   models: function(body: string): {Json.Value}?, string
@@ -349,7 +343,6 @@ local record Serve
   main: function(setup: Serve.Setup): integer
 end
 
-Serve.COMMANDS = { prompt = true, steer = true, follow_up = true, model = true, abort = false, resume = false }
 Serve.KEPT = 2000
 Serve.SECRET = Line.SECRET
 Serve.KEPT_BYTES = 8 * 1024 * 1024
@@ -407,7 +400,6 @@ local FILES <const>: {{string}} = {
 local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmanifest"] = true, ["/icon.svg"] = true,
   ["/icon-192.png"] = true, ["/icon-512.png"] = true, ["/icon-maskable.png"] = true }
 
-local TOPIC <const> = "agent"
 --- The paths whose requests are not timed: the page's polling and its event batches (its files, with a dot, neither).
 local UNTIMED <const>: {string: boolean} = { ["/version"] = true, ["/events/batch"] = true }
 local MAX_COMMAND <const> = 256 * 1024
@@ -520,6 +512,48 @@ local function prefs_of(req: Web.Request): Prefs
     tz = tz,
   }
 end
+
+--- A choice of the reader's that a cookie keeps (/theme, /reveal, /clock, /times): the cookie's value for what was
+--- given (nil and why where it is none; "" lets the cookie go), and the detail of the event the page applies it on.
+local record Pref
+  cookie: string
+  value: function(given: string): string?, string
+  detail: function(value: string): Json.Value
+end
+
+local PREFS <const>: {string: Pref} = {
+  theme = { cookie = "agent_theme",
+    value = function(given: string): string?, string
+      if View.theme(given) ~= given then return nil, "not a theme: " .. given end
+      return given, ""
+    end,
+    detail = function(value: string): Json.Value return { name = value } end },
+  -- A reply's words one by one ("on"), or whole blocks ("off"); reveal.js reads the cookie as the page loads.
+  reveal = { cookie = "agent_reveal",
+    value = function(given: string): string?, string
+      if given ~= "on" and given ~= "off" then return nil, "reveal is on or off, not " .. given end
+      return given, ""
+    end,
+    detail = function(value: string): Json.Value
+      return { mode = if value == "on" then "words" else "off" end }
+    end },
+  -- How times are written: "12", "24", or "auto" (the locale's own); times.js reads <html data-clock>.
+  clock = { cookie = "agent_clock",
+    value = function(given: string): string?, string
+      if given ~= "12" and given ~= "24" and given ~= "auto" then
+        return nil, "clock is 12, 24 or auto, not " .. given
+      end
+      return if given == "auto" then "" else given end, ""
+    end,
+    detail = function(value: string): Json.Value return { clock = value } end },
+  -- Every message's time shown ("on"), or only on hover and on the marked prompt ("off"); times.js reads the cookie.
+  times = { cookie = "agent_times",
+    value = function(given: string): string?, string
+      if given ~= "on" and given ~= "off" then return nil, "times is on or off, not " .. given end
+      return given, ""
+    end,
+    detail = function(value: string): Json.Value return { on = value == "on" } end },
+}
 
 local DAY_NAMES <const> = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
 
@@ -790,17 +824,6 @@ local function message_html(m?: Json.Value): string?
   return Html.raw(Markdown.html(words))
 end
 
-function Serve.with_html(line: string): string
-  local object, _ = Json.decode_object(line)
-  if object == nil or object["type"] ~= "message" or object["html"] ~= nil then return line end
-  local html = message_html(object["message"])
-  if html == nil then return line end
-  local quoted, _ = Json.encode(html)
-  local body = line:match("^%s*(.*)}%s*$")
-  if quoted == nil or body == nil then return line end
-  return body .. ',"html":' .. quoted .. "}"
-end
-
 function Serve.build(options: Serve.Options): Serve.Built
   local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
   local sid = options.sid or random_text()
@@ -835,10 +858,6 @@ function Serve.build(options: Serve.Options): Serve.Built
     if held ~= nil then return held(OPENROUTER_HELD) end
     return openrouter_waits
   end
-  -- The JSON page's events (cosmic's /events), kept for a page that loads late.
-  local kept = new_kept()
-  local seq = 0
-  local ended = false
 
   -- The page's own events: HTML fragments (build.agent_view) of the same lines, kept the same way, one lane a
   -- live session. The first lane is the root session, which the command line started; each other is a child.
@@ -1338,13 +1357,6 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
     end
     return nil
-  end
-
-  local function publish(data: string, kept_too?: boolean)
-    seq = seq + 1
-    local ev: Sse.Event = { id = tostring(seq), event = "agent", data = data }
-    if kept_too ~= false then keep_event(kept, ev) end
-    hub:publish(TOPIC, ev)
   end
 
   local function signed_in(req: Web.Request): boolean
@@ -1960,6 +1972,17 @@ function Serve.build(options: Serve.Options): Serve.Built
     return project_of(viewing(req, lane_of(req) or root))
   end
 
+  local files = options.assets or Serve.assets()
+  --- The page's project's sessions (with the archived ones where `?archived=1`): a fragment for htmx, else the whole page.
+  local function list_sessions(req: Web.Request): Web.Response
+    local query, _ = req:query()
+    local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
+    local html = View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session, request_project(req)), archived_too,
+      Clock.now_ns() // 1000000000, zone_of(req))
+    if Htmx.partial(req) then return ui_html(html) end
+    return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
+  end
+
   local function palette_input(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
     -- The page's project alone: its meta session first, then its other live sessions.
     local p = project_of(viewing(req, lane))
@@ -1996,11 +2019,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil,
     }
   end
-  local function palette_items(req: Web.Request, q: string, lane: Lane, theme: string): {View.Item}
-    return Palette.items(palette_input(req, q, lane, theme))
-  end
 
-  local files = options.assets or Serve.assets()
   local routes: mut {Web.Route} = {
     Web.get("/login", function(req: Web.Request): Web.Response
       local query, why = req:query()
@@ -2016,53 +2035,6 @@ function Serve.build(options: Serve.Options): Serve.Built
     end),
     Web.get("/version", function(_req: Web.Request): Web.Response
       return Web.text(version(files), { headers = { ["cache-control"] = "no-store" } })
-    end),
-    Web.get("/events", function(req: Web.Request): Web.Response
-      local after = Sse.last_event_id(req)
-      -- A page that loads fresh is given all that is kept, and joins the hub
-      -- in the same step, so that nothing is between.
-      local initial: {Sse.Event} = {}
-      if after == nil then
-        local copy: mut {Sse.Event} = {}
-        for i, ev in ipairs(kept.events) do
-          copy[i] = ev
-        end
-        initial = copy
-      end
-      local sub, why = hub:subscribe({ TOPIC }, { after = after })
-      if sub == nil then
-        return Web.text(tostring(why), { status = 503, headers = { ["Retry-After"] = "5" } })
-      end
-      return Sse.EventStream(req, sub, { retry_ms = 1000, initial = initial })
-    end),
-    Web.post("/command", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a command") end
-      local body, why = req:text()
-      if body == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
-      if #body > MAX_COMMAND then
-        return Web.text("that command is too long\n", { status = 413 })
-      end
-      local command, bad = Json.decode_object(body)
-      if command == nil then
-        return Web.text("not a JSON object: " .. tostring(bad) .. "\n", { status = 400 })
-      end
-      local kind, text = command["type"], command["text"]
-      if not kind is string or Serve.COMMANDS[kind] == nil then
-        return Web.text("type is prompt, steer, follow_up, model, abort or resume\n", { status = 400 })
-      end
-      local line: string?
-      if Serve.COMMANDS[kind] == true then
-        if not text is string then return Web.text(kind .. " takes text\n", { status = 400 }) end
-        if text:match("^%s*$") then return Web.text(kind .. " takes text\n", { status = 400 }) end
-        line = Json.encode({ type = kind, text = text })
-      else
-        line = Json.encode({ type = kind })
-      end
-      local ok, trouble = options.send(assert(line))
-      if not ok then
-        return Web.text("the session: " .. trouble .. "\n", { status = 503 })
-      end
-      return Web.empty(204)
     end),
     Web.get("/ui/events", function(req: Web.Request): Web.Response
       local after = Sse.last_event_id(req)
@@ -2235,51 +2207,16 @@ function Serve.build(options: Serve.Options): Serve.Built
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       forget_list()
       local cmd, given = Url.query_first(form, "cmd") or "", Url.query_first(form, "arg") or ""
-      if cmd == "theme" then
-        if View.theme(given) ~= given then return ui_fail("not a theme: " .. given) end
+      local pref = PREFS[cmd]
+      if pref ~= nil then
+        local value, bad_value = pref.value(given)
+        if value == nil then return ui_fail(bad_value) end
         local res = ui_html("")
-        local ok, trouble = Cookies.set(res, "agent_theme", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400 })
-        if not ok then return ui_fail(tostring(trouble)) end
-        -- The page sets <html data-theme> on this event; the next load has it from the cookie.
-        local applied, bad = Htmx.apply(res, { trigger = { { name = "theme", detail = { name = given } } } })
-        if applied == nil then return ui_fail(tostring(bad)) end
-        return applied
-      end
-      if cmd == "reveal" then
-        -- A reply's words one by one ("on"), or whole blocks ("off"); reveal.js reads the cookie as the page loads.
-        if given ~= "on" and given ~= "off" then
-          return ui_fail("reveal is on or off, not " .. given)
-        end
-        local res = ui_html("")
-        local ok, trouble = Cookies.set(res, "agent_reveal", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = false })
-        if not ok then return ui_fail(tostring(trouble)) end
-        local applied, bad = Htmx.apply(res, { trigger = { { name = "reveal", detail = { mode = if given == "on" then "words" else "off" end } } } })
-        if applied == nil then return ui_fail(tostring(bad)) end
-        return applied
-      end
-      if cmd == "clock" then
-        -- How times are written: "12", "24", or "auto" (the locale's own); times.js reads <html data-clock>.
-        if given ~= "12" and given ~= "24" and given ~= "auto" then
-          return ui_fail("clock is 12, 24 or auto, not " .. given)
-        end
-        local res = ui_html("")
-        local value = if given == "auto" then "" else given end
-        local ok, trouble = Cookies.set(res, "agent_clock", value, { secure = secure, same_site = "Strict", path = "/",
+        local ok, trouble = Cookies.set(res, pref.cookie, value, { secure = secure, same_site = "Strict", path = "/",
           max_age = if value == "" then 0 else 400 * 86400 end, http_only = false })
         if not ok then return ui_fail(tostring(trouble)) end
-        local applied, bad = Htmx.apply(res, { trigger = { { name = "clock", detail = { clock = value } } } })
-        if applied == nil then return ui_fail(tostring(bad)) end
-        return applied
-      end
-      if cmd == "times" then
-        -- Every message's time shown ("on"), or only on hover and on the marked prompt ("off"); times.js reads the cookie.
-        if given ~= "on" and given ~= "off" then
-          return ui_fail("times is on or off, not " .. given)
-        end
-        local res = ui_html("")
-        local ok, trouble = Cookies.set(res, "agent_times", given, { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = false })
-        if not ok then return ui_fail(tostring(trouble)) end
-        local applied, bad = Htmx.apply(res, { trigger = { { name = "times", detail = { on = given == "on" } } } })
+        -- The page applies it at once on this event; the next load has it from the cookie.
+        local applied, bad = Htmx.apply(res, { trigger = { { name = cmd, detail = pref.detail(value) } } })
         if applied == nil then return ui_fail(tostring(bad)) end
         return applied
       end
@@ -2516,25 +2453,16 @@ function Serve.build(options: Serve.Options): Serve.Built
       if #rows.items == 0 then return ui_html("") end
       return ui_html(View.palette(rows.items, rows.query))
     end),
+    -- The session list, and one session's detail: as fragments for htmx, as whole pages for a load.
+    -- The palette's rows for `q` ([`build.agent_palette`]): what the line's rows are drawn from, and what tests read.
     Web.get("/ui/palette", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
-      return ui_html(View.palette(palette_items(req, q, lane_of(req) or root, theme_of(req)), q))
+      local lane = lane_of(req) or root
+      return ui_html(View.palette(Palette.items(palette_input(req, q, lane, theme_of(req))), q))
     end),
-    -- The session list, and one session's detail: as fragments for htmx, as whole pages for a load.
-    Web.get("/ui/sessions", function(req: Web.Request): Web.Response
-      local query, _ = req:query()
-      local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      return ui_html(View.sessions(session_rows(archived_too, (lane_of(req) or root).view.session, request_project(req)), archived_too,
-        Clock.now_ns() // 1000000000, zone_of(req)))
-    end),
-    Web.get("/list", function(req: Web.Request): Web.Response
-      local query, _ = req:query()
-      local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-      local html = View.sessions(session_rows(archived_too, root.view.session), archived_too, Clock.now_ns() // 1000000000, zone_of(req))
-      if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
-    end),
+    Web.get("/ui/sessions", list_sessions),
+    Web.get("/list", list_sessions),
     Web.get("/ui/info/:id", function(req: Web.Request): Web.Response
       local n = id_of(req.params["id"])
       for _, r in ipairs(session_rows(true, (lane_of(req) or root).view.session)) do
@@ -2830,33 +2758,15 @@ function Serve.build(options: Serve.Options): Serve.Built
     app = app,
     feed = function(line: string)
       if line:match("^%s*$") then return end
-      if #line > Serve.MAX_EVENT then
-        local small = stub(line)
-        publish(small)
-        ui_feed(root, small)
-        return
-      end
-      -- A delta is told and let go: the message it is part of is kept, and many deltas would push older events out.
-      local object, _ = Json.decode_object(line)
-      if object ~= nil and object["type"] == "delta" then
-        publish(line, false)
-        ui_feed(root, line)
-        return
-      end
-      local shown = Serve.with_html(line)
-      publish(if #shown > Serve.MAX_EVENT then line else shown end)
-      ui_feed(root, line)
+      ui_feed(root, if #line > Serve.MAX_EVENT then stub(line) else line end)
     end,
     finish = function(why: string)
-      if ended then return end
-      ended = true
+      if root.ended then return end
       root.ended = true
       local text, _ = Json.encode({ type = "exit", why = why })
-      publish(text or '{"type":"exit"}')
       ui_feed(root, text or '{"type":"exit"}')
     end,
-    kept = function(): integer return #kept.events end,
-    -- Every topic: the JSON page's events and the htmx page's (one topic a live session).
+    -- Every topic: one a live session, and one a page.
     watchers = function(): integer return hub:subscribers() end,
     lane = function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
       local lane = new_lane(send, parent, task, close)

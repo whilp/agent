@@ -116,19 +116,20 @@ local function signed_in(client: Web.TestClient)
   assert(res.status == 303 and res.headers["location"] == "/", tostring(res.status))
 end
 
-local function command(client: Web.TestClient, body: Json.Value, given?: {string: string}): Web.TestResponse
-  return client:post("/command", { json = body, headers = headers(given or { ["x-agent-ui"] = "1", origin = ORIGIN }) })
+--- Stops the root session's turn as the page's Stop does: 204 where it was sent on.
+local function stop(client: Web.TestClient, given?: {string: string}): Web.TestResponse
+  return client:post("/ui/stop", { form = {}, headers = headers(given or { ["x-agent-ui"] = "1", origin = ORIGIN }) })
 end
 
 local function test_nothing_opens_without_the_token()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
-    for _, path in ipairs({ "/", "/app.js", "/app.css", "/events" }) do
+    for _, path in ipairs({ "/", "/app.js", "/app.css", "/ui/events" }) do
       assert(get(client, path).status == 401, path)
     end
     assert(get(client, "/login").status == 403)
     assert(get(client, "/login", { query = { token = "guess" } }).status == 403)
-    assert(command(client, { type = "abort" }).status == 401)
+    assert(stop(client).status == 401)
     assert(#fx.sent == 0)
   end)
 end
@@ -159,9 +160,9 @@ local function test_a_command_must_come_from_the_page()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    assert(command(client, { type = "abort" }, {}).status == 403)
-    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1" }).status == 403)
-    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1", origin = "http://evil.example" }).status == 403)
+    assert(stop(client, {}).status == 403)
+    assert(stop(client, { ["x-agent-ui"] = "1" }).status == 403)
+    assert(stop(client, { ["x-agent-ui"] = "1", origin = "http://evil.example" }).status == 403)
     assert(#fx.sent == 0)
   end)
 end
@@ -170,72 +171,24 @@ local function test_a_command_goes_to_the_session_as_one_line()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    assert(command(client, { type = "prompt", text = "hi\nthere", extra = 1 }).status == 204)
-    assert(command(client, { type = "abort" }).status == 204)
+    assert(client:post("/ui/send", { form = { text = "hi\nthere" }, headers = headers({ ["x-agent-ui"] = "1", origin = ORIGIN }) }).status == 204)
+    assert(stop(client).status == 204)
     assert(#fx.sent == 2)
     local first = assert(Json.decode_object(fx.sent[1]))
-    assert(first["type"] == "prompt" and first["text"] == "hi\nthere" and first["extra"] == nil)
+    assert(first["type"] == "prompt" and first["text"] == "hi\nthere", fx.sent[1])
     assert(not fx.sent[1]!:find("\n", 1, true))
     assert(fx.sent[2] == '{"type":"abort"}')
   end)
 end
 
-local function test_a_command_that_is_not_one_is_refused()
+local function test_a_stop_the_session_cannot_take_says_why()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    assert(command(client, { type = "exec", text = "x" }).status == 400)
-    assert(command(client, { type = "prompt" }).status == 400)
-    assert(command(client, { type = "prompt", text = "  " }).status == 400)
-    assert(command(client, { text = "x" }).status == 400)
-    assert(client:post("/command", { body = "[1]", content_type = "application/json",
-      headers = headers({ ["x-agent-ui"] = "1", origin = ORIGIN }) }).status == 400)
     assert(#fx.sent == 0)
     fx.hang_up()
-    assert(command(client, { type = "abort" }).status == 503)
-  end)
-end
-
---- What a stream writes until it has written `count` events, its `retry` line
---- and its comments not counted.
-local function wrote(body: Stream.Reader, count: integer): string
-  local text = ""
-  local function seen(): integer
-    local n = 0
-    for _ in text:gmatch("event: agent\n") do
-      n = n + 1
-    end
-    return n
-  end
-  while seen() < count do
-    local chunk, why = body:read()
-    assert(chunk is string, tostring(why))
-    text = text .. chunk
-  end
-  return text
-end
-
---- Opens `/events` as the page does.
-local function events(client: Web.TestClient, more?: {string: string}): Stream.Reader
-  local res = get(client, "/events", { stream = true, headers = more })
-  assert(res.status == 200 and res.headers["content-type"] == "text/event-stream", tostring(res.status))
-  return assert(res.stream)
-end
-
-local function test_a_page_that_loads_late_is_given_what_was_kept()
-  local fx = fixture()
-  fx.built.feed('{"type":"session","id":7}')
-  fx.built.feed("   ")
-  fx.built.feed('{"type":"end","ok":true}')
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local body = events(client)
-    local first = wrote(body, 2)
-    assert(first:find('event: agent\nid: 1\ndata: {"type":"session","id":7}\n\nevent: agent\nid: 2\n' ..
-        'data: {"type":"end","ok":true}\n\n', 1, true) ~= nil, first)
-    fx.built.feed('{"type":"error","error":"x"}')
-    assert(wrote(body, 1) == 'event: agent\nid: 3\ndata: {"type":"error","error":"x"}\n\n')
-    assert(body:close())
+    local res = stop(client)
+    assert(res.headers["hx-retarget"] == "#notice" and res.body:find("the session", 1, true) ~= nil, res.body)
   end)
 end
 
@@ -244,49 +197,9 @@ local function test_a_kept_sid_signs_in_a_page_from_before_the_restart_and_it_is
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     assert(get(client, "/", { headers = { cookie = "agent_serve_8765=other" } }).status == 401)
     assert(fx.built.watchers() == 0)
-    local body = events(client, { cookie = "agent_serve_8765=kept-sid" })
-    assert(fx.built.watchers() == 1)
-    assert(body:close())
-  end)
-end
-
-local function test_a_page_that_comes_back_is_given_only_what_it_missed()
-  local fx = fixture()
-  fx.built.feed('{"type":"session","id":7}')
-  fx.built.feed('{"type":"end","ok":true}')
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local body = events(client, { ["Last-Event-ID"] = "1" })
-    local got = wrote(body, 1)
-    assert(got:find('id: 2\ndata: {"type":"end","ok":true}', 1, true) ~= nil, got)
-    assert(got:find('"session"', 1, true) == nil, got)
-    assert(body:close())
-  end)
-end
-
-local function test_a_line_too_long_for_the_page_is_told_as_a_small_one()
-  local fx = fixture()
-  fx.built.feed('{"type":"message","pad":"' .. ("x"):rep(Serve.MAX_EVENT) .. '"}')
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local body = events(client)
-    local first = wrote(body, 1)
-    assert(first:find('"type":"large"', 1, true) ~= nil and first:find('"of":"message"', 1, true) ~= nil, first)
-    assert(#first < 200)
-    assert(body:close())
-  end)
-end
-
-local function test_the_end_of_the_session_reaches_the_page_once()
-  local fx = fixture()
-  fx.built.finish("code 1")
-  fx.built.finish("again")
-  assert(fx.built.kept() == 1)
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local body = events(client)
-    assert(wrote(body, 1):find('"type":"exit"', 1, true) ~= nil)
-    assert(body:close())
+    local res = get(client, "/ui/events", { stream = true, headers = { cookie = "agent_serve_8765=kept-sid" } })
+    assert(res.status == 200 and fx.built.watchers() == 1, tostring(res.status))
+    assert(assert(res.stream):close())
   end)
 end
 
@@ -303,18 +216,10 @@ local function test_a_command_from_the_localhost_page_is_taken()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1", origin = "http://localhost:8765" }).status == 204)
-    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1", origin = "http://localhost:9999" }).status == 403)
+    assert(stop(client, { ["x-agent-ui"] = "1", origin = "http://localhost:8765" }).status == 204)
+    assert(stop(client, { ["x-agent-ui"] = "1", origin = "http://localhost:9999" }).status == 403)
     assert(#fx.sent == 1)
   end)
-end
-
-local function test_the_oldest_events_go_past_the_most_kept()
-  local fx = fixture()
-  for i = 1, Serve.KEPT + 5 do
-    fx.built.feed('{"type":"n","i":' .. tostring(i) .. '}')
-  end
-  assert(fx.built.kept() == Serve.KEPT)
 end
 
 local function test_the_script_writes_no_markup_but_the_servers()
@@ -378,68 +283,6 @@ local function test_a_messages_words_are_its_text_blocks()
     { type = "text", text = "" }, { type = "text", text = "b" } })) == "a\n\nb")
   assert(Serve.words(Json.array({})) == "")
   assert(Serve.words(42) == "")
-end
-
-local function test_an_assistants_words_reach_the_page_as_safe_html()
-  local line = Json.encode({ type = "message", message = { role = "assistant", content = Json.array({
-    { type = "text", text = "# Hi\n\n- *one*\n- `two`\n\n```lua\nx = 1 < 2\n```\n\n[a](https://x.example) " ..
-        "[b](javascript:alert) <script>alert(1)</script>" } }) } })!
-  local shown = Serve.with_html(line)
-  local object = Json.decode_object(shown)!
-  assert(Json.object_of(object["message"]) ~= nil, shown)
-  local html = Json.string_of(object["html"])!
-  for _, part in ipairs({ "<h1>Hi</h1>", "<li><em>one</em></li>", "<code>two</code>",
-      '<pre><code class="language-lua">x = 1 &lt; 2\n</code></pre>', 'href="https://x.example"', 'href="about:invalid"',
-      "&lt;script&gt;" }) do
-    assert(html:find(part, 1, true) ~= nil, part .. " in " .. html)
-  end
-  assert(html:find("<script", 1, true) == nil and html:find("javascript:", 1, true) == nil, html)
-  -- What is not an assistant's words is left as it is.
-  for _, other in ipairs({ '{"type":"message","message":{"role":"user","content":"# hi"}}',
-      '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"t"}]}}',
-      '{"type":"end","ok":true}', "not json" }) do
-    assert(Serve.with_html(other) == other, other)
-  end
-end
-
-local function test_the_page_is_sent_the_html_and_a_late_page_too()
-  local fx = fixture()
-  fx.built.feed('{"type":"message","message":{"role":"assistant","content":"**b**"}}')
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local body = events(client)
-    local first = wrote(body, 1)
-    assert(first:find('"html":"<p><strong>b</strong></p>\\n"}', 1, true) ~= nil, first)
-    assert(body:close())
-  end)
-end
-
-local function test_deltas_are_sent_but_not_kept()
-  local fx = fixture()
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local body = events(client)
-    fx.built.feed('{"type":"delta","text":"he","index":0}')
-    fx.built.feed('{"type":"message","message":{"role":"assistant","content":"hello"}}')
-    local got = wrote(body, 2)
-    assert(got:find('data: {"type":"delta","text":"he","index":0}', 1, true) ~= nil, got)
-    assert(got:find('"html":"<p>hello</p>', 1, true) ~= nil, got)
-    assert(fx.built.kept() == 1)
-    assert(body:close())
-  end)
-end
-
-local function test_a_message_whose_html_is_too_long_is_sent_without_it()
-  local fx = fixture()
-  local words = ("*a* "):rep(Serve.MAX_EVENT // 6)
-  fx.built.feed('{"type":"message","message":{"role":"assistant","content":"' .. words .. '"}}')
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    local body = events(client)
-    local first = wrote(body, 1)
-    assert(first:find('"html"', 1, true) == nil and first:find('"role":"assistant"', 1, true) ~= nil, #first)
-    assert(body:close())
-  end)
 end
 
 local function test_the_manifest_and_icon_open_without_the_cookie()
@@ -547,10 +390,10 @@ local function test_the_proxied_origin_is_taken_with_a_secure_cookie()
     assert((login.headers["set-cookie"] or ""):find("Secure", 1, true) ~= nil)
     local at: {string: string} = { ["host"] = "pi.example.ts.net", ["x-agent-ui"] = "1", ["origin"] = public }
     assert(client:get("/", { headers = { host = "pi.example.ts.net" } }).status == 200)
-    assert(client:post("/command", { json = { type = "abort" }, headers = at }).status == 204)
+    assert(client:post("/ui/stop", { form = {}, headers = at }).status == 204)
     -- The loopback page still works, and another site still does not.
-    assert(command(client, { type = "abort" }).status == 204)
-    assert(command(client, { type = "abort" }, { ["x-agent-ui"] = "1", origin = "https://evil.example" }).status == 403)
+    assert(stop(client).status == 204)
+    assert(stop(client, { ["x-agent-ui"] = "1", origin = "https://evil.example" }).status == 403)
     assert(get(client, "/", { headers = { host = "evil.example" } }).status ~= 200)
     assert(#fx.sent == 2)
   end)
@@ -601,17 +444,6 @@ local function test_connect_says_what_is_connected_but_never_a_value()
     assert(res.body:find("sk-secret", 1, true) == nil, res.body)
     assert(res.body:find('<p class="on"><strong>Anthropic</strong>: connected (a key is saved). <code>/connect anthropic off</code> forgets it.', 1, true) ~= nil, res.body)
     assert(res.body:find('<p class="off"><strong>OpenRouter</strong>: not connected. <a href="/ui/openrouter/start">', 1, true) ~= nil and res.body:find('href="/ui/openrouter/start"', 1, true) ~= nil, res.body)
-  end)
-end
-
-local function test_the_old_page_takes_a_model_command()
-  local fx = fixture()
-  local sent = fx.sent
-  Web.with_client(fx.built.app, function(client: Web.TestClient)
-    signed_in(client)
-    assert(command(client, { type = "model", text = "openai/gpt-5" }).status == 204)
-    assert(command(client, { type = "model" }).status == 400)
-    assert(#sent == 1 and sent[1]:find('"model"', 1, true) ~= nil, tostring(#sent))
   end)
 end
 
@@ -671,10 +503,10 @@ local function test_the_tailnet_login_is_signed_in_with_no_token()
     assert(sessions("me@example.com", nil, { ["tailscale-funnel-request"] = "?1" }) == 401)
     assert(sessions("me@example.com", nil, { ["x-forwarded-for"] = "100.64.0.1" }) == 401)
     local sent = from("me@example.com", { ["x-agent-ui"] = "1", ["origin"] = public })
-    local res = client:post("/command", { peer = side, listener = at, json = { type = "prompt", text = "hi" }, headers = sent })
+    local res = client:post("/ui/stop", { peer = side, listener = at, form = {}, headers = sent })
     assert(res.status == 204, res.body)
     local foreign = from("me@example.com", { ["x-agent-ui"] = "1", ["origin"] = "https://evil.example" })
-    assert(client:post("/command", { peer = side, listener = at, json = { type = "prompt", text = "hi" }, headers = foreign }).status == 403)
+    assert(client:post("/ui/stop", { peer = side, listener = at, form = {}, headers = foreign }).status == 403)
   end)
 end
 
@@ -1666,7 +1498,7 @@ local function test_the_page_sends_its_events_and_the_server_times_its_requests_
     assert(client:post("/events/batch", { body = batch, content_type = "text/plain",
       headers = headers({ origin = "https://elsewhere.example" }) }).status == 403)
     assert(client:post("/events/batch", { body = "[1]", content_type = "text/plain", headers = headers({ origin = ORIGIN }) }).status == 400)
-    assert(command(client, { type = "abort" }).status == 204)
+    assert(stop(client).status == 204)
     assert(client:post("/ui/send", { body = "text=hi", content_type = "application/x-www-form-urlencoded",
       headers = headers({ ["x-agent-ui"] = "1", origin = ORIGIN }) }).status == 204)
     fx.built.feed('{"type":"session","id":5}')
@@ -1681,7 +1513,7 @@ local function test_the_page_sends_its_events_and_the_server_times_its_requests_
     assert(json.status == 200)
     local body = json.body
     assert(body:find('"POST /events/batch"', 1, true) == nil, "a batch is not timed")
-    assert(body:find('"POST /command"', 1, true) ~= nil and body:find('"GET /events/view"', 1, true) ~= nil, body)
+    assert(body:find('"POST /ui/stop"', 1, true) ~= nil and body:find('"GET /events/view"', 1, true) ~= nil, body)
   end)
 end
 
