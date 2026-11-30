@@ -355,7 +355,7 @@ header#top, .field > :not(#slash) { flex: none; }
 .field { flex: 0 1 auto; min-height: 0; }
 #slash { flex: 0 1 auto; min-height: 0; }
 #form #text { width: 100%; font: inherit; color: inherit; background: none; border: 0; outline: none !important; caret-color: var(--accent-muted);
-  padding: 12px 14px 4px; resize: none; display: block; min-height: 40px; overscroll-behavior: contain; }
+  padding: 12px 14px 8px; resize: none; display: block; min-height: 40px; overscroll-behavior: contain; }
 .bar { display: flex; align-items: center; gap: 4px; padding: 0 6px 6px; min-width: 0; }
 .bar button { background: none; border: 0; color: var(--dim); font: var(--t-ui) var(--sans); padding: 4px 8px; min-width: 0; }
 .bar button:hover:not(:disabled) { color: var(--fg); }
@@ -439,7 +439,7 @@ dialog::backdrop { background: var(--backdrop); }
   /* the composer reaches the screen's edge; the home indicator's inset is its own padding */
   #form { background: var(--bg-subtle); border-top: 1px solid var(--line-muted); padding: 0 0 env(safe-area-inset-bottom); }
   .field { background: none; border: 0; }
-  #form #text { font-size: var(--t-body); line-height: 24px; padding: 12px 12px 2px; min-height: 38px; }
+  #form #text { font-size: var(--t-body); line-height: 24px; padding: 12px 12px 12px; min-height: 48px; scroll-padding-bottom: 12px; }
   html.kb #form { padding-bottom: 0; }
   /* the bar's boxes: 44 px, the touch size; the icons 18 px */
   .bar { gap: 6px; padding: 0 6px 6px; }
