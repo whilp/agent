@@ -18,7 +18,9 @@ function Name.ok(said: string): boolean
   local text = said:match("^%s*(.-)%s*$") or ""
   if text == "" or #text > BYTES or text:find("[\n?]") ~= nil then return false end
   local n = 0
-  for _ in text:gmatch("%S+") do n = n + 1 end
+  for _ in text:gmatch("%S+") do
+    n = n + 1
+  end
   if n < 2 or n > WORDS then return false end
   local first = (text:match("^(%S+)") or ""):lower()
   if first == "i" or first:match("^i'") ~= nil or first == "sorry" or first == "please" then

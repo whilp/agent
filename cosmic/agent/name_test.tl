@@ -1,6 +1,6 @@
---- build.agent_name: a namer's answer taken only where it is a title, else the first prompt's words.
+--- cosmic.agent.name: a namer's answer taken only where it is a title, else the first prompt's words.
 
-local Name = require("build.agent_name")
+local Name = require("cosmic.agent.name")
 
 local function test_a_short_title_is_taken()
   assert(Name.ok("fix flaky retry test") and Name.ok("htmx session palette") and not Name.ok("fix the flaky retry test"))
