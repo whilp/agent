@@ -218,9 +218,9 @@ local record View
   theme: function(given?: string): string
   --- The palette's Theme rows, `current` marked.
   theme_items: function(current: string): {View.Item}
-  --- A kept session, read only; `html` holds each assistant message's rendered words, by its index.
+  --- A kept session, read only; `html` holds each assistant message's rendered words, by its index; its bar shows `ref` ("web/2").
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
-    ats?: {integer}): string
+    ats?: {integer}, ref?: string): string
   --- `html` with a stamp for Unix time `at` (seconds) in its first message: an empty `<time class="ts">` the page
   --- fills in and shows on hover, on the marked prompt, or always after /time. Left as it is for `at` 0 or no message.
   stamp: function(html: string, at: integer): string
@@ -271,7 +271,38 @@ local record View
   cmd: function(text: string): string
   out_link: function(url: string, text: string): string
   --- An error for the page's #notice.
+  --- What [`View.link_sessions`] reads of the projects and sessions, beside which ids are sessions.
+  record Refs
+    --- The name of a project, by its id; nil where none is known.
+    project?: function(id: integer): string?
+    --- A session's ref ("web/2"), by its unique id; nil where none is known.
+    ref?: function(id: integer): string?
+    --- The unique id of the session a ref names ("web/2"); nil where none is known.
+    find?: function(ref: string): integer?
+  end
+  --- `html` with each ref of its text that `refs.find` knows (`web/2`: its project's key and its number) made a chip
+  --- that opens that session's page (the root's is `/`, which `root` names): `<a class="sref" href="/s/123">web/2</a>`.
+  --- An older message's `#123`, a unique id that `known` takes, is the chip of that session, showing its ref
+  --- (`refs.ref`), and so is a link the model wrote as `[#1](123)`. "proposal #6"
+  --- is a proposal's chip (`a.pref`, to its card) and "project 3" a project's (`a.pjref`, its name, to `/p/3`). Text
+  --- in a tag, an entity, a word (`a#1`), code, pre or another link is left as it is.
+  link_sessions: function(html: string, known: function(id: integer): boolean, root: integer, refs?: View.Refs): string
   notice: function(text: string): string
+  --- The header's session (`#session`, out of band): its ref ("web/2", or its id where it has none), its name, and
+  --- its project's name as its title. `data-id` is its unique id, which the page's script names it by.
+  session_head: function(id: integer, ref?: string, name: string, project: string): string
+  --- What stands for a part of `bytes` too long to send.
+  too_long: function(bytes: integer): string
+  --- The log emptied: "Context cleared.", and where its earlier messages went (`into`, 0 for nowhere).
+  cleared: function(into: integer): string
+  --- The page's own id (`#page`), which it sends back as x-agent-page.
+  page_mark: function(id: string): string
+  --- The read mark (`#read`): Unix time `at`, up to which the reader read.
+  read_mark: function(at: integer): string
+  --- The tool boxes open (`#opened`), as JSON `keys`.
+  opened_mark: function(keys: string): string
+  --- The line over a list of a project's sessions: its name, and where the others are.
+  project_line: function(name: string): string
   --- What a page that connects afresh is sent first: an empty log and status.
   clear: function(): string
   --- The fragments for one line of the rpc child's events; `state` carries what spans events.
@@ -1777,14 +1808,16 @@ end
 --- The bar carries the session's own model and effort (`effort` "" for the default), which the composer bar shows
 --- on this page in place of the live session's.
 function View.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
-                   ats?: {integer}): string
+                   ats?: {integer}, ref?: string): string
   -- One bar of flat buttons: what this is, then what can be done from here.
   -- One bar: what this is, then Info. The line under it talks to this session: /continue makes it live.
   local kept = if can_continue == true then ' data-kept="' .. tostring(id) .. '"' else "" end
   local own = ' data-model="' .. esc(model) .. '" data-name="' .. esc(if model ~= "" then model_name(model) else "" end) ..
     '" data-effort="' .. esc(effort or "") .. '"'
-  -- Its unique id as data, for the page's script: the bar shows its number in its project (serve rewrites the sid).
-  local bar = '<div class="note" id="pastbar"' .. kept .. own .. ' data-id="' .. tostring(id) .. '"><span class="where">Read only · <span class="sid">' .. tostring(id) .. "</span>" ..
+  -- Its unique id as data, for the page's script; the bar shows its ref ("web/2"), or the id where it has none.
+  local sid = if ref ~= nil then '<span class="sid ref" data-id="' .. tostring(id) .. '">' .. esc(ref) .. "</span>"
+    else '<span class="sid">' .. tostring(id) .. "</span>" end
+  local bar = '<div class="note" id="pastbar"' .. kept .. own .. ' data-id="' .. tostring(id) .. '"><span class="where">Read only · ' .. sid ..
     (if model ~= "" then " · " .. esc(model_name(model)) else "" end) .. "</span>" ..
     ' <button type="button" class="flat" hx-get="/ui/info/' .. tostring(id) ..
     '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button></div>'
@@ -1808,6 +1841,134 @@ function View.missing(given: string, why: string, list: string): string
   local said = "Session " .. given .. " is not here" .. (if more then ": " .. why else "" end) ..
     ". Go back to live, press Ctrl+1 for session 1, or open one of these."
   return bar .. View.notice(said) .. list
+end
+
+--- The elements whose text is never linked: code, a link already, and what is not text.
+local UNLINKED <const>: {string: boolean} = { code = true, pre = true, a = true, textarea = true, script = true,
+  style = true, kbd = true }
+
+function View.link_sessions(html: string, known: function(id: integer): boolean, root: integer, refs?: View.Refs): string
+  local project = if refs ~= nil then refs.project else nil end
+  local ref = if refs ~= nil then refs.ref else nil end
+  local find = if refs ~= nil then refs.find else nil end
+  if html:find("#", 1, true) == nil and (project == nil or html:find("roject", 1, true) == nil) and
+      (find == nil or html:find("%a/%d") == nil) then
+    return html
+  end
+  local function sref_chip(id: integer, shown: string): string
+    local href = if id == root then "/" else "/s/" .. tostring(id) end
+    return '<a class="sref" href="' .. href .. '" title="session ' .. esc(shown) .. '">' .. esc(shown) .. "</a>"
+  end
+  local out: mut {string} = {}
+  local skip = 0
+  local function sessions(t: string): string
+    if find ~= nil and t:find("%a/%d") ~= nil then
+      t = t:gsub("()(%a[%w-]*/%d+)()", function(at: integer, given: string, after: integer): string
+        local before = if at > 1 then t:sub(at - 1, at - 1) else "" end
+        local following = t:sub(after, after + 1)
+        if before:match("[%w&#/;_.:\1-]") ~= nil or following:match("^[%w_/]") ~= nil or following:match("^%.%w") ~= nil then
+          return given
+        end
+        local id = find(given)
+        if id == nil or not known(id) then return given end
+        return sref_chip(id, given)
+      end)
+    end
+    if t:find("#", 1, true) == nil then return t end
+    return (t:gsub("()#(%d+)()", function(at: integer, digits: string, after: integer): string
+      local before = if at > 1 then t:sub(at - 1, at - 1) else "" end
+      local following = t:sub(after, after)
+      local id = math.tointeger(tonumber(digits))
+      if before:match("[%w&#/;_\1]") ~= nil or following:match("[%w_]") ~= nil or id == nil or not known(id) then
+        return "#" .. digits
+      end
+      local shown = if ref ~= nil then ref(id) else nil end
+      return sref_chip(id, shown or "#" .. digits)
+    end))
+  end
+  local function text(t: string): string
+    if skip > 0 then return t end
+    -- A proposal ("proposal #6") and a project ("project 3") are chips of their own kinds: held apart as \1n\1
+    -- while the sessions' numbers are chipped, so a proposal's number is not taken for a session's.
+    local held: mut {string} = {}
+    local function hold(chip: string): string
+      held[#held + 1] = chip
+      return "\1" .. tostring(#held) .. "\1"
+    end
+    local held_text = t:gsub("([Pp]roposal) #(%d+)", function(word: string, digits: string): string
+      return hold('<a class="pref" href="#proposal-' .. digits .. '">' .. word .. " #" .. digits .. "</a>")
+    end)
+    if project ~= nil then
+      held_text = held_text:gsub("([Pp]roject) (%d+)", function(word: string, digits: string): string
+        local name = project(math.tointeger(tonumber(digits)) or 0)
+        if name == nil or name == "" then return word .. " " .. digits end
+        return hold('<a class="pjref" href="/p/' .. digits .. '" title="' .. word .. " " .. digits .. '">' ..
+            esc(name) .. "</a>")
+      end)
+    end
+    local chipped = sessions(held_text)
+    return (chipped:gsub("\1(%d+)\1", function(n: string): string
+      return held[math.tointeger(tonumber(n)) or 0] or ""
+    end))
+  end
+  local at = 1
+  while at <= #html do
+    local open, close = html:find("<[^>]*>", at)
+    if open == nil or close == nil then
+      out[#out + 1] = text(html:sub(at))
+      break
+    end
+    out[#out + 1] = text(html:sub(at, open - 1))
+    local tag = html:sub(open, close)
+    -- A Markdown link the model wrote to a bare number (text #1, target 123) is the chip of that session.
+    local target = tag:match('^<a href="(%d+)">$')
+    local id = if target ~= nil then math.tointeger(tonumber(target)) else nil end
+    if id ~= nil and known(id) then
+      local shown = if ref ~= nil then ref(id) else nil end
+      tag = '<a class="sref" href="' .. (if id == root then "/" else "/s/" .. tostring(id) end) .. '" title="session ' ..
+        esc(shown or "#" .. tostring(id)) .. '">'
+    end
+    local ending, name = tag:match("^<(/?)([%w]+)")
+    if name ~= nil and UNLINKED[name:lower()] == true and tag:sub(-2) ~= "/>" then
+      skip = if ending == "/" then math.max(0, skip - 1) else skip + 1 end
+    end
+    out[#out + 1] = tag
+    at = close + 1
+  end
+  return table.concat(out)
+end
+
+function View.session_head(id: integer, ref?: string, name: string, project: string): string
+  local sid = if ref ~= nil then '<span class="sid ref" data-id="' .. tostring(id) .. '">' .. esc(ref) .. "</span>"
+    else '<span class="sid">' .. tostring(id) .. "</span>" end
+  local about = if project ~= "" then ' title="project ' .. esc(project) .. '"' else "" end
+  local text = if name ~= "" then " " .. esc(name) else "" end
+  return '<span id="session" hx-swap-oob="true"' .. about .. ' data-id="' .. tostring(id) .. '">' .. sid .. text .. "</span>"
+end
+
+function View.too_long(bytes: integer): string
+  return '<div class="note">(a part of ' .. tostring(bytes // 1024) .. " KiB was too long to show)</div>"
+end
+
+function View.cleared(into: integer): string
+  local where = if into > 0 then " Its earlier messages are in #" .. tostring(into) .. "." else "" end
+  return '<div id="log" hx-swap-oob="innerHTML"><div class="note">Context cleared.' .. where .. "</div></div>"
+end
+
+function View.page_mark(id: string): string
+  return '<span id="page" hidden data-page="' .. esc(id) .. '" hx-swap-oob="true"></span>'
+end
+
+function View.read_mark(at: integer): string
+  return '<span id="read" hidden hx-swap-oob="true" data-at="' .. tostring(at) .. '"></span>'
+end
+
+function View.opened_mark(keys: string): string
+  return '<span id="opened" hidden hx-swap-oob="true" data-keys="' .. Html.raw_attr(Html.escape_attr(keys)) .. '"></span>'
+end
+
+function View.project_line(name: string): string
+  return '<div class="dim">' .. esc(name) .. " · /projects for the others</div>"
 end
 
 function View.notice(text: string): string

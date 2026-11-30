@@ -316,23 +316,11 @@ local record Serve
   --- The sessions Ctrl+2 to Ctrl+9 go to, in order: the ids of `rows` but the meta session's and the archived ones,
   --- lowest first.
   slots: function(meta: integer, rows: {View.Row}): {integer}
-  --- What [`Serve.link_sessions`] reads of the projects and sessions, beside which ids are sessions.
-  record Refs
-    --- The name of a project, by its id; nil where none is known.
-    project?: function(id: integer): string?
-    --- A session's ref ("web/2"), by its unique id; nil where none is known.
-    ref?: function(id: integer): string?
-    --- The unique id of the session a ref names ("web/2"); nil where none is known.
-    find?: function(ref: string): integer?
-  end
+  --- What [`View.link_sessions`] reads of the projects and sessions.
+  type Refs = View.Refs
 
-  --- `html` with each ref of its text that `refs.find` knows (`web/2`: its project's key and its number) made a chip
-  --- that opens that session's page (the root's is `/`, which `root` names): `<a class="sref" href="/s/123">web/2</a>`.
-  --- An older message's `#123`, a unique id that `known` takes, is the chip of that session, showing its ref
-  --- (`refs.ref`), and so is a link the model wrote as `[#1](123)`. "proposal #6"
-  --- is a proposal's chip (`a.pref`, to its card) and "project 3" a project's (`a.pjref`, its name, to `/p/3`). Text
-  --- in a tag, an entity, a word (`a#1`), code, pre or another link is left as it is.
-  link_sessions: function(html: string, known: function(id: integer): boolean, root: integer, refs?: Serve.Refs): string
+  --- As [`View.link_sessions`].
+  link_sessions: function(html: string, known: function(id: integer): boolean, root: integer, refs?: View.Refs): string
   --- The models of OpenRouter's /v1/models reply `body` that take tools, each as {id, name, context, prompt,
   --- completion} (USD a million tokens), by id. Nil and why where it is not that reply.
   models: function(body: string): {Json.Value}?, string
@@ -707,100 +695,7 @@ function Serve.models(body: string): {Json.Value}?, string
   return Json.array(out), ""
 end
 
---- The elements whose text is never linked: code, a link already, and what is not text.
-local UNLINKED <const>: {string: boolean} = { code = true, pre = true, a = true, textarea = true, script = true,
-  style = true, kbd = true }
-
-function Serve.link_sessions(html: string, known: function(id: integer): boolean, root: integer, refs?: Serve.Refs): string
-  local project = if refs ~= nil then refs.project else nil end
-  local ref = if refs ~= nil then refs.ref else nil end
-  local find = if refs ~= nil then refs.find else nil end
-  if html:find("#", 1, true) == nil and (project == nil or html:find("roject", 1, true) == nil) and
-      (find == nil or html:find("%a/%d") == nil) then
-    return html
-  end
-  local function sref_chip(id: integer, shown: string): string
-    local href = if id == root then "/" else "/s/" .. tostring(id) end
-    return '<a class="sref" href="' .. href .. '" title="session ' .. View.escape(shown) .. '">' .. View.escape(shown) .. "</a>"
-  end
-  local out: mut {string} = {}
-  local skip = 0
-  local function sessions(t: string): string
-    if find ~= nil and t:find("%a/%d") ~= nil then
-      t = t:gsub("()(%a[%w-]*/%d+)()", function(at: integer, given: string, after: integer): string
-        local before = if at > 1 then t:sub(at - 1, at - 1) else "" end
-        local following = t:sub(after, after + 1)
-        if before:match("[%w&#/;_.:\1-]") ~= nil or following:match("^[%w_/]") ~= nil or following:match("^%.%w") ~= nil then
-          return given
-        end
-        local id = find(given)
-        if id == nil or not known(id) then return given end
-        return sref_chip(id, given)
-      end)
-    end
-    if t:find("#", 1, true) == nil then return t end
-    return (t:gsub("()#(%d+)()", function(at: integer, digits: string, after: integer): string
-      local before = if at > 1 then t:sub(at - 1, at - 1) else "" end
-      local following = t:sub(after, after)
-      local id = math.tointeger(tonumber(digits))
-      if before:match("[%w&#/;_\1]") ~= nil or following:match("[%w_]") ~= nil or id == nil or not known(id) then
-        return "#" .. digits
-      end
-      local shown = if ref ~= nil then ref(id) else nil end
-      return sref_chip(id, shown or "#" .. digits)
-    end))
-  end
-  local function text(t: string): string
-    if skip > 0 then return t end
-    -- A proposal ("proposal #6") and a project ("project 3") are chips of their own kinds: held apart as \1n\1
-    -- while the sessions' numbers are linked, so a proposal's number is not taken for a session's.
-    local held: mut {string} = {}
-    local function hold(chip: string): string
-      held[#held + 1] = chip
-      return "\1" .. tostring(#held) .. "\1"
-    end
-    local marked = t:gsub("([Pp]roposal) #(%d+)", function(word: string, digits: string): string
-      return hold('<a class="pref" href="#proposal-' .. digits .. '">' .. word .. " #" .. digits .. "</a>")
-    end)
-    if project ~= nil then
-      marked = marked:gsub("([Pp]roject) (%d+)", function(word: string, digits: string): string
-        local name = project(math.tointeger(tonumber(digits)) or 0)
-        if name == nil or name == "" then return word .. " " .. digits end
-        return hold('<a class="pjref" href="/p/' .. digits .. '" title="' .. word .. " " .. digits .. '">' ..
-            View.escape(name) .. "</a>")
-      end)
-    end
-    local linked = sessions(marked)
-    return (linked:gsub("\1(%d+)\1", function(n: string): string
-      return held[math.tointeger(tonumber(n)) or 0] or ""
-    end))
-  end
-  local at = 1
-  while at <= #html do
-    local open, close = html:find("<[^>]*>", at)
-    if open == nil or close == nil then
-      out[#out + 1] = text(html:sub(at))
-      break
-    end
-    out[#out + 1] = text(html:sub(at, open - 1))
-    local tag = html:sub(open, close)
-    -- A Markdown link the model wrote to a bare number (text #1, target 123) is the chip of that session.
-    local target = tag:match('^<a href="(%d+)">$')
-    local id = if target ~= nil then math.tointeger(tonumber(target)) else nil end
-    if id ~= nil and known(id) then
-      local shown = if ref ~= nil then ref(id) else nil end
-      tag = '<a class="sref" href="' .. (if id == root then "/" else "/s/" .. tostring(id) end) .. '" title="session ' ..
-        View.escape(shown or "#" .. tostring(id)) .. '">'
-    end
-    local ending, name = tag:match("^<(/?)([%w]+)")
-    if name ~= nil and UNLINKED[name:lower()] == true and tag:sub(-2) ~= "/>" then
-      skip = if ending == "/" then math.max(0, skip - 1) else skip + 1 end
-    end
-    out[#out + 1] = tag
-    at = close + 1
-  end
-  return table.concat(out)
-end
+Serve.link_sessions = View.link_sessions
 
 function Serve.slots(meta: integer, rows: {View.Row}): {integer}
   local seen: mut {integer: boolean} = {}
@@ -990,7 +885,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     return ""
   end
   --- What the chips of the page's log read: a project's name, a session's ref ("web/2"), and the session a ref names.
-  local refs: Serve.Refs = {
+  local refs: View.Refs = {
     project = function(p: integer): string?
       local name = project_name(p)
       return if name ~= "" then name else nil end
@@ -1023,7 +918,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     lane.seq = lane.seq + 1
     local data = if out.event == "log" then Serve.link_sessions(out.data, known, root.view.session, refs) else out.data end
     if #data > Serve.MAX_EVENT then
-      data = '<div class="note">(a part of ' .. tostring(#data // 1024) .. ' KiB was too long to show)</div>'
+      data = View.too_long(#data)
     end
     local ev: Sse.Event = { id = tostring(lane.seq), event = out.event, data = data }
     if out.keep then
@@ -1059,17 +954,9 @@ function Serve.build(options: Serve.Options): Serve.Built
   local function header_html(lane: Lane): string
     local id = lane.view.session
     if id <= 0 then return "" end
-    -- The header names the session; the model, size and cost are the composer's and the meter's.
-    -- The id's "#" is the stylesheet's, so it is not linked to the page it is on.
-    local text = if lane.name ~= "" then " " .. View.escape(lane.name) else "" end
-    -- Its ref ("web/2": its project's key and its number), not its unique id.
+    -- The header names the session by its ref ("web/2"); the model, size and cost are the composer's and the meter's.
     local one = summary(id)
-    local ref = if one ~= nil then one.ref else nil end
-    local sid_html = if ref ~= nil then '<span class="sid ref" data-id="' .. tostring(id) .. '">' .. View.escape(ref) .. "</span>" else '<span class="sid">' .. tostring(id) .. "</span>" end
-    local p = project_of(id)
-    local about = if project_name(p) ~= "" then " title=\"project " .. View.escape(project_name(p)) .. '"' else "" end
-    -- data-id is the unique id, which the page's script names the session by (times.js's reads): the sid is its ref.
-    return '<span id="session" hx-swap-oob="true"' .. about .. ' data-id="' .. tostring(id) .. '">' .. sid_html .. text .. "</span>"
+    return View.session_head(id, if one ~= nil then one.ref else nil end, lane.name, project_name(project_of(id)))
   end
   local function header(lane: Lane)
     if lane.view.session <= 0 then return end
@@ -1136,7 +1023,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     end
     local text = Json.encode(recent) or "{}"
     if text == "[]" then text = "{}" end
-    return '<span id="opened" hidden hx-swap-oob="true" data-keys="' .. Html.raw_attr(Html.escape_attr(text)) .. '"></span>'
+    return View.opened_mark(text)
   end
 
   --- A turn's times, as the server sees them: from the page's send (or the turn's start) to its first words,
@@ -1205,9 +1092,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       lane.view, lane.kept, lane.ran = fresh, new_kept(), {}
       lane.saved, lane.cut, lane.cut_open = 0, 0, 0
       local into = object["into"]
-      local where = if into is number then " Its earlier messages are in #" .. tostring(math.tointeger(into)) .. "." else "" end
       -- Not kept: a page that loads afresh is shown it first (snapshot, below).
-      lane.intro = '<div id="log" hx-swap-oob="innerHTML"><div class="note">' .. "Context cleared." .. where .. "</div></div>"
+      lane.intro = View.cleared(if into is number then math.tointeger(into) or 0 else 0 end)
       ui_publish(lane, { event = "log", keep = false, data = lane.intro })
       if lane.name ~= "" then header(lane) end
     elseif object ~= nil and kind == "name" then
@@ -1791,16 +1677,24 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
 
   --- A kept session as the page shows it, read only, by its id as the URL gives it.
-  local function past_view(given: string): string?, string
-    local id = id_of(given)
-    if id == nil then return nil, "a session's id is a number" end
+  --- Session `id`'s saved messages, with the HTML of each assistant's words beside them, and its pictures remembered
+  --- for the page: nil and why where it cannot be read.
+  local function saved(id: integer): Sessions.Loaded?, {Json.Value}, string
     local loaded, why = options.library.load(id)
-    if loaded == nil then return nil, why end
+    if loaded == nil then return nil, {}, why end
     remember_pictures(loaded.messages)
     local html: mut {Json.Value} = {}
     for i, m in ipairs(loaded.messages) do
       html[i] = message_html(m) or ""
     end
+    return loaded, html, ""
+  end
+
+  local function past_view(given: string): string?, string
+    local id = id_of(given)
+    if id == nil then return nil, "a session's id is a number" end
+    local loaded, html, why = saved(id)
+    if loaded == nil then return nil, why end
     -- Its own effort, where its config keeps one, for the composer bar on its page.
     local effort = ""
     local lookup = options.library.config
@@ -1808,23 +1702,15 @@ function Serve.build(options: Serve.Options): Serve.Built
       local config, _ = lookup(id)
       if config ~= nil then effort = config.effort or "" end
     end
-    local shown_page = View.past(id, loaded.model, loaded.messages, html, options.wake ~= nil and live(id) == nil, effort, loaded.ats)
-    -- Its bar names its ref ("web/2"), not its unique id.
     local one = summary(id)
-    if one ~= nil and one.ref ~= nil then
-      shown_page = (shown_page:gsub('<span class="sid">' .. tostring(id) .. "</span>", '<span class="sid ref" data-id="' .. tostring(id) .. '">' .. View.escape(one.ref) .. "</span>", 1))
-    end
+    local shown_page = View.past(id, loaded.model, loaded.messages, html, options.wake ~= nil and live(id) == nil, effort, loaded.ats,
+      if one ~= nil then one.ref else nil end)
     return Serve.link_sessions(shown_page, known, root.view.session, refs), ""
   end
 
   history_html = function(id: integer): string
-    local loaded, _ = options.library.load(id)
+    local loaded, html, _ = saved(id)
     if loaded == nil or #loaded.messages == 0 then return "" end
-    remember_pictures(loaded.messages)
-    local html: mut {Json.Value} = {}
-    for i, m in ipairs(loaded.messages) do
-      html[i] = message_html(m) or ""
-    end
     return View.history(id, loaded.messages, html, loaded.ats)
   end
 
@@ -1872,7 +1758,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
         local data = Serve.link_sessions(table.concat(parts, "", first, last), known, root.view.session, refs)
         if #data > Serve.MAX_EVENT then
-          data = '<div class="note">(a part of ' .. tostring(#data // 1024) .. ' KiB was too long to show)</div>'
+          data = View.too_long(#data)
         end
         -- The bottom goes into the empty log; what came before it goes above.
         if not bottom then data = '<div id="log" hx-swap-oob="afterbegin">' .. data .. "</div>" end
@@ -2012,7 +1898,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       -- as x-agent-page, and its own topic reaches it alone ([`page_publish`]).
       local page_id = random_text():sub(1, 16):gsub("[^%w]", "x")
       remember_page(page_id, lane)
-      local initial: mut {Sse.Event} = { { event = "log", data = '<span id="page" hidden data-page="' .. page_id .. '" hx-swap-oob="true"></span>' ..
+      local initial: mut {Sse.Event} = { { event = "log", data = View.page_mark(page_id) ..
           opened_span() } }
       -- An id past the lane's last is a server's that ran before this one (or a lane's that ended): the page
       -- starts again from what is kept, or it would skip this server's first events.
@@ -2116,7 +2002,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       for one, lane in pairs(pages) do
         if one ~= from and lane.view.session == id then
           -- Into <span id="read">, which every page has (an oob swap that finds no target reloads the page).
-          page_publish(one, { event = "log", data = '<span id="read" hidden hx-swap-oob="true" data-at="' .. tostring(at) .. '"></span>' })
+          page_publish(one, { event = "log", data = View.read_mark(at) })
         end
       end
       return Web.empty(204)
@@ -2395,7 +2281,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         local p = request_project(req)
         local list = View.fn_sessions(session_rows(false, (lane_of(req) or root).view.session, p), Clock.now_ns() // 1000000000, zone_of(req))
         if #projects() > 1 then
-          list = '<div class="dim">' .. View.escape(project_name(p)) .. " · /projects for the others</div>" .. list
+          list = View.project_line(project_name(p)) .. list
         end
         return ui_html(fn_html(req, name, list))
       elseif name == "projects" then
