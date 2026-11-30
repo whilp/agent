@@ -934,19 +934,20 @@ function Host.git_push(branch: string): Host.Pushed
   return { branch = name, oid = oid }
 end
 
---- Starts a session with `task` as its first prompt, a child of the root of this tree of sessions: its id. It is a
---- session of its own, which the person may open and talk to; when each of its turns ends, its last words come to
---- the root as a prompt that begins "[child #id". Only the sessions of `cosmic agent serve` start sessions;
---- elsewhere it raises.
-function Host.session_start(task: string): integer
+--- Starts a session in this one's project with `task` as its first prompt: its ref (`"web/3"`: its project's key and
+--- its number), the name the person sees it by. It is a session of its own, which the person may open and talk to.
+--- Only the sessions of `cosmic agent serve` start sessions; elsewhere it raises.
+function Host.session_start(task: string): string
   local got, why = Host.call("session.start", { task = task })
   local fields, _ = Json.to_object(got)
+  local ref = if fields ~= nil then fields["ref"] else nil end
   local given = if fields ~= nil then fields["id"] else nil end
+  if ref is string and ref ~= "" then return ref end
   local id = if given is number then math.tointeger(given) else nil end
   if id == nil then
     error("host: session_start: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
   end
-  return id
+  return tostring(id)
 end
 
 --- The call's `config` field: `config` as a JSON object, or raises where it is not well formed.
@@ -957,11 +958,11 @@ local function config_args(config: Config.Settings, what: string): {string: Json
   return object or {}
 end
 
---- Asks the person to change child session `id`'s config by `config` (the fields to change: model, effort, sandbox,
+--- Asks the person to change session `id`'s (its ref, `"web/2"`) config by `config` (the fields to change: model, effort, sandbox,
 --- network, connect, grants, commands, modules, budget, mcp), saying why: the proposal's id. Nothing changes until
 --- the person approves; their answer comes as a prompt that begins "[proposal #n]". Only the root asks; it raises
 --- elsewhere, and where the config is not well formed or `id` is not a child of this session.
-function Host.session_configure(id: integer, config: Config.Settings, reason: string): integer
+function Host.session_configure(id: History.Ref, config: Config.Settings, reason: string): integer
   local got, why = Host.call("session.configure", { id = id, config = config_args(config, "session_configure"), reason = reason })
   local fields, _ = Json.to_object(got)
   local given = if fields ~= nil then fields["id"] else nil end
@@ -1024,9 +1025,9 @@ function Host.restart(reason: string, opts?: Host.RestartOptions): integer
 end
 
 --- Sends `text` to the meta session of project `id` ([`Host.projects`]) as its next prompt, which begins
---- "[from #<this session>]", as [`Host.session_send`] does: so the projects work together. Only a meta session sends;
+--- "[from #<this session's ref>]", as [`Host.session_send`] does: so the projects work together. Only a meta session sends;
 --- it raises where the project is this one, or has no meta session.
-function Host.project_send(id: integer, text: string)
+function Host.project_send(id: integer | string, text: string)
   local _, why = Host.call("project.send", { id = id, text = text })
   if why ~= nil then error("host: project_send: " .. tostring(why), 2) end
 end
@@ -1038,10 +1039,10 @@ function Host.session_rename(name: string)
   if why ~= nil then error("host: session_rename: " .. tostring(why), 2) end
 end
 
---- Sends `text` to session `id` of this tree (the root or one of its children) as its next prompt, which begins
---- "[from #<this session>]": at once where it is idle, after its turn where it is working, started again where it
---- ended. Raises where `id` is not of this tree.
-function Host.session_send(id: integer, text: string)
+--- Sends `text` to session `id` of this project (its ref, `"web/2"`) as its next prompt, which begins
+--- "[from #<this session's ref>]": at once where it is idle, after its turn where it is working, started again where
+--- it ended. Raises where `id` is not of this project.
+function Host.session_send(id: History.Ref, text: string)
   local _, why = Host.call("session.send", { id = id, text = text })
   if why ~= nil then error("host: session_send: " .. tostring(why), 2) end
 end
@@ -1336,7 +1337,7 @@ end
 
 --- Message `seq` of session `session` (0: this one), whole, as typed pieces (text, thinking, tool_use,
 --- tool_result).
-function Host.message(session: integer, seq: integer): Sessions.Message
+function Host.message(session: History.Ref, seq: integer): Sessions.Message
   return History.message(history_run, session, seq)
 end
 

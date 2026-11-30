@@ -21,8 +21,10 @@
 ---                   project (its project's id: 1, "home", from version 9),
 ---                   number (its number in its project, from 1: what the page
 ---                   shows; from version 10)
----     projects      id, name, started (Unix time), archived: a scope over a
----                   meta session and the sessions beside it ([`Sessions.projects`])
+---     projects      id, name, started (Unix time), archived, key (fixed when
+---                   it is made, from version 11: a session's ref is key/number,
+---                   "web/2"): a scope over a meta session and the sessions beside
+---                   it ([`Sessions.projects`])
 ---     messages      session, seq (from 1), message (JSON), at (Unix
 ---                   time it was kept; before version 6, the time of
 ---                   the request after it), text (its text blocks,
@@ -129,8 +131,11 @@ local record Sessions
     meta?: boolean
     --- When its last message was kept (Unix seconds); nil for none.
     last?: integer
-    --- Its number in its project, from 1, as the page shows it; nil where the database had none.
+    --- Its number in its project, from 1; nil where the database had none.
     number?: integer
+    --- Its ref, its project's key and its number ("web/2"): the one name the page and the model give it; nil where
+    --- the database had none.
+    ref?: string
   end
 
   --- A project: a scope over a meta session and the sessions beside it, as [`Sessions.projects`] lists it.
@@ -139,6 +144,8 @@ local record Sessions
     id: integer
     --- Its name.
     name: string
+    --- Its key, fixed when it was made: what its sessions' refs start with ("web" of "web/2").
+    key: string
     --- When it was made (Unix seconds).
     started: integer
     --- Whether it is archived.
@@ -444,6 +451,14 @@ CREATE TRIGGER sessions_numbered AFTER INSERT ON sessions WHEN new.number IS NUL
 END;
 ]]
 
+--- What version 11 adds: each project's key, fixed when it is made: a session's ref is its project's key and its
+--- number ("web/2"). [`Sessions.open`] gives the projects made before theirs.
+local KEYS <const> = [[
+ALTER TABLE projects ADD COLUMN key TEXT;
+UPDATE projects SET key = 'home' WHERE id = 1;
+CREATE UNIQUE INDEX projects_by_key ON projects (key);
+]]
+
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]).
 local SCHEMA <const> = [[
 CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
@@ -495,6 +510,39 @@ local function int(v?: integer): Sqlite.Value
   return { integer = v }
 end
 
+--- A project's key for `name`, and project `id`'s where the name gives none: lower case letters, digits and "-",
+--- starting with a letter, at most 24 bytes. A project whose name gives another's key gets "-<id>" after it.
+function Sessions.key_for(name: string, id: integer): string
+  local key = name:lower():gsub("[^%w]+", "-"):gsub("^%-+", "")
+  key = key:sub(1, 24):gsub("%-+$", "")
+  if key == "" then return "p" .. tostring(id) end
+  if key:match("^%a") == nil then key = ("p-" .. key):sub(1, 24) end
+  return key
+end
+
+--- A key no other project has, for project `id` named `name`.
+local function free_key(db: Sqlite.Handle, name: string, id: integer): string?, string
+  local key = Sessions.key_for(name, id)
+  local rows, why = db:rows("SELECT 1 FROM projects WHERE key = ?1 AND id <> ?2", { { text = key }, { integer = id } })
+  if rows == nil then return nil, tostring(why) end
+  if rows[1] ~= nil then key = key:sub(1, 20) .. "-" .. tostring(id) end
+  return key, ""
+end
+
+--- Gives each project with no key its key: those made before version 11, and a new one.
+local function give_keys(db: Sqlite.Handle): boolean, string
+  local rows, why = db:rows("SELECT id, name FROM projects WHERE key IS NULL ORDER BY id", {})
+  if rows == nil then return false, tostring(why) end
+  for _, r in ipairs(rows) do
+    local id = r:integer(1)
+    local key, key_why = free_key(db, r:text(2), id)
+    if key == nil then return false, key_why end
+    local ok, set_why = db:run("UPDATE projects SET key = ?2 WHERE id = ?1", { { integer = id }, { text = key } })
+    if not ok then return false, tostring(set_why) end
+  end
+  return true, ""
+end
+
 --- The database at `path`, made where there is none: its owner's alone
 --- (the file 0600, a directory made for it 0700), its schema brought up
 --- to date ([`Sqlite.Handle.migrate`]: two runs that make it at once take
@@ -519,8 +567,10 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED, CONFIG, PROPOSALS, PROJECTS, NUMBERS })
+  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED, CONFIG, PROPOSALS, PROJECTS, NUMBERS, KEYS })
   if migrated == nil then return refused(tostring(migrate_why)) end
+  local keyed, key_why = give_keys(db)
+  if not keyed then return refused(key_why) end
   -- WAL lets a reader (Host.history, sqlite3) in beside a writer, once the
   -- file is known to be ours; a database busy past the wait may refuse the
   -- switch, which is no reason to fail.
@@ -939,14 +989,39 @@ function Sessions.new_project(db: Sqlite.Handle, name: string, seconds: integer)
   end
   local ok, why = db:run("INSERT INTO projects (name, started) VALUES (?1, ?2)", { { text = trimmed }, { integer = seconds } })
   if not ok then return nil, tostring(why) end
-  return db:last_insert_rowid(), ""
+  local id = db:last_insert_rowid()
+  local keyed, key_why = give_keys(db)
+  if not keyed then return nil, key_why end
+  return id, ""
+end
+
+--- The session that `ref` names, its project's key and its number ("web/2"): its id; nil and why where none is.
+function Sessions.find_ref(db: Sqlite.Handle, ref: string): integer?, string
+  local key, n = ref:match("^([%w-]+)/(%d+)$")
+  if key == nil then return nil, "a session's ref is its project's key and its number: web/2" end
+  local rows, why = db:rows([[SELECT s.id FROM sessions s JOIN projects p ON p.id = s.project
+    WHERE p.key = ?1 AND s.number = ?2]], { { text = key:lower() }, { integer = math.tointeger(tonumber(n)) or 0 } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then return nil, "no session " .. ref end
+  return row:integer(1), ""
+end
+
+--- The ref of session `id` ("web/2"); nil and why where it has none.
+function Sessions.ref(db: Sqlite.Handle, id: integer): string?, string
+  local rows, why = db:rows([[SELECT p.key || '/' || s.number FROM sessions s JOIN projects p ON p.id = s.project
+    WHERE s.id = ?1 AND s.number IS NOT NULL]], { { integer = id } })
+  if rows == nil then return nil, tostring(why) end
+  local row = rows[1]
+  if row == nil then return nil, "no session " .. tostring(id) end
+  return row:text(1), ""
 end
 
 --- The project not archived that `given` names: its id ("3"), or its name in any case; nil where none is (why is ""
 --- then).
 function Sessions.find_project(db: Sqlite.Handle, given: string): integer?, string
   local n = math.tointeger(tonumber(given))
-  local rows, why = db:rows([[SELECT id FROM projects WHERE archived = 0 AND (id = ?1 OR lower(name) = lower(?2))
+  local rows, why = db:rows([[SELECT id FROM projects WHERE archived = 0 AND (id = ?1 OR lower(name) = lower(?2) OR key = lower(?2))
     ORDER BY id LIMIT 1]], { if n ~= nil then { integer = n } else Sqlite.NULL end, { text = given } })
   if rows == nil then return nil, tostring(why) end
   local row = rows[1]
@@ -986,13 +1061,13 @@ end
 --- The projects, the first first, then by id; the archived ones only where `archived_too`. Each counts the sessions
 --- of `cwd` it holds.
 function Sessions.projects(db: Sqlite.Handle, cwd: string, archived_too?: boolean): {Sessions.Project}?, string
-  local listed, why = db:map([[SELECT p.id, p.name, p.started, p.archived,
+  local listed, why = db:map([[SELECT p.id, p.name, p.started, p.archived, coalesce(p.key, 'p' || p.id),
       (SELECT count(*) FROM sessions s WHERE s.project = p.id AND s.cwd = ?1 AND s.archived = 0),
       (SELECT max(m.at) FROM sessions s JOIN messages m ON m.session = s.id WHERE s.project = p.id AND s.cwd = ?1)
     FROM projects p WHERE ?2 OR p.archived = 0 ORDER BY p.id]], { { text = cwd }, { integer = if archived_too == true then 1 else 0 end } },
     function(r: Sqlite.Row): Sessions.Project
       return { id = r:integer(1), name = r:text(2), started = r:integer(3), archived = r:integer(4) ~= 0,
-        sessions = r:integer(5), active = if r:is_null(6) then nil else r:integer(6) end }
+        key = r:text(5), sessions = r:integer(6), active = if r:is_null(7) then nil else r:integer(7) end }
     end)
   if listed == nil then return nil, tostring(why) end
   return listed, ""
@@ -1020,14 +1095,16 @@ function Sessions.list(db: Sqlite.Handle, cwd: string, n: integer): {Sessions.Su
       coalesce((SELECT context FROM requests r WHERE r.session = s.id AND context IS NOT NULL
         ORDER BY id DESC LIMIT 1), 0),
       s.parent, s.archived, s.name, s.project, coalesce(json_valid(s.config) AND s.config ->> '$.role' = 'meta', 0),
-      (SELECT max(at) FROM messages m WHERE m.session = s.id), s.number
+      (SELECT max(at) FROM messages m WHERE m.session = s.id), s.number,
+      (SELECT p.key FROM projects p WHERE p.id = s.project) || '/' || s.number
     FROM sessions s WHERE s.cwd = ?1 ORDER BY s.archived, s.id DESC LIMIT ?2]],
     { { text = cwd }, { integer = n } }, function(r: Sqlite.Row): Sessions.Summary
       return { id = r:integer(1), started = r:text(2), model = r:text(3), messages = r:integer(4),
         first = words(r:text(5)), cost = r:number(6), context = r:integer(7),
         parent = if r:is_null(8) then nil else r:integer(8) end, archived = r:integer(9) ~= 0,
         name = if r:is_null(10) then nil else r:text(10) end, project = r:integer(11), meta = r:integer(12) ~= 0,
-        last = if r:is_null(13) then nil else r:integer(13) end, number = if r:is_null(14) then nil else r:integer(14) end }
+        last = if r:is_null(13) then nil else r:integer(13) end, number = if r:is_null(14) then nil else r:integer(14) end,
+        ref = if r:is_null(15) then nil else r:text(15) end }
     end)
   if not answered then return nil, tostring(answer_why) end
   return answered, ""

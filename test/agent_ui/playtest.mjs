@@ -371,18 +371,18 @@ await p.fill("#text", "");
 // Sessions: each has its own URL; Back returns; a direct load of /s/5 shows it.
 await p.keyboard.press("Control+k");
 await p.keyboard.type("archived flaky");
-await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("#6"));
+await p.waitForFunction(() => /^home\/\d+ .*flaky/.test(document.querySelector("#slash .item")?.textContent || ""));
 await p.keyboard.press("Enter");
 await p.waitForSelector("#pastbar");
 check(new URL(p.url()).pathname === "/s/6", "opening a session pushes its URL");
-check(await p.isVisible("#form") && /continue #6/.test(await p.getAttribute("#text", "placeholder")), "a kept session's page has the line, and words continue it");
+check(await p.isVisible("#form") && /continue home\/\d+ /.test(await p.getAttribute("#text", "placeholder")), "a kept session's page has the line, and words continue it");
 check(await p.locator("#past .tool.ok pre.out").count() === 1, "a kept session's tool shows its result");
 await shot(p, "3-desktop-session");
 await p.goBack();
 await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 4000 });
 check(new URL(p.url()).pathname === "/" && await p.isVisible("#form"), "Back returns to the live session");
 await p.goto(origin + "/s/5");
-await p.waitForSelector("#pastbar .sid >> text=5");
+await p.waitForSelector("#pastbar .sid.ref >> text=/^home\\/\\d+$/");
 check(true, "a session's URL loads it directly");
 check(!(await p.locator("#pastbar button", { hasText: "live session" }).count()), "a session's page has no back-to-live button");
 const earlier = await p.locator("#past .msg").count();
@@ -709,6 +709,22 @@ if (process.env.SERVE_MATCH) {
   const two = await p.waitForURL(origin + "/s/3", { timeout: 8000 }).then(() => true, () => false);
   check(two, "Ctrl+2 goes to the lowest-numbered other session");
   await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  check(/^home\/\d+$/.test((await p.textContent("#session .sid")) || ""), "the header names the session by its ref, as home/3");
+  // Ctrl+] and Ctrl+[ step to the project's session after and before, in Ctrl+1..9's order; Ctrl+O goes back.
+  await p.keyboard.press("Control+]");
+  const after = await p.waitForURL(origin + "/s/4", { timeout: 8000 }).then(() => true, () => false);
+  check(after, "Ctrl+] goes to the project's next session");
+  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.keyboard.press("Control+[");
+  const before = await p.waitForURL(origin + "/s/3", { timeout: 8000 }).then(() => true, () => false);
+  check(before, "Ctrl+[ goes to the project's session before");
+  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.keyboard.press("Control+o");
+  const back = await p.waitForURL(origin + "/s/4", { timeout: 8000 }).then(() => true, () => false);
+  check(back, "Ctrl+O goes back to the page shown before");
+  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.goto(origin + "/s/3");
+  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
   // /clear empties the log of the session, which keeps its number.
   await p.fill("#text", "say something first");
   await p.press("#text", "Enter");
@@ -719,7 +735,8 @@ if (process.env.SERVE_MATCH) {
     document.querySelectorAll("#log .msg").length === 0, null, { timeout: 8000 }).then(() => true, () => false);
   check(cleared, "/clear empties the log");
   await shot(p, "clear");
-  check(new URL(p.url()).pathname === "/s/3" && await p.textContent("#session .sid") === "3", "/clear keeps the session's number");
+  const kept = (await p.textContent("#session .sid")) || "";
+  check(new URL(p.url()).pathname === "/s/3" && /^home\/\d+$/.test(kept), "/clear keeps the session's ref (" + kept + ")");
   await p.reload();
   await p.waitForSelector("#link.up");
   await p.waitForTimeout(300);

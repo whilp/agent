@@ -35,7 +35,13 @@ Keys.ACTIONS = {
   { name = "log", where = "line", about = "from the line (caret at its start) to the last cell", keys = { "ArrowUp", "C-p" } },
   { name = "browse", where = "line", about = "from an empty line to the prompt at the top of the view", keys = { "Escape" } },
   { name = "go", where = "page", about = "put /go in the line, to go to another session", keys = { "M-k", "C-k" } },
+  { name = "session-before", where = "page", about = "the project's session before this one, in Ctrl+1..9's order", keys = { "C-[" } },
+  { name = "session-after", where = "page", about = "the project's session after this one, in Ctrl+1..9's order", keys = { "C-]" } },
+  { name = "back", where = "page", about = "back to the page shown before, as the browser's Back", keys = { "C-o" } },
+  { name = "forward", where = "page", about = "forward again, as the browser's Forward", keys = { "C-i" } },
   { name = "up", where = "log", about = "the cell above", keys = { "ArrowUp", "C-p" } },
+  { name = "left", where = "log", about = "the project's session before this one, in Ctrl+1..9's order", keys = { "ArrowLeft" } },
+  { name = "right", where = "log", about = "the project's session after this one, in Ctrl+1..9's order", keys = { "ArrowRight" } },
   { name = "down", where = "log", about = "the cell below; below the last, the line", keys = { "ArrowDown", "C-n" } },
   { name = "first", where = "log", about = "the first cell", keys = { "g", "Home" } },
   { name = "last", where = "log", about = "the last cell", keys = { "G", "End" } },
@@ -102,7 +108,9 @@ end
 function Keys.merged(cookie?: string): {string: {string}}
   local over = Keys.parse(cookie)
   local out: mut {string: {string}} = {}
-  for _, a in ipairs(Keys.ACTIONS) do out[a.name] = over[a.name] or a.keys end
+  for _, a in ipairs(Keys.ACTIONS) do
+    out[a.name] = over[a.name] or a.keys
+  end
   return out
 end
 
@@ -111,7 +119,9 @@ function Keys.script(cookie?: string): string
   local table_: mut {string: Json.Value} = {}
   for name, keys in pairs(merged) do
     local list: mut {Json.Value} = {}
-    for i, k in ipairs(keys) do list[i] = k end
+    for i, k in ipairs(keys) do
+      list[i] = k
+    end
     table_[name] = list
   end
   local text, _ = Json.encode(table_)

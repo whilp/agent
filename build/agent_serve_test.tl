@@ -1221,8 +1221,8 @@ local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
       }, ""
     end,
     projects = function(): {Sessions.Project}?, string
-      return { { id = 1, name = "home", started = 0, archived = false, sessions = 2 },
-        { id = 2, name = "web", started = 0, archived = false, sessions = 3 } }, ""
+      return { { id = 1, name = "home", key = "home", started = 0, archived = false, sessions = 2 },
+        { id = 2, name = "web", key = "web", started = 0, archived = false, sessions = 3 } }, ""
     end,
     new_project = function(name: string): integer?, string
       made[#made + 1] = name
@@ -1252,6 +1252,15 @@ local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
     assert(from(1, "/s/21") == "/s/20" and from(2, "/s/23") == "/s/21" and from(3, "/s/21") == "/s/23", from(1, "/s/21"))
     assert(from(4, "/s/21") == "stay" and from(1, "/s/20") == "stay" and from(2, "/s/21") == "stay")
     assert(from(2, "/") == "/s/3" and from(3, "/") == "stay" and from(1, "/s/3") == "/")
+    -- The keys that step through the project's sessions go in Ctrl+1..9's order, wrapping round.
+    local function step(way: string, at: string): string
+      local res = get(client, "/step/" .. way .. "?at=" .. at)
+      if res.status == 204 then return "stay" end
+      return res.headers["location"] or tostring(res.status)
+    end
+    assert(step("after", "/s/20") == "/s/21" and step("after", "/s/21") == "/s/23" and step("after", "/s/23") == "/s/20")
+    assert(step("before", "/s/20") == "/s/23" and step("before", "/s/21") == "/s/20" and step("after", "/") == "/s/3")
+    assert(step("before", "/s/3") == "/" and step("sideways", "/") == "404")
     -- A project's page is its meta session's.
     assert(get(client, "/p/2").headers["location"] == "/s/20")
     assert(get(client, "/p/web").headers["location"] == "/s/20")
@@ -1291,22 +1300,28 @@ local function test_a_session_reference_links_to_its_page()
   local function known(id: integer): boolean return id == 7 or id == 9 end
   local html = '<p>see #9, root #7 and #8; a#9 &#9; <code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>'
   local got = Serve.link_sessions(html, known, 7)
-  assert(got == '<p>see <a class="sref" href="/s/9" title="session 9">#9</a>, root <a class="sref" href="/" title="session 7">#7</a> ' ..
+  assert(got == '<p>see <a class="sref" href="/s/9" title="session #9">#9</a>, root <a class="sref" href="/" title="session #7">#7</a> ' ..
       'and #8; a#9 &#9; <code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>', got)
   assert(Serve.link_sessions("no refs", known, 7) == "no refs")
-  assert(Serve.link_sessions("[child #9 · x] done", known, 7) == '[child <a class="sref" href="/s/9" title="session 9">#9</a> · x] done')
-  -- A chip shows the session's number in its project; a Markdown link to a bare id is that chip too.
+  assert(Serve.link_sessions("[child #9 · x] done", known, 7) == '[child <a class="sref" href="/s/9" title="session #9">#9</a> · x] done')
+  -- A session's one name is its ref ("web/2"): the chip shows it, for a ref, an older message's id, or a link to an id.
   local refs: Serve.Refs = {
-    number = function(id: integer): integer? return if id == 9 then 2 else nil end end,
+    ref = function(id: integer): string?
+      return if id == 9 then "web/2" elseif id == 7 then "home/1" else nil end
+    end,
+    find = function(given: string): integer?
+      return if given == "web/2" then 9 elseif given == "home/1" then 7 else nil end
+    end,
     project = function(id: integer): string? return if id == 3 then "web <ui>" else nil end end,
   }
-  local numbered = Serve.link_sessions('<p>#9 and <a href="9">#2</a> and <a href="8">#5</a></p>', known, 7, refs)
-  assert(numbered == '<p><a class="sref" href="/s/9" title="session 9">#2</a> and <a class="sref" href="/s/9" title="session 9">#2</a> ' ..
-      'and <a href="8">#5</a></p>', numbered)
+  local chip = '<a class="sref" href="/s/9" title="session web/2">web/2</a>'
+  local named = Serve.link_sessions('<p>web/2, home/1. #9 and <a href="9">#2</a>; web/5 src/web/2 web/2/x <code>web/2</code></p>', known, 7, refs)
+  assert(named == '<p>' .. chip .. ', <a class="sref" href="/" title="session home/1">home/1</a>. ' .. chip ..
+      ' and <a class="sref" href="/s/9" title="session web/2">#2</a>; web/5 src/web/2 web/2/x <code>web/2</code></p>', named)
   -- A proposal and a project are chips of their own kinds; a proposal's number is never a session's.
-  local chips = Serve.link_sessions("[proposal #9] approved: made project 3, its meta session #9; project 4", known, 7, refs)
+  local chips = Serve.link_sessions("[proposal #9] approved: made project 3, its meta session web/2; project 4", known, 7, refs)
   assert(chips == '[<a class="pref" href="#proposal-9">proposal #9</a>] approved: made <a class="pjref" href="/p/3" ' ..
-      'title="project 3">web &lt;ui&gt;</a>, its meta session <a class="sref" href="/s/9" title="session 9">#2</a>; project 4', chips)
+      'title="project 3">web &lt;ui&gt;</a>, its meta session ' .. chip .. '; project 4', chips)
 end
 
 --- A kept session can be continued (it starts live, at its own page) and archived (search shows it only when

@@ -21,8 +21,10 @@ local record Palette
     task: string
     --- working, idle, ended or starting.
     state: string
-    --- Its number in its project, which the palette shows; nil where none is known.
+    --- Its number in its project; nil where none is known.
     number?: integer
+    --- Its ref ("web/2"), which the palette shows; nil where none is known.
+    ref?: string
   end
 
   --- A project, as the palette lists it.
@@ -238,7 +240,7 @@ function Palette.items(input: Palette.Input): {View.Item}
     if one.id == shown_id then shown = one end
   end
   if shown ~= nil and shown_id ~= root then
-    local name = "session #" .. tostring(shown.number or shown_id)
+    local name = "session " .. (shown.ref or "#" .. tostring(shown_id))
     if is_live[shown_id] == nil and input.can_wake then
       local was = if shown.archived == true then "archived" else "" end
       add({ group = "Session", label = "Continue " .. name, hint = was,
@@ -258,16 +260,16 @@ function Palette.items(input: Palette.Input): {View.Item}
   local listed_live: mut {integer: boolean} = {}
   for i, one in ipairs(input.live) do
     listed_live[one.id] = true
-    local n = tostring(one.number or one.id)
-    local name = if i == 1 then ("Meta #" .. n .. (if one.name ~= "" then " " .. one.name else "" end))
-      else "#" .. n .. " " .. called(one.name, one.task) end
+    local n = one.ref or "#" .. tostring(one.id)
+    local name = if i == 1 then ("Meta " .. n .. (if one.name ~= "" then " " .. one.name else "" end))
+      else n .. " " .. called(one.name, one.task) end
     add({ group = "Live", label = name, hint = one.state .. (if one.id == view.session then " · here" else "" end),
       words = "live session go switch " .. (if i == 1 then "meta root" else "sibling" end), method = "get",
       url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
   for _, one in ipairs(input.asleep) do
     listed_live[one.id] = true
-    add({ group = "Live", label = "#" .. tostring(one.number or one.id) .. " " .. called(one.name, one.first), hint = "asleep", cols = session_cols(one),
+    add({ group = "Live", label = (one.ref or "#" .. tostring(one.id)) .. " " .. called(one.name, one.first), hint = "asleep", cols = session_cols(one),
       words = "live session go switch sibling wake", method = "get", url = "/ui/go/" .. tostring(one.id), target = "#past" })
   end
   -- An archived session is found only by a search that says so.
@@ -275,7 +277,7 @@ function Palette.items(input: Palette.Input): {View.Item}
   for _, one in ipairs(input.sessions) do
     if listed_live[one.id] == nil and one.id ~= root and (one.archived ~= true or archived_too) then
       local url = "/s/" .. tostring(one.id)
-      add({ group = "Session", label = "#" .. tostring(one.number or one.id) .. " " ..
+      add({ group = "Session", label = (one.ref or "#" .. tostring(one.id)) .. " " ..
           called(one.name, if one.first ~= "" then one.first else "(no prompt)" end) .. (if one.archived == true then " (archived)" else "" end),
         cols = session_cols(one), words = "open switch session read " .. one.model, method = "get", url = url, target = "#past", push = url })
     end

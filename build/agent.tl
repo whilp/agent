@@ -861,10 +861,17 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
       end
     end
   end
+  -- The prompt names the meta session by its ref ("web/1").
+  local root_ref: string? = nil
+  if root_id ~= nil then
+    local found, _ = Sessions.ref(db, root_id)
+    root_ref = found
+  end
   local s = Agent.new({ model = model, effort = got.values["--effort"] or saved_effort(r), sign = sign, base_url = base,
     provider = chosen.provider, namer = namer_for(r), cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
-        children = got.set["--children"] == true or root_arg ~= nil, root = root_id }) .. role_brief,
+        children = got.set["--children"] == true or root_arg ~= nil, root = root_id,
+        root_ref = root_ref }) .. role_brief,
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end, layout = laid_out,
     mcp = AgentMcp.new(servers, here), github = github, accounts = accounts_for(r), build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
@@ -1285,6 +1292,23 @@ end
 --- reads the events (serve) runs it, told by a `spawn` event (`{"type":"spawn","id":9,"task":"..."}`); a prompt to
 --- another session of the directory is a `tell` event (`{"type":"tell","id":9,"from":7,"text":"..."}`); a new name
 --- is a `name` event (`{"type":"name","id":7,"name":"..."}`). Only the meta session proposes a config.
+--- The session a call names: its ref (`"web/2"`) or its unique id; nil and why where it names none.
+local function session_of(db: Sqlite.Handle, given?: Json.Value): integer?, string
+  if given is number then
+    local id = math.tointeger(given)
+    if id == nil then return nil, "a session is named by its ref, web/2" end
+    return id, ""
+  end
+  if given is string then return Sessions.find_ref(db, given) end
+  return nil, "the call names no session (its ref, web/2)"
+end
+
+--- The ref of session `id` ("web/2"), or its id where it has none.
+local function ref_of(db: Sqlite.Handle, id: integer): string
+  local ref, _ = Sessions.ref(db, id)
+  return ref or tostring(id)
+end
+
 local function children(r: Run, s: Agent.Session, root?: integer):
     function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
   return function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
@@ -1327,7 +1351,7 @@ local function children(r: Run, s: Agent.Session, root?: integer):
     if name == "project.propose" or name == "project.send" then
       -- A meta session's: the person makes a project, and one project's meta session tells another's.
       if root ~= nil then
-        return nil, Failure.new(name .. ": only a meta session (#" .. tostring(root) .. ") asks for a project or tells one")
+        return nil, Failure.new(name .. ": only a meta session (" .. ref_of(db, root) .. ") asks for a project or tells one")
       end
       if name == "project.propose" then
         local given, reason = args["name"], args["reason"]
@@ -1348,7 +1372,13 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       end
       local given, text = args["id"], args["text"]
       local p = if given is number then math.tointeger(given) else nil end
-      if p == nil then return nil, Failure.new("project.send: the call names no project's id") end
+      if given is string then
+        local found, _ = Sessions.find_project(db, given)
+        p = found
+      end
+      if p == nil then
+        return nil, Failure.new("project.send: the call names no project (its key or id)")
+      end
       if not (text is string) or text:match("^%s*$") ~= nil then
         return nil, Failure.new("project.send: the call has no text")
       end
@@ -1360,13 +1390,13 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       if meta == nil then
         return nil, Failure.new("project.send: " .. (if meta_why ~= "" then meta_why else "project " .. tostring(p) .. " has no meta session" end))
       end
-      emit(r, { type = "tell", id = meta, from = own, text = text })
+      emit(r, { type = "tell", id = meta, from = own, from_ref = ref_of(db, own), text = text })
       return { id = meta }
     end
     if name == "session.configure" or name == "session.propose" then
       -- Only the meta session asks: another tells it what it needs, and it asks the person.
       if root ~= nil then
-        return nil, Failure.new(name .. ": only the meta session (#" .. tostring(root) .. ") asks for a config")
+        return nil, Failure.new(name .. ": only the meta session (" .. ref_of(db, root) .. ") asks for a config")
       end
       local reason = args["reason"]
       local asked = if reason is string then reason else "" end
@@ -1382,16 +1412,14 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       local task = ""
       local was: Config.Settings = {}
       if name == "session.configure" then
-        local given = args["id"]
-        target = if given is number then math.tointeger(given) else nil end
-        if target == nil then
-          return nil, Failure.new("session.configure: the call names no session's id")
-        end
+        local named, named_why = session_of(db, args["id"])
+        if named == nil then return nil, Failure.new("session.configure: " .. named_why) end
+        target = named
         if target == own then return nil, Failure.new("session.configure: that is this session") end
         local theirs, _ = Sessions.project(db, target)
         local ours, _ = Sessions.project(db, own)
         if theirs ~= nil and theirs ~= ours then
-          return nil, Failure.new("session.configure: #" .. tostring(target) .. " is in another project")
+          return nil, Failure.new("session.configure: " .. ref_of(db, named) .. " is in another project")
         end
         local kept, kept_why = Sessions.config(db, target)
         if kept == nil then return nil, Failure.new("session.configure: " .. kept_why) end
@@ -1427,11 +1455,11 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1), nil, own_project)
       if id == nil then return nil, Failure.new("session.start: " .. why) end
       emit(r, { type = "spawn", id = id, task = task })
-      return { id = id }
+      return { id = id, ref = ref_of(db, id) }
     end
-    local given, text = args["id"], args["text"]
-    local id = if given is number then math.tointeger(given) else nil end
-    if id == nil then return nil, Failure.new("session.send: the call names no session's id") end
+    local text = args["text"]
+    local id, id_why = session_of(db, args["id"])
+    if id == nil then return nil, Failure.new("session.send: " .. id_why) end
     if not (text is string) or text:match("^%s*$") ~= nil then
       return nil, Failure.new("session.send: the call has no text")
     end
@@ -1441,9 +1469,9 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       AND project = (SELECT project FROM sessions WHERE id = ?3)]], { { integer = id }, { text = s.cwd }, { integer = own } })
     if rows == nil then return nil, Failure.new("session.send: " .. tostring(why)) end
     if rows[1] == nil then
-      return nil, Failure.new("session.send: no session " .. tostring(id) .. " in this project")
+      return nil, Failure.new("session.send: no session " .. ref_of(db, id) .. " in this project")
     end
-    emit(r, { type = "tell", id = id, from = own, text = text })
+    emit(r, { type = "tell", id = id, from = own, from_ref = ref_of(db, own), text = text })
     return true
   end
 end

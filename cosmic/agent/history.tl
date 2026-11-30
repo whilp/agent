@@ -22,6 +22,10 @@ local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 
 local record History
+  --- A session as a call names it: its ref, its project's key and its number (`"web/2"`), the name the person sees; or
+  --- its unique id (0: the asking session).
+  type Ref = integer | string
+
   --- What narrows a call. Each field is optional, and a call reads those that apply to it. A session's id of 0 is
   --- the session that asks. A call is of the asking session's project unless it names a `session`, `tree` or `parent`,
   --- another `project`, or `everywhere`.
@@ -31,11 +35,11 @@ local record History
     --- Every project's sessions, not the asking session's project alone.
     everywhere?: boolean
     --- One session.
-    session?: integer
+    session?: History.Ref
     --- A root and its children: the tree of this root (0: the asking session's tree).
-    tree?: integer
+    tree?: History.Ref
     --- The children of this session.
-    parent?: integer
+    parent?: History.Ref
     --- Sessions whose name holds this, in any case.
     name?: string
     --- true: archived sessions alone; nil or false: those not archived ([`History.Query.all`] takes both).
@@ -85,8 +89,12 @@ local record History
     cwd: string
     --- Its project's id ([`History.projects`]).
     project: integer
-    --- Its number in its project, from 1, as the person sees it: name it as `[#number](id)`.
+    --- Its number in its project, from 1.
     number: integer
+    --- Its ref, its project's key and its number (`"web/2"`): the one name the person sees and a reply gives it.
+    ref: string
+    --- Its parent's ref; nil for a root.
+    parent_ref?: string
     --- The model it used last.
     model: string
     --- When it started (Unix seconds).
@@ -321,6 +329,8 @@ local record History
     id: integer
     --- Its name.
     name: string
+    --- Its key, fixed when it was made: its sessions' refs start with it (`"web"` of `"web/2"`).
+    key: string
     --- Whether it is archived.
     archived: boolean
     --- How many sessions it holds, not archived.
@@ -350,13 +360,22 @@ local function lit(s: string): string
 end
 
 --- A session's id as SQL: 0 is the asking session (`?1`).
-local function sid(id: integer): string
+local function sid(given: History.Ref): string
+  if given is string then
+    local key, n = given:match("^([%w-]+)/(%d+)$")
+    if key == nil then
+      error("history: a session's ref is its project's key and its number, \"web/2\": " .. Json.quote(String.as_utf8(given)), 3)
+    end
+    return "(SELECT s_.id FROM sessions s_ JOIN projects p_ ON p_.id = s_.project WHERE p_.key = " .. lit(key:lower()) ..
+      " AND s_.number = " .. (n or "0") .. ")"
+  end
+  local id = given
   if id == 0 then return "?1" end
   return tostring(math.tointeger(id) or 0)
 end
 
 --- The root of session `id`'s tree, as SQL.
-local function root_of(id: integer): string
+local function root_of(id: History.Ref): string
   return "(SELECT coalesce(parent, id) FROM sessions WHERE id = " .. sid(id) .. ")"
 end
 
@@ -377,7 +396,7 @@ local function in_project(q: History.Query, column: string): string?
 end
 
 --- The ids of the sessions of the tree of `id`, as SQL.
-local function tree_of(id: integer): string
+local function tree_of(id: History.Ref): string
   local root = if id == 0 then root_of(0) else sid(id) end
   return "(SELECT id FROM sessions WHERE id = " .. root .. " OR parent = " .. root .. ")"
 end
@@ -472,7 +491,10 @@ function History.sessions(run: History.Run, q?: History.Query): History.Sessions
     outer[#outer + 1] = "coalesce(active, started) < " .. tostring(query.before)
   end
   local n = limit_of(query)
-  local sql = "SELECT * FROM (SELECT s.id, s.name, s.parent, s.archived, s.cwd, s.project, coalesce(s.number, s.id) AS number, s.model, s.started, " ..
+  local sql = "SELECT * FROM (SELECT s.id, s.name, s.parent, s.archived, s.cwd, s.project, coalesce(s.number, s.id) AS number, " ..
+    "coalesce((SELECT p.key FROM projects p WHERE p.id = s.project), 'p' || s.project) || '/' || coalesce(s.number, s.id) AS ref, " ..
+    "(SELECT pp.key || '/' || ps.number FROM sessions ps JOIN projects pp ON pp.id = ps.project WHERE ps.id = s.parent) AS parent_ref, " ..
+    "s.model, s.started, " ..
     "(SELECT count(*) FROM sessions c WHERE c.parent = s.id) AS children, " ..
     "(SELECT count(*) FROM messages m WHERE m.session = s.id) AS messages, " ..
     "(SELECT max(m.at) FROM messages m WHERE m.session = s.id) AS active, " ..
@@ -495,7 +517,8 @@ function History.sessions(run: History.Run, q?: History.Query): History.Sessions
     items[#items + 1] = {
       id = int(row, "id"), name = maybe_text(row, "name"), parent = maybe_int(row, "parent"),
       children = int(row, "children"), archived = int(row, "archived") ~= 0, cwd = text(row, "cwd"),
-      project = int(row, "project"), number = int(row, "number"), model = text(row, "model"), started = int(row, "started"), active = maybe_int(row, "active"),
+      project = int(row, "project"), number = int(row, "number"), ref = text(row, "ref"),
+      parent_ref = maybe_text(row, "parent_ref"), model = text(row, "model"), started = int(row, "started"), active = maybe_int(row, "active"),
       messages = int(row, "messages"), cost = Json.number_of(row["cost"]) or 0.0,
       first = cut(first, #first), last = if last ~= nil then cut(last, #last) else nil end,
     }
@@ -554,7 +577,7 @@ function History.messages(run: History.Run, q?: History.Query): History.Messages
 end
 
 --- Message `seq` of session `session` (0: the asking one), whole, as typed pieces; raises where there is none.
-function History.message(run: History.Run, session: integer, seq: integer): Sessions.Message
+function History.message(run: History.Run, session: History.Ref, seq: integer): Sessions.Message
   local rows = rows_of(run, "SELECT message, role FROM messages WHERE session = " .. sid(session) .. " AND seq = " ..
       tostring(math.tointeger(seq) or 0))
   local row = rows[1]
@@ -887,25 +910,26 @@ end
 --- The projects, the first first: those not archived, or all where `all`. Each says whether it is the asking
 --- session's.
 function History.projects(run: History.Run, all?: boolean): {History.Project}
-  local sql = "SELECT p.id, p.name, p.archived, " ..
+  local sql = "SELECT p.id, p.name, coalesce(p.key, 'p' || p.id) AS key, p.archived, " ..
     "(SELECT count(*) FROM sessions s WHERE s.project = p.id AND s.archived = 0) AS sessions, " ..
     "(SELECT max(m.at) FROM sessions s JOIN messages m ON m.session = s.id WHERE s.project = p.id) AS active, " ..
     "p.id = (SELECT project FROM sessions WHERE id = ?1) AS here FROM projects p" ..
     (if all == true then "" else " WHERE p.archived = 0" end) .. " ORDER BY p.id"
   local items: mut {History.Project} = {}
   for _, row in ipairs(rows_of(run, sql)) do
-    items[#items + 1] = { id = int(row, "id"), name = text(row, "name"), archived = int(row, "archived") ~= 0,
+    items[#items + 1] = { id = int(row, "id"), name = text(row, "name"), key = text(row, "key"), archived = int(row, "archived") ~= 0,
       sessions = int(row, "sessions"), active = maybe_int(row, "active"), here = int(row, "here") ~= 0 }
   end
   return items
 end
 
---- One line for a session: `[#2](12) name  41 messages  $0.82  "first prompt"` (its number in its project, then its
---- unique id: how a reply names it), for a page printed in a few KB.
+--- One line for a session: `web/2 name  41 messages  $0.82  "first prompt"` (its ref: how a reply names it), for a
+--- page printed in a few KB.
 function History.line(s: History.Session): string
   local first = s.first:gsub("%s+", " ")
-  return string.format("[#%d](%d)%s%s  %s  $%.2f  %s", s.number, s.id, if s.name ~= nil then " " .. s.name else "" end,
-    if s.parent ~= nil then " (child of #" .. tostring(s.parent) .. ")" else "" end, String.counted(s.messages, "message"), s.cost,
+  local parent = s.parent_ref or (if s.parent ~= nil then tostring(s.parent) else nil end)
+  return string.format("%s%s%s  %s  $%.2f  %s", s.ref, if s.name ~= nil then " " .. s.name else "" end,
+    if parent ~= nil then " (child of " .. parent .. ")" else "" end, String.counted(s.messages, "message"), s.cost,
     Json.quote(String.cut(first, 80)))
 end
 

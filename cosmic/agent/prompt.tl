@@ -48,6 +48,8 @@ local record Prompt
     children?: boolean
     --- The root of the tree this session is a child of, where it is one (with `children`); nil for the root itself.
     root?: integer
+    --- That root's ref (`"web/1"`), which the prompt names it by; its id where nil.
+    root_ref?: string
   end
 end
 
@@ -154,7 +156,7 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
     modules = modules,
     github = if run and options ~= nil then options.github else nil end,
     children = run and options ~= nil and options.children == true,
-    root = if run and options ~= nil then options.root else nil end,
+    root = if run and options ~= nil and options.root ~= nil then options.root_ref or tostring(options.root) else nil end,
   })
 end
 

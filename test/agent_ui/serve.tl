@@ -81,7 +81,9 @@ local library: Serve.Library = {
     }
     -- A fixed session the fake kept a prompt of is listed once, in its own project.
     local fixed_by: mut {integer: Sessions.Summary} = {}
-    for _, one in ipairs(fixed) do fixed_by[one.id] = one end
+    for _, one in ipairs(fixed) do
+      fixed_by[one.id] = one
+    end
     local all: mut {Sessions.Summary} = {}
     for _, k in ipairs(out) do
       local one = fixed_by[k.id]
@@ -96,14 +98,41 @@ local library: Serve.Library = {
     for _, one in ipairs(fixed) do
       if fixed_by[one.id] ~= nil then all[#all + 1] = one end
     end
-    return all, ""
+    -- Each session's ref, as sessions.db gives it: its project's key and its number there, in the order of their ids;
+    -- the first project's numbers are the ids, so a check can name session 4 as home/4.
+    local keys: mut {integer: string} = { [1] = "home", [2] = "web" }
+    for i, name in ipairs(made_projects) do
+      keys[2 + i] = name:lower()
+    end
+    local order: mut {integer} = {}
+    local by_id: mut {integer: Sessions.Summary} = {}
+    for _, one in ipairs(all) do
+      order[#order + 1] = one.id
+      by_id[one.id] = one
+    end
+    table.sort(order)
+    local counted: mut {integer: integer} = {}
+    local refs: mut {integer: string} = {}
+    for _, id in ipairs(order) do
+      local p = by_id[id]!.project or 1
+      local n = if p == 1 then id else (counted[p] or 0) + 1 end
+      counted[p] = n
+      refs[id] = (keys[p] or "p" .. tostring(p)) .. "/" .. tostring(n)
+    end
+    local named: mut {Sessions.Summary} = {}
+    for _, k in ipairs(all) do
+      named[#named + 1] = { id = k.id, started = k.started, model = k.model, messages = k.messages, first = k.first, cost = k.cost,
+        context = k.context, parent = k.parent, archived = k.archived, name = k.name, project = k.project, meta = k.meta,
+        last = k.last, ref = refs[k.id] }
+    end
+    return named, ""
   end,
   projects = function(): {Sessions.Project}?, string
     if broken then return nil, "the sessions store is locked" end
-    local out: mut {Sessions.Project} = { { id = 1, name = "home", started = 0, archived = false, sessions = 3 },
-      { id = 2, name = "web", started = 0, archived = false, sessions = 2 } }
+    local out: mut {Sessions.Project} = { { id = 1, name = "home", key = "home", started = 0, archived = false, sessions = 3 },
+      { id = 2, name = "web", key = "web", started = 0, archived = false, sessions = 2 } }
     for i, name in ipairs(made_projects) do
-      out[#out + 1] = { id = 2 + i, name = name, started = 0, archived = false, sessions = 0 }
+      out[#out + 1] = { id = 2 + i, name = name, key = name:lower(), started = 0, archived = false, sessions = 0 }
     end
     return out, ""
   end,
@@ -138,7 +167,9 @@ local library: Serve.Library = {
       end
       return { model = "claude-sonnet-4-5", restarts = 0, ended = true, messages = many }, ""
     end
-    if (id < 4 and id ~= 2) or (id > 6 and id ~= 8 and id ~= 9) then return nil, "no session " .. tostring(id) end
+    if (id < 4 and id ~= 2) or (id > 6 and id ~= 8 and id ~= 9) then
+      return nil, "no session " .. tostring(id)
+    end
     return { model = "claude-opus-4-5", restarts = 0, ended = true, messages = {
       { role = "user", content = "Question of session " .. tostring(id) },
       { role = "assistant", content = { { type = "text", text = "Here is **session " .. tostring(id) .. "**:\n\n```\nold output\n```" },

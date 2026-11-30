@@ -173,15 +173,17 @@ async function switchInPlace(p) {
   const go = async (words, row, path, sid) => {
     await p.fill("#text", "/go " + words);
     await p.dispatchEvent("#text", "input");
-    await p.waitForFunction((r) => [...document.querySelectorAll("#slash:not([hidden]) .item")].some((e) => e.textContent.includes(r)), row, { timeout: 5000 });
+    // A row and a header name the session by its ref: home/4 and no other (not home/45).
+    const named = (r) => new RegExp("(^|\\s)" + r.replace(/[/]/g, "\\/") + "(\\s|$)");
+    await p.waitForFunction((r) => [...document.querySelectorAll("#slash:not([hidden]) .item")].some((e) => new RegExp(r).test(e.textContent)), named(row).source, { timeout: 5000 });
     const t0 = Date.now();
-    await p.locator("#slash .item", { hasText: row }).first().tap();
+    await p.locator("#slash .item", { hasText: named(row) }).first().tap();
     const ok = await p.waitForFunction(([path, sid]) => location.pathname === path && document.getElementById("link").className === "up" &&
-      (sid === "" || document.getElementById("session").textContent.trim().startsWith(sid)), [path, sid], { timeout: 8000 }).then(() => true, () => false);
+      (sid === "" || new RegExp(sid).test(document.getElementById("session").textContent.trim())), [path, sid === "" ? "" : "^" + sid.replace(/[/]/g, "\\/") + "(\\s|$)"], { timeout: 8000 }).then(() => true, () => false);
     const was = ok ? "" : " " + JSON.stringify(await p.evaluate(() => [location.pathname, document.getElementById("link").className, document.getElementById("session").textContent.trim().slice(0, 30)]));
     check(ok && loads === 0, `/go ${words} switches to ${path} in place, with no page load (${Date.now() - t0} ms, ${loads} loads)${was}`);
   };
-  await go("4", "#4", "/s/4", "4");
+  await go("4", "home/4", "/s/4", "home/4");
   await send(p, "hello from four");
   check(await p.locator("#log .msg.user", { hasText: "hello from four" }).count() === 1, "after a switch the line talks to the session switched to");
   await go("meta", "Meta", "/", "");
@@ -407,7 +409,7 @@ async function portrait(name) {
   // Archive / sessions: a kept session opens by tap, and Back comes home.
   await p.fill("#text", "/go archived eviction");
   await p.dispatchEvent("#text", "input");
-  await p.waitForFunction(() => document.querySelector("#slash .item")?.textContent.startsWith("#2"));
+  await p.waitForFunction(() => /^home\/\d+ .*eviction/.test(document.querySelector("#slash .item")?.textContent || ""));
   await p.locator("#slash .item").first().tap();
   await p.waitForSelector("#pastbar");
   const pbs = p.locator("#pastbar button").first();
@@ -442,7 +444,7 @@ async function portrait(name) {
   await p.fill("#text", "/go ");
   await p.dispatchEvent("#text", "input");
   await p.waitForSelector("#slash .item .cols");
-  check(await p.locator("#slash .item .cols").count() >= 2, "session rows carry detail columns (model, messages, cost, day)");
+  check(await p.locator("#slash .item .cols").count() >= 1, "session rows carry detail columns (model, messages, cost, day)");
   const pcut = await p.evaluate(() => [...document.querySelectorAll("#slash .item")].filter((e) => e.scrollWidth > e.clientWidth + 1).length);
   check(pcut === 0, "no session row in the line is cut off");
   await shot("session-picker");

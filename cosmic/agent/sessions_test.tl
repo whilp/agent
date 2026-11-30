@@ -12,7 +12,7 @@ local function test_a_database_is_made_with_its_schema(tmp: string)
   local path = tmp .. "/data/sessions.db"
   local db = assert(Sessions.open(path))
   local version = assert(assert(db:rows("PRAGMA user_version"))[1])
-  assert(version:integer(1) == 10)
+  assert(version:integer(1) == 11)
   assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
   assert(assert(Fs.stat(tmp .. "/data")).mode & 0x1ff == 0x1c0)
   assert(db:close())
@@ -49,7 +49,7 @@ local function test_a_version_1_database_gains_what_version_2_adds(tmp: string)
       "DROP TABLE proposals; DROP TABLE kept; ALTER TABLE sessions DROP COLUMN config; ALTER TABLE sessions DROP COLUMN parent; ALTER TABLE sessions DROP COLUMN archived; ALTER TABLE sessions DROP COLUMN name; PRAGMA user_version = 1"))
   assert(db:close())
   local again = assert(Sessions.open(path))
-  assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 10)
+  assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 11)
   assert(assert(Sessions.load(again, id)).model == "m")
   assert(Sessions.keep(again, id, "k", "1"))
   assert(again:close())
@@ -362,5 +362,32 @@ local function test_each_project_numbers_its_sessions_from_one()
   end
   assert(numbers[home_meta] == 1 and numbers[home_two] == 2 and numbers[home_fork] == 3, tostring(numbers[home_fork]))
   assert(numbers[web_meta] == 1 and numbers[web_three] == 2, tostring(numbers[web_three]))
+  assert(db:close())
+end
+
+local function test_a_session_is_named_by_its_ref_which_a_rename_keeps()
+  local db = assert(Sessions.open(":memory:"))
+  local home_meta = assert(Sessions.start(db, "/a", "m", 0))
+  local p = assert(Sessions.new_project(db, "Web App!", 0))
+  local web_meta = assert(Sessions.start(db, "/a", "m", 0, nil, p))
+  local web_two = assert(Sessions.start(db, "/a", "m", 0, nil, p))
+  assert(Sessions.ref(db, home_meta) == "home/1" and Sessions.ref(db, web_meta) == "web-app/1")
+  assert(Sessions.find_ref(db, "web-app/2") == web_two and Sessions.find_ref(db, "Web-App/1") == web_meta)
+  local none, why = Sessions.find_ref(db, "web-app/9")
+  assert(none == nil and why == "no session web-app/9", why)
+  -- A rename keeps the key, so a ref written before still names its session.
+  assert(Sessions.rename_project(db, p, "site"))
+  assert(Sessions.ref(db, web_two) == "web-app/2" and Sessions.find_project(db, "web-app") == p)
+  -- A name whose key another project has gets its id after it; a name with no letters gets "p" and its id.
+  local again = assert(Sessions.new_project(db, "web app", 0))
+  local blank = assert(Sessions.new_project(db, "42", 0))
+  local keys: mut {integer: string} = {}
+  for _, one in ipairs((assert(Sessions.projects(db, "/a")))) do
+    keys[one.id] = one.key
+  end
+  assert(keys[1] == "home" and keys[again] == "web-app-" .. tostring(again) and keys[blank] == "p-42", keys[blank])
+  for _, one in ipairs((assert(Sessions.list(db, "/a", 10)))) do
+    assert(one.ref == Sessions.ref(db, one.id), one.ref)
+  end
   assert(db:close())
 end

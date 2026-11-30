@@ -180,13 +180,18 @@ local record View
     url?: string
     --- Whether it holds messages kept after the reader last read it.
     unread?: boolean
-    --- Its number in its project, which the page shows in place of its unique id; nil where none is known.
+    --- Its number in its project; nil where none is known.
     number?: integer
+    --- Its ref, its project's key and its number ("web/2"): the page shows it in place of its unique id; nil where
+    --- none is known.
+    ref?: string
   end
 
   --- A project, as `/projects` lists it.
   record Project
     id: integer
+    --- Its key, what its sessions' refs start with; nil where none is known.
+    key?: string
     name: string
     --- How many sessions it holds, not archived.
     sessions: integer
@@ -282,6 +287,10 @@ local record View
   turn: function(html: string, attrs: string): string
   --- `text` escaped for HTML, as markup that may be joined to the page's.
   escape: function(text: string): string
+  --- A row's name as the page shows it: its ref ("web/2"), else "#" and its unique id.
+  ref_of: function(r: View.Row): string
+  --- A row's name in a `.sid` span: its ref, else its unique id (the stylesheet adds its "#").
+  sid: function(r: View.Row): string
   --- `text` cut to at most `limit` bytes, at a character's edge.
   cut: function(text: string, limit: integer): string
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
@@ -327,6 +336,17 @@ function View.escape(text: string): string
 end
 local esc = View.escape
 
+function View.ref_of(r: View.Row): string
+  return r.ref or "#" .. tostring(r.id)
+end
+
+function View.sid(r: View.Row): string
+  if r.ref ~= nil then
+    return '<span class="sid ref" data-id="' .. tostring(r.id) .. '">' .. esc(r.ref) .. "</span>"
+  end
+  return '<span class="sid">' .. tostring(r.id) .. "</span>"
+end
+
 function View.user(text: string, pictures?: string, shown?: {string: boolean}): string
   -- The reader's local time, which serve adds last for the session ("[sent Sun 2026-11-29 16:17 PST, ...]"): the
   -- stamp shows it already.
@@ -359,10 +379,12 @@ function View.user(text: string, pictures?: string, shown?: {string: boolean}): 
   end
   -- A message from another session of the tree (Host.session_send): a shut row like a group of actions, "Message from
   -- #9"; its words show when it is opened.
-  local from, said = text:match("^%[from #(%d+)%] (.*)$")
+  local from, said = text:match("^%[from #([%w/-]+)%] (.*)$")
   if from ~= nil and said ~= nil then
-    return '<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span><span class="name">Message from #' ..
-      from .. '</span></span></summary><div class="runbody md">' .. Highlight.markdown(Html.raw(Markdown.html(said))) .. "</div></details>"
+    -- An older message names its sender by its unique id ("#9"); a newer one by its ref ("web/2").
+    local sender = if from:find("/", 1, true) ~= nil then from else "#" .. from end
+    return '<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span><span class="name">Message from ' ..
+      esc(sender) .. '</span></span></summary><div class="runbody md">' .. Highlight.markdown(Html.raw(Markdown.html(said))) .. "</div></details>"
   end
   local head, rest = text:match("^(%[child #%d+[^\n]*)\n\n(.*)$")
   if head == nil and text:match("^%[child #%d+") ~= nil and text:find("\n", 1, true) == nil then
@@ -1621,7 +1643,7 @@ function View.sessions(rows: {View.Row}, archived_too: boolean, now?: integer, z
     local url = "/info/" .. tostring(r.id)
     table.insert(out, '<a class="srow ' .. r.kind .. (if r.kind == "live" then " " .. r.state else "" end) .. '" href="' .. url ..
         '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
-        url .. '"><span class="stitle"><b>#' .. tostring(r.number or r.id) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
+        url .. '"><span class="stitle"><b>' .. esc(View.ref_of(r)) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
         '</span><span class="smeta">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
@@ -1635,8 +1657,8 @@ end
 --- One session's detail: everything about it, whole, and what can be done with it.
 function View.info(r: View.Row): string
   local out: mut {string} = {}
-  table.insert(out, '<div class="note" id="pastbar"><span class="where"><span class="sid">' .. tostring(r.number or r.id) .. '</span></span> <button type="button" class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>')
-  table.insert(out, '<div class="sinfo"><h2>#' .. tostring(r.number or r.id) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
+  table.insert(out, '<div class="note" id="pastbar"><span class="where">' .. View.sid(r) .. '</span> <button type="button" class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>')
+  table.insert(out, '<div class="sinfo"><h2>' .. esc(View.ref_of(r)) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
   local function fact(k: string, val: string, exact?: string)
     if val ~= "" then
       table.insert(out, "<dt>" .. k .. "</dt><dd" .. (if exact ~= nil then ' title="' .. esc(exact) .. '"' else "" end) .. ">" .. esc(val) .. "</dd>")
@@ -1931,7 +1953,7 @@ function View.fn_sessions(rows: {View.Row}, now?: integer, zone?: Time.Zone): st
   local out: mut {string} = { '<div class="flist">' }
   for _, r in ipairs(rows) do
     local url = r.url or "/s/" .. tostring(r.id)
-    table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '"><span class="sid">' .. tostring(r.number or r.id) .. '</span><span class="ft">' ..
+    table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '">' .. View.sid(r) .. '<span class="ft">' ..
         esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
   end
   if #rows == 0 then table.insert(out, '<span class="dim">no sessions yet</span>') end
@@ -1943,7 +1965,7 @@ function View.fn_projects(projects: {View.Project}): string
   local out: mut {string} = { '<div class="flist">' }
   for _, p in ipairs(projects) do
     local meta = plural.count(p.sessions, "session") .. (if p.here then " · here" else "" end)
-    table.insert(out, '<a class="frow" href="/p/' .. tostring(p.id) .. '"><span class="sid">' .. tostring(p.id) ..
+    table.insert(out, '<a class="frow" href="/p/' .. tostring(p.id) .. '"><span class="sid ref">' .. esc(p.key or tostring(p.id)) ..
         '</span><span class="ft">' .. esc(p.name) .. '</span><span class="fm">' .. esc(meta) .. "</span></a>")
   end
   table.insert(out, '<span class="dim">/project name goes to a project, and makes it where there is none.</span>')

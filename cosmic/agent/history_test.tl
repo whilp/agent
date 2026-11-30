@@ -160,7 +160,12 @@ end
 local function test_a_session_prints_as_one_line()
   local db, _, a = tree()
   local s = History.sessions(History.on(db), { session = a }).items[1]!
-  assert(History.line(s) == '[#2](2) lexer (child of #1)  2 messages  $0.00  "write the lexer"', History.line(s))
+  assert(History.line(s) == 'home/2 lexer (child of home/1)  2 messages  $0.00  "write the lexer"', History.line(s))
+  -- A query names a session by its ref as well as by its id.
+  local by_ref = History.sessions(History.on(db), { session = "home/2" }).items[1]!
+  assert(by_ref.id == a and by_ref.ref == "home/2", by_ref.ref)
+  local ok, why = pcall(History.sessions, History.on(db), { session = "2" })
+  assert(not ok and tostring(why):find("its project's key and its number", 1, true) ~= nil, tostring(why))
 end
 
 --- Each read is of the asking session's project unless it names another, every project, or a session.

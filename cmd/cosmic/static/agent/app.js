@@ -588,11 +588,18 @@ modelChip.addEventListener("click", () => line(form.classList.contains("kept") ?
 effortChip.addEventListener("click", () => line(form.classList.contains("kept") ? "/continue" : "/effort "));
 document.addEventListener("keydown", (ev) => {
   if (bound(ev, "go")) { ev.preventDefault(); line("/go "); }
+  // The project's sessions in Ctrl+1..9's order, one step before or after the one shown (wrapping round), and the
+  // pages shown before, as the browser's Back and Forward.
+  else if (bound(ev, "session-before")) { ev.preventDefault(); stepSession("before"); }
+  else if (bound(ev, "session-after")) { ev.preventDefault(); stepSession("after"); }
+  else if (bound(ev, "back")) { ev.preventDefault(); history.back(); }
+  else if (bound(ev, "forward")) { ev.preventDefault(); history.forward(); }
   // Ctrl+1 is the meta session, Ctrl+2..Ctrl+9 the other sessions, lowest number first. ⌘digit stays the browser's
   // (its tabs). A slot with no session, or the one shown, answers 204: the page stays.
   const slot = /^Digit([1-9])$/.exec(ev.code || "");
   if (slot && ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); location.assign("/slot/" + slot[1] + "?at=" + encodeURIComponent(location.pathname)); }
 });
+function stepSession(way) { location.assign("/step/" + way + "?at=" + encodeURIComponent(location.pathname)); }
 // A function's result goes at the end of the log ("you ran /sessions"): the log follows it there.
 document.body.addEventListener("htmx:afterSwap", (ev) => {
   const t = ev.detail && ev.detail.target;
@@ -1126,7 +1133,7 @@ function keyOf(ev) {
 }
 function bound(ev, action) { const list = KEYS[action]; return Array.isArray(list) && list.includes(keyOf(ev)); }
 const LOG_ACTIONS = ["up", "down", "first", "last", "next-prompt", "last-prompt", "level", "toggle", "log-level", "log-level-back",
-  "turn-boxes", "find", "find-up", "find-down", "copy", "copy-rich", "line"];
+  "turn-boxes", "find", "find-up", "find-down", "copy", "copy-rich", "line", "left", "right"];
 const MOVES = ["up", "down", "next-prompt", "last-prompt", "find-up", "find-down"];
 function act(name, el) {
   if (name === "up") step(-1);
@@ -1137,6 +1144,7 @@ function act(name, el) {
   else if (name === "toggle") toggle(el);
   else if (name === "log-level" || name === "log-level-back") cycleLog(name === "log-level" ? 1 : -1);
   else if (name === "line") toLine();
+  else if (name === "left" || name === "right") stepSession(name === "left" ? "before" : "after");
   else if (name === "find") findOpen();
   else if (name === "find-up" || name === "find-down") {
     if (!findRe) return false;
@@ -1432,7 +1440,9 @@ const ask = $("ask"), PLAIN = box.placeholder;
 function placeholder() {
   if (asking) return;
   const id = keptId();
-  box.placeholder = id ? "Words here continue #" + id + " · / for functions" : PLAIN;
+  // The session by its ref ("home/6"), as its bar names it; "#" and its id where the bar has none.
+  const ref = document.querySelector("#pastbar .sid.ref")?.textContent;
+  box.placeholder = id ? "Words here continue " + (ref || "#" + id) + " · / for functions" : PLAIN;
 }
 new MutationObserver(placeholder).observe($("past"), { childList: true });
 
