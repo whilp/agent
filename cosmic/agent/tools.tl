@@ -271,8 +271,10 @@ local RUN_BYTES <const> = 4 * 1024
 --- How long a snippet may run, in seconds, unless the model says.
 local RUN_SECONDS <const> = 120
 
---- The most bytes of a snippet's output the model may ask run for.
-local RUN_MOST <const> = 64 * 1024
+--- The most bytes of a snippet's output the model may ask run for. 16KB, not more: each byte shown stays in the context
+--- and is read again on every later request, so a long session that asks for wide outputs pays for them many times;
+--- a snippet that needs more reads its parts with Host.output.
+local RUN_MOST <const> = 16 * 1024
 
 --- An output within about `most` bytes: all of `text` where it fits, else the first quarter of `start` and the last three
 --- of `ending`, each cut at a line's end or start where one is near, with a line between them that says how many of the

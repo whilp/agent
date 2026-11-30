@@ -224,11 +224,11 @@ local function test_the_run_tool_shows_what_a_snippet_printed_returned_and_was_r
   local huge = tools_run("run", { code = "for i = 1, 40000 do print(\"line \" .. tostring(i)) end\n" }, context)
   local cut_bytes = tonumber(huge.text:match("%[%.%.%. (%d+) bytes cut %.%.%.%]")) or 0
   assert(not huge.is_error and cut_bytes > 400000 and huge.text:find("line 40000\n", 1, true) ~= nil, huge.text:sub(1, 300))
-  local wide = tools_run("run", { code = "for i = 1, 4000 do print(\"line \" .. tostring(i)) end\n", output_bytes = 60000 },
+  local wide = tools_run("run", { code = "for i = 1, 4000 do print(\"line \" .. tostring(i)) end\n", output_bytes = 16384 },
     context)
-  assert(not wide.is_error and wide.text:find("line 2000\n", 1, true) ~= nil and #wide.text > 8400, wide.text:sub(1, 200))
+  assert(not wide.is_error and wide.text:find("line 3000\n", 1, true) ~= nil and #wide.text > 8400, wide.text:sub(1, 200))
   local narrow = tools_run("run", { code = "print(1)\n", output_bytes = 10 }, context)
-  assert(narrow.is_error and narrow.text:find("output_bytes is 10: give 1024 to 65536", 1, true) ~= nil, narrow.text)
+  assert(narrow.is_error and narrow.text:find("output_bytes is 10: give 1024 to 16384", 1, true) ~= nil, narrow.text)
   assert(#long.text < 5 * 1024, tostring(#long.text))
   local none = tools_run("run", { code = "local x = 1\nassert(x == 1)\n" }, context)
   assert(not none.is_error and none.text == "(no output)", none.text)
