@@ -99,6 +99,9 @@ local record View
     mut done: integer
     mut bad: integer
     mut hint: string
+    --- When its first action started and its last answered (Unix seconds), 0 where it is not known: the row's time.
+    mut start: integer
+    mut ended: integer
     --- The boxes drawn, newest last, so the group can be drawn whole again when its second joins.
     boxes: mut {string}
   end
@@ -302,7 +305,9 @@ local record View
   --- limit, an overloaded or failing server, no network), a link that fixes it where there is one, the raw words.
   failure: function(why: string, model?: string): View.Failure
   --- A group of actions as its row says it: "Running 3 actions", "Ran 3 actions", "Ran 3 actions (1 failed)".
-  actions_name: function(n: integer, done: boolean, failures?: integer): string
+  actions_name: function(n: integer, done: boolean, failures?: integer, secs?: integer): string
+  --- A time a row of actions took, short: "<1s", "40s", "2m 5s", "1h 3m".
+  took: function(secs: integer): string
   --- The send and stop buttons and the status line; `live` is false once the session has ended.
   actions: function(state: View.State, live: boolean): string
 end
@@ -340,7 +345,9 @@ function View.user(text: string, pictures?: string, shown?: {string: boolean}): 
   -- The same shut row as the agent's snippets, "Ran 2 actions"; that you ran them shows in its look (the row of your prompts' color).
   if #calls > 0 then
     local lines: mut {string} = {}
-    for i, call in ipairs(calls) do lines[i] = '<p class="call ran">' .. esc(call) .. "</p>" end
+    for i, call in ipairs(calls) do
+      lines[i] = '<p class="call ran">' .. esc(call) .. "</p>"
+    end
     return '<details class="runs calls by-user"><summary><span class="gs user"><span class="st">›</span><span class="name">' ..
       esc(View.actions_name(#calls, true)) .. '</span></span></summary><div class="runbody">' .. table.concat(lines) ..
       "</div></details>" .. View.user(left, pictures)
@@ -541,7 +548,9 @@ function View.meta(state: View.State): string
   end
   -- No separator: each fact is its own span, and the header's gap spaces them as it spaces the rest.
   local spans: mut {string} = {}
-  for i, part in ipairs(parts) do spans[i] = "<span>" .. esc(part) .. "</span>" end
+  for i, part in ipairs(parts) do
+    spans[i] = "<span>" .. esc(part) .. "</span>"
+  end
   -- The composer's model chip reads these: the context used against the model's window, and the effort.
   local hit = if state.inputs > 0 then tostring(math.floor(state.cached * 100 / state.inputs + 0.5)) else "" end
   local window = if state.model:find("[1m]", 1, true) ~= nil then 1000000 else 200000 end
@@ -622,7 +631,9 @@ end
 local function words_of(input?: {string: Json.Value}): string
   if input == nil then return "" end
   local keys: mut {string} = {}
-  for k in pairs(input) do keys[#keys + 1] = k end
+  for k in pairs(input) do
+    keys[#keys + 1] = k
+  end
   table.sort(keys)
   local parts: mut {string} = {}
   for _, k in ipairs(keys) do
@@ -826,12 +837,39 @@ local record Item
   hint: string
 end
 
---- A group of actions (snippets the agent ran, functions you ran) as its row says it: "Running 3 actions"
---- until every one has answered, then "Ran 3 actions", or "Ran 3 actions (1 failed)".
-function View.actions_name(n: integer, done: boolean, failures?: integer): string
-  local failed = failures or 0
-  return (if done then "Ran " else "Running " end) .. plural.count(n, "action") ..
-    (if done and failed > 0 then " (" .. tostring(failed) .. " failed)" else "" end)
+--- A group of actions (snippets the agent ran, functions you ran) as its row says it: "Running an action" or
+--- "Running actions" until every one has answered, then "Ran 3 actions", "Ran 3 actions (40s)" or "Ran 3 actions
+--- (1 failed, 40s)". `secs` is the time it took, where known; a running row's time is the page's (View.since).
+function View.actions_name(n: integer, done: boolean, failures?: integer, secs?: integer): string
+  if not done then return if n == 1 then "Running an action" else "Running actions" end end
+  local bits: mut {string} = {}
+  if failures ~= nil and failures > 0 then bits[#bits + 1] = tostring(failures) .. " failed" end
+  if secs ~= nil and secs >= 0 then bits[#bits + 1] = View.took(secs) end
+  return "Ran " .. plural.count(n, "action") .. (if #bits > 0 then " (" .. table.concat(bits, ", ") .. ")" else "" end)
+end
+
+function View.took(secs: integer): string
+  if secs < 1 then return "<1s" end
+  if secs < 60 then return tostring(secs) .. "s" end
+  if secs < 3600 then
+    local m, r = secs // 60, secs % 60
+    return tostring(m) .. "m" .. (if r > 0 then " " .. tostring(r) .. "s" else "" end)
+  end
+  local h, m = secs // 3600, (secs % 3600) // 60
+  return tostring(h) .. "h" .. (if m > 0 then " " .. tostring(m) .. "m" else "" end)
+end
+
+--- A group's time so far: what it took where it has ended; nil where its start is not known.
+local function group_secs(g: View.Group): integer?
+  if g.start <= 0 or g.ended < g.start then return nil end
+  return g.ended - g.start
+end
+
+--- A running row's name with its clock: "Running actions (12s)"; app.js counts the seconds on from `data-since`.
+local function running_name(g: View.Group, now: integer): string
+  local name = esc(View.actions_name(g.n, false))
+  if g.start <= 0 then return name end
+  return name .. ' (<span class="since" data-since="' .. tostring(g.start) .. '">' .. View.took(math.max(0, now - g.start)) .. "</span>)"
 end
 
 --- A group's summary line, with a pulse until every one has answered, then ✓ (or ✗). It names no action's code:
@@ -847,11 +885,12 @@ local function group_head(id: integer, g: View.Group, oob?: boolean): string
   if live and g.n > 1 and g.done == g.n - 1 then
     local was = if g.bad > 0 then "bad" else "ok" end
     return '<span class="gs running was-' .. was .. '" ' .. attrs .. '><span class="st">' .. (if g.bad > 0 then "✗" else "✓" end) ..
-      '</span><span class="name"><span class="was">' .. esc(View.actions_name(g.n - 1, true, g.bad)) .. '</span><span class="now">' ..
-      esc(View.actions_name(g.n, false)) .. "</span></span></span>"
+      '</span><span class="name"><span class="was">' .. esc(View.actions_name(g.n - 1, true, g.bad, group_secs(g))) .. '</span><span class="now">' ..
+      running_name(g, g.ended) .. "</span></span></span>"
   end
+  local name = if live then running_name(g, g.ended) else esc(View.actions_name(g.n, true, g.bad, group_secs(g))) end
   return '<span class="gs ' .. state .. '" ' .. attrs .. '><span class="st">' .. status .. '</span>' ..
-    '<span class="name">' .. esc(View.actions_name(g.n, not live, g.bad)) .. "</span></span>"
+    '<span class="name">' .. name .. "</span></span>"
 end
 
 --- A closed group row around its boxes.
@@ -991,9 +1030,15 @@ local function end_groups(state: View.State): string
       out[#out + 1] = group_head(gid, g, true)
     end
   end
-  for id in pairs(state.owner) do state.owner[id] = nil end
-  for id in pairs(state.slot) do state.slot[id] = nil end
-  for id in pairs(state.tools) do state.tools[id] = nil end
+  for id in pairs(state.owner) do
+    state.owner[id] = nil
+  end
+  for id in pairs(state.slot) do
+    state.slot[id] = nil
+  end
+  for id in pairs(state.tools) do
+    state.tools[id] = nil
+  end
   while #state.pending > 0 do table.remove(state.pending) end
   return table.concat(out)
 end
@@ -1040,7 +1085,7 @@ local function assistant(object: {string: Json.Value}, message: {string: Json.Va
     elseif state.open == 0 then
       state.seq = state.seq + 1
       state.open = state.seq
-      local g: View.Group = { n = 1, done = 0, bad = 0, hint = item.hint, boxes = { item.html } }
+      local g: View.Group = { n = 1, done = 0, bad = 0, hint = item.hint, start = state.now, ended = state.now, boxes = { item.html } }
       state.groups[state.open] = g
       state.owner[item.id] = state.open
       state.slot[item.id] = 1
@@ -1125,7 +1170,9 @@ function View.render(state: View.State, line: string): {View.Out}
   local function with_back(back: string, outs: {View.Out}): {View.Out}
     if back == "" then return outs end
     local all: mut {View.Out} = { { event = "log", data = back, keep = true } }
-    for _, one in ipairs(outs) do all[#all + 1] = one end
+    for _, one in ipairs(outs) do
+      all[#all + 1] = one
+    end
     return all
   end
   if kind == "retry" then
@@ -1190,6 +1237,7 @@ function View.render(state: View.State, line: string): {View.Out}
             local g = if gid ~= nil then state.groups[gid] else nil end
             if gid ~= nil and g ~= nil then
               g.done = g.done + 1
+              if state.now > 0 then g.ended = state.now end
               if block["is_error"] == true then g.bad = g.bad + 1 end
               results[#results + 1] = group_head(gid, g, true)
               local at = state.slot[id] or 1
@@ -1229,7 +1277,9 @@ function View.render(state: View.State, line: string): {View.Out}
     local said = View.stamp(View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.session), state.shown),
       'data-turn="' .. tostring(state.prompts) .. '"'), state.now)
     -- That prompt named the calls before it: the next one names its own.
-    for call in pairs(state.shown) do state.shown[call] = nil end
+    for call in pairs(state.shown) do
+      state.shown[call] = nil
+    end
     return log(failure_settled(state) .. said .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
@@ -1331,7 +1381,9 @@ local function spot(hay: string, word: string): Spot
   local at = hay:find(word, 1, true)
   if at ~= nil then
     local all: mut {integer} = {}
-    for i = at, at + #word - 1 do all[#all + 1] = i end
+    for i = at, at + #word - 1 do
+      all[#all + 1] = i
+    end
     return { at = all, fit = if at == 1 or hay:sub(at - 1, at - 1):match("[%w]") == nil then 4 else 3 end }
   end
   local none: Spot = { at = {}, fit = 0 }
@@ -1377,7 +1429,9 @@ local function marked(label: string, query: string): string
   local low = label:lower()
   local hit: mut {integer: boolean} = {}
   for word in query:lower():gmatch("%S+") do
-    for _, i in ipairs(spot(low, word).at) do hit[i] = true end
+    for _, i in ipairs(spot(low, word).at) do
+      hit[i] = true
+    end
   end
   local out: mut {string} = {}
   local i = 1
@@ -1451,7 +1505,9 @@ end
 function View.cols(cols?: {string}): string
   if cols == nil then return "" end
   local out: mut {string} = {}
-  for _, c in ipairs(cols) do out[#out + 1] = '<span class="col">' .. esc(c) .. "</span>" end
+  for _, c in ipairs(cols) do
+    out[#out + 1] = '<span class="col">' .. esc(c) .. "</span>"
+  end
   return '<span class="cols">' .. table.concat(out) .. "</span>"
 end
 
@@ -1650,7 +1706,7 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
   local parts: mut {string} = {}
   -- Consecutive run calls are one group row, drawn when something else comes (or at the end).
   local boxes: mut {string} = {}
-  local group: View.Group = { n = 0, done = 0, bad = 0, hint = "", boxes = {} }
+  local group: View.Group = { n = 0, done = 0, bad = 0, hint = "", start = 0, ended = 0, boxes = {} }
   -- The ids stay apart from a live log's groups (and another session's), which are swapped by id.
   local seq = 1000000 + id * 10000
   local function flush(open_id?: integer)
@@ -1661,7 +1717,7 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
     local row = group_html(open_id or seq, group, table.concat(boxes))
     parts[#parts + 1] = row
     boxes = {}
-    group = { n = 0, done = 0, bad = 0, hint = "", boxes = {} }
+    group = { n = 0, done = 0, bad = 0, hint = "", start = 0, ended = 0, boxes = {} }
   end
   for i, one in ipairs(messages) do
     local message = Json.object_of(one)
@@ -1678,6 +1734,7 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
       if role == "assistant" then
         for _, item in ipairs(assistant_items({ html = (if html[i] ~= nil then html[i] else "" end) }, message, results, nil, at)) do
           if item.run then
+            if #boxes == 0 then group.start, group.ended = at, at end
             boxes[#boxes + 1] = item.html
             group.bad = group.bad + (if item.failed then 1 else 0 end)
             group.done = group.done + (if item.done then 1 else 0 end)
@@ -1690,6 +1747,8 @@ function View.history_parts(id: integer, messages: {Json.Value}, html: {Json.Val
       else
         local text = words(message["content"])
         local pics = pictures_of(message["content"], id)
+        -- Answers alone (a run's results): the open group's last answer came then.
+        if #boxes > 0 and at > 0 and text == "" and pics == "" then group.ended = at end
         if text ~= "" or pics ~= "" then
           flush()
           local turn = View.turn(View.user(text, pics), 'data-session="' .. tostring(id) .. '" data-seq="' .. tostring(i) .. '"')

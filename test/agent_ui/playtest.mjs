@@ -189,12 +189,12 @@ const essay = async () => {
 await p.fill("#text", "run tools");
 await p.keyboard.press("Enter");
 await p.waitForSelector("#log details.runs .gs.running");
-check(/^Running \d+ actions?$/.test(await p.locator("#log details.runs .gs.running .name").last().textContent()), "a running snippet shows as a shut group row, pulsing: Running N actions");
+check(/^Running (an action|actions) \((<1s|\d+s)\)$/.test(await p.locator("#log details.runs .gs.running .name").last().textContent()), "a running snippet shows as a shut group row, pulsing, with its time: Running an action (2s)");
 await p.waitForSelector(".tool.bad", { state: "attached", timeout: 6000 });
 await p.waitForSelector("#stop", { state: "detached", timeout: 6000 });
 // Two consecutive run calls are one shut group row, "Ran 2 actions (1 failed)", its boxes inside.
 const group = p.locator("#log details.runs").last();
-check((await group.locator("summary .name").textContent()) === "Ran 2 actions (1 failed)", "consecutive runs are one group that counts its failures: Ran 2 actions (1 failed)");
+check(/^Ran 2 actions \(1 failed, (<1s|\d+s)\)$/.test(await group.locator("summary .name").textContent()), "consecutive runs are one group that counts its failures and its time: Ran 2 actions (1 failed, 3s)");
 check(!(await group.evaluate((d) => d.open)) && !(await p.locator(".tool.ok").first().isVisible()), "a group is shut by default, its boxes hidden");
 await shot(p, "run-group-shut");
 await group.locator(":scope > summary").click();
@@ -284,7 +284,7 @@ check((await funds.locator("a.fix").textContent()) === "Add credit" && /^https:\
 check(!/https?:/.test(await funds.locator("summary").textContent()) && !/https?:/.test(await funds.locator(".detail").textContent()), "the cell shows no raw URL");
 await shot(p, "err-failed");
 const ended = p.locator("#log details.runs:not(.err)").last();
-check(/^Ran 1 action \(1 failed\)$/.test(await ended.locator("summary .name").textContent()) && await ended.locator(".gs.running").count() === 0, "a failed turn ends its actions group: no Running row stays");
+check(/^Ran 1 action \(1 failed(, (<1s|\d+s))?\)$/.test(await ended.locator("summary .name").textContent()) && await ended.locator(".gs.running").count() === 0, "a failed turn ends its actions group: no Running row stays");
 await funds.locator("button.retry").click();
 await p.waitForSelector("#log .runs.err .gs.ok >> text=Recovered after retry", { timeout: 4000 });
 check(await p.locator("#log .runs.err").count() === 2 && !(await funds.evaluate((d) => d.open)), "a retry that works updates the same cell in place, shut: Recovered after retry");

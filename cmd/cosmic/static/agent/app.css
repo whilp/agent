@@ -251,6 +251,7 @@ a.sref:hover { border-color: var(--accent-muted); }
 .runs:has(.gs.running) > summary::before { content: ""; position: absolute; left: calc(12px + .5em - 4px); top: 50%; width: 8px; height: 8px; margin-top: -4px;
   border-radius: 50%; background: var(--accent-muted); animation: pulse 1s ease-in-out infinite; }
 .runs .gs .name { font-weight: 600; flex: none; }
+.runs .gs .since { font-variant-numeric: tabular-nums; }
 /* An action that joins a group whose others have answered: for 300 ms the row still says "Ran 2 actions" with its ✓,
    then "Running 3 actions" with the dot; a fast one has answered by then, so the row goes from Ran 2 to Ran 3. */
 .runs .gs[class*="was-"] .name { display: inline-grid; }

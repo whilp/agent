@@ -1474,3 +1474,20 @@ box.addEventListener("keydown", (ev) => {
   else if (ev.key === "Escape" || (ev.key === "Backspace" && val() === "")) { ev.preventDefault(); ev.stopImmediatePropagation(); secretOff(); }
 }, true);
 
+
+// A running row of actions counts its time: "Running actions (12s)". The server draws the start (Unix seconds,
+// data-since) and the time when it drew it; this counts on each second, as View.took writes a time.
+function took(secs) {
+  if (secs < 1) return "<1s";
+  if (secs < 60) return secs + "s";
+  if (secs < 3600) { const m = Math.floor(secs / 60), r = secs % 60; return m + "m" + (r ? " " + r + "s" : ""); }
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60);
+  return h + "h" + (m ? " " + m + "m" : "");
+}
+setInterval(() => {
+  const now = Math.floor(Date.now() / 1000);
+  for (const el of document.querySelectorAll(".gs.running .since[data-since]")) {
+    const text = took(Math.max(0, now - Number(el.dataset.since)));
+    if (el.textContent !== text) el.textContent = text;
+  }
+}, 1000);

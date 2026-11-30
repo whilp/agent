@@ -125,22 +125,22 @@ local function run_result(id: string, failed: boolean): string
     '","is_error":' .. tostring(failed) .. ',"content":[{"type":"text","text":"ok"}]}]}}'
 end
 
---- Consecutive run calls are one group row: ">Running 2 actions<" while live, ">Ran 2 actions<" once all answered.
+--- Consecutive run calls are one group row: ">Running actions<" while live, ">Ran 2 actions<" once all answered.
 local function test_consecutive_runs_are_one_group_live()
   local state = View.new()
   local first = View.render(state, run_call("a", "return 1"))[1]!.data
-  assert(first:find('<details class="runs" id="g-1">', 1, true) ~= nil and first:find(">Running 1 action<", 1, true) ~= nil, first)
+  assert(first:find('<details class="runs" id="g-1">', 1, true) ~= nil and first:find(">Running an action<", 1, true) ~= nil, first)
   assert(first:find('<div class="tool running" id="t-a">', 1, true) ~= nil, first)
   local second = View.render(state, run_call("b", "return 2"))[1]!.data
   -- The second joins the first's group: its box is appended to the body, the summary swapped.
   assert(second:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and second:find('<details class="runs"', 1, true) == nil, second)
-  assert(second:find(">Running 2 actions<", 1, true) ~= nil and second:find('<span class="name">Running 2 actions</span></span>', 1, true) ~= nil, second)
+  assert(second:find(">Running actions<", 1, true) ~= nil and second:find('<span class="name">Running actions</span></span>', 1, true) ~= nil, second)
   -- A third is appended to the body, the summary swapped.
   local third = View.render(state, run_call("t", "return 9"))[1]!.data
-  assert(third:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and third:find(">Running 3 actions<", 1, true) ~= nil, third)
+  assert(third:find('hx-swap-oob="beforeend:#g-1-body"', 1, true) ~= nil and third:find(">Running actions<", 1, true) ~= nil, third)
   local _ = View.render(state, run_result("t", false))
   local one = View.render(state, run_result("a", false))[1]!.data
-  assert(one:find(">Running 3 actions<", 1, true) ~= nil and one:find("done", 1, true) == nil, one)
+  assert(one:find(">Running actions<", 1, true) ~= nil and one:find("done", 1, true) == nil, one)
   local two = View.render(state, run_result("b", true))[1]!.data
   assert(two:find(">Ran 3 actions (1 failed)<", 1, true) ~= nil and two:find('class="gs bad"', 1, true) ~= nil, two)
   assert(two:find('<div class="tool bad" id="t-b" hx-swap-oob="outerHTML">', 1, true) ~= nil, two)
@@ -158,9 +158,25 @@ local function test_an_action_joining_an_answered_group_keeps_its_ran_line()
   View.render(state, run_result("a", false))
   local joined = View.render(state, run_call("b", "return 2"))[1]!.data
   assert(joined:find('<span class="gs running was-ok" id="g-1-sum" hx-swap-oob="outerHTML"><span class="st">✓</span><span class="name">' ..
-      '<span class="was">Ran 1 action</span><span class="now">Running 2 actions</span></span></span>', 1, true) ~= nil, joined)
+      '<span class="was">Ran 1 action</span><span class="now">Running actions</span></span></span>', 1, true) ~= nil, joined)
   local done = View.render(state, run_result("b", true))[1]!.data
   assert(done:find('<span class="gs bad" id="g-1-sum" hx-swap-oob="outerHTML"><span class="st">✗</span><span class="name">Ran 2 actions (1 failed)</span>', 1, true) ~= nil, done)
+end
+
+--- A row of actions says how long it has run (the page counts on from data-since), then how long it took.
+local function test_a_row_of_actions_shows_its_time()
+  local state = View.new()
+  state.now = 1795990700
+  local first = View.render(state, run_call("a", "return 1"))[1]!.data
+  assert(first:find('>Running an action (<span class="since" data-since="1795990700"><1s</span>)<', 1, true) ~= nil, first)
+  state.now = 1795990705
+  View.render(state, run_call("b", "return 2"))
+  View.render(state, run_result("a", false))
+  state.now = 1795990790
+  local done = View.render(state, run_result("b", true))[1]!.data
+  assert(done:find(">Ran 2 actions (1 failed, 1m 30s)<", 1, true) ~= nil, done)
+  assert(View.took(0) == "<1s" and View.took(40) == "40s" and View.took(120) == "2m" and View.took(3720) == "1h 2m")
+  assert(View.actions_name(3, true, 0, 12) == "Ran 3 actions (12s)" and View.actions_name(1, false) == "Running an action")
 end
 
 --- A kept session shows the same groups; another tool or a prompt between runs splits them.
@@ -196,7 +212,9 @@ local function test_a_change_with_long_indented_lines_keeps_each_line_whole()
   assert(body ~= nil, html)
   assert(body:sub(1, 19) == '<span class="rows">', body)
   local rows: mut {string} = {}
-  for row in body:gmatch('<span class="row%f[ "][^"]*">(.-)\n</span>') do rows[#rows + 1] = row end
+  for row in body:gmatch('<span class="row%f[ "][^"]*">(.-)\n</span>') do
+    rows[#rows + 1] = row
+  end
   assert(#rows == 4, body)
   local text: mut {string} = {}
   for i, row in ipairs(rows) do
@@ -288,7 +306,7 @@ local function test_a_retry_updates_the_failed_cell_in_place()
   local state = View.new()
   View.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
   local call = View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"run","input":{"code":"print(1)"}}]}}')[1]!.data
-  assert(call:find("Running 1 action", 1, true) ~= nil, call)
+  assert(call:find("Running an action", 1, true) ~= nil, call)
   local why = "OpenRouter has no credit for this request (HTTP 402): add credit at https://openrouter.ai/credits or pick a cheaper --model."
   local failed = View.render(state, '{"type":"end","ok":false,"error":"' .. why .. '"}')[1]!.data
   assert(failed:find('id="g-1-sum" hx-swap-oob="outerHTML"', 1, true) ~= nil and failed:find("Ran 1 action (1 failed)", 1, true) ~= nil, failed)
