@@ -2547,6 +2547,10 @@ function fix.format_text(source: string, name: string): Format.Result
   return Format.format(source, name)
 end
 
+-- TODO: apply [`build.fix.long_strings`] in every `cosmic fix` of a Teal file, not only to cosmic agent's snippets, so
+-- that a snippet and the tree are laid out by one path and this function is [`fix.format_text`] again. It waits on a
+-- tree-wide rewrite (about 9,800 strings in 790 files) landed in cosmic main first, so that the agent branch does not
+-- carry it as a conflict.
 function fix.format_snippet(source: string, name: string): Format.Result
   local long = LongStrings.rewrite(source, name)
   if long.rewritten > 0 then
