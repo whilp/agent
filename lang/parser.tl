@@ -1397,7 +1397,22 @@ local function parse_if_expression(): Ast.Exp
     -- around the statement. An error at the token after it is told as this expression's missing `end` ([`report`]).
     S.lent_if, S.lent_end = first, S.pos
   end
-  close("end", first, "`if` expression")
+  if S.text ~= "end" and S.kind ~= "$EOF$" and begins_line(S.pos) then
+    -- A token on a later line cannot continue the `else` value, so the `end` belongs right after it: blame that token.
+    local last = S.pos - 1
+    local ends = S.yends[last] or S.ys[last]
+    local k = S.text
+    local what = if k == "local" or k == "return" or k == "if" or k == "for" or k == "while" or k == "function" then
+      "; " .. shown(S.pos) .. " begins a statement, which cannot continue an expression"
+      else "" end
+    local text = S.texts[last] or ""
+    report("unclosed", last,
+      "the `if` expression on line " .. tostring(S.ys[first]) .. " has no `end`: its `else` value ends at `" .. text .. "` on line " ..
+        tostring(ends) .. ", and the next token is " .. shown(S.pos) .. " on line " .. tostring(S.ys[S.pos]) .. what,
+      "write `end` after `" .. text .. "` on line " .. tostring(ends) .. ": `if cond then a else b end`", first)
+  else
+    close("end", first, "`if` expression")
+  end
   return { kind = "IfExp", id = 0, first = first, last = S.pos - 1, arms = arms, else_value = else_value }
 end
 
