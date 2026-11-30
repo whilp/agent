@@ -3260,6 +3260,13 @@ function Serve.main(setup: Serve.Setup): integer
     if one.session ~= owner.root() and asker ~= nil then
       if line ~= nil then owner.feed_of(one.session, line) end
       local _, _ = asker(assert(Json.encode({ type = "prompt", text = answer })))
+    elseif one.session ~= owner.root() then
+      -- Another project's meta session that went to sleep since it asked: it starts again with the answer as its first
+      -- prompt, as a `tell` to it would, not the root's (whose log has no such card).
+      local _, why = start_child(answer, 0, one.session)
+      if why ~= "" then
+        say("serve: the answer to proposal #" .. tostring(id) .. " did not reach #" .. tostring(one.session) .. ": " .. why)
+      end
     else
       if line ~= nil then owner.feed(line) end
       report(answer)
