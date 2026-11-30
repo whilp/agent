@@ -140,6 +140,30 @@ async function tapsNotEaten(p) {
   }
 }
 
+// A tap on a message shows its time, and moves none of its words or the cells around it.
+async function stampMovesNothing(p) {
+  // A first line that reaches the right edge: a time put in the flow would push its last word down.
+  await send(p, "show me markdown, with a first line long enough to reach the right edge of any phone's screen");
+  const words = (sel) => p.locator(sel).last().evaluate((el) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest("time.ts") || !n.textContent.trim() ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    const out = [];
+    for (let n = w.nextNode(), k = 0; n && k < 6; n = w.nextNode(), k++) { const r = document.createRange(); r.selectNodeContents(n); out.push([...r.getClientRects()].map((x) => [Math.round(x.left), Math.round(x.top), Math.round(x.right)].join(":")).join(" ")); }
+    const next = el.nextElementSibling;
+    return out.join("|") + "#" + Math.round(el.getBoundingClientRect().height) + "#" + (next ? Math.round(next.getBoundingClientRect().top) : "");
+  });
+  for (const sel of ["#log > .msg.user", "#log > .msg.md"]) {
+    const el = p.locator(sel).last();
+    if (!(await el.count())) continue;
+    await el.scrollIntoViewIfNeeded();
+    const before = await words(sel);
+    await el.tap({ position: { x: 20, y: 10 } });
+    await p.waitForTimeout(100);
+    const shown = await el.evaluate((e) => !!e.querySelector(":scope > time.ts")?.checkVisibility());
+    check(shown && (await words(sel)) === before, `a tap on ${sel} shows its time and moves nothing`);
+    await el.tap({ position: { x: 20, y: 10 } });
+  }
+}
+
 async function portrait(name) {
   const dev = devices[name];
   const ctx = await browser.newContext({ ...dev });
@@ -155,6 +179,7 @@ async function portrait(name) {
 
   await keyboardUp(p, dev, shot);
   await tapsNotEaten(p);
+  await stampMovesNothing(p);
 
   // Sizes of what a thumb hits, and the text sizes that keep iOS from zooming on focus.
   await tall(p, "#fn", "the / button");
@@ -251,6 +276,26 @@ async function portrait(name) {
     scrolled = (await el.evaluate((e) => e.scrollLeft)) > 0;
   }
   check(scrolled || overflowing === 0, "a wide code block scrolls sideways inside its block");
+  // A swipe down on a code block or an output at its top (or one that scrolls only sideways) moves the log: the
+  // swipe is not stuck in the block.
+  {
+    const blocks = p.locator("#log .tool pre, #log .msg.md pre");
+    let tried = 0, moved = 0;
+    for (let i = (await blocks.count()) - 1; i >= 0 && tried < 2; i--) {
+      const el = blocks.nth(i);
+      if (!(await el.evaluate((e) => e.checkVisibility() && e.getBoundingClientRect().height > 40))) continue;
+      await el.scrollIntoViewIfNeeded();
+      await el.evaluate((e) => { e.scrollTop = 0; });
+      const b = await el.boundingBox(), sb = await sc.boundingBox();
+      const y = Math.max(b.y, sb.y) + 10;
+      if (y > sb.y + sb.height - 160 || (await at()) < 120) continue;
+      tried++;
+      const was = await at();
+      await swipe(p, b.x + Math.min(b.width / 2, 120), y, 0, 140);
+      if ((await at()) < was - 20) moved++;
+    }
+    check(tried > 0 && moved === tried, `a swipe on a code block at its top moves the log (${moved} of ${tried})`);
+  }
   check(await p.evaluate(() => scrollX === 0 && document.scrollingElement.scrollLeft === 0), "and the page stays put");
 
   // Steer and stop by touch.
