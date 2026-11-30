@@ -291,6 +291,9 @@ check(await p.locator("#log .runs.err").count() === 2 && !(await funds.evaluate(
 check(/Out of OpenRouter credit/.test(await funds.locator("summary").textContent()), "the recovered cell still names what went wrong");
 await p.waitForSelector("#log .msg.assistant >> text=You said: resume", { timeout: 4000 });
 await shot(p, "err-recovered");
+await funds.evaluate((d) => { d.open = true; });
+await shot(p, "err-open");
+await funds.evaluate((d) => { d.open = false; });
 await p.waitForSelector("#log .msg.assistant >> text=You said: resume", { timeout: 4000 });
 check((await p.getAttribute("#send", "aria-label")) === "Send", "the retried turn ends and the composer sends again");
 

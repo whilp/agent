@@ -143,7 +143,7 @@ body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { d
 .msg.user, .msg.sending { margin-top: 12px; padding: 10px 14px; background: var(--bg-subtle); border-radius: var(--radius); }
 .msg.user.steer { border-left: 3px solid var(--accent-muted); }
 #log > .msg.user:first-child, #past > .msg.user:first-of-type { margin-top: 0; }
-.msg.bad { color: var(--bad); }
+.msg.bad { color: var(--bad); font: var(--t-ui)/1.5 var(--sans); }
 .note { color: var(--dim); font: var(--t-small)/1.4 var(--sans); }
 .note.bad { color: var(--bad); }
 .note button { margin-left: 8px; }
@@ -506,14 +506,17 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 
 /* A failed turn is one cell: what went wrong, the link that fixes it, Retry; the raw words shut inside. A retry updates it
    in place (Retrying, then Recovered after retry). */
-.runs.err .gs .name { font-weight: 400; color: var(--dim); }
-.runs.err .gs.bad .name { color: var(--fg); }
-.runs.err .gs .meta { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.runs.err .gs .fix { color: var(--accent-muted); font-size: var(--t-small); flex: none; }
-.runs.err .gs .retry { flex: none; margin-left: 0; padding: 1px 10px; background: none; color: var(--accent-muted); border-color: var(--line);
-  font: var(--t-small)/1.4 var(--sans); }
-.runs.err .detail { color: var(--dim); font: var(--t-small)/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch;
-  padding: 2px 12px 4px 1.5em; }
+.runs.err .gs .name { font-weight: 600; color: var(--fg); }
+.runs.err .gs.ok .name, .runs.err .gs.running .name { color: var(--dim); }
+.runs.err .gs .meta { font-size: var(--t-ui); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.runs.err .gs .fix, .runs.err .gs .retry { flex: none; font: var(--t-ui)/1.4 var(--sans); color: var(--accent-muted); text-decoration: none; }
+.runs.err .gs .retry { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; cursor: pointer; }
+.runs.err .gs .fix:hover, .runs.err .gs .retry:hover:not(:disabled) { color: var(--accent); }
+.runs.err .gs .meta::before { content: "·"; margin-right: 8px; }
+.runs.err .gs .fix + .retry::before { content: "·"; color: var(--dim); margin-right: 8px; }
+.runs.err .gs .retry:disabled { color: var(--dim); opacity: 1; }
+.runs.err .detail { color: var(--dim); font: var(--t-ui)/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch;
+  padding: 2px 12px 6px calc(1em + 8px); }
 .runs.err .detail a { color: var(--accent-muted); }
 
 /* The session list: groups, a dot for a live session, and a bar of flat buttons over it. */
