@@ -49,10 +49,102 @@ const tall = async (p, sel, what) => {
   check(h >= 44 && w >= 44, `${what} is at least 44 px (${w}×${h})`);
 };
 
+// iOS's keyboard: the layout viewport (innerHeight, dvh, the screen Chromium lays out) keeps its size and only
+// visualViewport shrinks. Chromium's own resize shrinks both, which hides the bugs iOS shows, so the page gets a
+// visualViewport whose height window.__kb(px) takes from the bottom.
+function iosKeyboard() {
+  const real = window.visualViewport, fake = new EventTarget();
+  let kb = 0;
+  for (const k of ["width", "offsetLeft", "offsetTop", "pageLeft", "pageTop", "scale"]) Object.defineProperty(fake, k, { get: () => real[k] });
+  Object.defineProperty(fake, "height", { get: () => real.height - kb });
+  real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
+  window.__kb = (px) => { kb = px; fake.dispatchEvent(new Event("resize")); };
+  Object.defineProperty(window, "visualViewport", { get: () => fake });
+}
+// Where the iOS keyboard's top is: the keys and the form-accessory bar over them (about 0.45 of an iPhone's height
+// in Safari, the bar included).
+const kbHeight = (dev) => Math.round(dev.viewport.height * 0.45);
+// What a thumb must reach with the keyboard up: on screen, under the header, above the keys, not covered.
+const reachable = (p, sel) => p.evaluate((s) => {
+  const el = document.querySelector(s);
+  if (!el) return s + " is missing";
+  const r = el.getBoundingClientRect(), vh = window.visualViewport.height, head = document.getElementById("top").getBoundingClientRect().bottom;
+  if (r.height === 0) return s + " has no height";
+  if (r.top < head - 1 || r.bottom > vh + 1) return `${s} is at ${Math.round(r.top)}..${Math.round(r.bottom)}, outside ${Math.round(head)}..${Math.round(vh)}`;
+  const at = document.elementFromPoint(r.left + Math.min(r.width / 2, 20), (r.top + r.bottom) / 2);
+  if (!at || !(el === at || el.contains(at))) return `${s} is covered by ${at && (at.id || at.className || at.tagName)}`;
+  return "";
+}, sel);
+
+// The line with the keyboard up, as on an iPhone: the "/" rows, the line and Send all fit above the keys, the header
+// keeps its height, and picking by tap works.
+async function keyboardUp(p, dev, shot) {
+  const head = (await p.locator("#top").boundingBox()).height;
+  await p.tap("#text");
+  await p.evaluate((px) => window.__kb(px), kbHeight(dev));
+  await p.waitForTimeout(100);
+  const fits = async (what) => {
+    for (const sel of ["#text", "#send", "#fn"]) { const bad = await reachable(p, sel); check(bad === "", `${what}: ${bad || sel + " is above the keyboard"}`); }
+  };
+  await fits("keyboard up");
+  await p.tap("#fn");
+  await p.waitForSelector("#slash:not([hidden]) .item");
+  await p.waitForTimeout(100);
+  await fits("keyboard up, / rows open");
+  const bad = await reachable(p, "#slash .item[aria-selected=true]");
+  check(bad === "", `keyboard up, / rows open: ${bad || "the picked row shows"}`);
+  check(Math.abs((await p.locator("#top").boundingBox()).height - head) <= 1, "keyboard up, / rows open: the header keeps its height");
+  check(await p.evaluate(() => scrollY === 0 && document.scrollingElement.scrollTop === 0), "keyboard up, / rows open: the page itself did not scroll");
+  await shot("kb-rows");
+  // A tap on a function, then on a value: it runs, and the line is back, empty, above the keys.
+  await p.locator("#slash .item", { hasText: "/effort" }).first().tap();
+  await p.waitForFunction(() => document.getElementById("text").value === "/effort " && !document.getElementById("slash").hidden && /Effort/.test(document.getElementById("slash").textContent), null, { timeout: 3000 }).catch(() => {});
+  check(await p.inputValue("#text") === "/effort ", "keyboard up: a tap on /effort puts it in the line");
+  await fits("keyboard up, /effort rows");
+  const row = p.locator("#slash .item", { hasText: "Effort: low" }).first();
+  check((await reachable(p, "#slash .item:not([data-fill])")) === "", "keyboard up: the first value row is in reach");
+  await row.scrollIntoViewIfNeeded();
+  await row.tap();
+  const ran = await p.waitForFunction(() => document.getElementById("effort-chip").dataset.level === "low" && document.getElementById("slash").hidden && document.getElementById("text").value === "", null, { timeout: 3000 }).then(() => true, () => false);
+  check(ran, "keyboard up: a tap on a value runs it and empties the line");
+  check(await p.evaluate(() => document.activeElement === document.getElementById("text")), "keyboard up: the line keeps its focus (the keyboard stays)");
+  // A long text: the line grows, but stays above the keys with Send.
+  await p.fill("#text", "a line\n".repeat(30));
+  await p.dispatchEvent("#text", "input");
+  await p.waitForTimeout(50);
+  await fits("keyboard up, a long text");
+  await shot("kb-long");
+  await p.fill("#text", "");
+  await p.dispatchEvent("#text", "input");
+  await p.evaluate(() => window.__kb(0));
+  await p.evaluate(() => document.getElementById("text").blur());
+  await p.waitForTimeout(100);
+}
+
+// iOS takes a tap on something whose hover shows more (a :hover rule that turns an element on, a handler that adds one)
+// as a hover alone: the click never comes, and the reader taps twice. So hovering what a reader taps shows nothing new.
+async function tapsNotEaten(p) {
+  await send(p, "show me markdown");
+  const shown = (el) => [...el.querySelectorAll("*")].filter((e) => e.checkVisibility()).length;
+  for (const sel of ["#log > .msg.user", "#log > .msg.md", "#log > details.msg.report > summary", "#log > details.runs > summary", "#log .frow", "#log a"]) {
+    const el = p.locator(sel).last();
+    if (!(await el.count())) continue;
+    await el.scrollIntoViewIfNeeded();
+    const host = await el.evaluateHandle((e) => e.closest("#log > *") || e);
+    const before = await host.evaluate(shown);
+    await el.hover();
+    await p.waitForTimeout(50);
+    const after = await host.evaluate(shown);
+    check(after === before, `hovering ${sel} shows nothing new, so iOS does not eat its tap (${before} → ${after})`);
+    await p.mouse.move(0, 0);
+  }
+}
+
 async function portrait(name) {
   const dev = devices[name];
   const ctx = await browser.newContext({ ...dev });
   await ctx.addCookies(cookies);
+  await ctx.addInitScript(iosKeyboard);
   const p = await ctx.newPage();
   p.on("pageerror", (e) => errors.push(name + ": " + e.message));
   const tag = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -60,6 +152,9 @@ async function portrait(name) {
   await p.goto(origin + "/");
   await p.waitForSelector("#link.up");
   console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);
+
+  await keyboardUp(p, dev, shot);
+  await tapsNotEaten(p);
 
   // Sizes of what a thumb hits, and the text sizes that keep iOS from zooming on focus.
   await tall(p, "#fn", "the / button");
