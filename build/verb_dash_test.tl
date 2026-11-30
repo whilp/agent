@@ -14,6 +14,7 @@ local no_dash <const>: {string:string} = {
   ["agent rpc --mcp"] = "rpc speaks over standard input and output",
   ["agent serve --mcp"] = "serve passes its options to an rpc session, which speaks over standard input and output",
   ["agent serve --socket"] = "a Unix socket to listen on, not a file to read",
+  ["agent serve --restart-file"] = "a file serve only watches for and removes: its appearing asks for a restart",
   ["cache trim compiles --restored"] = "a SQLite database, which is opened by path",
   ["lsp --socket"] = "a Unix socket to listen on, not a file to read",
   ["refresh -o"] = "standard output takes the report of what changed; - is refused",

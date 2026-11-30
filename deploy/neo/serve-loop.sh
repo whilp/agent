@@ -4,7 +4,7 @@
 #
 #   /work/releases/live      -> /work/releases/<sha>/cosmic   (what runs)
 #   /work/releases/previous  -> /work/releases/<sha>/cosmic   (rollback target)
-#   /work/run/reload         touch it to reload: the loop TERMs serve
+#   /work/run/reload         touch it to reload: serve drains its turns and exits
 #   /work/run/serve.pid      serve's pid
 #   /work/run/serve-loop.log this loop's decisions
 #   /work/run/login          the tailnet login serve signs in (one line)
@@ -15,7 +15,7 @@
 # two broken releases. A reload, or a run of 60 s or more, resets this.
 #
 # The agent asks for a reload with a file rather than a signal, so that
-# it never has to find serve's pid.
+# serve can drain its turns before its own exit; the loop only restarts it.
 set -u
 umask 077
 rel=/work/releases
@@ -26,7 +26,6 @@ pidfile=$run/serve.pid
 log=$run/serve-loop.log
 starts=""
 child=""
-watcher=""
 rolled=""
 backoff=30
 
@@ -34,7 +33,6 @@ say() { printf '%s serve-loop: %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$log" >
 
 stop() {
   say "stopping (container stop)"
-  [ -n "$watcher" ] && kill "$watcher" 2>/dev/null
   [ -n "$child" ] && kill -TERM "$child" 2>/dev/null && wait "$child"
   rm -f "$pidfile"
   exit 0
@@ -65,25 +63,7 @@ rollback() {
 dev_active() { [ -f "$run/dev" ] && [ -x "$(cat "$run/dev" 2>/dev/null)" ]; }
 drop_dev() { say "dev tool failed: back to $(readlink "$live")"; rm -f "$run/dev"; }
 
-# TERM serve when /work/run/reload appears.
-watch_reload() {
-  while :; do
-    if [ -e "$run/reload" ]; then
-      rm -f "$run/reload"
-      p=$(cat "$pidfile" 2>/dev/null || true)
-      if [ -n "$p" ]; then
-        say "reload requested: TERM serve $p"
-        kill -TERM "$p" 2>/dev/null
-      fi
-    fi
-    sleep 0.2
-  done
-}
-
 mkdir -p "$run"
-rm -f "$run/reload"
-watch_reload &
-watcher=$!
 
 cd /work/cosmic || exit 1
 while :; do
@@ -111,7 +91,8 @@ while :; do
   dev_active && over="--overlay $run/overlay"
   # shellcheck disable=SC2086
   COSMIC_AUTO_BOOT=0 "$prog" $over agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
-    --assets /work/cosmic/cmd/cosmic/static/agent --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net &
+    --assets /work/cosmic/cmd/cosmic/static/agent --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net \
+    --restart-file "$run/reload" &
   child=$!
   began=$(date +%s)
   echo "$child" > "$pidfile"

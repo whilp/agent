@@ -1948,7 +1948,7 @@ end
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
 --- to the sandbox the line names, as any rpc is.
 --- The options of `serve` alone, which its rpc child is not given.
-local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true,
+local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true, ["--restart-file"] = true,
   ["--manager"] = true }
 
 --- What the root of `serve --manager` is held to, whatever flags it was given: a sandbox that reads alone, no
@@ -2431,6 +2431,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     events = events,
     command = command, child = child, port = port, say = r.complain, library = library, origin = origin,
     socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"], assets = got.values["--assets"],
+    restart_file = got.values["--restart-file"],
     ready = function(): boolean
       local env = env_of(r)
       local own, _ = Auth.from(env, base)

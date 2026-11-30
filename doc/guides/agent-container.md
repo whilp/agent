@@ -212,7 +212,8 @@ while :; do
     --socket /run/cosmic/cosmic.sock \
     --login "$(cat /work/run/login)" \
     --origin https://<node>.<tailnet>.ts.net \
-    --assets /work/cosmic/cmd/cosmic/static/agent &
+    --assets /work/cosmic/cmd/cosmic/static/agent \
+    --restart-file /work/run/reload &
   echo $! > /work/run/serve.pid
   wait $!
 done
@@ -220,11 +221,11 @@ done
 
 A loop you can leave running also does these:
 
-- **Reload on request.** A watcher waits for `/work/run/reload`, deletes
-  it, and sends `TERM` to the pid in `serve.pid`. serve waits for the
-  turn in progress to end, up to ten minutes, then exits. The loop starts
-  it again. The agent asks with a file, not a signal, so it never has to
-  find a pid.
+- **Reload on request.** serve watches `/work/run/reload` itself. It waits
+  for ongoing turns to end, up to ten minutes, removes the file, and exits.
+  The loop starts it again. The agent asks with a file, not a signal, so it
+  never has to find a pid. The supervisor still sends `TERM` to serve when
+  the container stops.
 - **Roll back.** If serve exits with an error, or starts more than three
   times in 60 seconds, point `live` back at `previous` and swap the two
   links. Roll back once only: if the older release fails too before it

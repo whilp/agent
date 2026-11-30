@@ -224,6 +224,8 @@ local record Serve
     --- The directory the page's files are read from, in place of the ones the tool carries:
     --- an edit to one shows in the browser at once, with no rebuild or restart.
     assets?: string
+    --- A file whose presence asks this server to finish its turns and exit for a supervisor to restart it.
+    restart_file?: string
     --- Opens the login URL in a browser, where no page has come back [`Serve.OPEN_WAIT_NS`]
     --- after the server is up: so a restart under a page that is open opens no other.
     open?: function(url: string)
@@ -786,7 +788,7 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   -- The kept sessions as the palette lists them. The page asks for its pickers ahead (four requests at once, after each
   -- close), and each used to read the store twice; so one read serves the requests of a moment. A command that changes
-  -- the sessions ([`forget_list`]) drops it.
+  -- the sessions (`forget_list`) drops it.
   local listed_rows: {Sessions.Summary} = {}
   local listed_at = -1
   local function listed(): {Sessions.Summary}
@@ -886,7 +888,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     if known_at < 0 or now - known_at > 1000 * 1000 * 1000 then
       local ids: mut {integer: boolean} = {}
       local list, _ = options.library.list()
-      for _, one in ipairs(list or {}) do ids[one.id] = true end
+      for _, one in ipairs(list or {}) do
+        ids[one.id] = true
+      end
       known_ids, known_at = ids, now
     end
     if known_ids[id] == true then return true end
@@ -964,7 +968,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     if text == nil then return {} end
     local object, _ = Json.decode_object(text)
     local out: mut {string: Json.Value} = {}
-    for k, v in pairs(object or {}) do out[k] = v end
+    for k, v in pairs(object or {}) do
+      out[k] = v
+    end
     return out
   end
   local function keep_object(name: string, object: {string: Json.Value})
@@ -1046,7 +1052,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     lane.view.now = Clock.now_ns() // 1000000000
     local outs = View.render(lane.view, line)
     local cut = lane.cut
-    for _, out in ipairs(outs) do ui_publish(lane, out) end
+    for _, out in ipairs(outs) do
+      ui_publish(lane, out)
+    end
     -- Kept events that started over in this line (ui_publish: past their limits) may update the group that was
     -- open before it. They start over only there, not at each prompt: the saved messages lack what only the log
     -- shows (notes, errors, proposals, reports), so a page drawn from them showed a part of the log.
@@ -1590,7 +1598,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if given == "" then
       ran(req, "/context")
       local now = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
-      return to_log(req, "context", '<p>The session length to aim for is ' .. tostring(now) .. ' tokens. /context &lt;tokens&gt; sets it.</p>')
+      return to_log(req, "context", '<p>The session length to aim for is ' .. plural.count(now, "token") .. '. /context &lt;tokens&gt; sets it.</p>')
     end
     local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
     if n == nil or n <= 0 then
@@ -1601,7 +1609,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     if not ok then return ui_fail(why) end
     local changed = options.changed
     if changed ~= nil then changed() end
-    return to_log(req, "context", "<p>The session length to aim for is now " .. tostring(n) .. " tokens.</p>")
+    return to_log(req, "context", "<p>The session length to aim for is now " .. plural.count(n, "token") .. ".</p>")
   end
 
   local function ui_github(st: Serve.GithubState?, why?: string): Web.Response
@@ -1619,7 +1627,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     if loaded == nil then return nil, why end
     remember_pictures(loaded.messages)
     local html: mut {Json.Value} = {}
-    for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
+    for i, m in ipairs(loaded.messages) do
+      html[i] = message_html(m) or ""
+    end
     -- Its own effort, where its config keeps one, for the composer bar on its page.
     local effort = ""
     local lookup = options.library.config
@@ -1636,7 +1646,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     if loaded == nil or #loaded.messages == 0 then return "" end
     remember_pictures(loaded.messages)
     local html: mut {Json.Value} = {}
-    for i, m in ipairs(loaded.messages) do html[i] = message_html(m) or "" end
+    for i, m in ipairs(loaded.messages) do
+      html[i] = message_html(m) or ""
+    end
     return View.history(id, loaded.messages, html, loaded.ats)
   end
 
@@ -1661,7 +1673,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     if #slice > 0 then
       remember_pictures(slice)
       local html: mut {Json.Value} = {}
-      for i, m in ipairs(slice) do html[i] = message_html(m) or "" end
+      for i, m in ipairs(slice) do
+        html[i] = message_html(m) or ""
+      end
       local chunk: mut {string} = {}
       local size = 0
       local function emit()
@@ -1696,7 +1710,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       if p == nil or (one.project or HOME) == p then list[#list + 1] = one end
     end
     local by: mut {integer: Sessions.Summary} = {}
-    for _, one in ipairs(all or {}) do by[one.id] = one end
+    for _, one in ipairs(all or {}) do
+      by[one.id] = one
+    end
     local seen: mut {integer: boolean} = {}
     local can_archive = options.library.archive ~= nil
     for _, lane in ipairs(lanes) do
@@ -1855,8 +1871,12 @@ function Serve.build(options: Serve.Options): Serve.Built
       if last ~= nil and last > lane.seq then after = nil end
       if after == nil then
         initial[#initial + 1] = { event = "log", data = View.clear() }
-        for _, ev in ipairs(snapshot(lane)) do initial[#initial + 1] = ev end
-        for _, ev in ipairs(lane.kept.events) do initial[#initial + 1] = ev end
+        for _, ev in ipairs(snapshot(lane)) do
+          initial[#initial + 1] = ev
+        end
+        for _, ev in ipairs(lane.kept.events) do
+          initial[#initial + 1] = ev
+        end
       end
       local sub, why = hub:subscribe({ lane.topic, "page:" .. page_id }, { after = after })
       if sub == nil then
@@ -1885,7 +1905,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       if lane == nil then return ui_fail("that session is not live") end
       if #lane.ran > 0 then
         local lines: mut {string} = {}
-        for _, call in ipairs(lane.ran) do lines[#lines + 1] = "[you ran " .. call .. "]" end
+        for _, call in ipairs(lane.ran) do
+          lines[#lines + 1] = "[you ran " .. call .. "]"
+        end
         text = table.concat(lines, "\n") .. "\n" .. text
         lane.ran = {}
       end
@@ -1974,7 +1996,9 @@ function Serve.build(options: Serve.Options): Serve.Built
         if gone ~= nil then by[gone] = nil end
       end
       local object: mut {string: Json.Value} = {}
-      for k, v in pairs(by) do object[k] = v end
+      for k, v in pairs(by) do
+        object[k] = v
+      end
       keep_object("ui_open", { order = Json.array(open_order), open = object })
       -- The reader's other pages open or shut it too.
       local from = req:header("x-agent-page") or ""
@@ -2055,7 +2079,9 @@ function Serve.build(options: Serve.Options): Serve.Built
         -- gives back one or all. They are the AGENT_KEYS setting (settings.db), so every browser has them; the page
         -- gets the new table now.
         local over: mut {string: {string}} = {}
-        for k, list in pairs(Keys.parse(keys_value())) do over[k] = list end
+        for k, list in pairs(Keys.parse(keys_value())) do
+          over[k] = list
+        end
         local name, found_rest = given:match("^(%S+)%s*(.-)%s*$")
         local rest = found_rest or ""
         if name == "reset" then
@@ -2084,7 +2110,9 @@ function Serve.build(options: Serve.Options): Serve.Built
         local detail: mut {string: Json.Value} = {}
         for k, list in pairs(merged) do
           local l: mut {Json.Value} = {}
-          for i, s in ipairs(list) do l[i] = s end
+          for i, s in ipairs(list) do
+            l[i] = s
+          end
           detail[k] = l
         end
         local applied, bad = Htmx.apply(res, { trigger = { { name = "keys", detail = detail } } })
@@ -2330,7 +2358,9 @@ function Serve.build(options: Serve.Options): Serve.Built
         return Web.redirect(url_of(meta))
       end
       local ids: mut {integer} = {}
-      for _, id in ipairs(Serve.slots(meta, session_rows(false, meta, p))) do ids[#ids + 1] = id end
+      for _, id in ipairs(Serve.slots(meta, session_rows(false, meta, p))) do
+        ids[#ids + 1] = id
+      end
       local id = ids[n - 1]
       if id == nil or at == "/s/" .. tostring(id) then return Web.empty(204) end
       ran(req, "/go " .. tostring(id))
@@ -2629,6 +2659,7 @@ function Serve.main(setup: Serve.Setup): integer
   local guard, _ = Signal.guard()
   local code = 0
   local signalled: integer? = nil
+  local restarting = false
   local server: Net.Server? = nil
   local made: Serve.Built? = nil
   -- Whether a turn is in progress: from a command the page sends to the child's `end`.
@@ -2657,7 +2688,9 @@ function Serve.main(setup: Serve.Setup): integer
   --- such a child is stopped first. `done`, where given, is called as the output ends, before the wait.
   local function read_out(running: Child.Handle, each: function(line: string), done?: function()): string, Child.Result?, string
     local lines = Stream.lines(assert(running.stdout_stream), Serve.MAX_EVENT * 4)
-    for line in lines:each() do each(line) end
+    for line in lines:each() do
+      each(line)
+    end
     if done ~= nil then done() end
     local cut = lines:failure()
     if cut ~= "" then local _, _ = running:stop() end
@@ -2676,7 +2709,7 @@ function Serve.main(setup: Serve.Setup): integer
     over = true
     Events.note(setup.events, if signalled ~= nil then "rpc" else "rpc_exit" end, "root", nil, nil,
       { why = why, code = if result ~= nil and result.code ~= nil then result.code else Json.null end })
-    if signalled ~= nil then return end
+    if signalled ~= nil or restarting then return end
     built.finish(why)
     code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 1 end
     -- The page reads the exit event before the server goes.
@@ -2746,7 +2779,9 @@ function Serve.main(setup: Serve.Setup): integer
       if id == nil or word ~= "--new" then words[#words + 1] = word end
     end
     local argv: mut {string} = {}
-    for _, word in ipairs(Config.apply(words, config)) do argv[#argv + 1] = word end
+    for _, word in ipairs(Config.apply(words, config)) do
+      argv[#argv + 1] = word
+    end
     if id ~= nil then
       argv[#argv + 1] = "--session"
       argv[#argv + 1] = tostring(id)
@@ -3051,7 +3086,8 @@ function Serve.main(setup: Serve.Setup): integer
       if kept_events ~= nil then
         -- The server's events are written every two seconds, and the page's as each batch comes.
         Poll.spawn(function()
-          while not over do
+          -- A stop ends this too (the last flush follows the server's return), or the server waits on it.
+          while not over and not restarting and signalled == nil do
             local _, _ = Clock.sleep(Clock.seconds(2))
             local _, _ = Events.flush(kept_events)
           end
@@ -3080,20 +3116,56 @@ function Serve.main(setup: Serve.Setup): integer
           if not over and built.watchers() == 0 then opener(link) end
         end)
       end
+      local restart_file = setup.restart_file
+      if restart_file ~= nil then
+        -- The supervisor leaves the request until this server consumes it, even during a turn.
+        Poll.spawn(function()
+          -- Each stop ends both watchers: the server returns only once every task has.
+          while not over and not restarting and signalled == nil do
+            local status, status_why = Fs.status(restart_file)
+            if status == nil then
+              say("serve: restart file: " .. tostring(status_why))
+            elseif status.exists then
+              say("serve: restart requested by " .. restart_file)
+              if (busy or built.busy()) and not over then
+                say("serve: waiting for the turns to end before restarting")
+                if not Serve.drain(function(): boolean
+                  return (busy or built.busy()) and not over
+                end, Serve.DRAIN_NS) then
+                  say("serve: the turns did not end in time; stopping anyway")
+                end
+              end
+              local _, remove_why = Fs.remove(restart_file)
+              if remove_why ~= nil then say("serve: restart file: " .. tostring(remove_why)) end
+              if not over then
+                restarting = true
+                at:stop()
+              end
+              return
+            end
+            local _, _ = Clock.sleep(DRAIN_STEP_NS)
+          end
+        end)
+      end
       if guard ~= nil then
         Poll.spawn(function()
-          local taken, _ = guard:wait()
-          if taken ~= nil then
-            signalled = taken
-            -- A signal during a turn (the agent's own restart, say) waits for the turn to end, so
-            -- its last reply is kept, and the next run goes on with the session.
-            if (busy or built.busy()) and not over then
-              say("serve: a signal came during a turn; the server stops when the turn ends")
-              if not Serve.drain(function(): boolean return (busy or built.busy()) and not over end, Serve.DRAIN_NS) then
-                say("serve: the turn did not end in time; stopping anyway")
+          while not over and not restarting and signalled == nil do
+            local taken, _ = guard:wait(Clock.seconds(1))
+            if taken ~= nil then
+              signalled = taken
+              -- A signal during a turn (the agent's own restart, say) waits for the turn to end, so
+              -- its last reply is kept, and the next run goes on with the session.
+              if (busy or built.busy()) and not over then
+                say("serve: a signal came during a turn; the server stops when the turn ends")
+                if not Serve.drain(function(): boolean
+                  return (busy or built.busy()) and not over
+                end, Serve.DRAIN_NS) then
+                  say("serve: the turn did not end in time; stopping anyway")
+                end
               end
+              at:stop()
+              return
             end
-            at:stop()
           end
         end)
       end

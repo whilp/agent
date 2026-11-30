@@ -230,6 +230,7 @@ local function serve_spec(): mut {string: Flags.Option}
   spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port of the page, at 127.0.0.1 (default 8765)" }
   spec["--origin"] = { value = "url", about = "the address a proxy in front serves the page at (https://pi.example.ts.net)" }
   spec["--socket"] = { value = "path", about = "serve at this Unix socket (made 0600), not the port" }
+  spec["--restart-file"] = { value = "path", about = "exit after ongoing turns when this file appears; a supervisor restarts serve" }
   spec["--login"] = { value = "login", about = "with --socket and --origin: sign in this tailnet login by the Tailscale-User-Login header of `tailscale serve`, with no token" }
   spec["--assets"] = { value = "dir", about = "read the page's files from this directory (cmd/cosmic/static/agent in a checkout), so an edit shows in the browser at once, with no rebuild or restart" }
   spec["--bind"] = { value = "address", about = "the address the port is bound at (default 127.0.0.1; 0.0.0.0 in a container whose port the host publishes)" }

@@ -1,6 +1,8 @@
 --- The page of `cosmic agent serve` ([`build.agent_serve`]): who may open it,
 --- what a command must come with, and what a page that loads late is given.
 
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Time = require("cosmic.time")
@@ -20,7 +22,8 @@ local type Failure = require("cosmic.failure")
 local type Tailscale = require("cosmic.tailscale")
 
 -- The page is the files of the tool's directory, which the default fixture reads.
-Test.policy{ grants = { { path = "cmd/cosmic/static/agent", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" }, loopback = { "127.0.0.1" }, grants = { { path = "o/bin", letters = "rx" },
+  { path = "cmd/cosmic/static/agent", letters = "r" } } }
 
 local TOKEN <const> = "secret-token"
 local ORIGIN <const> = "http://127.0.0.1:8765"
@@ -554,7 +557,9 @@ local function keeping(store: mut {string: string}): Serve.Library
     load = LIBRARY.load,
     settings = function(): {string: boolean}?, string
       local set: mut {string: boolean} = {}
-      for name in pairs(store) do set[name] = true end
+      for name in pairs(store) do
+        set[name] = true
+      end
       return set, ""
     end,
     set = function(name: string, value?: string): boolean, string
@@ -633,7 +638,9 @@ local function test_the_tailnet_login_is_signed_in_with_no_token()
     local function from(who?: string, more?: {string: string}): {string: string}
       local all: mut {string: string} = { ["host"] = "cosmic.example.ts.net" }
       if who ~= nil then all["tailscale-user-login"] = who end
-      for name, value in pairs(more or {}) do all[name] = value end
+      for name, value in pairs(more or {}) do
+        all[name] = value
+      end
       return all
     end
     local function sessions(who?: string, listener?: Net.Address, more?: {string: string}): integer
@@ -716,7 +723,9 @@ local function ui_wrote(body: Stream.Reader, count: integer): string
   local text = ""
   local function seen(): integer
     local n = 0
-    for _ in text:gmatch("\n\n") do n = n + 1 end
+    for _ in text:gmatch("\n\n") do
+      n = n + 1
+    end
     return n
   end
   while seen() < count do
@@ -901,6 +910,20 @@ local function test_a_missing_session_still_gets_the_whole_page_and_a_way_back()
     local part = get(client, "/s/x", { headers = { ["hx-request"] = "true" } })
     assert(part.body:find("<!doctype", 1, true) == nil and part.body:find("is not here", 1, true) ~= nil, part.body)
   end)
+end
+
+local function test_a_restart_file_lets_serve_exit_after_consuming_it(tmp: string)
+  local path = tmp .. "/restart"
+  local started = Test.cosmic({ "agent", "serve", "--port", "39847", "--restart-file", path },
+    { cwd = tmp, stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(30) })
+  local child = assert(Child.start(started.argv, started.options))
+  local status = assert(child:try_wait())
+  assert(not status.finished, "serve is running before a restart is requested")
+  assert(Fs.write(path, ""))
+  local result, trouble = child:wait(Clock.seconds(25))
+  assert(result ~= nil, tostring(trouble))
+  assert(result.code == 0 and not result.timed_out, tostring(result.code) .. ": " .. tostring(result.stdout))
+  assert(assert(Fs.status(path)).exists == false, "serve consumed the restart request")
 end
 
 local function test_a_kept_session_has_its_own_url()
