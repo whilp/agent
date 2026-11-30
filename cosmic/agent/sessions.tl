@@ -98,6 +98,8 @@
 local Config = require("cosmic.agent.config")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Proposals = require("cosmic.agent.proposals")
+local Schema = require("cosmic.agent.sessions_schema")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")
@@ -326,29 +328,7 @@ local record Sessions
 
   --- What a session asks of the person: a change of another session's config, or a new session with one
   --- ([`Sessions.propose`]).
-  record Proposal
-    --- Its id.
-    id: integer
-    --- The session that asked.
-    session: integer
-    --- "change" (of `target`'s config), "new" (a session that starts with `task`), "project" (a project named `task`,
-    --- with its own meta session) or "restart" (of the server, once its turns end).
-    kind: string
-    --- The session a change is of; nil for a new session.
-    target?: integer
-    --- A new session's first prompt; "" for a change.
-    task: string
-    --- The config asked for, JSON ([`cosmic.agent.config`]): the fields to change, or the new session's.
-    config: string
-    --- Why it asks.
-    reason: string
-    --- "pending", "approved", "denied" or "failed".
-    status: string
-    --- When it was asked (Unix seconds).
-    at: integer
-    --- What came of it, once it is no longer pending: the new session's id, or why it failed.
-    note: string
-  end
+  type Proposal = Proposals.Proposal
 
   --- The most bytes of a session's name ([`Sessions.rename`]).
   MAX_NAME: integer
@@ -358,141 +338,23 @@ local record Sessions
 
   --- The role of a directory's meta session ([`Sessions.meta`]): the one `serve` shows first, which manages the others.
   META: string
+  --- Keeps what session `id` asks of the person: a "change" of session `target`'s config by `config` (JSON, the
+  --- fields to change), a "new" session with `task` and `config`, a "project" named `task`, or a "restart" of the
+  --- server. Its id as a proposal, or nil and why.
+  propose: function(db: Sqlite.Handle, id: integer, kind: string, target?: integer, task: string, config: string, reason: string, seconds: integer): integer?, string
+  --- Proposal `id`, or nil and why (no such proposal).
+  proposal: function(db: Sqlite.Handle, id: integer): Sessions.Proposal?, string
+  --- The proposals that are `status` (any where nil), the oldest first, or nil and why.
+  proposals: function(db: Sqlite.Handle, status?: string): {Sessions.Proposal}?, string
+  --- Ends proposal `id`, which is pending, as "approved", "denied" or "failed", with `note`: true, or false and why
+  --- (no such pending proposal).
+  resolve: function(db: Sqlite.Handle, id: integer, status: string, note: string): boolean, string
 end
 
---- What version 2 adds to version 1: the values a snippet keeps ([`Sessions.keep`]).
-local KEPT <const> = [[
-CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, value TEXT NOT NULL,
-  PRIMARY KEY (session, key));
-]]
-
---- What version 3 adds: the session a child session was started by ([`Sessions.start`]'s `parent`).
-local PARENT <const> = [[
-ALTER TABLE sessions ADD COLUMN parent INTEGER REFERENCES sessions (id);
-]]
-
---- What version 4 adds: whether a session is archived ([`Sessions.archive`]).
-local ARCHIVED <const> = [[
-ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
-]]
-
---- What version 5 adds: a session's name ([`Sessions.rename`]).
-local NAME <const> = [[
-ALTER TABLE sessions ADD COLUMN name TEXT;
-]]
-
---- The words of a message as SQL makes them from its JSON `m`: a string content, or its text blocks joined by newlines.
-local TEXT_OF <const> = [[coalesce(CASE json_type(m, '$.content') WHEN 'text' THEN m ->> '$.content'
-  WHEN 'array' THEN (SELECT group_concat(j.value ->> '$.text', char(10)) FROM json_each(m, '$.content') j
-    WHERE j.value ->> '$.type' = 'text') END, '')]]
-
---- What version 6 adds: when each message and output was kept, a message's words, role and kind, a search over
---- them, and the files each run changed ([`Sessions.changes`]). Messages kept before it take the time of the request
---- after them (or the session's start); outputs kept before it have none.
-local TYPED <const> = [[
-ALTER TABLE messages ADD COLUMN at INTEGER;
-ALTER TABLE messages ADD COLUMN text TEXT NOT NULL DEFAULT '';
-ALTER TABLE messages ADD COLUMN role TEXT GENERATED ALWAYS AS (message ->> '$.role') VIRTUAL;
-ALTER TABLE messages ADD COLUMN kind TEXT GENERATED ALWAYS AS (CASE
-  WHEN message ->> '$.role' = 'assistant' THEN 'reply'
-  WHEN message ->> '$.content[0].type' = 'tool_result' THEN 'results'
-  WHEN text LIKE '[child #%' THEN 'report'
-  WHEN text LIKE '[from #%' THEN 'from'
-  ELSE 'prompt' END) VIRTUAL;
-UPDATE messages SET text = ]] .. TEXT_OF:gsub("%f[%w]m%f[^%w]", "message") .. [[;
-UPDATE messages SET at = coalesce((SELECT min(r.started) FROM requests r
-    WHERE r.session = messages.session AND r.seq >= messages.seq) / 1000,
-  (SELECT s.started FROM sessions s WHERE s.id = messages.session));
-ALTER TABLE outputs ADD COLUMN at INTEGER;
-CREATE VIRTUAL TABLE messages_fts USING fts5(text, session UNINDEXED, seq UNINDEXED, tokenize = 'trigram');
-INSERT INTO messages_fts (text, session, seq) SELECT text, session, seq FROM messages WHERE text <> '';
-CREATE TRIGGER messages_indexed AFTER INSERT ON messages WHEN new.text <> '' BEGIN
-  INSERT INTO messages_fts (text, session, seq) VALUES (new.text, new.session, new.seq);
-END;
-CREATE TABLE changes (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id),
-  output INTEGER REFERENCES outputs (id), path TEXT NOT NULL, kind TEXT NOT NULL, lines INTEGER, edits INTEGER,
-  at INTEGER);
-CREATE INDEX changes_by_path ON changes (path);
-CREATE INDEX changes_by_session ON changes (session, id);
-]]
-
---- What version 7 adds: a session's config, JSON ([`Sessions.set_config`]); nil for none.
-local CONFIG <const> = [[
-ALTER TABLE sessions ADD COLUMN config TEXT;
-]]
-
---- What version 8 adds: what a session asks of the person ([`Sessions.propose`]).
-local PROPOSALS <const> = [[
-CREATE TABLE proposals (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id),
-  kind TEXT NOT NULL, target INTEGER REFERENCES sessions (id), task TEXT NOT NULL DEFAULT '',
-  config TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
-  at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '');
-CREATE INDEX proposals_by_status ON proposals (status, id);
-]]
-
---- What version 9 adds: projects ([`Sessions.projects`]), the first ("home") holding every session made before.
-local PROJECTS <const> = [[
-CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, started INTEGER NOT NULL,
-  archived INTEGER NOT NULL DEFAULT 0);
-INSERT INTO projects (id, name, started) VALUES (1, 'home', unixepoch());
-ALTER TABLE sessions ADD COLUMN project INTEGER NOT NULL DEFAULT 1;
-CREATE INDEX sessions_by_project ON sessions (project, id);
-]]
-
---- What version 10 adds: each session's number in its project, from 1, in the order they were made; a new session
---- takes the next.
-local NUMBERS <const> = [[
-ALTER TABLE sessions ADD COLUMN number INTEGER;
-UPDATE sessions SET number = (SELECT count(*) FROM sessions o WHERE o.project = sessions.project AND o.id <= sessions.id);
-CREATE INDEX sessions_by_number ON sessions (project, number);
-CREATE TRIGGER sessions_numbered AFTER INSERT ON sessions WHEN new.number IS NULL BEGIN
-  UPDATE sessions SET number = (SELECT coalesce(max(number), 0) + 1 FROM sessions WHERE project = new.project AND id <> new.id)
-    WHERE id = new.id;
-END;
-]]
-
---- What version 11 adds: each project's key, fixed when it is made: a session's ref is its project's key and its
---- number ("web/2"). [`Sessions.open`] gives the projects made before theirs.
-local KEYS <const> = [[
-ALTER TABLE projects ADD COLUMN key TEXT;
-UPDATE projects SET key = 'home' WHERE id = 1;
-CREATE UNIQUE INDEX projects_by_key ON projects (key);
-]]
-
---- The schema, one step a version ([`Sqlite.Handle.migrate`]).
-local SCHEMA <const> = [[
-CREATE TABLE sessions (id INTEGER PRIMARY KEY, cwd TEXT NOT NULL, started INTEGER NOT NULL,
-  model TEXT NOT NULL, restarts INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 1);
-CREATE TABLE messages (session INTEGER NOT NULL REFERENCES sessions (id), seq INTEGER NOT NULL,
-  message TEXT NOT NULL, PRIMARY KEY (session, seq));
-CREATE TABLE outputs (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id),
-  tool TEXT NOT NULL, input TEXT NOT NULL, text TEXT NOT NULL, is_error INTEGER NOT NULL, call TEXT,
-  shown TEXT);
-CREATE INDEX outputs_by_call ON outputs (session, call);
-CREATE VIRTUAL TABLE outputs_fts USING fts5(text, content = 'outputs', content_rowid = 'id',
-  tokenize = 'trigram');
--- 'sql' was a tool that read this database, whose rows were kept out of the index; the step stays as it was made,
--- since databases made by it are migrated by what it says.
-CREATE TRIGGER outputs_indexed AFTER INSERT ON outputs WHEN new.tool <> 'sql' BEGIN
-  INSERT INTO outputs_fts (rowid, text) VALUES (new.id, new.text);
-END;
-CREATE TABLE systems (id INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE, text TEXT NOT NULL);
-CREATE TABLE requests (id INTEGER PRIMARY KEY, session INTEGER NOT NULL REFERENCES sessions (id), seq INTEGER,
-  started INTEGER NOT NULL, ms INTEGER NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
-  max_tokens INTEGER NOT NULL, betas TEXT NOT NULL, system INTEGER NOT NULL REFERENCES systems (id),
-  status INTEGER NOT NULL, error TEXT, served TEXT, stop_reason TEXT, request_id TEXT, headers TEXT NOT NULL,
-  input_tokens INTEGER, output_tokens INTEGER, cache_read INTEGER, cache_write_5m INTEGER,
-  cache_write_1h INTEGER, context INTEGER GENERATED ALWAYS AS
-    (input_tokens + cache_read + cache_write_5m + cache_write_1h) VIRTUAL,
-  cost REAL, reply TEXT, shape INTEGER REFERENCES shapes (id), build TEXT, request_headers TEXT,
-  first_ms INTEGER,
-  cache_miss TEXT GENERATED ALWAYS AS
-    (CASE WHEN json_valid(reply) THEN reply ->> '$.diagnostics.cache_miss_reason.type' END) VIRTUAL,
-  cache_missed INTEGER GENERATED ALWAYS AS
-    (CASE WHEN json_valid(reply) THEN reply ->> '$.diagnostics.cache_miss_reason.cache_missed_input_tokens' END) VIRTUAL);
-CREATE INDEX requests_by_session ON requests (session, id);
-CREATE TABLE shapes (id INTEGER PRIMARY KEY, digest BLOB NOT NULL UNIQUE, body TEXT NOT NULL);
-]]
+Sessions.propose = Proposals.propose
+Sessions.proposal = Proposals.proposal
+Sessions.proposals = Proposals.proposals
+Sessions.resolve = Proposals.resolve
 
 --- The id of the last reply kept for session `id`, which the next
 --- request names for its cache diagnosis; nil where there is none. A
@@ -567,7 +429,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
   end
   -- In one IMMEDIATE transaction: another run that opened it at once
   -- waits for the lock, then finds the schema made.
-  local migrated, migrate_why = db:migrate({ SCHEMA, KEPT, PARENT, ARCHIVED, NAME, TYPED, CONFIG, PROPOSALS, PROJECTS, NUMBERS, KEYS })
+  local migrated, migrate_why = db:migrate(Schema.STEPS)
   if migrated == nil then return refused(tostring(migrate_why)) end
   local keyed, key_why = give_keys(db)
   if not keyed then return refused(key_why) end
@@ -634,7 +496,7 @@ function Sessions.add(db: Sqlite.Handle, id: integer, message: Json.Value, model
   if text == nil then return false, tostring(why) end
   local transacted, transact_why = db:transact(function(): (true) | (nil, Failure)
     local ok, run_why = db:run([[INSERT INTO messages (session, seq, message, at, text)
-      SELECT ?1, coalesce(max(seq), 0) + 1, ?2, unixepoch(), ]] .. TEXT_OF:gsub("%f[%w]m%f[^%w]", "?2") ..
+      SELECT ?1, coalesce(max(seq), 0) + 1, ?2, unixepoch(), ]] .. Schema.TEXT_OF:gsub("%f[%w]m%f[^%w]", "?2") ..
         [[ FROM messages WHERE session = ?1]], { { integer = id }, { text = text } })
     if not ok then return nil, run_why end
     return db:run("UPDATE sessions SET model = ?2 WHERE id = ?1", { { integer = id }, { text = model } })
@@ -889,75 +751,6 @@ function Sessions.set_config(db: Sqlite.Handle, id: integer, config: Config.Sett
   local ok, why = db:run("UPDATE sessions SET config = ?2 WHERE id = ?1", { { integer = id }, { text = text } })
   if not ok then return false, tostring(why) end
   if db:changes() == 0 then return false, "no session " .. tostring(id) end
-  return true, ""
-end
-
---- The most bytes of a proposal's reason, and of a new session's task.
-local MAX_PROPOSAL <const> = 8192
-
---- Keeps what session `id` asks of the person: a "change" of session `target`'s config by `config` (JSON, the
---- fields to change), a "new" session with `task` and `config`, a "project" named `task`, or a "restart" of the
---- server. Its id as a proposal, or nil and why.
-function Sessions.propose(db: Sqlite.Handle, id: integer, kind: string, target?: integer, task: string, config: string,
-                          reason: string, seconds: integer): integer?, string
-  if kind ~= "change" and kind ~= "new" and kind ~= "project" and kind ~= "restart" then
-    return nil, "a proposal is a change, a new session, a project or a restart"
-  end
-  if (kind == "change") ~= (target ~= nil) then
-    return nil, "a change names its session, a new session, project or restart none"
-  end
-  if kind == "project" and task:match("^%s*$") ~= nil then return nil, "a project has a name" end
-  if #reason > MAX_PROPOSAL or #task > MAX_PROPOSAL then
-    return nil, "a reason and a task are at most " .. String.counted(MAX_PROPOSAL, "byte") .. " each"
-  end
-  local ok, why = db:run([[INSERT INTO proposals (session, kind, target, task, config, reason, at)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)]], { { integer = id }, { text = kind },
-      if target ~= nil then { integer = target } else Sqlite.NULL end, { text = task }, { text = config },
-      { text = reason }, { integer = seconds } })
-  if not ok then return nil, tostring(why) end
-  return db:last_insert_rowid(), ""
-end
-
-local PROPOSAL_COLUMNS <const> = "id, session, kind, target, task, config, reason, status, at, note"
-
-local function proposal_of(r: Sqlite.Row): Sessions.Proposal
-  return { id = r:integer(1), session = r:integer(2), kind = r:text(3),
-    target = if r:is_null(4) then nil else r:integer(4) end, task = r:text(5), config = r:text(6),
-    reason = r:text(7), status = r:text(8), at = r:integer(9), note = r:text(10) }
-end
-
---- Proposal `id`, or nil and why (no such proposal).
-function Sessions.proposal(db: Sqlite.Handle, id: integer): Sessions.Proposal?, string
-  local rows, why = db:rows("SELECT " .. PROPOSAL_COLUMNS .. " FROM proposals WHERE id = ?1", { { integer = id } })
-  if rows == nil then return nil, tostring(why) end
-  local row = rows[1]
-  if row == nil then return nil, "no proposal " .. tostring(id) end
-  return proposal_of(row), ""
-end
-
---- The proposals that are `status` (any where nil), the oldest first, or nil and why.
-function Sessions.proposals(db: Sqlite.Handle, status?: string): {Sessions.Proposal}?, string
-  local rows, why = db:rows("SELECT " .. PROPOSAL_COLUMNS .. " FROM proposals WHERE ?1 IS NULL OR status = ?1 ORDER BY id",
-    { if status ~= nil then { text = status } else Sqlite.NULL end })
-  if rows == nil then return nil, tostring(why) end
-  local out: mut {Sessions.Proposal} = {}
-  for _, row in ipairs(rows) do
-    local one = proposal_of(row)
-    out[#out + 1] = one
-  end
-  return out, ""
-end
-
---- Ends proposal `id`, which is pending, as "approved", "denied" or "failed", with `note`: true, or false and why
---- (no such pending proposal).
-function Sessions.resolve(db: Sqlite.Handle, id: integer, status: string, note: string): boolean, string
-  if status ~= "approved" and status ~= "denied" and status ~= "failed" then
-    return false, "a proposal ends approved, denied or failed"
-  end
-  local ok, why = db:run("UPDATE proposals SET status = ?2, note = ?3 WHERE id = ?1 AND status = 'pending'",
-    { { integer = id }, { text = status }, { text = note } })
-  if not ok then return false, tostring(why) end
-  if db:changes() == 0 then return false, "no pending proposal " .. tostring(id) end
   return true, ""
 end
 

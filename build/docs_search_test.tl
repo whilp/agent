@@ -96,30 +96,20 @@ local function test_the_tool_records_the_public_library()
       "(SELECT count(*) FROM modules WHERE path LIKE 'cosmic.%' AND path NOT LIKE 'cosmic.internal.%' " ..
       "AND file NOT GLOB 'cosmic/*/*' AND path NOT IN (SELECT path FROM public_modules)), " ..
       "(SELECT group_concat(path, ' ' ORDER BY path) FROM modules WHERE kind = 'module' AND path LIKE 'cosmic.%' " ..
-      "AND path NOT LIKE 'cosmic.internal.%' AND path NOT IN (SELECT path FROM public_modules))"))
+      "AND path NOT LIKE 'cosmic.internal.%' AND path NOT LIKE 'cosmic.agent.%' AND path NOT IN (SELECT path FROM public_modules))"))
   local row = assert(rows[1])
   assert(row:integer(1) == 5, "a module any module may require is public, a declaration among them: " .. tostring(row:integer(1)))
   assert(row:integer(2) == 0, "an internal module, a test or a module outside the library is recorded: " .. tostring(row:integer(2)))
   assert(row:integer(3) == 0, "a module a closed directory keeps to itself is recorded: " .. tostring(row:integer(3)))
   assert(row:integer(4) == 0, "a module directly under cosmic/ is not recorded: " .. tostring(row:integer(4)))
-  -- Every module of the library a closed directory keeps. One more here is a module whose docs a project has lost:
+  -- Every module of the library a closed directory keeps (the agent, an app, keeps its own). One more here is a module whose docs a project has lost:
   -- say `--- @public` in it, or name it here on purpose.
-  local kept = "cosmic.agent.cli.base cosmic.agent.cli.held cosmic.agent.cli.rpc cosmic.agent.cli.serve " ..
-    "cosmic.agent.cli.session cosmic.agent.loop cosmic.agent.meta cosmic.agent.name " ..
-    "cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.request cosmic.agent.run_text " ..
-    "cosmic.agent.run_text_data cosmic.agent.web.account cosmic.agent.web.app cosmic.agent.web.calls " ..
-    "cosmic.agent.web.children cosmic.agent.web.commands cosmic.agent.web.directory " ..
-    "cosmic.agent.web.facts cosmic.agent.web.highlight cosmic.agent.web.human cosmic.agent.web.keys " ..
-    "cosmic.agent.web.lane cosmic.agent.web.lanes cosmic.agent.web.line cosmic.agent.web.log " ..
-    "cosmic.agent.web.nav cosmic.agent.web.page cosmic.agent.web.palette cosmic.agent.web.pictures " ..
-    "cosmic.agent.web.release cosmic.agent.web.request cosmic.agent.web.server cosmic.agent.web.stream " ..
-    "cosmic.agent.web.testing cosmic.agent.web.types cosmic.agent.web.usage cosmic.agent.web.view " ..
-    "cosmic.agent.where_text cosmic.child.hold cosmic.doc.examples cosmic.doc.members cosmic.doc.pages " ..
-    "cosmic.doc.resolve cosmic.doc.search cosmic.doc.usage cosmic.http.wire cosmic.mcp.wire " ..
-    "cosmic.sandbox.policy cosmic.template.codegen cosmic.template.context cosmic.template.dialect.html " ..
-    "cosmic.template.lex cosmic.template.markup cosmic.template.parse cosmic.web.builtin " ..
-    "cosmic.web.csrf_field cosmic.web.csrf_meta cosmic.web.dev_tag cosmic.web.error_page " ..
-    "cosmic.web.errors cosmic.web.htmx_head cosmic.web.markup_data cosmic.web.negotiate " ..
-    "cosmic.web.request cosmic.web.router"
+  local kept = "cosmic.child.hold cosmic.doc.examples cosmic.doc.members cosmic.doc.pages cosmic.doc.resolve " ..
+    "cosmic.doc.search cosmic.doc.usage cosmic.http.wire cosmic.mcp.wire cosmic.sandbox.policy " ..
+    "cosmic.template.codegen cosmic.template.context cosmic.template.dialect.html cosmic.template.lex " ..
+    "cosmic.template.markup cosmic.template.parse cosmic.web.builtin cosmic.web.csrf_field " ..
+    "cosmic.web.csrf_meta cosmic.web.dev_tag cosmic.web.error_page cosmic.web.errors " ..
+    "cosmic.web.htmx_head cosmic.web.markup_data cosmic.web.negotiate cosmic.web.request " ..
+    "cosmic.web.router"
   assert(row:text(5) == kept, "the modules the library keeps to itself: " .. row:text(5))
 end
