@@ -1,0 +1,528 @@
+--- `cosmic agent rpc`, the session another program runs, and the subcommands that only read: sessions, show,
+--- prompt, policy, and the worker.
+
+local Agent = require("cosmic.agent")
+local Base = require("cosmic.agent.cli.base")
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Config = require("cosmic.agent.config")
+local Failure = require("cosmic.failure")
+local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Number = require("cosmic.number")
+local Policy = require("cosmic.agent.policy")
+local Proc = require("cosmic.proc")
+local Prompt = require("cosmic.agent.prompt")
+local Sandbox = require("cosmic.sandbox")
+local Session = require("cosmic.agent.cli.session")
+local Sessions = require("cosmic.agent.sessions")
+local Show = require("cosmic.agent.show")
+local Sqlite = require("cosmic.sqlite")
+local Verb = require("cosmic.cli.agent")
+
+local record Rpc
+end
+
+local type Run = Base.Run
+local OK = Base.OK
+local FAILED = Base.FAILED
+local REFUSED = Base.REFUSED
+local tokens = Base.tokens
+local cwd = Base.cwd
+local store = Base.store
+local modules_of = Base.modules_of
+local sandbox_home = Base.sandbox_home
+local policy_of = Base.policy_of
+local type Go = Session.Go
+local warm_for = Session.warm_for
+local next_line = Session.next_line
+local with_session = Session.with_session
+local emit = Session.emit
+local emit_end = Session.emit_end
+local turn = Session.turn
+local resuming = Session.resuming
+local prompting = Session.prompting
+local pictures_of = Session.pictures_of
+local switch = Session.switch
+local name_session = Session.name_session
+
+--- What serves session `s`'s session.start, session.send, session.rename and its config proposals under `rpc
+--- --children` (the meta session: `root` nil) or `rpc --root <id>` (a sibling of it, whose meta session is `root`).
+--- Sessions are siblings: a session it starts is made here, in sessions.db, the child of none, and the program that
+--- reads the events (serve) runs it, told by a `spawn` event (`{"type":"spawn","id":9,"task":"..."}`); a prompt to
+--- another session of the directory is a `tell` event (`{"type":"tell","id":9,"from":7,"text":"..."}`); a new name
+--- is a `name` event (`{"type":"name","id":7,"name":"..."}`). Only the meta session proposes a config.
+--- The session a call names: its ref (`"web/2"`) or its unique id; nil and why where it names none.
+local function session_of(db: Sqlite.Handle, given?: Json.Value): integer?, string
+  if given is number then
+    local id = math.tointeger(given)
+    if id == nil then return nil, "a session is named by its ref, web/2" end
+    return id, ""
+  end
+  if given is string then return Sessions.find_ref(db, given) end
+  return nil, "the call names no session (its ref, web/2)"
+end
+
+--- The ref of session `id` ("web/2"), or its id where it has none.
+local function ref_of(db: Sqlite.Handle, id: integer): string
+  local ref, _ = Sessions.ref(db, id)
+  return ref or tostring(id)
+end
+
+local function children(r: Run, s: Agent.Session, root?: integer):
+    function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+  return function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+    local db, own = s.db, s.id
+    if db == nil or own == nil then
+      return nil, Failure.new(name .. ": this session is kept nowhere")
+    end
+    if name == "session.rename" then
+      local given = args["name"]
+      if not (given is string) then
+        return nil, Failure.new("session.rename: the call has no name")
+      end
+      local ok, why = Sessions.rename(db, own, given)
+      if not ok then return nil, Failure.new("session.rename: " .. why) end
+      emit(r, { type = "name", id = own, name = (given:gsub("%s+", " "):match("^%s*(.-)%s*$") or "") })
+      return true
+    end
+    if name == "serve.restart" then
+      -- Any session of serve's may ask; the person decides, and serve restarts once its turns end.
+      local reason, tool = args["reason"], args["tool"]
+      local asked = if reason is string then reason else "" end
+      -- A tool to restart on (the checkout's own, built): an absolute path to a file that is there now.
+      local onto = ""
+      if tool is string and tool ~= "" then
+        if tool:sub(1, 1) ~= "/" then
+          return nil, Failure.new("serve.restart: the tool is an absolute path")
+        end
+        local st, _ = Fs.status(tool)
+        if st == nil or not st.exists then
+          return nil, Failure.new("serve.restart: no tool at " .. tool)
+        end
+        onto = tool
+      end
+      local made, made_why = Sessions.propose(db, own, "restart", nil, onto, "{}", asked, Clock.now_ns() // Clock.seconds(1))
+      if made == nil then return nil, Failure.new("serve.restart: " .. made_why) end
+      emit(r, { type = "propose", id = made, kind = "restart", target = 0, task = onto, reason = asked,
+        lines = Json.array({}), wider = Json.array({}) })
+      return { id = made, status = "pending" }
+    end
+    if name == "project.propose" or name == "project.send" then
+      -- A meta session's: the person makes a project, and one project's meta session tells another's.
+      if root ~= nil then
+        return nil, Failure.new(name .. ": only a meta session (" .. ref_of(db, root) .. ") asks for a project or tells one")
+      end
+      if name == "project.propose" then
+        local given, reason = args["name"], args["reason"]
+        if not (given is string) or given:match("^%s*$") ~= nil then
+          return nil, Failure.new("project.propose: the call has no name")
+        end
+        local trimmed = given:gsub("%s+", " "):match("^%s*(.-)%s*$") or ""
+        local same, _ = Sessions.find_project(db, trimmed)
+        if same ~= nil then
+          return nil, Failure.new("project.propose: there is a project " .. trimmed .. " already (" .. tostring(same) .. ")")
+        end
+        local asked = if reason is string then reason else "" end
+        local made, made_why = Sessions.propose(db, own, "project", nil, trimmed, "{}", asked, Clock.now_ns() // Clock.seconds(1))
+        if made == nil then return nil, Failure.new("project.propose: " .. made_why) end
+        emit(r, { type = "propose", id = made, kind = "project", target = 0, task = trimmed, reason = asked,
+          lines = Json.array({}), wider = Json.array({}) })
+        return { id = made, status = "pending" }
+      end
+      local given, text = args["id"], args["text"]
+      local p = if given is number then math.tointeger(given) else nil end
+      if given is string then
+        local found, _ = Sessions.find_project(db, given)
+        p = found
+      end
+      if p == nil then
+        return nil, Failure.new("project.send: the call names no project (its key or id)")
+      end
+      if not (text is string) or text:match("^%s*$") ~= nil then
+        return nil, Failure.new("project.send: the call has no text")
+      end
+      local ours, _ = Sessions.project(db, own)
+      if p == ours then
+        return nil, Failure.new("project.send: that is this project: Host.session_send tells its sessions")
+      end
+      local meta, meta_why = Sessions.meta(db, s.cwd, p)
+      if meta == nil then
+        return nil, Failure.new("project.send: " .. (if meta_why ~= "" then meta_why else "project " .. tostring(p) .. " has no meta session" end))
+      end
+      emit(r, { type = "tell", id = meta, from = own, from_ref = ref_of(db, own), text = text })
+      return { id = meta }
+    end
+    if name == "session.configure" or name == "session.propose" then
+      -- Only the meta session asks: another tells it what it needs, and it asks the person.
+      if root ~= nil then
+        return nil, Failure.new(name .. ": only the meta session (" .. ref_of(db, root) .. ") asks for a config")
+      end
+      local reason = args["reason"]
+      local asked = if reason is string then reason else "" end
+      local object = Json.object_of(args["config"])
+      local encoded, encode_why = Json.encode(object or {})
+      if encoded == nil then return nil, Failure.new(name .. ": " .. tostring(encode_why)) end
+      local diff, diff_why = Config.decode(encoded)
+      if diff == nil then return nil, Failure.new(name .. ": " .. diff_why) end
+      local text, text_why = Config.encode(diff)
+      if text == nil then return nil, Failure.new(name .. ": " .. text_why) end
+      local now = Clock.now_ns() // Clock.seconds(1)
+      local target: integer? = nil
+      local task = ""
+      local was: Config.Settings = {}
+      if name == "session.configure" then
+        local named, named_why = session_of(db, args["id"])
+        if named == nil then return nil, Failure.new("session.configure: " .. named_why) end
+        target = named
+        if target == own then return nil, Failure.new("session.configure: that is this session") end
+        local theirs, _ = Sessions.project(db, target)
+        local ours, _ = Sessions.project(db, own)
+        if theirs ~= nil and theirs ~= ours then
+          return nil, Failure.new("session.configure: " .. ref_of(db, named) .. " is in another project")
+        end
+        local kept, kept_why = Sessions.config(db, target)
+        if kept == nil then return nil, Failure.new("session.configure: " .. kept_why) end
+        was = kept
+      else
+        local given = args["task"]
+        if not (given is string) or given:match("^%s*$") ~= nil then
+          return nil, Failure.new("session.propose: the call has no task")
+        end
+        task = given
+      end
+      local made, made_why = Sessions.propose(db, own, if target ~= nil then "change" else "new" end, target, task, text, asked, now)
+      if made == nil then return nil, Failure.new(name .. ": " .. made_why) end
+      local lines: mut {Json.Value} = {}
+      for _, line in ipairs(Config.describe(was, diff)) do
+        lines[#lines + 1] = line
+      end
+      local wider: mut {Json.Value} = {}
+      for _, line in ipairs(Config.widens(was, Config.merge(was, diff))) do
+        wider[#wider + 1] = line
+      end
+      emit(r, { type = "propose", id = made, kind = if target ~= nil then "change" else "new" end, target = target or 0, task = task,
+        reason = asked, lines = Json.array(lines), wider = Json.array(wider) })
+      return { id = made, status = "pending" }
+    end
+    if name == "session.start" then
+      local task = args["task"]
+      if not (task is string) or task:match("^%s*$") ~= nil then
+        return nil, Failure.new("session.start: the call has no task")
+      end
+      -- A sibling, in this session's project: no session is another's child.
+      local own_project, _ = Sessions.project(db, own)
+      local id, why = Sessions.start(db, s.cwd, s.model, Clock.now_ns() // Clock.seconds(1), nil, own_project)
+      if id == nil then return nil, Failure.new("session.start: " .. why) end
+      emit(r, { type = "spawn", id = id, task = task })
+      return { id = id, ref = ref_of(db, id) }
+    end
+    local text = args["text"]
+    local id, id_why = session_of(db, args["id"])
+    if id == nil then return nil, Failure.new("session.send: " .. id_why) end
+    if not (text is string) or text:match("^%s*$") ~= nil then
+      return nil, Failure.new("session.send: the call has no text")
+    end
+    if id == own then return nil, Failure.new("session.send: that is this session") end
+    -- A project's sessions talk among themselves alone.
+    local rows, why = db:rows([[SELECT 1 FROM sessions WHERE id = ?1 AND cwd = ?2
+      AND project = (SELECT project FROM sessions WHERE id = ?3)]], { { integer = id }, { text = s.cwd }, { integer = own } })
+    if rows == nil then return nil, Failure.new("session.send: " .. tostring(why)) end
+    if rows[1] == nil then
+      return nil, Failure.new("session.send: no session " .. ref_of(db, id) .. " in this project")
+    end
+    emit(r, { type = "tell", id = id, from = own, from_ref = ref_of(db, own), text = text })
+    return true
+  end
+end
+
+function Rpc.rpc(r: Run, got: Flags.Parsed): integer
+  if #got.words > 0 then
+    r.complain("rpc: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "rpc" }))
+    return REFUSED
+  end
+  local keep, keep_why = warm_for(got)
+  if keep == nil then
+    r.complain("rpc: " .. keep_why)
+    return REFUSED
+  end
+  local events = Show.json(r.io.out)
+  return with_session(r, "rpc", got, function(s: Agent.Session): integer
+    local queue: mut {{string: Json.Value}} = {}
+    local steers: mut {string} = {}
+    local stopping = false
+    local function command(line: string): {string: Json.Value}?
+      if line:match("^%s*$") then return nil end
+      local c, bad = Json.decode_object(line)
+      if c == nil then
+        emit(r, { type = "error", error = "not a JSON object: " .. tostring(bad) })
+      end
+      return c
+    end
+    -- Commands that come while a turn runs: steer and abort act on it, the rest wait.
+    local function poll(): boolean
+      while true do
+        local line = r.io.typed()
+        if line == nil then return stopping end
+        local c = command(line)
+        local text = c and c["text"]
+        if c ~= nil and c["type"] == "steer" and text is string and c["images"] == nil then
+          steers[#steers + 1] = text
+        elseif c ~= nil and c["type"] == "abort" then
+          stopping = true
+        elseif c ~= nil then
+          queue[#queue + 1] = c
+        end
+      end
+    end
+    local tree_root = got.values["--root"]
+    if tree_root ~= nil then
+      local n, _ = Number.integer(tree_root)
+      if n == nil then
+        r.complain("rpc: --root takes a session's id")
+        return REFUSED
+      end
+      s.sessions = children(r, s, n)
+    elseif got.set["--children"] == true then
+      s.sessions = children(r, s)
+    end
+    emit(r, { type = "session", id = s.id or 0, unfinished = s:unfinished(), model = s.model })
+    -- A session of a tree is named once, after the first turn of this run that ends well, where it has no name.
+    local named = false
+    while true do
+      local c = table.remove(queue, 1)
+      if c == nil then
+        local line = next_line(r, s, "rpc", "", keep, events)
+        if line == nil then return OK end
+        c = command(line)
+      end
+      if c ~= nil then
+        local kind, text = c["type"], c["text"]
+        local go: Go? = nil
+        local pictures, bad_images = pictures_of(c["images"])
+        local said = if text is string then text else "" end
+        if pictures == nil then
+          emit(r, { type = "error", error = bad_images })
+          kind = "refused"
+        elseif (kind == "prompt" or kind == "steer" or kind == "follow_up") and
+            (not said:match("^%s*$") or #pictures > 0) then
+          -- Cosmic's prompt wants words: a prompt of pictures alone says so.
+          go = prompting(if said:match("^%s*$") then "(image)" else said end, pictures)
+        elseif kind == "resume" then
+          go = resuming
+        end
+        if kind == "model" and text is string then
+          -- Between turns: the next one goes to the model named.
+          local ok, why = switch(r, s, text)
+          if ok then
+            emit(r, { type = "model", model = s.model })
+          else
+            emit(r, { type = "error", error = why })
+          end
+        elseif kind == "effort" and text is string then
+          -- Between turns: how hard the next one thinks.
+          local wanted = text:match("^%s*(%a+)%s*$") or ""
+          local known: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
+          if known[wanted] == true then
+            s.effort = wanted
+            emit(r, { type = "effort", effort = s.effort })
+          else
+            emit(r, { type = "error", error = "not an effort: low, medium, high, xhigh or max" })
+          end
+        elseif kind == "clear" then
+          -- Between turns: the context starts again empty; what it held goes to a new archived session.
+          local db, id = s.db, s.id
+          if db == nil or id == nil then
+            emit(r, { type = "error", error = "clear: this session is kept nowhere" })
+          else
+            local into, why = Sessions.clear(db, id, Clock.now_ns() // Clock.seconds(1))
+            if into == nil then
+              emit(r, { type = "error", error = "clear: " .. why })
+            else
+              while #s.messages > 0 do table.remove(s.messages) end
+              s.restarts, s.ended, s.last_reply, s.sent_ns = 0, true, nil, nil
+              emit(r, { type = "cleared", id = id, into = into })
+            end
+          end
+        elseif kind == "refused" then
+          -- Its images were refused above.
+        elseif go == nil then
+          emit(r, { type = "error", error = "not a command: prompt, steer, follow_up, model, effort (each with text), " ..
+              "abort, resume or clear" })
+        else
+          stopping = false
+          local ok, trouble = turn(r, s, events, go, poll, steers)
+          emit_end(r, ok, trouble)
+          if ok and not named then
+            named = true
+            name_session(r, s)
+          end
+          -- A steer that came too late for the turn is the next prompt.
+          for i, t in ipairs(steers) do
+            table.insert(queue, i, { type = "prompt", text = t })
+          end
+          for i = #steers, 1, -1 do
+            table.remove(steers, i)
+          end
+        end
+      end
+    end
+  end)
+end
+
+function Rpc.sessions(r: Run, got: Flags.Parsed): integer
+  if #got.words > 0 then
+    r.complain("sessions: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "sessions" }))
+    return REFUSED
+  end
+  local db, why = store(r)
+  if db == nil then
+    r.complain("sessions: " .. why)
+    return FAILED
+  end
+  local list, list_why = Sessions.list(db, cwd(r), 20)
+  local _, _ = db:close()
+  if list == nil then
+    r.complain("sessions: " .. list_why)
+    return FAILED
+  end
+  if #list == 0 then
+    r.io.err("sessions: none in " .. cwd(r))
+    return OK
+  end
+  r.io.out(string.format("%4s  %-19s  %-17s  %4s  %7s  %7s  %s", "id", "started", "model", "msgs", "context", "cost",
+    "first prompt"))
+  for _, e in ipairs(list) do
+    r.io.out(string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s", e.id, e.started, e.model, e.messages,
+      tokens(e.context), string.format("$%.3f", e.cost),
+      Show.brief(if e.name ~= nil then "[" .. e.name .. "] " .. e.first else e.first end)))
+  end
+  return OK
+end
+
+--- `cosmic agent show`: a kept session as Markdown, the newest in this directory or the one `--session` names.
+function Rpc.show(r: Run, got: Flags.Parsed): integer
+  if #got.words > 0 then
+    r.complain("show: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "show" }))
+    return REFUSED
+  end
+  local id: integer? = nil
+  local given = got.values["--session"]
+  if given ~= nil then
+    local n, _ = Number.integer(given)
+    if n == nil then
+      r.complain("show: --session takes a session's id")
+      return REFUSED
+    end
+    id = n
+  end
+  local db, why = store(r)
+  if db == nil then
+    r.complain("show: " .. why)
+    return FAILED
+  end
+  if id == nil then
+    local latest, latest_why = Sessions.latest(db, cwd(r))
+    if latest == nil then
+      local _, _ = db:close()
+      r.complain("show: " .. (if latest_why == "" then "no session in " .. cwd(r) else latest_why end))
+      return FAILED
+    end
+    id = latest
+  end
+  local history, read_why = Sessions.read(db, id)
+  local _, _ = db:close()
+  if history == nil then
+    r.complain("show: " .. read_why)
+    return FAILED
+  end
+  r.io.out((Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
+  return OK
+end
+
+function Rpc.prompt(r: Run, got: Flags.Parsed): integer
+  if #got.words > 0 then
+    r.complain("prompt: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "prompt" }))
+    return REFUSED
+  end
+  local here = cwd(r)
+  local loads, loads_why = modules_of(got)
+  if loads == nil and loads_why ~= "" then
+    r.complain("prompt: " .. loads_why)
+    return REFUSED
+  end
+  -- The system prompt, then the working directory that follows it.
+  r.io.out(Prompt.build(here, Prompt.contexts(here), { commands = got.set["--commands"] == true,
+    loads = loads }) .. "\n\n" ..
+      Prompt.where(here))
+  return OK
+end
+
+--- Removes the commands' kept home, made writable first where a tool
+--- left it read-only (go's module cache).
+local function clear_home(r: Run): integer
+  local home = sandbox_home(r)
+  if home == nil then return OK end
+  local there, _ = Fs.status(home)
+  if there == nil or not there.exists then return OK end
+  local chmod, _ = Proc.find("chmod")
+  local _, _ = Child.run({ chmod or "/bin/chmod", "-R", "u+w", home }, { stdout = "null", stderr = "null",
+    timeout_ns = Clock.seconds(60) })
+  local removed, why = Fs.remove_tree(home)
+  if not removed then
+    r.complain("policy: " .. home .. ": " .. tostring(why))
+    return FAILED
+  end
+  r.io.out("removed " .. home)
+  return OK
+end
+
+function Rpc.policy(r: Run, got: Flags.Parsed): integer
+  if got.words[1] == "clear-home" and #got.words == 1 then return clear_home(r) end
+  if #got.words > 0 then
+    r.complain("policy: takes no words but clear-home; " .. Flags.usage(Verb, "cosmic agent", { "policy" }))
+    return REFUSED
+  end
+  local p, why = policy_of(r, got, cwd(r))
+  if p == nil then
+    if why ~= "" then
+      r.complain("policy: " .. why)
+      return REFUSED
+    end
+    r.io.out("--sandbox off: no sandbox; the tools have your user's rights")
+    return OK
+  end
+  local merged, merged_why = Sandbox.union(p)
+  if merged == nil then
+    r.complain("policy: " .. tostring(merged_why))
+    return FAILED
+  end
+  -- The grants below hold Host.bash; without --commands the worker runs no program, however much x they give.
+  if got.set["--commands"] == true then
+    r.io.out("programs: Host.bash runs those the grants below let it run (x)")
+  elseif not Sandbox.on_macos() then
+    r.io.out("programs: none run without --commands: the sandbox lets no file but cosmic's own run, " ..
+        "whatever x the grants below give")
+  else
+    r.io.out("programs: none run by Host.bash without --commands, but on macOS a snippet may still run those the " ..
+        "grants below let it run (x)")
+  end
+  for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do
+    r.io.out(line)
+  end
+  return OK
+end
+
+--- `cosmic agent worker`: the process the `run` tool sends its snippets to, the kit's worker, since it brings the
+--- checker.
+function Rpc.worker(r: Run, got: Flags.Parsed): integer
+  local modules, why = modules_of(got)
+  if modules == nil and why ~= "" then
+    r.complain("worker: " .. why)
+    return REFUSED
+  end
+  return r.kit.worker(modules)
+end
+
+return Rpc

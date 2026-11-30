@@ -85,7 +85,8 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["build/fix/init.tl"] = { GITHUB_ACTIONS = true, COSMIC_CEILINGS_BASE = true },
   -- `cosmic agent` reads its GitHub credential from its own env at start, never in a suite's worker; the tests hand
   -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
-  ["cosmic/agent/cli.tl"] = { GITHUB_APP_KEY_FILE = true, GITHUB_CLIENT_ID = true },
+  ["cosmic/agent/cli/held.tl"] = { GITHUB_APP_KEY_FILE = true },
+  ["cosmic/agent/cli/serve.tl"] = { GITHUB_CLIENT_ID = true },
   ["cosmic/agent/github.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true,
     GITHUB_CLIENT_ID = true },
   ["cosmic/agent/github_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
