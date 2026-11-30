@@ -168,6 +168,12 @@ local record Host
     value?: Json.Value
   end
 
+  --- What [`Host.restart`] starts the server on.
+  record RestartOptions
+    --- The absolute path of a tool to start again on (a copy is kept as a release); nil for the one running.
+    tool?: string
+  end
+
   --- How [`Host.bash`] runs a command.
   record BashOptions
     --- The most seconds it may run, 1 to 24 days; nil for no limit but the snippet's own.
@@ -995,13 +1001,19 @@ function Host.project_propose(name: string, reason: string): integer
 end
 
 --- Asks the person to restart the server, saying why: the proposal's id. Nothing restarts until the person approves;
---- then the server lets the turns in progress end, this one too, and starts again on its release, and the page
---- reconnects. The answer comes as a prompt that begins "[proposal #n]". Where the server has no supervisor to start
---- it again (`serve` without `--restart-file`), approving fails and says so. Make it the last step of a turn.
+--- then the server lets the turns in progress end, this one too, and starts again, and the page reconnects. The
+--- answer comes as a prompt that begins "[proposal #n]". Where the server has no supervisor to start it again
+--- (`serve` without `--restart-file`), approving fails and says so. Make it the last step of a turn.
 ---
----     local id = Host.restart("the new release is in /work/releases/live")
-function Host.restart(reason: string): integer
-  local got, why = Host.call("serve.restart", { reason = reason })
+--- With `opts.tool`, the absolute path of a tool you built (the checkout's own, after `bin/cosmic fix` and the
+--- tests), the server starts again on that tool: approved, it checks the tool runs, keeps a copy as a release
+--- (`serve --releases`) and makes it the one that runs, with the old one to roll back to. Without it, the server
+--- starts again on the release it runs now.
+---
+---     local id = Host.restart("the page's new search", { tool = built })  -- built: the tool's absolute path
+function Host.restart(reason: string, opts?: Host.RestartOptions): integer
+  local tool = if opts ~= nil then opts.tool or "" else "" end
+  local got, why = Host.call("serve.restart", { reason = reason, tool = tool })
   local fields, _ = Json.to_object(got)
   local given = if fields ~= nil then fields["id"] else nil end
   local made = if given is number then math.tointeger(given) else nil end

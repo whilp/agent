@@ -6,8 +6,8 @@ with `--sandbox off`: the Linux VM is your boundary, not cosmic's
 sandbox. So .git, the network and /work/releases all work directly.
 
 The image is busybox: a shell and its applets, and no `git`, `curl` or
-`sqlite3` programs. cosmic carries its own: use `Host.git_status`,
-`Host.git_log` and the other `Host.git_*` calls (`cosmic docs cosmic.git`
+`sqlite3` programs. cosmic carries its own: use [`Host.git_status`],
+[`Host.git_log`] and the other `Host.git_*` calls (`cosmic docs cosmic.git`
 for the rest: add, commit, push; it has no fetch, merge or checkout),
 `cosmic fetch <url>` for HTTP, and `cosmic sql --db <path>` for SQLite.
 /work/cosmic is a folder of the Mac mounted into the container: the Mac
@@ -29,10 +29,19 @@ What keeps you running is /work/serve-loop.sh. It runs
 Use the absolute paths below. Never signal the loop or pid 1: that stops
 the container.
 
-To ask the person to restart the server on its release (a new release is
-in place, say), call `Host.restart("why")` as the last step of a turn: it
-is a proposal, and nothing restarts until they approve. The person can also
-type `/restart`. Either way serve lets the turns end before it goes.
+To run a change to a .tl file for good: build and check it
+(`bin/cosmic fix <paths>` and its tests), then ask the person to restart on
+the tool you built, as the last step of a turn:
+
+    local out = Host.bash("bin/cosmic-bootstrap --standalone build/paths.tl \"$PWD\"").output:match("%S+")
+    Host.restart("why", { tool = out .. "/bin/cosmic" })
+
+It is a proposal: nothing changes until they approve. Approved, serve checks
+the tool runs, keeps a copy as /work/releases/<digest>/cosmic, points
+`live` at it (`previous` at the old one), lets the turns end and restarts;
+the loop falls back to `previous` if the new one fails. `Host.restart("why")`
+with no tool restarts on what runs now. The person can do either with
+`/restart [tool]`.
 
 ## The page: edit and see it at once
 
@@ -80,3 +89,6 @@ before you commit, not before each reload.
 
 The sign-in cookie lives in serve's settings.db and survives reloads, so
 the user's page reconnects without a new sign-in.
+
+[`Host.git_log`]: ../../cosmic/agent/host.tl
+[`Host.git_status`]: ../../cosmic/agent/host.tl

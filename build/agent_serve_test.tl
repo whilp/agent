@@ -69,7 +69,7 @@ local OWN <const>: Tailscale.WhoIs = {
 }
 
 local function fixture(library?: Serve.Library, origin?: string, changed?: function(), login?: string, sid?: string, assets?: Assets.Source,
-                       events?: Events.Store, restart?: function(): boolean, string): Fixture
+                       events?: Events.Store, restart?: function(tool?: string): string?, string): Fixture
   local sent: mut {string} = {}
   local open = true
   local built = Serve.build{
@@ -914,14 +914,19 @@ end
 --- /restart is the person's own ask, so it runs at once: serve's supervisor starts it again once the turns end.
 local function test_restart_asks_the_supervisor_and_says_so_where_none_would()
   local asked = 0
-  local fx = fixture(nil, nil, nil, nil, nil, nil, nil, function(): boolean, string
+  local onto = ""
+  local fx = fixture(nil, nil, nil, nil, nil, nil, nil, function(tool?: string): string?, string
     asked = asked + 1
-    return true, ""
+    onto = tool or ""
+    return "the server restarts once the turns end", ""
   end)
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     local done = ui_post(client, "/ui/do", { cmd = "restart" })
-    assert(asked == 1 and done.body:find("restarts once the turns in progress end", 1, true) ~= nil, done.body)
+    assert(asked == 1 and onto == "" and done.body:find("restarts once the turns end", 1, true) ~= nil, done.body)
+    assert(ui_post(client, "/ui/do", { cmd = "restart", arg = "/work/new/cosmic" }).status == 200 and onto == "/work/new/cosmic")
+    local relative = ui_post(client, "/ui/do", { cmd = "restart", arg = "o/bin/cosmic" })
+    assert(relative.headers["hx-retarget"] == "#notice" and asked == 2, relative.body)
   end)
   local none = fixture()
   Web.with_client(none.built.app, function(client: Web.TestClient)

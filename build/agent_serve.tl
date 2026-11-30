@@ -115,9 +115,10 @@ local record Serve
     --- Starts a new meta session for project `project` ([`Sessions.projects`]), which manages that project's
     --- sessions: its id, or nil and why. Nil where the page may start none.
     found?: function(project: integer): integer?, string
-    --- Asks the supervisor to start this server again (`--restart-file`): the server lets its turns end, then exits,
-    --- and the page reconnects. True, or false and why. Nil where nothing would start it again.
-    restart?: function(): boolean, string
+    --- Asks the supervisor to start this server again (`--restart-file`), on `tool` where given ([`Serve.Setup.releases`]):
+    --- the server lets its turns end, then exits, and the page reconnects. A note of what it did, or nil and why. Nil
+    --- where nothing would start it again.
+    restart?: function(tool?: string): string?, string
     --- Starts session `id` again, one that is not live (a server that started again leaves its sessions asleep);
     --- `parent` is not used: true, or false and why. Nil where the page starts none.
     wake?: function(id: integer, parent: integer): boolean, string
@@ -229,6 +230,9 @@ local record Serve
     assets?: string
     --- A file whose presence asks this server to finish its turns and exit for a supervisor to restart it.
     restart_file?: string
+    --- Where a restart onto a new tool keeps it: `<releases>/<digest>/cosmic`, with the links `live` (what the
+    --- supervisor starts) and `previous` (what it falls back to). Nil where a restart keeps the running tool.
+    releases?: string
     --- Opens the login URL in a browser, where no page has come back [`Serve.OPEN_WAIT_NS`]
     --- after the server is up: so a restart under a page that is open opens no other.
     open?: function(url: string)
@@ -2335,10 +2339,14 @@ function Serve.build(options: Serve.Options): Serve.Built
         if restart == nil then
           return ui_fail("this server has nothing to start it again (no --restart-file)")
         end
-        ran(req, "/restart")
-        local ok, why = restart()
-        if not ok then return ui_fail(why) end
-        return to_log(req, "restart", "<p>The server restarts once the turns in progress end; the page reconnects.</p>")
+        local tool = given:match("^%s*(.-)%s*$") or ""
+        if tool ~= "" and tool:sub(1, 1) ~= "/" then
+          return ui_fail("/restart takes the absolute path of a tool, or nothing")
+        end
+        ran(req, "/restart" .. (if tool ~= "" then " " .. tool else "" end))
+        local note, why = restart(if tool ~= "" then tool else nil end)
+        if note == nil then return ui_fail(why) end
+        return to_log(req, "restart", "<p>" .. Html.raw(Html.escape(note)) .. "; the page reconnects.</p>")
       end
       if cmd == "stop-children" then
         -- The other sessions of the page's project.
@@ -3033,15 +3041,63 @@ function Serve.main(setup: Serve.Setup): integer
     return lines, ""
   end
 
-  --- Leaves the restart request for the watcher ([`Serve.Setup.restart_file`]), which ends the turns, then the server.
-  local function request_restart(): boolean, string
+  --- Keeps `tool` as a release under [`Serve.Setup.releases`] and points `live` at it, `previous` at what `live` was:
+  --- the release's name (its digest's first 12 digits), or nil and why. The tool must answer `--version`.
+  local function install_release(tool: string): string?, string
+    local dir = setup.releases
+    if dir == nil then
+      return nil, "this server keeps no releases (serve --releases): it restarts on the tool it runs"
+    end
+    local ran, ran_why = Child.run({ tool, "--version" }, { timeout_ns = Clock.seconds(30), stdout = "capture" })
+    if ran == nil then return nil, tool .. " did not run: " .. tostring(ran_why) end
+    local said = ran.stdout or ""
+    local digest = said:match("^cosmic%s+(%x+)")
+    if ran.code ~= 0 or digest == nil then
+      return nil, tool .. " --version said no digest (code " .. tostring(ran.code) .. "): " .. said:sub(1, 200)
+    end
+    local id = digest:sub(1, 12)
+    local body, read_why = Fs.read(tool)
+    if body == nil then return nil, tostring(read_why) end
+    local home = dir .. "/" .. id
+    local dir_made, dir_why = Fs.mkdirs(home, tonumber("700", 8))
+    if dir_made == nil then return nil, tostring(dir_why) end
+    local wrote, write_why = Fs.write(home .. "/cosmic", body, tonumber("700", 8))
+    if wrote == nil then return nil, tostring(write_why) end
+    -- Each link changes by a rename, so the supervisor never reads one half made.
+    local function point(name: string, target: string): boolean, string
+      local staged = dir .. "/" .. name .. ".new"
+      local _, _ = Fs.remove(staged)
+      local linked, link_why = Fs.symlink(target, staged)
+      if linked == nil then return false, tostring(link_why) end
+      local moved, move_why = Fs.rename(staged, dir .. "/" .. name)
+      if moved == nil then return false, tostring(move_why) end
+      return true, ""
+    end
+    local was, _ = Fs.readlink(dir .. "/live")
+    if was ~= nil and was ~= home .. "/cosmic" then
+      local ok, why = point("previous", was)
+      if not ok then return nil, "the previous link: " .. why end
+    end
+    local ok, why = point("live", home .. "/cosmic")
+    if not ok then return nil, "the live link: " .. why end
+    return id, ""
+  end
+  --- Leaves the restart request for the watcher ([`Serve.Setup.restart_file`]), which ends the turns, then the server,
+  --- on `tool` where given: a note of what it did, or nil and why.
+  local function request_restart(tool?: string): string?, string
     local path = setup.restart_file
     if path == nil then
-      return false, "this server was started without --restart-file: nothing would start it again"
+      return nil, "this server was started without --restart-file: nothing would start it again"
+    end
+    local note = "the server restarts once the turns end"
+    if tool ~= nil and tool ~= "" then
+      local id, why = install_release(tool)
+      if id == nil then return nil, why end
+      note = "release " .. id .. " is live; " .. note
     end
     local ok, why = Fs.write(path, "")
-    if not ok then return false, "the restart file: " .. tostring(why) end
-    return true, ""
+    if not ok then return nil, "the restart file: " .. tostring(why) end
+    return note, ""
   end
   local decide: function(id: integer, approve: boolean): boolean, string = function(_id: integer, _approve: boolean): boolean, string
     return false, "this server keeps no proposal"
@@ -3140,12 +3196,8 @@ function Serve.main(setup: Serve.Setup): integer
         end
       elseif one.kind == "restart" then
         -- The request is left now; the watcher ends the turns first, and this answer's own with them.
-        local ok, why = request_restart()
-        if ok then
-          note = "the server restarts once the turns end"
-        else
-          status, note = "failed", why
-        end
+        local done, why = request_restart(one.task)
+        if done ~= nil then note = done else status, note = "failed", why end
       elseif one.kind == "project" then
         -- A project, and its meta session, which starts at once so its page is there.
         local make = setup.library.new_project

@@ -78,6 +78,10 @@ while :; do
   fi
   # Dev mode: $run/dev names the checkout's own tool (it rebuilds itself when
   # the .tl files changed); else the release `live`.
+  # A release made since the dev tool was chosen (an approved Host.restart onto a new tool) wins over it.
+  if dev_active && [ "$live" -nt "$run/dev" ]; then
+    say "a newer release than the dev tool: dropping it"; rm -f "$run/dev"
+  fi
   prog=$live
   dev_active && prog=$(cat "$run/dev")
   say "starting $(dev_active && echo "dev $prog" || readlink "$live")"
@@ -92,7 +96,7 @@ while :; do
   # shellcheck disable=SC2086
   COSMIC_AUTO_BOOT=0 "$prog" $over agent serve --commands --sandbox off --socket /run/cosmic/cosmic.sock \
     --assets /work/cosmic/cmd/cosmic/static/agent --login "$(cat "$run/login")" --origin https://neo-cosmic.taild731e.ts.net \
-    --restart-file "$run/reload" &
+    --restart-file "$run/reload" --releases "$rel" &
   child=$!
   began=$(date +%s)
   echo "$child" > "$pidfile"

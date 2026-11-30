@@ -1304,11 +1304,23 @@ local function children(r: Run, s: Agent.Session, root?: integer):
     end
     if name == "serve.restart" then
       -- Any session of serve's may ask; the person decides, and serve restarts once its turns end.
-      local reason = args["reason"]
+      local reason, tool = args["reason"], args["tool"]
       local asked = if reason is string then reason else "" end
-      local made, made_why = Sessions.propose(db, own, "restart", nil, "", "{}", asked, Clock.now_ns() // Clock.seconds(1))
+      -- A tool to restart on (the checkout's own, built): an absolute path to a file that is there now.
+      local onto = ""
+      if tool is string and tool ~= "" then
+        if tool:sub(1, 1) ~= "/" then
+          return nil, Failure.new("serve.restart: the tool is an absolute path")
+        end
+        local st, _ = Fs.status(tool)
+        if st == nil or not st.exists then
+          return nil, Failure.new("serve.restart: no tool at " .. tool)
+        end
+        onto = tool
+      end
+      local made, made_why = Sessions.propose(db, own, "restart", nil, onto, "{}", asked, Clock.now_ns() // Clock.seconds(1))
       if made == nil then return nil, Failure.new("serve.restart: " .. made_why) end
-      emit(r, { type = "propose", id = made, kind = "restart", target = 0, task = "", reason = asked,
+      emit(r, { type = "propose", id = made, kind = "restart", target = 0, task = onto, reason = asked,
         lines = Json.array({}), wider = Json.array({}) })
       return { id = made, status = "pending" }
     end
@@ -2011,7 +2023,7 @@ end
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
 --- to the sandbox the line names, as any rpc is.
 --- The options of `serve` alone, which its rpc child is not given.
-local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true, ["--restart-file"] = true,
+local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true, ["--restart-file"] = true, ["--releases"] = true,
   ["--manager"] = true }
 
 --- What the root of `serve --manager` is held to, whatever flags it was given: a sandbox that reads alone, no
@@ -2495,6 +2507,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     command = command, child = child, port = port, say = r.complain, library = library, origin = origin,
     socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"], assets = got.values["--assets"],
     restart_file = got.values["--restart-file"],
+    releases = got.values["--releases"],
     ready = function(): boolean
       local env = env_of(r)
       local own, _ = Auth.from(env, base)
