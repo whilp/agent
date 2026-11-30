@@ -44,6 +44,15 @@ assert((assert(sys.write(pty.master, "discard-me"))) == 10)
 assert(sys.tcflush(pty.slave))
 local readable, why = Poll.readable(pty.slave, Clock.ms(20))
 assert(not readable and why.kind == "timeout")
+-- One queue at a time: input names what was typed, not what was written.
+assert((assert(sys.write(pty.master, "typed"))) == 5)
+assert(sys.tcflush(pty.slave, "input"))
+local typed, typed_why = Poll.readable(pty.slave, Clock.ms(20))
+assert(not typed and typed_why.kind == "timeout")
+assert((assert(sys.write(pty.slave, "sent"))) == 4)
+assert(sys.tcflush(pty.slave, "input"))
+assert(Poll.readable(pty.master, Clock.seconds(5)))
+assert((assert(sys.read(pty.master, 100))) == "sent")
 assert(sys.setwinsize(pty.master, 43, 132))
 size = assert(sys.winsize(pty.slave))
 assert(size.rows == 43 and size.columns == 132)
@@ -185,6 +194,17 @@ else
     assert(done.code == 0 and done.stderr == "err", tostring(done.stderr))
     assert(sys.close(mixed.slave))
     assert(sys.close(mixed.master))
+
+    -- A verb that reads standard input refuses a terminal rather than wait
+    -- for an end that never comes (`cosmic hash` with no file, on a pty).
+    local verb = assert(Child.start_on_pty({ assert(Proc.executable()), "hash" },
+      { timeout_ns = Clock.seconds(30), stdout = "capture", stderr = "capture" }, { streams = { 0 } }))
+    local refused = assert(verb.child:wait(Clock.seconds(30)))
+    assert(sys.close(verb.master))
+    assert(refused.code == 5, tostring(refused.code) .. " " .. tostring(refused.stderr))
+    assert(refused.stderr ~= nil and refused.stderr:find("standard input is a terminal", 1, true) ~= nil,
+      tostring(refused.stderr))
+    assert(refused.stdout == "", tostring(refused.stdout))
   end
 end
 print("pty: PASS")

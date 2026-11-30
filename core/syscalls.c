@@ -236,6 +236,28 @@ COSMIC_SYSCALL(getuid, 0) {
   return 1;
 }
 
+COSMIC_SYSCALL(geteuid, 0) {
+  lua_pushinteger(L, (lua_Integer)geteuid());
+  return 1;
+}
+
+COSMIC_SYSCALL(getegid, 0) {
+  lua_pushinteger(L, (lua_Integer)getegid());
+  return 1;
+}
+
+COSMIC_SYSCALL(getppid, 0) {
+  lua_pushinteger(L, (lua_Integer)getppid());
+  return 1;
+}
+
+COSMIC_SYSCALL(setsid, 0) {
+  pid_t session = setsid();
+  if (session < 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, (lua_Integer)session);
+  return 1;
+}
+
 COSMIC_SYSCALL(getgid, 0) {
   lua_pushinteger(L, (lua_Integer)getgid());
   return 1;
@@ -407,9 +429,12 @@ COSMIC_SYSCALL(tcraw, 1) {
   return cosmic_ok(L);
 }
 
-COSMIC_SYSCALL(tcflush, 1) {
+COSMIC_SYSCALL(tcflush, 2) {
   int fd = cosmic_checkfd(L, 1);
-  if (tcflush(fd, TCIOFLUSH) != 0) return cosmic_fail_effect(L, errno);
+  static const char *const queues[] = { "both", "input", "output", NULL };
+  static const int selected[] = { TCIOFLUSH, TCIFLUSH, TCOFLUSH };
+  int queue = luaL_checkoption(L, 2, "both", queues);
+  if (tcflush(fd, selected[queue]) != 0) return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
 }
 
