@@ -2419,7 +2419,7 @@ local function serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       local env = env_of(r)
       local key = env("OPENROUTER_API_KEY")
       if key == nil or key == "" then
-        return nil, "no OpenRouter key: set OPENROUTER_API_KEY in /settings"
+        return nil, "no OpenRouter key: set OPENROUTER_API_KEY with /connect openrouter <key>"
       end
       local root = OpenRouter.base_url(env)
       local info, why = Usage.read(function(path: string): string?, string

@@ -340,7 +340,7 @@ function Budget.anthropic(env: function(string): string?, get: Budget.Get, ask?:
   local key = admin_key(env)
   if key == nil then
     out.note = "the organization's cost needs an Admin API key (sk-ant-admin..., from the Console): set " ..
-      "ANTHROPIC_ADMIN_KEY in /settings; Host.limits() shows the rate limits the last reply told"
+      "ANTHROPIC_ADMIN_KEY (/connect anthropic-admin <key>); Host.limits() shows the rate limits the last reply told"
     return out
   end
   local a: Budget.Ask = ask or {}
@@ -483,7 +483,7 @@ function Budget.fetch(provider: string, path: string, env: function(string): str
   else
     local key = admin_key(env)
     if key == nil then
-      return nil, "Anthropic's organization API needs an Admin API key: set ANTHROPIC_ADMIN_KEY in /settings"
+      return nil, "Anthropic's organization API needs an Admin API key: set ANTHROPIC_ADMIN_KEY with /connect anthropic-admin <key>"
     end
     url, headers = anthropic_root(env) .. path, admin_headers(key)
   end

@@ -26,7 +26,7 @@ What is true about the page:
 - The page is one log (this session's messages) and one input under it, called the line.
 - Text the person types in the line is a message to the session the page shows. Enter (or Send on a phone) sends it.
 - A line that starts with "/" calls a function. The line grows upward and lists the functions. Typing narrows the list. Tab, Enter or a tap puts "/name " in the line, and then the list shows that function's values. Enter or a tap on a value runs it. Esc closes the list.
-- The functions: /go (go to another session), /model (the model for the next turn), /effort (how hard the next turn thinks), /new (start a session with the words as its task), /sessions (every session), /settings (API keys), /theme (colors), /stop (stop a turn), /continue (make a kept session live), /tutorial (this). Rare ones show when their names are typed.
+- The functions: /go (go to another session), /model (the model for the next turn), /effort (how hard the next turn thinks), /new (start a session with the words as its task), /sessions (every session), /connect (API keys and sign-ins), /theme (colors), /stop (stop a turn), /continue (make a kept session live), /tutorial (this). Rare ones show when their names are typed.
 - ⌘K (Ctrl+K) puts "/go " in the line. On a phone, the "/" button beside "+" does the same for "/", and a tap on the model or effort in the bar puts "/model " or "/effort " in the line.
 - A kept session's page has the line too: words there continue it.
 - The root session is the one the page opens on. This tutorial is a session under it.

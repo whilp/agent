@@ -237,7 +237,9 @@ function AgentGithub.user(saved: AgentGithub.Saved, client_id: string, opts: Git
   return function(): (string) | (nil, Failure)
     local text = saved.read()
     local held = if text ~= nil then GithubDevice.decode(text) else nil end
-    if held == nil then return refuse("no GitHub user is signed in: sign in again in /settings") end
+    if held == nil then
+      return refuse("no GitHub user is signed in: sign in again with /connect github")
+    end
     if not GithubDevice.stale(held) then return held.token end
     if held.refresh == nil then
       return refuse("the GitHub token ended and has no refresh token: sign in again")
@@ -341,7 +343,7 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
     -- A 401, 403 or 404 is how GitHub answers for an App that cannot see the repository, among other causes.
     if forge.user == true and tostring(refs_why):find("refused the credentials, or there is no such repository", 1, true) ~= nil then
       return refuse(tostring(refs_why) .. " (a guess: the a-cosmic-agent App may not be installed on " .. remote.owner ..
-          "/" .. remote.name .. "; if so the person installs it: /settings shows how, or " .. AgentGithub.INSTALL .. ")")
+          "/" .. remote.name .. "; if so the person installs it: /connect github shows how, or " .. AgentGithub.INSTALL .. ")")
     end
     return nil, refs_why
   end
