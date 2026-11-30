@@ -528,7 +528,7 @@ local VERSIONED <const>: {string} = { "events.js", "app.js", "reveal.js", "times
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
 local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, prefs?: Prefs, status?: integer,
-    want?: string): Web.Response
+                    want?: string): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -1367,7 +1367,9 @@ function Serve.build(options: Serve.Options): Serve.Built
       local n = id_of(url:match("^/s/(%d+)$") or "")
       local switchable = n ~= nil and live(n) ~= nil
       if n ~= nil and not switchable then
-        for _, one in ipairs(asleep()) do if one.id == n then switchable = true end end
+        for _, one in ipairs(asleep()) do
+          if one.id == n then switchable = true end
+        end
       end
       if n ~= nil and switchable then Web.set_header(res, "x-agent-switch", tostring(n)) end
     end
@@ -3087,13 +3089,21 @@ function Serve.main(setup: Serve.Setup): integer
       return nil, tool .. " --version said no digest (code " .. tostring(ran.code) .. "): " .. said:sub(1, 200)
     end
     local id = digest:sub(1, 12)
-    local body, read_why = Fs.read(tool)
-    if body == nil then return nil, tostring(read_why) end
     local home = dir .. "/" .. id
     local dir_made, dir_why = Fs.mkdirs(home, tonumber("700", 8))
     if dir_made == nil then return nil, tostring(dir_why) end
-    local wrote, write_why = Fs.write(home .. "/cosmic", body, tonumber("700", 8))
-    if wrote == nil then return nil, tostring(write_why) end
+    -- A release of this digest is the same tool, and may be the one running now, which a write over it would
+    -- refuse (text file busy): it is kept as it is. A new one is written beside it and renamed in, so `live` never
+    -- names half a file.
+    local there, _ = Fs.status(home .. "/cosmic")
+    if there == nil or not there.exists then
+      local body, read_why = Fs.read(tool)
+      if body == nil then return nil, tostring(read_why) end
+      local wrote, write_why = Fs.write(home .. "/cosmic.new", body, tonumber("700", 8))
+      if wrote == nil then return nil, tostring(write_why) end
+      local moved, move_why = Fs.rename(home .. "/cosmic.new", home .. "/cosmic")
+      if moved == nil then return nil, tostring(move_why) end
+    end
     -- Each link changes by a rename, so the supervisor never reads one half made.
     local function point(name: string, target: string): boolean, string
       local staged = dir .. "/" .. name .. ".new"
