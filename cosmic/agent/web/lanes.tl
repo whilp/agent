@@ -10,6 +10,7 @@ local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Htmx = require("cosmic.web.htmx")
 local Lane = require("cosmic.agent.web.lane")
+local Log = require("cosmic.agent.web.log")
 local Line = require("cosmic.agent.web.line")
 local Markdown = require("cosmic.markdown")
 local Request = require("cosmic.agent.web.request")
@@ -39,16 +40,13 @@ local PAGES <const> = 200
 local OPENED <const> = 2000
 local SHOWN_OPENED <const> = 300
 
---- Keeps `ev`, letting the oldest go past the limits.
-function Lanes.keep(k: Lane.Kept, ev: Sse.Event)
-  local size = #(ev.data or "")
-  k.events[#k.events + 1] = ev
-  k.sizes[#k.sizes + 1] = size
-  k.total = k.total + size
-  while #k.events > Lanes.KEPT or k.total > Lanes.KEPT_BYTES do
-    table.remove(k.events, 1)
-    k.total = k.total - (table.remove(k.sizes, 1) or 0)
+--- Takes one of a lane's log events into its log ([`Log.apply`]). Past the limits, the log starts over here, and
+--- what came before is drawn from the saved session.
+function Lanes.keep(lane: Lane, html: string)
+  if lane.log.applied >= Lanes.KEPT or lane.log.total + #html > Lanes.KEPT_BYTES then
+    lane.log, lane.cut, lane.cut_open = Log.new(), lane.saved, lane.view.open
   end
+  Log.apply(lane.log, html)
 end
 
 --- HTML with its session links made ([`View.link_sessions`]), as this server knows them.
@@ -64,14 +62,7 @@ function Lanes.publish(s: Server, lane: Lane, out: View.Out)
     data = View.too_long(#data)
   end
   local ev: Sse.Event = { id = tostring(lane.seq), event = out.event, data = data }
-  if out.keep then
-    -- Past the limits, the kept events start over here, and what came before is drawn from the saved session:
-    -- letting the oldest go lost the parts (messages, tool boxes) the later ones update.
-    if #lane.kept.events >= Lanes.KEPT or lane.kept.total + #data > Lanes.KEPT_BYTES then
-      lane.kept, lane.cut = Server.new_kept(), lane.saved
-    end
-    Lanes.keep(lane.kept, ev)
-  end
+  if out.keep then Lanes.keep(lane, data) end
   s.hub:publish(lane.topic, ev)
 end
 
@@ -233,7 +224,7 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
     -- The context is empty again: the log starts over, on every page that shows it, and a page that loads late
     -- is given only what came after.
     lane.facts = Facts.cleared(lane.facts)
-    lane.view, lane.kept, lane.ran = View.new(lane.facts), Server.new_kept(), {}
+    lane.view, lane.log, lane.ran = View.new(lane.facts), Log.new(), {}
     lane.saved, lane.cut, lane.cut_open = 0, 0, 0
     local into = object["into"]
     -- Not kept: a page that loads afresh is shown it first (the snapshot).
@@ -351,10 +342,7 @@ function Lanes.fn_html(s: Server, req: Web.Request, name: string, body: string):
   if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
   if lane ~= nil then
     -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.
-    if #lane.kept.events >= Lanes.KEPT or lane.kept.total + #html > Lanes.KEPT_BYTES then
-      lane.kept, lane.cut, lane.cut_open = Server.new_kept(), lane.saved, lane.view.open
-    end
-    Lanes.keep(lane.kept, { event = "log", data = html })
+    Lanes.keep(lane, html)
   end
   return html
 end

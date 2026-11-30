@@ -168,7 +168,7 @@ local function test_a_row_of_actions_shows_its_time()
   local state = View.new()
   state.now = 1795990700
   local first = View.render(state, run_call("a", "return 1"))[1]!.data
-  assert(first:find('>Running an action (<span class="since" data-since="1795990700"><1s</span>)<', 1, true) ~= nil, first)
+  assert(first:find('>Running an action (<span class="since" data-since="1795990700">&lt;1s</span>)<', 1, true) ~= nil, first)
   state.now = 1795990705
   View.render(state, run_call("b", "return 2"))
   View.render(state, run_result("a", false))

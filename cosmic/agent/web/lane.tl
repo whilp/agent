@@ -1,27 +1,19 @@
---- A live session as the page's server holds it (a lane): what it is, how its log is drawn, the events kept for a
+--- A live session as the page's server holds it (a lane): what it is, how its log is drawn, its log as it is now for a
 --- page that loads late, and how to talk to it. The first lane is the root session, which the command line started;
 --- each other is a child. Serve makes and feeds them; its calls ([`cosmic.agent.web.calls`]) and routes read them.
 
-local Sse = require("cosmic.web.sse")
+local type Log = require("cosmic.agent.web.log")
 local Web = require("cosmic.web")
 local type Facts = require("cosmic.agent.web.facts")
 local type View = require("cosmic.agent.web.view")
 
 local record Lane
-  --- The events kept for a page that loads late: the newest, at most `Serve.KEPT` of them and `Serve.KEPT_BYTES` of
-  --- their data.
-  record Kept
-    events: mut {Sse.Event}
-    sizes: mut {integer}
-    mut total: integer
-  end
-
   --- What the session is (its id, model, totals, whether a turn is on), from its events.
   mut facts: Facts
   --- How its log is drawn, of its facts.
   mut view: View.State
-  --- Its events, kept for a page that loads late.
-  mut kept: Lane.Kept
+  --- Its log as it is now, for a page that loads late ([`cosmic.agent.web.log`]): what came after the cut.
+  mut log: Log
   mut seq: integer
   topic: string
   send: function(line: string): boolean, string
@@ -45,7 +37,7 @@ local record Lane
   --- What a page that loads afresh is shown first ("Context cleared."): "" for nothing.
   mut intro: string
   --- How many of the session's messages are saved, as of the line being fed; how many of them a page that loads
-  --- afresh is drawn from the saved session (the lane's kept events hold what came after); and the live log's
+  --- afresh is drawn from the saved session (the lane's log holds what came after); and the live log's
   --- open group then, which the saved messages' last group is drawn as (0 for none).
   mut saved: integer
   mut cut: integer

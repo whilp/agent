@@ -7,6 +7,7 @@ local Directory = require("cosmic.agent.web.directory")
 local Facts = require("cosmic.agent.web.facts")
 local Json = require("cosmic.json")
 local Lane = require("cosmic.agent.web.lane")
+local Log = require("cosmic.agent.web.log")
 local Pictures = require("cosmic.agent.web.pictures")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
@@ -62,11 +63,6 @@ function Server.random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
 end
 
---- Events kept for a page that loads late, none yet.
-function Server.new_kept(): Lane.Kept
-  return { events = {}, sizes = {}, total = 0 }
-end
-
 --- A JSON object the server keeps as `name` (Library.held), read once: empty where none is kept.
 function Server.held_object(options: Types.Options, name: string): mut {string: Json.Value}
   local held = options.library.held
@@ -100,7 +96,7 @@ local function make_lane(made: integer, options: Types.Options, send: function(l
   local facts = Facts.new()
   local value = options.library.value
   facts.target = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
-  return { facts = facts, view = View.new(facts), kept = Server.new_kept(), seq = 0,
+  return { facts = facts, view = View.new(facts), log = Log.new(), seq = 0,
     topic = if made == 1 then "ui" else "ui:" .. tostring(made) end, send = send, ended = false,
     parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {}, ran_call = "", intro = "",
     saved = 0, cut = 0, cut_open = 0 }

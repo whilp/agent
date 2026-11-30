@@ -1,5 +1,5 @@
 --- A live session's page as it opens and goes on: what a page that loads afresh is drawn (its history, from the
---- saved session up to where its lane's kept events start, bottom first), its stream of events (/ui/events), and
+--- saved session up to the cut, then its lane's log as it is now, bottom first), its stream of events (/ui/events), and
 --- what it posts to its session (/ui/send) and of its reader (/ui/read, /ui/open). A kept session's page too.
 
 local Clock = require("cosmic.clock")
@@ -8,6 +8,7 @@ local Events = require("cosmic.agent.web.events")
 local Json = require("cosmic.json")
 local Lane = require("cosmic.agent.web.lane")
 local Lanes = require("cosmic.agent.web.lanes")
+local Log = require("cosmic.agent.web.log")
 local Page = require("cosmic.agent.web.page")
 local Request = require("cosmic.agent.web.request")
 local Server = require("cosmic.agent.web.server")
@@ -17,6 +18,7 @@ local Time = require("cosmic.time")
 local Url = require("cosmic.url")
 local View = require("cosmic.agent.web.view")
 local Web = require("cosmic.web")
+local type Sessions = require("cosmic.agent.sessions")
 
 local id_of = Lane.id_of
 
@@ -77,41 +79,50 @@ function Stream.past_view(s: Server, given: string): string?, string
   return Lanes.linked(s, shown_page), ""
 end
 
---- A lane's saved log up to where its kept events start (the session's start in this server, or where they last
---- went past their limits), as the page draws it: its parts, top first ("Context cleared" first where the context
---- was), and whether it has messages at all (without, the note is the whole log).
+--- A lane's log as the page draws it: its saved messages up to the cut (the session's start in this server, or where
+--- its log last went past its limits), then its log's cells ([`cosmic.agent.web.log`]). Its parts, top first
+--- ("Context cleared" first where the context was), and whether it has any but that note.
 local function history(s: Server, lane: Lane): {string}, boolean
   local parts: mut {string} = {}
   local id = lane.facts.session
   if id <= 0 then return parts, false end
   local note = lane.intro:match('^<div id="log" hx%-swap%-oob="innerHTML">(.*)</div>$')
   if note ~= nil then parts[1] = note end
-  -- Read and drawn as a kept session's page is ([`Lanes.saved_log`]), up to the cut.
-  local loaded, drawn, _ = Lanes.saved_log(s, id)
-  if loaded == nil then return parts, false end
-  local slice: mut {Json.Value} = {}
-  local html: mut {Json.Value} = {}
-  for i, m in ipairs(loaded.messages) do
-    if i <= lane.cut then
-      slice[#slice + 1] = m
-      html[#html + 1] = Json.string_of(drawn[i]) or ""
+  -- Read and drawn as a kept session's page is ([`Lanes.saved_log`]), up to the cut; not read where the log holds it all.
+  local loaded: Sessions.Loaded? = nil
+  local drawn: {Json.Value} = {}
+  if lane.cut > 0 then
+    local got, got_html, _ = Lanes.saved_log(s, id)
+    loaded, drawn = got, got_html
+  end
+  if loaded ~= nil then
+    local slice: mut {Json.Value} = {}
+    local html: mut {Json.Value} = {}
+    for i, m in ipairs(loaded.messages) do
+      if i <= lane.cut then
+        slice[#slice + 1] = m
+        html[#html + 1] = Json.string_of(drawn[i]) or ""
+      end
+    end
+    if #slice > 0 then
+      local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
+      for _, part in ipairs(View.history_parts(id, slice, html, open, loaded.ats, Lanes.read_of(s, id))) do
+        parts[#parts + 1] = part
+      end
     end
   end
-  if #slice == 0 then return parts, false end
-  local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-  for _, part in ipairs(View.history_parts(id, slice, html, open, loaded.ats, Lanes.read_of(s, id))) do
-    parts[#parts + 1] = part
+  for _, cell in ipairs(lane.log.cells) do
+    parts[#parts + 1] = cell
   end
-  return parts, true
+  return parts, #parts > (if note ~= nil then 1 else 0 end)
 end
 
---- The header and the totals as they are now, out of band.
+--- The header, the totals and the rest of the page around the log as they are now, out of band.
 local function now_html(s: Server, lane: Lane): string
-  return Lanes.header_html(s, lane) .. View.meta(lane.view) .. View.ask(lane.view)
+  return Log.around(lane.log) .. Lanes.header_html(s, lane) .. View.meta(lane.view) .. View.ask(lane.view)
 end
 
---- What a page that loads afresh is given ahead of its lane's kept events: the lane's [`history`], then the header
---- and the totals as they are now. The history comes from the bottom up: first the last of it (at most
+--- What a page that loads afresh is given: the lane's [`history`], then the header and the totals as they are now. The history comes from the bottom up: first the last of it (at most
 --- [`Stream.TAIL`]), which the page draws at its end, then the earlier parts, each event at most half
 --- [`Lanes.MAX_EVENT`], put above what the log has. So the page shows its end first and never scrolls there.
 local function snapshot(s: Server, lane: Lane): {Sse.Event}
@@ -146,14 +157,14 @@ local function snapshot(s: Server, lane: Lane): {Sse.Event}
   return out
 end
 
---- What names a lane's history as a page drew it: its session and where its kept events start. A stream that
---- opens with it (`?painted=`) is not sent the history again while it still names the same.
+--- What names a lane's log as a page drew it: its session, its cut, and its last event then. A stream that opens
+--- with it (`?painted=`) is sent only what came after, while the session and the cut are still the same.
 local function painted_mark(lane: Lane): string
-  return tostring(lane.facts.session) .. "." .. tostring(lane.cut)
+  return tostring(lane.facts.session) .. "." .. tostring(lane.cut) .. "." .. tostring(lane.seq)
 end
 
---- The first paint of a live session's page (its id, or the meta session's for nil): its history in the log, and
---- the mark its stream opens with. Nil where the session has none yet.
+--- The first paint of a live session's page (its id, or the meta session's for nil): its log, and the mark its
+--- stream opens with. Nil where the session has none yet.
 function Stream.first_paint(s: Server, n?: integer): Page.Painted?
   local lane = if n ~= nil then Server.live(s, n) else s.root end
   if lane == nil or lane.facts.session <= 0 then return nil end
@@ -180,29 +191,33 @@ function Stream.routes(s: Server): {Web.Route}
       local initial: mut {Sse.Event} = { { event = "log", data = View.page_mark(page_id) ..
           Lanes.opened_span(s) } }
       -- An id past the lane's last is a server's that ran before this one (or a lane's that ended): the page
-      -- starts again from what is kept, or it would skip this server's first events.
+      -- is drawn the log afresh, or it would skip this server's first events.
       local last = if after ~= nil then math.tointeger(tonumber(after)) else nil end
       if last ~= nil and last > lane.seq then after = nil end
-      -- A page whose first paint has the history (`?painted=`, its mark still this lane's) is given what is new since:
-      -- the header as it is now, then the kept events. Not a stream that opens again (it names its last event): what
-      -- it shows may be a server's that ran before.
+      -- A page whose first paint has the log (`?painted=`, its session and cut still this lane's) is given what came
+      -- after it: the parts around the log as they are now, then the events since. A stream that opens again (it
+      -- names its last event) is given the events since that.
       local query, _ = req:query()
       local painted = if query ~= nil then Url.query_first(query, "painted") else nil end
-      if fresh and painted ~= nil and painted == painted_mark(lane) then
-        initial[#initial + 1] = { event = "log", data = now_html(s, lane) }
-        for _, ev in ipairs(lane.kept.events) do
-          initial[#initial + 1] = ev
+      local session, cut, seq = (painted or ""):match("^(%d+)%.(%d+)%.(%d+)$")
+      if fresh and session == tostring(lane.facts.session) and cut == tostring(lane.cut) then
+        local now = now_html(s, lane)
+        initial[#initial + 1] = { event = "log", data = now }
+        after = seq
+      end
+      local topics = { lane.topic, "page:" .. page_id }
+      local sub, why = s.hub:subscribe(topics, { after = after })
+      if sub ~= nil and (after == nil or sub.gap) then
+        -- No events to go on from (a new page, or one gone too long): the log as it is now, drawn afresh.
+        if sub.gap then
+          sub:close()
+          sub, why = s.hub:subscribe(topics)
         end
-      elseif after == nil then
-        initial[#initial + 1] = { event = "log", data = View.clear() }
+        initial = { initial[1]!, { event = "log", data = View.clear() } }
         for _, ev in ipairs(snapshot(s, lane)) do
           initial[#initial + 1] = ev
         end
-        for _, ev in ipairs(lane.kept.events) do
-          initial[#initial + 1] = ev
-        end
       end
-      local sub, why = s.hub:subscribe({ lane.topic, "page:" .. page_id }, { after = after })
       if sub == nil then
         return Web.text(tostring(why), { status = 503, headers = { ["Retry-After"] = "5" } })
       end

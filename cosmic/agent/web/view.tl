@@ -984,7 +984,7 @@ end
 local function running_name(g: View.Group, now: integer): string
   local name = esc(View.actions_name(g.n, false))
   if g.start <= 0 then return name end
-  return name .. ' (<span class="since" data-since="' .. tostring(g.start) .. '">' .. View.took(math.max(0, now - g.start)) .. "</span>)"
+  return name .. ' (<span class="since" data-since="' .. tostring(g.start) .. '">' .. esc(View.took(math.max(0, now - g.start))) .. "</span>)"
 end
 
 --- A group's summary line, with a pulse until every one has answered, then ✓ (or ✗). It names no action's code:
