@@ -7,6 +7,7 @@
 
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Settings = require("cosmic.agent.settings")
 local Clock = require("cosmic.clock")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
@@ -232,6 +233,32 @@ local function test_ask_and_chat()
   assert(#a.sent == 3)
   assert(cli({ "chat", "words" }, KEYED, {}).code == Flags.REFUSED)
   assert(cli({ "chat" }, {}, {}).code == Flags.REFUSED)
+end
+
+local function test_saved_defaults_stand_below_the_flags()
+  home = scratch()
+  local dir = home .. "/.local/share/cosmic/agent"
+  assert(Fs.mkdirs(dir, 0x1c0))
+  local db = assert(Settings.open(dir .. "/settings.db"))
+  assert(Settings.set(db, "AGENT_MODEL", "haiku"))
+  assert(Settings.set(db, "AGENT_EFFORT", "high"))
+  local _, _ = db:close()
+  -- A saved default is what a run with no flag takes.
+  local r, a = cli({ "ask", "--new", "hello" }, KEYED, { text_reply("ok") })
+  assert(r.code == 0, r.err)
+  assert(agent_fixture.said_whole(a, 1):find("claude-haiku", 1, true) ~= nil and agent_fixture.said_whole(a, 1):find('"effort":"high"', 1, true) ~= nil, agent_fixture.said_whole(a, 1))
+  -- A flag wins over it.
+  r, a = cli({ "ask", "--new", "--model", "opus", "--effort", "low", "hello" }, KEYED, { text_reply("ok") })
+  assert(r.code == 0, r.err)
+  assert(agent_fixture.said_whole(a, 1):find("claude-opus", 1, true) ~= nil and agent_fixture.said_whole(a, 1):find('"effort":"low"', 1, true) ~= nil, agent_fixture.said_whole(a, 1))
+  -- A saved default that is no effort is ignored, and the model's own stands.
+  db = assert(Settings.open(dir .. "/settings.db"))
+  assert(Settings.set(db, "AGENT_EFFORT", "loud"))
+  assert(Settings.set(db, "AGENT_MODEL", nil))
+  local _, _ = db:close()
+  r, a = cli({ "ask", "--new", "hello" }, KEYED, { text_reply("ok") })
+  assert(r.code == 0, r.err)
+  assert(agent_fixture.said_whole(a, 1):find('"effort":"loud"', 1, true) == nil, agent_fixture.said_whole(a, 1))
 end
 
 local function test_json_rpc_and_resume_on_the_command_line()

@@ -604,12 +604,27 @@ local function namer_for(r: Run): Agent.Namer?
   return { provider = chosen.provider, model = chosen.model, sign = chosen.sign, base_url = chosen.base }
 end
 
+--- The effort saved as the default (/effort --default), nil where none is or it is not one.
+local function saved_effort(r: Run): string?
+  local saved = env_of(r)("AGENT_EFFORT")
+  if saved == nil then return nil end
+  local ok, _ = Config.default("effort", saved)
+  if not ok then return nil end
+  return saved
+end
+
 --- The backend `got` names: --model, else `kept` (the model a session used last), else the default. A model named
 --- maker/model goes to OpenRouter by itself; --provider (or COSMIC_AGENT_PROVIDER) says it where no model is named.
 --- With only an OpenRouter key, a run that names no model goes to OpenRouter. Nil and why where it cannot be had.
 local function backend(r: Run, got: Flags.Parsed, kept?: string): Backend?, string
   local asked = got.values["--model"]
-  local name = asked or kept
+  -- Flag, then the session's last model, then the saved default (/model --default); a bad saved one is ignored.
+  local saved = env_of(r)("AGENT_MODEL")
+  if saved ~= nil then
+    local ok, _ = Config.default("model", saved)
+    if not ok then saved = nil end
+  end
+  local name = asked or kept or saved
   local named = got.values["--provider"] or r.io.env("COSMIC_AGENT_PROVIDER")
   if named == "" then named = nil end
   if named ~= nil and named ~= "anthropic" and named ~= "openrouter" then
@@ -808,7 +823,7 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
       end
     end
   end
-  local s = Agent.new({ model = model, effort = got.values["--effort"], sign = sign, base_url = base,
+  local s = Agent.new({ model = model, effort = got.values["--effort"] or saved_effort(r), sign = sign, base_url = base,
     provider = chosen.provider, namer = namer_for(r), cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
         children = got.set["--children"] == true or root_arg ~= nil, root = root_id }) .. role_brief,
@@ -1191,7 +1206,7 @@ local function switch(r: Run, s: Agent.Session, name: string): boolean, string
   local chosen, why = backend_for(r, name)
   if chosen == nil then return false, why end
   s.model, s.sign, s.base_url, s.provider = chosen.model, chosen.sign, chosen.base, chosen.provider
-  s.effort = Agent.effort(chosen.model)
+  s.effort = saved_effort(r) or Agent.effort(chosen.model)
   -- The last reply is the old API's: the next asks for no diagnosis against it.
   s.last_reply = ""
   return true, ""

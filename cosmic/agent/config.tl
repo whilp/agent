@@ -51,6 +51,8 @@ local record Config
 
   --- The most bytes of a kept config.
   MAX: integer
+
+  default: function(name: string, value: string): boolean, string
 end
 
 Config.MAX = 8192
@@ -63,7 +65,9 @@ local DEFAULT_SANDBOX <const> = "write"
 
 local function listed(list: {string}): {Json.Value}
   local out: mut {Json.Value} = {}
-  for _, item in ipairs(list) do out[#out + 1] = item end
+  for _, item in ipairs(list) do
+    out[#out + 1] = item
+  end
   return Json.array(out)
 end
 
@@ -107,6 +111,23 @@ function Config.check(c: Config.Settings): boolean, string
     if text:find("[%c]") ~= nil then return false, "a setting holds no control character" end
   end
   return true, ""
+end
+
+--- Whether `value` may be kept as the default `name` ("model" or "effort") of new sessions: true, or false and why.
+--- The effort is one of the five; a model is one word of letters, digits and `._:/-` (whether it is a model, and
+--- whether its key is set, is for the session that starts with it to say).
+function Config.default(name: string, value: string): boolean, string
+  if name == "effort" then
+    if EFFORTS[value] ~= true then return false, "effort is low, medium, high, xhigh or max" end
+    return true, ""
+  end
+  if name == "model" then
+    if value:match("^[%w._:/-]+$") == nil then
+      return false, "model is opus, sonnet, haiku, a claude- name or vendor/name"
+    end
+    return true, ""
+  end
+  return false, "no default is named " .. name
 end
 
 --- `c` as JSON, its fields in a fixed order so equal configs are equal text; nil and why where it is not well
@@ -237,8 +258,12 @@ function Config.flags(c: Config.Settings): {string}
   if c.effort ~= nil then put("--effort", c.effort) end
   if c.sandbox ~= nil then put("--sandbox", c.sandbox) end
   if c.network == true then put("--network") end
-  for _, target in ipairs(c.connect or {}) do put("--connect", target) end
-  for _, grant in ipairs(c.grants or {}) do put("--grant", grant) end
+  for _, target in ipairs(c.connect or {}) do
+    put("--connect", target)
+  end
+  for _, grant in ipairs(c.grants or {}) do
+    put("--grant", grant)
+  end
   if c.commands == true then put("--commands") end
   if c.modules ~= nil then put("--modules", c.modules) end
   if c.budget ~= nil then put("--budget", c.budget) end
@@ -330,7 +355,9 @@ function Config.apply(argv: {string}, c: Config.Settings): {string}
       out[#out + 1] = word
     end
   end
-  for _, word in ipairs(Config.flags(c)) do out[#out + 1] = word end
+  for _, word in ipairs(Config.flags(c)) do
+    out[#out + 1] = word
+  end
   return out
 end
 

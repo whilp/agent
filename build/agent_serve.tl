@@ -1674,6 +1674,42 @@ function Serve.build(options: Serve.Options): Serve.Built
     return to_log(req, "context", "<p>The session length to aim for is now " .. plural.count(n, "token") .. ".</p>")
   end
 
+  --- /model --default [name] and /effort --default [value]: the default of new sessions, shown, set or (as `reset`)
+  --- cleared. It is the AGENT_MODEL or AGENT_EFFORT setting; a flag still wins, and the session open is not changed.
+  local function saved_default(req: Web.Request, cmd: string, rest: string): Web.Response
+    local setting = if cmd == "model" then "AGENT_MODEL" else "AGENT_EFFORT" end
+    local value = options.library.value
+    local said = "/" .. cmd .. " --default"
+    if rest ~= "" then said = said .. " " .. rest end
+    if rest == "" then
+      ran(req, said)
+      local now = if value ~= nil then value(setting) else nil end
+      -- Only a value that would be taken is shown, so what is printed has no markup.
+      if now ~= nil then
+        local fit, _ = Config.default(cmd, now)
+        if not fit then now = nil end
+      end
+      local shown = if now ~= nil then now else "not set" end
+      return to_log(req, cmd, "<p>The default " .. cmd .. " is " .. shown ..
+          ". " .. said .. " &lt;" .. cmd .. "&gt; sets it; reset clears it.</p>")
+    end
+    local wanted: string? = rest
+    if rest == "reset" then
+      wanted = nil
+    else
+      local ok, why = Config.default(cmd, rest)
+      if not ok then return ui_fail(why) end
+    end
+    ran(req, said)
+    local ok, why = options.library.set(setting, wanted)
+    if not ok then return ui_fail(why) end
+    local changed = options.changed
+    if changed ~= nil then changed() end
+    local starts = "start with the built-in " .. cmd
+    if wanted ~= nil then starts = "start with " .. cmd .. " " .. wanted end
+    return to_log(req, cmd, "<p>New sessions " .. starts .. ", unless a flag says otherwise.</p>")
+  end
+
   local function ui_github(st: Serve.GithubState?, why?: string): Web.Response
     local sign_in = options.library.github
     if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
@@ -2223,6 +2259,10 @@ function Serve.build(options: Serve.Options): Serve.Built
         return ui_send(lane, "clear")
       end
       if cmd == "resume" then return ui_send(lane, "resume") end
+      local default_of = given:match("^%-%-default%s*(.-)%s*$")
+      if (cmd == "model" or cmd == "effort") and default_of ~= nil then
+        return saved_default(req, cmd, default_of)
+      end
       if cmd == "model" then
         if given:match("^%s*$") then return ui_fail("name a model") end
         if lane.view.busy then return ui_fail("wait for the turn to end to change the model") end

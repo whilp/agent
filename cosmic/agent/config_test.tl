@@ -29,6 +29,17 @@ local function test_a_bad_config_is_refused()
   assert(text == nil and bad:find("rwxc", 1, true) ~= nil, bad)
 end
 
+local function test_a_default_is_checked_as_a_config_is()
+  assert(Config.default("effort", "xhigh"))
+  local ok, why = Config.default("effort", "loud")
+  assert(not ok and why:find("effort is low", 1, true) ~= nil, why)
+  assert(Config.default("model", "anthropic/claude-haiku-4.5") and Config.default("model", "opus"))
+  ok, why = Config.default("model", "two words")
+  assert(not ok and why:find("model is", 1, true) ~= nil, why)
+  ok, why = Config.default("sandbox", "read")
+  assert(not ok and why:find("no default", 1, true) ~= nil, why)
+end
+
 local function test_flags_and_config_go_both_ways()
   local c: Config.Settings = { model = "sonnet", sandbox = "read", network = true, connect = { "a:1", "b:2" }, commands = true, budget = "cost=1" }
   local flags = Config.flags(c)

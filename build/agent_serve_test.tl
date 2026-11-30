@@ -552,6 +552,7 @@ local function keeping(store: mut {string: string}): Serve.Library
   return {
     list = LIBRARY.list,
     load = LIBRARY.load,
+    value = function(name: string): string? return store[name] end,
     settings = function(): {string: boolean}?, string
       local set: mut {string: boolean} = {}
       for name in pairs(store) do
@@ -952,6 +953,17 @@ local function test_connect_saves_a_key_and_tells_no_one_it()
     local target = ui_post(client, "/ui/do", { cmd = "context", arg = "300,000" })
     assert(target.body:find("now 300000 tokens", 1, true) ~= nil and store["CONTEXT_TARGET"] == "300000", target.body)
     assert(ui_post(client, "/ui/do", { cmd = "context", arg = "lots" }).headers["hx-retarget"] == "#notice")
+    -- /model --default and /effort --default keep the defaults of new sessions, checked as a config is.
+    local model = ui_post(client, "/ui/do", { cmd = "model", arg = "--default haiku" })
+    assert(model.body:find("start with model haiku", 1, true) ~= nil and store["AGENT_MODEL"] == "haiku", model.body)
+    local effort = ui_post(client, "/ui/do", { cmd = "effort", arg = "--default high" })
+    assert(effort.body:find("start with effort high", 1, true) ~= nil and store["AGENT_EFFORT"] == "high", effort.body)
+    assert(ui_post(client, "/ui/do", { cmd = "effort", arg = "--default loud" }).headers["hx-retarget"] == "#notice")
+    assert(ui_post(client, "/ui/do", { cmd = "model", arg = "--default a b<" }).headers["hx-retarget"] == "#notice")
+    assert(store["AGENT_EFFORT"] == "high")
+    local shown = ui_post(client, "/ui/do", { cmd = "effort", arg = "--default" })
+    assert(shown.body:find("default effort is high", 1, true) ~= nil, shown.body)
+    assert(ui_post(client, "/ui/do", { cmd = "model", arg = "--default reset" }).status == 200 and store["AGENT_MODEL"] == nil)
     local prefix = ui_post(client, "/ui/do", { cmd = "branch-prefix", arg = "cosmic-agent/" })
     assert(prefix.body:find("cosmic-agent/", 1, true) ~= nil and
         store["COSMIC_AGENT_BRANCH_PREFIX"] == "cosmic-agent/", prefix.body)
