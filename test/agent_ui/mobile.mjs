@@ -471,7 +471,7 @@ async function portrait(name) {
   await p.setViewportSize(dev.viewport);
 
   // Leaving the app and coming back: the keyboard is not left open over the page; after a while
-  // away the page loads afresh, with its log whole and once, and the draft kept.
+  // away the event stream opens afresh in place (no reload), with the log whole and once, and the draft kept.
   const setHidden = (h) => p.evaluate((hid) => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => hid });
     document.dispatchEvent(new Event("visibilitychange"));
@@ -482,13 +482,18 @@ async function portrait(name) {
   const seen = await p.locator("#log .msg.user").count();
   await setHidden(true);
   check(await p.evaluate(() => document.activeElement !== document.getElementById("text")), "leaving the app drops the composer's focus (no keyboard on return)");
-  await p.evaluate(() => { const n = Date.now; Date.now = () => n() + 60000; });
-  const gone = p.waitForEvent("load");
+  await p.evaluate(() => { const n = Date.now; Date.now = () => n() + 60000; window.__same = true; });
+  const t0 = Date.now();
+  const opened = p.waitForRequest((r) => r.url().includes("/ui/events"), { timeout: 5000 }).then(() => true, () => false);
   await setHidden(false);
-  await gone;
-  await p.waitForSelector("#link.up");
-  await p.waitForTimeout(500);
-  check(await p.locator("#log .msg.user").count() === seen, `after a long absence the page reloads with its log whole (${seen})`);
+  check(await opened, "on return the event stream is opened afresh");
+  // The stream is opened afresh, in place: no reload of the page, and the log comes back whole, once.
+  await p.waitForSelector("#link:not(.up)", { timeout: 2000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { timeout: 8000 });
+  await p.waitForFunction((n) => document.querySelectorAll("#log .msg.user").length === n, seen, { timeout: 5000 }).catch(() => {});
+  check(await p.evaluate(() => window.__same === true), `after a long absence the page is not loaded again (back in ${Date.now() - t0} ms)`);
+  await p.waitForTimeout(300);
+  check(await p.locator("#log .msg.user").count() === seen, `and its log is whole, once (${seen})`);
   check(await p.inputValue("#text") === "half a thought", "and the draft is there");
   await p.fill("#text", "");
   await p.dispatchEvent("#text", "input");

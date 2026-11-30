@@ -273,9 +273,21 @@ function wake() {
   clearTimeout(wakeTimer);
   wakeTimer = setTimeout(() => { if (link.className !== "up" && navigator.onLine !== false) reload(); }, 3000);
 }
+// The page's event stream (the sse extension makes it through htmx.createEventSource), so it can be opened afresh.
+let stream = null;
+const makeStream = htmx.createEventSource || ((url) => new EventSource(url, { withCredentials: true }));
+htmx.createEventSource = (url) => { stream = makeStream(url); return stream; };
+// A new stream, in place: the server sends a fresh one the log afresh (it clears it, then the session's end), so
+// the page needs no reload of its files. The extension opens the new one half a second after the old one fails.
+function reopen() {
+  const s = stream;
+  if (!s || typeof s.onerror !== "function") { reload(); return; }
+  s.close();
+  s.onerror(new Event("error"));
+}
 // Leaving the app: drop the composer's focus (the draft is kept), or iOS brings the keyboard back
-// over an old page on return. Coming back after a while: the event stream is surely dead and the
-// page may be stale, so load it afresh (the log replays once; the draft stays).
+// over an old page on return. Coming back after a while: the event stream is surely dead, so it is opened
+// afresh, which brings the log up to date; no reload of the page (wake() still reloads if it does not come up).
 let leftAt = 0;
 const STALE_MS = 20000;
 document.addEventListener("visibilitychange", () => {
@@ -284,7 +296,7 @@ document.addEventListener("visibilitychange", () => {
     if (document.activeElement === box) box.blur();
     return;
   }
-  if (leftAt && Date.now() - leftAt > STALE_MS) { reload(); return; }
+  if (leftAt && Date.now() - leftAt > STALE_MS) reopen();
   fit();
   setTimeout(fit, 300);
   wake();
@@ -563,13 +575,8 @@ document.body.addEventListener("htmx:afterSwap", (ev) => {
       const now = res.ok ? (await res.text()).trim() : "";
       if (now === "") return;
       if (seen !== null && now !== seen) { reload(); return; }
-      // The app's files may have come from the cache at launch: if the server's are newer than
-      // the ones this page last ran, load again once the cache has them.
-      if (seen === null) {
-        let ran = null;
-        try { ran = localStorage.getItem("agent-version"); localStorage.setItem("agent-version", now); } catch (err) { /* no storage */ }
-        if (ran !== null && ran !== now) { setTimeout(reload, 600); return; }
-      }
+      // No second load at launch for a newer file: the page names its scripts and styles by their content
+      // ("/app.js?v=<hash>"), so what it runs is what the server sent it.
       seen = now;
     } catch (err) { /* the server is restarting: try again */ }
     await new Promise((done) => setTimeout(done, 700));
