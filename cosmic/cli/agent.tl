@@ -44,11 +44,15 @@
 ---   prompts, steers and stops a turn. The server holds no key and runs no
 ---   tool; the session behind it does, held to the sandbox as every
 ---   session is. Close the page and the session goes on; reopen it and the
----   page shows what happened. Behind a proxy such as `tailscale serve`,
----   `--origin https://name` names the address the browser opens. With
----   `--socket path --login you@example.com`, serve listens at a Unix
----   socket that only the proxy reaches, and signs in that tailnet login
----   by the header `tailscale serve` sets: no token, no login URL.
+---   page shows what happened. `--reach` says how the page is reached:
+---   `local` (the default) at 127.0.0.1; `proxy`, behind a proxy you run
+---   at `--origin https://name`; `tailnet`, where serve files the
+---   machine's tailscaled Serve for the node's name itself and signs in the
+---   node owner's login (or `--login`'s) with no token. The token is kept
+---   in settings.db, so the URL stays the same from run to run, and
+---   `serve --url` prints it again (`--new-token` makes a new one).
+---   `--reach proxy --socket path --login you@example.com` serves a Unix
+---   socket that a Serve filed by hand passes requests to.
 ---   A TERM signal during a turn waits for the turn to end, up to ten
 ---   minutes, so an agent can rebuild serve and signal it, and a service
 ---   manager that restarts it goes on with the same session.
@@ -228,11 +232,14 @@ end
 local function serve_spec(): mut {string: Flags.Option}
   local spec = waiting_spec()
   spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port of the page, at 127.0.0.1 (default 8765)" }
-  spec["--origin"] = { value = "url", about = "the address a proxy in front serves the page at (https://pi.example.ts.net)" }
-  spec["--socket"] = { value = "path", about = "serve at this Unix socket (made 0600), not the port" }
+  spec["--origin"] = { value = "url", about = "the address a proxy in front serves the page at (https://pi.example.ts.net); https unless it is this machine's loopback" }
+  spec["--socket"] = { value = "path", about = "with --reach proxy: serve at this Unix socket (made 0600), not the port, for a Serve filed by hand" }
   spec["--restart-file"] = { value = "path", about = "exit after ongoing turns when this file appears; a supervisor restarts serve" }
   spec["--releases"] = { value = "dir", about = "with --restart-file: an approved restart onto a new tool copies it to <dir>/<digest>/cosmic and points <dir>/live at it (<dir>/previous at the old one)" }
-  spec["--login"] = { value = "login", about = "with --socket and --origin: sign in this tailnet login by the Tailscale-User-Login header of `tailscale serve`, with no token" }
+  spec["--login"] = { value = "logins", about = "with --reach tailnet (default: the node's owner) or --socket: sign in these tailnet logins (comma-separated) by the Tailscale-User-Login header of tailscaled's Serve, with no token" }
+  spec["--reach"] = { value = "how", about = "how the page is reached: local (the default; 127.0.0.1 with the token), proxy (behind --origin, https), or tailnet (serve files tailscaled's Serve for the node's name itself)" }
+  spec["--url"] = { about = "print the sign-in URL of the server at --port, and exit" }
+  spec["--new-token"] = { about = "with --url: make a new token and cookie, signing every page out when serve starts again" }
   spec["--assets"] = { value = "dir", about = "read the page's files from this directory (cmd/cosmic/static/agent in a checkout), so an edit shows in the browser at once, with no rebuild or restart" }
   spec["--bind"] = { value = "address", about = "the address the port is bound at (default 127.0.0.1; 0.0.0.0 in a container whose port the host publishes)" }
   spec["--manager"] = { about = "hold the meta session tight, as a session manager: the sandbox reads alone, with no network, programs or code of its own, " ..

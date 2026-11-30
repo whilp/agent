@@ -113,7 +113,7 @@ function Testing.fixture(library?: Serve.Library, origin?: string, changed?: fun
     library = library or Testing.LIBRARY,
     origin = origin,
     changed = changed,
-    login = login,
+    logins = if login ~= nil then { login } else nil end,
     sid = sid,
     assets = assets,
     events = events,

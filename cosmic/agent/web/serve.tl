@@ -14,15 +14,14 @@
 --- they arrive) is sent but not kept, so a page that loads late gets the
 --- messages and not the pieces of them.
 ---
---- Who may use the page: whoever holds the token that `serve` printed in
---- its URL. `/login?token=...` swaps the token for a cookie of this server
---- (HttpOnly, SameSite=Strict), and every other path needs that cookie,
---- but the manifest and icon, which a browser fetches without it.
+--- Who may use the page, and how it is reached (the loopback, a proxy, or
+--- the tailnet), is [`cosmic.agent.web.access`]'s: the token of the printed
+--- URL, swapped for a cookie, or a tailnet login at tailscaled's socket.
 --- A request must name this machine's loopback as its Host, and a command
 --- must come from the page itself (a custom header, and an Origin that is
 --- this server's).
 ---
---- Behind a proxy such as `tailscale serve`, `origin` names the address the
+--- Behind a proxy, or on the tailnet, `origin` names the address the
 --- browser opens (`https://pi.example.ts.net`): its host is taken as a Host
 --- too, its Origin as the page's, the printed URL is at it, and an https
 --- origin gives a Secure cookie.
@@ -56,6 +55,7 @@ local Types = require("cosmic.agent.web.types")
 local Lanes = require("cosmic.agent.web.lanes")
 local Stream = require("cosmic.agent.web.stream")
 local App = require("cosmic.agent.web.app")
+local Access = require("cosmic.agent.web.access")
 
 local record Serve
   --- What [`Serve.build`] takes.
@@ -233,7 +233,8 @@ end
 
 function Serve.main(setup: Serve.Setup): integer
   local command, port, say, origin, socket = setup.command, setup.port, setup.say, setup.origin, setup.socket
-  local token = random_text()
+  local token = setup.token or random_text()
+  local logins = setup.logins or {}
   local child: Child.Handle? = nil
   local over = false
   local guard, _ = Signal.guard()
@@ -342,7 +343,7 @@ function Serve.main(setup: Serve.Setup): integer
     port = port,
     library = setup.library,
     origin = origin,
-    login = setup.login,
+    logins = setup.logins,
     socket = socket,
     sid = setup.sid,
     assets = if setup.assets ~= nil then Serve.assets(setup.assets) else nil end,
@@ -367,6 +368,8 @@ function Serve.main(setup: Serve.Setup): integer
   end
   local served, trouble = Web.serve(built.app, {
     listeners = { listener },
+    -- `--reach tailnet`: tailscaled's Serve passes the node's name on to a private socket, beside the port.
+    tailnet = if setup.tailnet == true then { via = "serve", domain = if origin ~= nil then assert(Url.parse(origin)).host else nil end } else nil end,
     on_ready = function(_addresses: {Net.Address}, at: Net.Server)
       server = at
       if socket ~= nil then
@@ -410,15 +413,20 @@ function Serve.main(setup: Serve.Setup): integer
         at:stop()
         return
       end
-      local url = (origin or ("http://127.0.0.1:" .. tostring(port))) .. "/login?token=" .. token
-      if setup.login ~= nil then url = assert(origin) .. " (as " .. setup.login .. ")" end
+      local url = Access.url(origin, port, token)
+      local printed = setup.printed
+      if printed ~= nil then printed(origin or ("http://127.0.0.1:" .. tostring(port))) end
+      if #logins > 0 then
+        -- The token signs in a browser that is not one of the logins; `serve --url` prints it again.
+        url = assert(origin) .. " (as " .. table.concat(logins, ", ") .. ")"
+      end
       if ok then
         say("serve: open " .. url)
       else
         say("serve: open " .. url .. " and set the API key with /connect anthropic <key>: the session starts then")
       end
       local opener = setup.open
-      if opener ~= nil and setup.login == nil then
+      if opener ~= nil and #logins == 0 then
         local link = url
         -- A page open before a restart reconnects in about a second (the events' retry), and is
         -- still signed in where the sid is kept: then there is no tab to open.

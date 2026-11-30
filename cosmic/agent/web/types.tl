@@ -40,24 +40,25 @@ local record Types
     --- The kept sessions the page may show.
     library: Types.Library
     --- The origin the browser opens when it is not this machine's
-    --- loopback, as `Serve.origin` gives it.
+    --- loopback, as [`Serve.origin`] gives it.
     origin?: string
     --- Whether the session runs.
     started?: function(): boolean
     --- Called after the page sets a setting.
     changed?: function()
-    --- The tailnet login whose requests are signed in with no token, as [`Web.tailnet`]
-    --- finds it in the headers `tailscale serve` sets on a request at `socket`.
-    login?: string
+    --- The tailnet logins whose requests are signed in with no token, as [`Web.tailnet`]
+    --- finds them in the headers tailscaled's Serve sets on a request at its socket: the one
+    --- serve filed (`--reach tailnet`), or `socket` ([`cosmic.agent.web.access`]).
+    logins?: {string}
     --- The Unix socket a Serve configuration filed outside serve passes requests to
-    --- (a Tailscale Service's); it comes with `login`. Only the daemon and this user
+    --- (a Tailscale Service's); it comes with `logins`. Only the daemon and this user
     --- may reach it, or anyone could send the headers.
     socket?: string
     --- The value of the sign-in cookie. Kept from run to run (in settings.db, as
     --- `Settings.secret`), a page stays signed in when the server starts again;
     --- nil makes a new one, which signs every page out.
     sid?: string
-    --- Where the page's files are read from (`FILES`); nil for `Serve.assets`. A source
+    --- Where the page's files are read from (`FILES`); nil for [`Serve.assets`]. A source
     --- that reads a directory ([`Assets.directory`]) is dynamic: an edit to a file shows at
     --- the next request, and a page open in a browser reloads itself (`/version`).
     assets?: Assets.Source
@@ -117,7 +118,7 @@ local record Types
     held?: function(name: string): string?
     --- Keeps the secret `name` as `value`, or lets it go where nil: true, or false and why.
     hold?: function(name: string, value?: string): boolean, string
-    --- The OpenRouter models a session may use, as `Serve.models` gives them; nil where none are offered.
+    --- The OpenRouter models a session may use, as [`Serve.models`] gives them; nil where none are offered.
     models?: function(): {Json.Value}?, string
     --- What OpenRouter says of the key's budget and the account's credits ([`cosmic.agent.web.usage`]), or nil and why;
     --- the library keeps an answer for a short while. Nil where the page shows none.
@@ -148,7 +149,7 @@ local record Types
     resolve?: function(id: integer, status: string, note: string): boolean, string
   end
 
-  --- What `Serve.main` takes.
+  --- What [`Serve.main`] takes.
   record Setup
     --- `cosmic agent rpc ...`, run as the child that holds the session.
     command: {string}
@@ -167,8 +168,15 @@ local record Types
     --- A Unix socket to serve at, not the port of 127.0.0.1. It is made 0600, so only
     --- this user and root (tailscaled) reach it.
     socket?: string
-    --- As in [`Types.Options`]; it takes a socket and an origin.
-    login?: string
+    --- As in [`Types.Options`].
+    logins?: {string}
+    --- Files tailscaled's Serve for the node's name, to a private socket, beside the port
+    --- (`--reach tailnet`): it comes with `origin` and `logins`.
+    tailnet?: boolean
+    --- The secret of the printed URL, kept from run to run (settings.db); nil makes a new one each run.
+    token?: string
+    --- Keeps the origin the URL is printed at, so `serve --url` can print it again.
+    printed?: function(origin: string)
     --- As in [`Types.Options`].
     sid?: string
     --- The address the port is bound at (default 127.0.0.1): 0.0.0.0 in a container whose
@@ -182,7 +190,7 @@ local record Types
     --- Where a restart onto a new tool keeps it: `<releases>/<digest>/cosmic`, with the links `live` (what the
     --- supervisor starts) and `previous` (what it falls back to). Nil where a restart keeps the running tool.
     releases?: string
-    --- Opens the login URL in a browser, where no page has come back `Serve.OPEN_WAIT_NS`
+    --- Opens the login URL in a browser, where no page has come back [`Serve.OPEN_WAIT_NS`]
     --- after the server is up: so a restart under a page that is open opens no other.
     open?: function(url: string)
     --- As in [`Types.Options`].
@@ -198,7 +206,7 @@ local record Types
     finish: function(why: string)
     --- How many pages are reading the events now, of any live session.
     watchers: function(): integer
-    --- What the page's files are now (`Page.version`): "" where they never change (no directory).
+    --- What the page's files are now ([`Page.version`]): "" where they never change (no directory).
     version: function(): string
     --- Tells every open page that its files changed (an SSE "reload"), so it loads them again.
     files_changed: function()

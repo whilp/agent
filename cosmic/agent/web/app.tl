@@ -2,14 +2,13 @@
 --- of the page over it, and the middleware that guards and times them; and what serve feeds it (the root's lines and
 --- each child's) and asks of it (whether a turn is on, who watches, whether its files changed).
 
+local Access = require("cosmic.agent.web.access")
 local Account = require("cosmic.agent.web.account")
 local Children = require("cosmic.agent.web.children")
 local Clock = require("cosmic.clock")
 local Commands = require("cosmic.agent.web.commands")
-local Cookies = require("cosmic.web.cookies")
 local Csp = require("cosmic.web.csp")
 local Events = require("cosmic.agent.web.events")
-local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
 local Json = require("cosmic.json")
 local Keys = require("cosmic.agent.web.keys")
@@ -32,11 +31,6 @@ local version = Page.version
 local record App
 end
 
---- The paths a request without the cookie may have: the login, and the
---- manifest and icon, which a browser fetches without credentials.
-local OPEN <const>: {string: boolean} = { ["/login"] = true, ["/manifest.webmanifest"] = true, ["/icon.svg"] = true,
-  ["/icon-192.png"] = true, ["/icon-512.png"] = true, ["/icon-maskable.png"] = true }
-
 --- The paths whose requests are not timed: the page's polling and its event batches (its files, with a dot, neither).
 local UNTIMED <const>: {string: boolean} = { ["/version"] = true, ["/events/batch"] = true }
 
@@ -53,7 +47,7 @@ function App.build(options: Types.Options): Types.Built
   local files = options.assets or Page.assets()
   -- The server's state ([`cosmic.agent.web.server`]): its lanes, hub, sign-in and directory.
   local s = Server.new(options, files)
-  local hub, origin, origin_name, public, secure = s.hub, s.origin, s.origin_name, s.public, s.secure
+  local hub, origin, origin_name, public = s.hub, s.origin, s.origin_name, s.public
   local hosts: mut {string} = { "127.0.0.1", "localhost" }
   if public ~= nil then hosts[#hosts + 1] = assert(Url.parse(public)).host end
   local lanes, root, directory = s.lanes, s.root, s.directory
@@ -64,31 +58,16 @@ function App.build(options: Types.Options): Types.Built
   local function from_page(req: Web.Request): boolean return Request.from_page(s, req) end
   local not_from_page = Request.not_from_page
 
-  local function guard(inner: Web.Handler): Web.Handler
-    return function(req: Web.Request): Web.Response
-      if OPEN[req.path] == true or Request.signed_in(s, req) then return inner(req) end
-      return Web.text("this page is for the URL that `cosmic agent serve` printed\n", { status = 401 })
-    end
-  end
-
   local routes: mut {Web.Route} = {
-    Web.get("/login", function(req: Web.Request): Web.Response
-      local query, why = req:query()
-      if query == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
-      local given = Url.query_first(query, "token")
-      if given == nil or not Hash.equal(given, options.token) then
-        return Web.text("not the token that `cosmic agent serve` printed\n", { status = 403 })
-      end
-      local res = Web.redirect("/")
-      local ok, trouble = Cookies.set(res, s.cookie, s.sid, { http_only = true, secure = secure, same_site = "Strict", path = "/" })
-      if not ok then return Web.text(tostring(trouble) .. "\n", { status = 500 }) end
-      return res
-    end),
     Web.get("/version", function(_req: Web.Request): Web.Response
       return Web.text(version(files), { headers = { ["cache-control"] = "no-store" } })
     end),
   }
 
+  -- The token's login ([`cosmic.agent.web.access`]).
+  for _, r in ipairs(Access.routes(s)) do
+    routes[#routes + 1] = r
+  end
   -- The page's stream and what it posts ([`cosmic.agent.web.stream`]).
   for _, r in ipairs(Stream.routes(s)) do
     routes[#routes + 1] = r
@@ -153,12 +132,10 @@ function App.build(options: Types.Options): Types.Built
       end
     end
   end
-  if options.login ~= nil then
-    -- Who asked, from the daemon's headers at the socket alone; elsewhere nobody, and the token as before.
-    middleware[#middleware + 1] = Web.tailnet{ socket = assert(options.socket, "a login comes with a socket"),
-      required = false, whois = options.whois }
+  -- Who signs in ([`cosmic.agent.web.access`]): the tailnet's logins at its socket, else the cookie.
+  for _, one in ipairs(Access.middleware(s)) do
+    middleware[#middleware + 1] = one
   end
-  middleware[#middleware + 1] = guard
   local app = Web.app{
     routes = routes,
     middleware = middleware,

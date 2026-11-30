@@ -43,7 +43,51 @@ local github_user = Base.github_user
 --- to the sandbox the line names, as any rpc is.
 --- The options of `serve` alone, which its rpc child is not given.
 local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true, ["--restart-file"] = true, ["--releases"] = true,
-  ["--manager"] = true }
+  ["--manager"] = true, ["--reach"] = true, ["--url"] = true, ["--new-token"] = true }
+
+--- Of [`SERVE_ONLY`], the options that take no value.
+local SERVE_BARE <const>: {string: boolean} = { ["--open"] = true, ["--manager"] = true, ["--url"] = true, ["--new-token"] = true }
+
+--- A new secret: 24 random bytes as base64url.
+local function new_secret(): string
+  return Codec.base64url(assert(Rand.entropy(24)))
+end
+
+--- `serve --url`: the sign-in URL of the server at `port`, from settings.db; with `fresh`, a new token and cookie
+--- first, which sign every page out once serve starts again.
+local function print_url(r: Run, port: integer, fresh: boolean): integer
+  local Access = require("cosmic.agent.web.access")
+  local path, why = settings_path(r)
+  if path == nil then
+    r.complain("serve: --url: " .. why)
+    return REFUSED
+  end
+  local db, open_why = Settings.open(path)
+  if db == nil then
+    r.complain("serve: --url: " .. open_why)
+    return REFUSED
+  end
+  local p = tostring(port)
+  if fresh then
+    local ok, keep_why = Settings.keep(db, "serve-token:" .. p, new_secret())
+    if ok then ok, keep_why = Settings.keep(db, "serve-sid:" .. p, new_secret()) end
+    if not ok then
+      local _, _ = db:close()
+      r.complain("serve: --new-token: " .. keep_why)
+      return REFUSED
+    end
+  end
+  local token, _ = Settings.kept(db, "serve-token:" .. p)
+  local origin, _ = Settings.kept(db, "serve-origin:" .. p)
+  local _, _ = db:close()
+  if token == nil then
+    r.complain("serve: no server at port " .. p .. " has kept a token yet: start serve first")
+    return REFUSED
+  end
+  r.io.out(Access.url(origin, port, token))
+  if fresh then r.complain("serve: a new token; pages sign out when serve starts again") end
+  return 0
+end
 
 --- What the root of `serve --manager` is held to, whatever flags it was given: a sandbox that reads alone, no
 --- network, no programs, no code of its own to load, no more paths or targets than the working directory.
@@ -65,16 +109,21 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     end
     origin = normal
   end
-  local socket, login = got.values["--socket"], got.values["--login"]
-  if login ~= nil and (socket == nil or origin == nil) then
-    -- Over a port, any local process could send the header that names the login.
-    r.complain("serve: --login takes --socket and --origin: only a socket that the proxy alone reaches makes its header true")
+  if got.set["--url"] == true then return print_url(r, port, got.set["--new-token"] == true) end
+  if got.set["--new-token"] == true then
+    r.complain("serve: --new-token goes with --url")
     return REFUSED
   end
-  if got.values["--bind"] ~= nil and socket ~= nil then
-    r.complain("serve: --bind is for the port, and --socket takes its place")
+  -- How the page is reached, and who signs in with no token ([`cosmic.agent.web.access`]).
+  local Access = require("cosmic.agent.web.access")
+  local plan, plan_why = Access.plan({ reach = got.values["--reach"], origin = origin, bind = got.values["--bind"],
+    socket = got.values["--socket"], login = got.values["--login"] }, Access.probe)
+  if plan == nil then
+    r.complain("serve: " .. plan_why)
     return REFUSED
   end
+  if plan.note ~= "" then r.complain(plan.note) end
+  origin = plan.origin
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("serve: this program: " .. tostring(missing))
@@ -87,7 +136,7 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     i = i + 1
     local name = word:match("^(%-%-[%w-]+)=") or word
     if name == word and SERVE_ONLY[word] == true then
-      if word ~= "--open" and word ~= "--manager" then i = i + 1 end
+      if SERVE_BARE[word] ~= true then i = i + 1 end
     elseif SERVE_ONLY[name] ~= true then
       command[#command + 1] = word
     end
@@ -303,19 +352,31 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     env = function(): function(name: string): string? return env_of(r) end,
     github = github,
   }
-  -- The cookie's value is kept, so a page stays signed in from run to run: one per port, as the cookie is.
-  local sid: string? = nil
+  -- The cookie's value and the URL's token are kept, so a page stays signed in from run to run, and the printed URL
+  -- stays the same: one of each per port, as the cookie is.
+  local sid, token: string?, string? = nil, nil
   local kept_path, _ = settings_path(r)
   if kept_path ~= nil then
     local db, _ = Settings.open(kept_path)
     if db ~= nil then
-      local made, why = Settings.secret(db, "serve-sid:" .. tostring(port), function(): string
-        return Codec.base64url(assert(Rand.entropy(24)))
-      end)
-      local _, _ = db:close()
+      local made, why = Settings.secret(db, "serve-sid:" .. tostring(port), new_secret)
       if made == nil then r.complain("serve: the sign-in is new each run: " .. why) end
       sid = made
+      local kept_token, token_why = Settings.secret(db, "serve-token:" .. tostring(port), new_secret)
+      if kept_token == nil then
+        r.complain("serve: the URL's token is new each run: " .. token_why)
+      end
+      token = kept_token
+      local _, _ = db:close()
     end
+  end
+  -- Where the URL was printed, so `serve --url` prints it again.
+  local function printed(at: string)
+    if kept_path == nil then return end
+    local db, _ = Settings.open(kept_path)
+    if db == nil then return end
+    local _, _ = Settings.keep(db, "serve-origin:" .. tostring(port), at)
+    local _, _ = db:close()
   end
   local open: function(url: string)? = nil
   if got.set["--open"] == true then
@@ -342,7 +403,8 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   return Page.main{
     events = events,
     command = command, child = child, port = port, say = r.complain, library = library, origin = origin,
-    socket = socket, login = login, sid = sid, open = open, bind = got.values["--bind"], assets = got.values["--assets"],
+    socket = plan.socket, logins = plan.logins, tailnet = plan.tailnet, token = token, printed = printed, sid = sid,
+    open = open, bind = plan.bind, assets = got.values["--assets"],
     restart_file = got.values["--restart-file"],
     releases = got.values["--releases"],
     ready = function(): boolean

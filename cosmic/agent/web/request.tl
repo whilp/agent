@@ -3,7 +3,6 @@
 --- move to another session). Each takes the server's state ([`cosmic.agent.web.server`]) where it needs it.
 
 local Cookies = require("cosmic.web.cookies")
-local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local Lane = require("cosmic.agent.web.lane")
@@ -68,17 +67,6 @@ function Request.from_page(s: Server, req: Web.Request): boolean
   if req:header("x-agent-ui") ~= "1" then return false end
   local from = req:header("origin")
   return from ~= nil and (from == s.origin or from == s.origin_name or from == s.public)
-end
-
---- Whether a request is signed in: by the tailnet login the server takes, else by the sign-in cookie.
-function Request.signed_in(s: Server, req: Web.Request): boolean
-  local login = s.options.login
-  if login ~= nil then
-    local who = Web.who(req).tailnet
-    if who ~= nil and Hash.equal(who.login_name, login) then return true end
-  end
-  local given = Cookies.parse(req:header("cookie"))[s.cookie]
-  return given ~= nil and Hash.equal(given, s.sid)
 end
 
 --- The session a request names: its `x-agent-session` header, else its `s` query; nil where it names none.
