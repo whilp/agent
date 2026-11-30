@@ -603,6 +603,8 @@ if (process.env.SERVE_MATCH) {
     await p.keyboard.type(query);
     await p.waitForFunction((r) => document.querySelector("#slash .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(async () => console.log("DBG", query, p.url(), await p.locator("#slash").innerHTML()));
     await p.keyboard.press("Enter");
+    // Its run is done when its row goes (the row hears the answer's events, such as the new key table).
+    await p.waitForFunction(() => !document.querySelector("#slash .item"), null, { timeout: 5000 }).catch(() => {});
   };
   const note = (text) => p.waitForFunction((t) => new RegExp(t, "i").test(document.getElementById("model-chip").textContent), text, { timeout: 8000 }).then(() => true, () => false);
   await p.goto(origin + "/");
@@ -907,6 +909,8 @@ if (process.env.SERVE_MATCH) {
     await p.keyboard.type(query);
     await p.waitForFunction((r) => document.querySelector("#slash .item")?.textContent.includes(r), row, { timeout: 8000 }).catch(() => {});
     await p.keyboard.press("Enter");
+    // Its run is done when its row goes (the row hears the answer's events, such as the new key table).
+    await p.waitForFunction(() => !document.querySelector("#slash .item"), null, { timeout: 5000 }).catch(() => {});
   };
   await runLine("/keys down C-j ArrowDown", "/keys down C-j ArrowDown");
   const served = () => p.evaluate(async () => (await fetch("/keys.js", { cache: "no-store" })).text());

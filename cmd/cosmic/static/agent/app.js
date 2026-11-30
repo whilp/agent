@@ -727,7 +727,11 @@ function line(text) {
 }
 function unstash() { const s = stash; stash = null; draft(s || ""); }
 function fill(row) { draft(row.dataset.fill); box.focus(); caretEnd(); slashShow(); }
-async function slashShow() {
+// The rows' latest fetch: Tab or Enter pressed while it is out waits for its rows, so a fast "/cl" Tab
+// completes from the rows of "/cl", not of "/c".
+let slashNow = null;
+function slashShow() { slashNow = slashFetch(); return slashNow; }
+async function slashFetch() {
   if (secretFor) { slashClose(); return; }
   const query = slashQuery();
   if (query === null || val() === slashShut) { slashClose(); return; }
@@ -744,6 +748,7 @@ async function slashShow() {
   if (n !== slashAsked || html === null || slashQuery() === null || slash.querySelector(".htmx-request")) return;
   if (html.trim() === "") { slashClose(); return; }
   htmx.swap(slash, html, { swapStyle: htmx.config.defaultSwapStyle });
+  slash.dataset.q = query;
   if (!slashRows().length) { slashClose(); return; }
   slash.hidden = false;
   form.classList.add("picking");
@@ -753,6 +758,13 @@ box.addEventListener("input", slashShow);
 box.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== box && !slash.matches(":hover")) slashClose(); }, 150));
 box.addEventListener("keydown", (ev) => {
   if (slash.hidden || ev.isComposing) return;
+  if ((ev.key === "Tab" || ev.key === "Enter") && !ev.shiftKey && slashNow && slash.dataset.q !== slashQuery()) {
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    const wait = slashNow, key = ev.key;
+    slashNow = null;
+    wait.then(() => box.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    return;
+  }
   const n = slashRows().length;
   const ctrl = ev.ctrlKey && !ev.metaKey && !ev.altKey;
   let used = true;
