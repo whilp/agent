@@ -17,7 +17,7 @@
 --- An App's installation token is narrowed to the origin repository, with Contents and Pull requests to write, and
 --- made again before its hour ends. Every branch pushed starts with COSMIC_AGENT_BRANCH_PREFIX (`agent/` where it
 --- is not set), which ends with `/`, and is not the origin's default branch. A branch is made new, or moved forward
---- from what this session pushed to it: never forced.
+--- from what this session pushed to it or fetched from it: never forced.
 ---
 ---     local forge = assert(AgentGithub.from(Env.get))
 ---     if forge then
@@ -239,7 +239,9 @@ function AgentGithub.user(saved: AgentGithub.Saved, client_id: string, opts: Git
     local held = if text ~= nil then GithubDevice.decode(text) else nil end
     if held == nil then return refuse("no GitHub user is signed in: sign in again in /settings") end
     if not GithubDevice.stale(held) then return held.token end
-    if held.refresh == nil then return refuse("the GitHub token ended and has no refresh token: sign in again") end
+    if held.refresh == nil then
+      return refuse("the GitHub token ended and has no refresh token: sign in again")
+    end
     local made, why = GithubDevice.refresh(client_id, held.refresh, opts)
     if made == nil then
       local again = saved.read()
@@ -282,9 +284,10 @@ local function default_branch(repo: Git.Repo): (string) | (nil, Failure)
   return name
 end
 
---- Pushes HEAD of `repo` to its origin as `branch`: a new branch, or one this session pushed, moved forward. Refused
---- where the branch does not start with the prefix, where it exists on the remote and this session did not push it,
---- where it is the origin's default branch, or where HEAD does not descend from what this session pushed to it.
+--- Pushes HEAD of `repo` to its origin as `branch`: a new branch, or one moved forward from what this session pushed to
+--- it or fetched from it (`refs/remotes/origin/<branch>`). Refused where the branch does not start with the prefix,
+--- where it exists on the remote and this session neither pushed nor fetched it, where it is the origin's default
+--- branch, or where HEAD does not descend from the commit pushed or fetched. Never forced.
 function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: string): (AgentGithub.Pushed) | (nil, Failure)
   local why_not = refused_branch(forge, branch)
   if why_not ~= nil then return refuse(why_not) end
@@ -298,6 +301,21 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   if head == nil then return nil, head_why end
   if head == false then return refuse("HEAD has no commit to push") end
   local old = forge.pushed[branch]
+  if old == nil then
+    -- A branch this session did not push is moved only from the tip it fetched ([`Host.git_fetch`]): the push is
+    -- then a compare-and-swap against that commit, which the remote refuses if the branch has moved since. With
+    -- no fetched tip, the push says the branch is new, and the remote refuses it where it exists.
+    local tip, _ = repo:rev("refs/remotes/origin/" .. branch)
+    if tip ~= nil then
+      local base, base_why = repo:merge_base(tip, head)
+      if base == nil then return nil, base_why end
+      if base ~= tip then
+        return refuse("HEAD does not descend from " .. tip .. ", which this session fetched from " .. branch ..
+            ": merge it first, or push to a new branch")
+      end
+      old = tip
+    end
+  end
   if old ~= nil and old ~= head then
     local base, base_why = repo:merge_base(old, head)
     if base == nil then return nil, base_why end
@@ -314,7 +332,7 @@ function AgentGithub.push(forge: AgentGithub.Forge, repo: Git.Repo, branch: stri
   if done == nil then
     if forge.user == true then
       return refuse(tostring(push_why) .. " (where the a-cosmic-agent App is not installed on " .. remote.owner .. "/" ..
-        remote.name .. ", the person installs it: /settings shows how, or " .. AgentGithub.INSTALL .. ")")
+          remote.name .. ", the person installs it: /settings shows how, or " .. AgentGithub.INSTALL .. ")")
     end
     return nil, push_why
   end

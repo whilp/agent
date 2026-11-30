@@ -168,6 +168,25 @@ local function test_push_makes_a_branch_and_moves_it_forward(tmp: string)
   assert(got == nil and tostring(why):find("agent/y", 1, true) ~= nil, tostring(why))
 end
 
+--- A branch the session did not push is moved forward from the tip it fetched, as a compare-and-swap on that commit;
+--- HEAD that does not descend from the fetched tip is refused before the remote is reached.
+local function test_push_moves_a_fetched_branch_forward_from_its_fetched_tip(tmp: string)
+  local repo = scratch(tmp, ORIGIN)
+  assert(Fs.mkdirs(repo.commondir .. "/refs/remotes/origin/agent"))
+  assert(Fs.write(repo.commondir .. "/refs/remotes/origin/agent/y", SECOND .. "\n"))
+  local sent: mut {string} = {}
+  local forge = forge_of({ advertised({ { "refs/heads/agent/y", SECOND } }), reported("refs/heads/agent/y") }, sent)
+  local pushed = assert(AgentGithub.push(forge, repo, "agent/y"))
+  assert(pushed.oid == THIRD, pushed.oid)
+  assert(sent[2]!:find(SECOND .. " " .. THIRD .. " refs/heads/agent/y", 1, true) ~= nil, sent[2]!)
+  -- A fetched tip HEAD does not descend from: refused with nothing sent.
+  assert(Fs.write(repo.gitdir .. "/HEAD", SECOND .. "\n"))
+  assert(Fs.write(repo.commondir .. "/refs/remotes/origin/agent/w", THIRD .. "\n"))
+  local moved = assert(Git.open(repo.worktree!))
+  local got, why = AgentGithub.push(forge_of({}), moved, "agent/w")
+  refused(got, why, "HEAD does not descend from " .. THIRD .. ", which this session fetched from agent/w")
+end
+
 --- A branch outside the prefix, the prefix alone, a name git refuses, a repository with no GitHub origin, and the
 --- origin's default branch, are refused before anything is sent.
 local function test_push_refuses_before_sending(tmp: string)

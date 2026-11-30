@@ -859,8 +859,9 @@ function Host.git_commit(message: string): string
 end
 
 --- Pushes HEAD to the branch `branch` of the origin on GitHub, which starts with the agent's branch prefix
---- (`agent/`): a new branch, or one this session pushed, moved forward, never forced. Raises where it refuses, or
---- where no GitHub credential is set.
+--- (`agent/`): a new branch, or one moved forward from what this session pushed to it or fetched from it
+--- ([`Host.git_fetch`]; HEAD must descend from that commit), never forced. Raises where it refuses, or where no
+--- GitHub credential is set.
 function Host.git_push(branch: string): Host.Pushed
   local got, why = Host.call("git.push", { branch = branch })
   local fields, _ = Json.to_object(got)
