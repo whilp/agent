@@ -262,6 +262,10 @@ local record Serve
     finish: function(why: string)
     --- How many pages are reading the events now, of any live session.
     watchers: function(): integer
+    --- What the page's files are now ([`Page.version`]): "" where they never change (no directory).
+    version: function(): string
+    --- Tells every open page that its files changed (an SSE "reload"), so it loads them again.
+    files_changed: function()
     --- Adds a live session but the meta session, whose commands go to `send`: what takes its lines. `parent` is not
     --- used, `task` is what it was asked first; `close` ends its process, which puts it to sleep.
     lane: function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
@@ -298,6 +302,8 @@ local record Serve
   DRAIN_NS: integer
   --- How long a child session the page starts has to name its session.
   START_NS: integer
+  --- How often the page's files are read for an edit, where they come from a directory.
+  FILES_POLL_NS: integer
   --- Waits while `still()` is true, for at most `limit_ns`: true where it ended, false where the time ran out.
   drain: function(still: function(): boolean, limit_ns: integer): boolean
 
@@ -338,6 +344,7 @@ Serve.LINGER_NS = 500 * 1000 * 1000
 Serve.OPEN_WAIT_NS = 3 * 1000 * 1000 * 1000
 Serve.DRAIN_NS = 10 * 60 * 1000 * 1000 * 1000
 Serve.START_NS = Children.START_NS
+Serve.FILES_POLL_NS = 700 * 1000 * 1000
 
 --- How often a drain looks again for the turn's end.
 local DRAIN_STEP_NS <const> = 100 * 1000 * 1000
@@ -1775,6 +1782,12 @@ function Serve.build(options: Serve.Options): Serve.Built
     end,
     -- Every topic: one a live session, and one a page.
     watchers = function(): integer return hub:subscribers() end,
+    version = function(): string return version(files) end,
+    files_changed = function()
+      for id, _ in pairs(pages) do
+        page_publish(id, { event = "reload", data = "files" })
+      end
+    end,
     lane = function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed
       local lane = new_lane(send, parent, task, close)
       return {
@@ -1970,6 +1983,20 @@ function Serve.main(setup: Serve.Setup): integer
           while not over and not stopping do
             local _, _ = Clock.sleep(Clock.seconds(2))
             local _, _ = Events.flush(kept_events)
+          end
+        end)
+      end
+      if built.version() ~= "" then
+        -- The page's files read from a directory (serve --assets): an edit to one reloads every open page.
+        Poll.spawn(function()
+          local seen = built.version()
+          while not over and not stopping do
+            local _, _ = Clock.sleep(Serve.FILES_POLL_NS)
+            local now = built.version()
+            if now ~= seen then
+              seen = now
+              built.files_changed()
+            end
           end
         end)
       end

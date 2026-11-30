@@ -544,6 +544,22 @@ local function test_a_page_read_from_a_directory_shows_an_edit_and_says_so(tmp: 
     assert(Fs.write(tmp .. "/app.js", "two"))
     assert(get(client, "/app.js").body == "two")
     assert(get(client, "/version").body ~= before)
+    -- An open page is told (an SSE "reload"), so it loads the files again.
+    assert(fx.built.version() == get(client, "/version").body)
+    local body = assert(get(client, "/ui/events", { stream = true }).stream)
+    local text = ""
+    while text:find('id="page"', 1, true) == nil do
+      local chunk, why = body:read()
+      assert(chunk is string, tostring(why) .. ": " .. text)
+      text = text .. chunk
+    end
+    fx.built.files_changed()
+    while text:find("event: reload", 1, true) == nil do
+      local chunk, why = body:read()
+      assert(chunk is string, tostring(why) .. ": " .. text)
+      text = text .. chunk
+    end
+    assert(body:close())
   end)
 end
 
@@ -555,7 +571,7 @@ local function test_a_page_of_no_directory_has_no_version()
   local fx = fixture(nil, nil, nil, nil, nil, Assets.memory(files))
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    assert(get(client, "/version").body == "")
+    assert(get(client, "/version").body == "" and fx.built.version() == "")
     assert(get(client, "/").body == "index.html")
   end)
 end

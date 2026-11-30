@@ -220,7 +220,13 @@ function resync(why) {
 document.body.addEventListener("htmx:sseOpen", (ev) => {
   openAt = Date.now();
   const source = ev.detail && ev.detail.source;
-  if (source && !source.agentReset) { source.agentReset = true; source.addEventListener("reset", () => resync("reset")); }
+  if (source && !source.agentReset) {
+    source.agentReset = true;
+    source.addEventListener("reset", () => resync("reset"));
+    // The page's files changed (serve --assets, an edit): load them again. The page names its scripts and styles by
+    // their content, so what it runs is what the server sent it.
+    source.addEventListener("reload", () => reload());
+  }
 });
 document.body.addEventListener("htmx:sseBeforeMessage", () => { inEvent = true; setTimeout(() => { inEvent = false; }); });
 document.body.addEventListener("htmx:oobErrorNoTarget", () => { if (inEvent && Date.now() - openAt > 3000) resync("missing"); });
@@ -535,25 +541,6 @@ document.body.addEventListener("htmx:afterSwap", (ev) => {
   if (t.id === "log" && ev.detail.elt && ev.detail.elt.closest && ev.detail.elt.closest("#slash")) { stuck = true; scroller.scrollTop = scroller.scrollHeight; }
   if (t.id === "past") { $("past").scrollTop = 0; stuck = true; scroller.scrollTop = scroller.scrollHeight; }
 });
-
-// Where the page's files are read from a directory (serve --assets), an edit to one reloads the page.
-(async function watch() {
-  let seen = null;
-  for (;;) {
-    try {
-      const res = await fetch("/version", { cache: "no-store" });
-      // A proxy's 502 while the server restarts is not an answer: ask again.
-      if (res.status >= 500) throw new Error(String(res.status));
-      const now = res.ok ? (await res.text()).trim() : "";
-      if (now === "") return;
-      if (seen !== null && now !== seen) { reload(); return; }
-      // No second load at launch for a newer file: the page names its scripts and styles by their content
-      // ("/app.js?v=<hash>"), so what it runs is what the server sent it.
-      seen = now;
-    } catch (err) { /* the server is restarting: try again */ }
-    await new Promise((done) => setTimeout(done, 700));
-  }
-})();
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
