@@ -43,7 +43,6 @@ local Line = require("cosmic.agent.web.line")
 local Palette = require("cosmic.agent.web.palette")
 local Usage = require("cosmic.agent.web.usage")
 local Events = require("cosmic.agent.web.events")
-local OpenrouterAuth = require("cosmic.openrouter_auth")
 local View = require("cosmic.agent.web.view")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
@@ -51,6 +50,7 @@ local Facts = require("cosmic.agent.web.facts")
 local Lane = require("cosmic.agent.web.lane")
 local Page = require("cosmic.agent.web.page")
 local Nav = require("cosmic.agent.web.nav")
+local Account = require("cosmic.agent.web.account")
 local FILES = Page.FILES
 local PREFS = Page.PREFS
 local prefs_of = Page.prefs_of
@@ -149,19 +149,8 @@ local record Serve
   --- Where the GitHub sign-in stands, as the settings show it ([`View.github`]).
   type GithubState = View.GithubState
 
-  --- The GitHub sign-in by the device flow ([`cosmic.github_device`]): the token is kept in settings.db and never
-  --- reaches the page.
-  record GithubSignIn
-    --- Where things stand; `fresh` asks GitHub again in place of a recent answer.
-    state: function(fresh?: boolean): Serve.GithubState
-    --- Starts a sign-in: a code to show, or nil and why.
-    start: function(): Serve.GithubState?, string
-    --- Asks GitHub once whether the code was entered (no more often than it allows): where things stand, or nil
-    --- and why (the code expired, say).
-    poll: function(): Serve.GithubState?, string
-    --- Signs out, or ends a sign-in that waits: true, or false and why.
-    logout: function(): boolean, string
-  end
+  --- The GitHub sign-in by the device flow ([`cosmic.agent.web.account`]).
+  type GithubSignIn = Account.GithubSignIn
 
   --- What the page reads of the kept sessions: the newest of this
   --- directory, and one by its id. Each is nil and why where it cannot.
@@ -1347,13 +1336,6 @@ function Serve.build(options: Serve.Options): Serve.Built
     return to_log(req, cmd, "<p>New sessions " .. starts .. ", unless a flag says otherwise.</p>")
   end
 
-  local function ui_github(st: Serve.GithubState?, why?: string): Web.Response
-    local sign_in = options.library.github
-    if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
-    local shown = st or sign_in.state()
-    return ui_html(View.github(shown, if st == nil then why else nil end))
-  end
-
   --- A kept session as the page shows it, read only, by its id as the URL gives it.
   saved_log = function(id: integer): Sessions.Loaded?, {Json.Value}, string
     local loaded, why = options.library.load(id)
@@ -1811,94 +1793,8 @@ function Serve.build(options: Serve.Options): Serve.Built
       local lane = lane_of(req) or root
       return ui_html(View.palette(Palette.items(palette_input(req, q, lane, theme_of(req))), q))
     end),
-    Web.get("/ui/balance", function(_req: Web.Request): Web.Response
-      -- The composer bar's short form: empty where it is not known (no key, no network), so the bar shows nothing.
-      local read = options.library.usage
-      local info: Usage.Info? = nil
-      if read ~= nil then
-        local got, _ = read()
-        info = got
-      end
-      local budget = if info ~= nil then Usage.percent(info) else nil end
-      local left = if info ~= nil then Usage.short(info) else nil end
-      -- The budget indicator, out of band; the context and the cache come with the session's header.
-      return ui_html(View.budget(budget, left))
-    end),
-    Web.get("/ui/openrouter/start", function(_req: Web.Request): Web.Response
-      -- A sign-in: the browser goes to OpenRouter, which sends it back to /openrouter/callback with a code.
-      local verifier, why = OpenrouterAuth.verifier()
-      if verifier == nil then
-        return Web.text("OpenRouter: " .. tostring(why) .. "\n", { status = 500 })
-      end
-      local text, ebad = Json.encode({ verifier = verifier, ["until"] = Clock.now_ns() // Clock.seconds(1) + 600 })
-      if text == nil then
-        return Web.text("OpenRouter: " .. tostring(ebad) .. "\n", { status = 500 })
-      end
-      local ok, hold_why = openrouter_hold(text)
-      if not ok then
-        return Web.text("OpenRouter: the sign-in is not kept: " .. hold_why .. "\n", { status = 500 })
-      end
-      return Web.redirect(OpenrouterAuth.url((public or origin_name) .. "/openrouter/callback", verifier), { status = 302 })
-    end),
-    Web.get("/openrouter/callback", function(req: Web.Request): Web.Response
-      local query, _ = req:query()
-      local code = if query ~= nil then Url.query_first(query, "code") else nil end
-      local waits = openrouter_held()
-      local _, _ = openrouter_hold(nil)
-      local object = if waits ~= nil then Json.decode_object(waits) else nil end
-      local verifier = if object ~= nil then Json.string_of(object["verifier"]) else nil end
-      local ends = if object ~= nil then Json.integer_of(object["until"]) else nil end
-      -- A code this server did not ask for (or one that came late) is not traded: the verifier is what proves it.
-      if verifier == nil or ends == nil or Clock.now_ns() // Clock.seconds(1) > ends then
-        return Web.text("no OpenRouter sign-in waits here: start one again with /connect openrouter\n", { status = 400 })
-      end
-      if code == nil or code == "" then
-        return Web.text("OpenRouter sent no code\n", { status = 400 })
-      end
-      local key, why = OpenrouterAuth.exchange(code, verifier, { timeout_ns = Clock.seconds(30) })
-      if key == nil then return Web.text(tostring(why) .. "\n", { status = 502 }) end
-      local ok, set_why = options.library.set("OPENROUTER_API_KEY", key)
-      if not ok then
-        return Web.text("the key is not kept: " .. set_why .. "\n", { status = 500 })
-      end
-      local changed = options.changed
-      if changed ~= nil then changed() end
-      return Web.redirect("/")
-    end),
-    Web.post("/ui/github/start", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a GitHub sign-in") end
-      local sign_in = options.library.github
-      if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
-      local st, why = sign_in.start()
-      return ui_github(st, why)
-    end),
-    Web.post("/ui/github/poll", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a GitHub sign-in") end
-      local sign_in = options.library.github
-      if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
-      local st, why = sign_in.poll()
-      if st ~= nil and st.state == "in" then
-        local changed = options.changed
-        if changed ~= nil then changed() end
-      end
-      return ui_github(st, why)
-    end),
-    Web.post("/ui/github/check", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a GitHub check") end
-      local sign_in = options.library.github
-      if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
-      return ui_github(sign_in.state(true))
-    end),
-    Web.post("/ui/github/logout", function(req: Web.Request): Web.Response
-      if not from_page(req) then return not_from_page("a GitHub sign-out") end
-      local sign_in = options.library.github
-      if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
-      local ok, why = sign_in.logout()
-      return ui_github(nil, if ok then "Signed out." else why end)
-    end),
   }
 
-  -- The key table, with the reader's keys from the AGENT_KEYS setting, as a script app.js finds already run.
   -- The page's events and what they say ([`cosmic.agent.web.events`]).
   for _, r in ipairs(Events.routes{
     store = store, files = files, origins = { origin, origin_name, public or origin },
@@ -1917,6 +1813,15 @@ function Serve.build(options: Serve.Options): Serve.Built
   }) do
     routes[#routes + 1] = r
   end
+  -- The account's: the budget, and the OpenRouter and GitHub sign-ins ([`cosmic.agent.web.account`]).
+  for _, r in ipairs(Account.routes{
+    usage = options.library.usage, github = options.library.github, set = options.library.set, changed = options.changed,
+    back = public or origin_name, hold = openrouter_hold, held = openrouter_held,
+    from_page = from_page, not_from_page = not_from_page, ui_fail = ui_fail, ui_html = ui_html,
+  }) do
+    routes[#routes + 1] = r
+  end
+  -- The key table, with the reader's keys from the AGENT_KEYS setting, as a script app.js finds already run.
   routes[#routes + 1] = Web.get("/keys.js", function(_req: Web.Request): Web.Response
     return Web.text(Keys.script(keys_value()),
       { headers = { ["content-type"] = "text/javascript; charset=utf-8", ["cache-control"] = "no-store" } })
