@@ -8,7 +8,9 @@ local Events = require("cosmic.agent.web.events")
 local Facts = require("cosmic.agent.web.facts")
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
+local Htmx = require("cosmic.web.htmx")
 local Lane = require("cosmic.agent.web.lane")
+local Line = require("cosmic.agent.web.line")
 local Markdown = require("cosmic.markdown")
 local Request = require("cosmic.agent.web.request")
 local Server = require("cosmic.agent.web.server")
@@ -322,6 +324,46 @@ function Lanes.lane_for(s: Server, req: Web.Request): Lane?
     end
   end
   return nil
+end
+
+--- /connect's services ([`Line.SERVICES`]): the settings that keep a secret, each cut out of what the log shows.
+local SECRETS <const>: {Line.Service} = Line.SERVICES
+
+--- A function's result as the log shows it, kept with the lane's events so a page that loads afresh shows it too.
+--- No secret is kept or shown: the saved ones (/connect's) are cut out of it, whatever made it.
+function Lanes.fn_html(s: Server, req: Web.Request, name: string, body: string): string
+  local value = s.options.library.value
+  if value ~= nil then
+    for _, spec in ipairs(SECRETS) do
+      local secret = value(spec.setting)
+      if secret ~= nil and #secret >= 8 then
+        local at = body:find(secret, 1, true)
+        while at ~= nil do
+          body = body:sub(1, at - 1) .. "(a secret)" .. body:sub(at + #secret)
+          at = body:find(secret, at, true)
+        end
+      end
+    end
+  end
+  -- The lane's view keeps the run of function rows: the newest open, the ones before it folded.
+  local lane = Request.lane_of(s, req)
+  local html = if lane ~= nil then View.fn_add(lane.view, name, body) else View.fn(name, body) end
+  if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
+  if lane ~= nil then
+    -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.
+    if #lane.kept.events >= Lanes.KEPT or lane.kept.total + #html > Lanes.KEPT_BYTES then
+      lane.kept, lane.cut, lane.cut_open = Server.new_kept(), lane.saved, lane.view.open
+    end
+    Lanes.keep(lane.kept, { event = "log", data = html })
+  end
+  return html
+end
+
+function Lanes.to_log(s: Server, req: Web.Request, name: string, body: string): Web.Response
+  local res = Request.html(Lanes.fn_html(s, req, name, body))
+  local ok, _ = Htmx.apply(res, { retarget = "#log", reswap = "beforeend" })
+  if not ok then return Request.fail("the log") end
+  return res
 end
 
 return Lanes

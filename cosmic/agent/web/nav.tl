@@ -1,6 +1,6 @@
 --- The routes that move between sessions and show them: the session list and a session's info, a kept session's
 --- view, Ctrl+1..9's slots and the steps between them, /go, a project's page and a session's own URL. Each answers
---- from the server's state and what serve lends it ([`Nav.Deps`]); serve adds them to its routes.
+--- from the server's state; serve adds them to its routes.
 
 local Clock = require("cosmic.clock")
 local Htmx = require("cosmic.web.htmx")
@@ -8,6 +8,10 @@ local Lane = require("cosmic.agent.web.lane")
 local Page = require("cosmic.agent.web.page")
 local Request = require("cosmic.agent.web.request")
 local Server = require("cosmic.agent.web.server")
+local Json = require("cosmic.json")
+local Lanes = require("cosmic.agent.web.lanes")
+local Palette = require("cosmic.agent.web.palette")
+local Stream = require("cosmic.agent.web.stream")
 local Url = require("cosmic.url")
 local View = require("cosmic.agent.web.view")
 local Web = require("cosmic.web")
@@ -17,19 +21,12 @@ local id_of = Lane.id_of
 local page = Page.render
 local prefs_of = Page.prefs_of
 
+
+--- The first project's id ([`Sessions.HOME`]): the one a session the store names no project of is in.
+local HOME <const> = 1
+
 local record Nav
   --- What serve lends the routes beyond its state: its own helpers.
-  record Deps
-    asleep: function(p?: integer): {Sessions.Summary}
-    --- A live session's page as it first paints, its log in it ([`Page.Painted`]).
-    first_paint: function(n?: integer): Page.Painted?
-    --- HTML with its session links made ([`View.link_sessions`]).
-    linked: function(html: string): string
-    past_view: function(given: string): string?, string
-    ran: function(req: Web.Request, call: string)
-    session_rows: function(archived_too: boolean, here: integer, p?: integer): {View.Row}
-    to_project: function(req: Web.Request, given: string, found_only?: boolean): Web.Response
-  end
 end
 
 --- The order of a project's sessions for Ctrl+2..9: the ids of `rows` but the meta session's and the archived ones,
@@ -47,10 +44,136 @@ function Nav.slots(meta: integer, rows: {View.Row}): {integer}
   return out
 end
 
---- The routes of server `s`, over `d`.
-function Nav.routes(s: Server, d: Nav.Deps): {Web.Route}
+--- To the page of the project `given` names (its id, or its name in any case): its meta session's, which starts
+--- where it has none. A name no project has makes one, unless `found_only` (a link, not a command).
+function Nav.to_project(s: Server, req: Web.Request, given: string, found_only?: boolean): Web.Response
+  local wanted = given:match("^%s*(.-)%s*$") or ""
+  if wanted == "" then return Request.fail("name a project: /projects lists them") end
+  local p = 0
+  for _, one in ipairs(s.directory.projects()) do
+    if p == 0 and (tostring(one.id) == wanted or one.name:lower() == wanted:lower()) then
+      p = one.id
+    end
+  end
+  if p == 0 then
+    local make = s.options.library.new_project
+    if found_only == true or make == nil then
+      if Htmx.partial(req) then return Request.fail("no project " .. wanted) end
+      return Web.text("no project " .. wanted .. "\n", { status = 404 })
+    end
+    local made, why = make(wanted)
+    if made == nil then return Request.fail("the project: " .. why) end
+    p = made
+    s.directory.forget_list()
+    Lanes.ran(s, req, "/project " .. wanted .. " (made project " .. tostring(made) .. ")")
+  end
+  local meta = s.directory.meta_of(p)
+  if meta == 0 then
+    local found = s.options.found
+    if found == nil then return Request.fail("this page starts no meta session") end
+    local id, why = found(p)
+    if id == nil then return Request.fail("the project's meta session: " .. why) end
+    meta = id
+    s.directory.forget_list()
+  end
+  return Request.go_to(s, req, s.directory.url_of(meta))
+end
+
+--- A fork from a prompt: a new session that holds what came before the prompt, opened live. `given`
+--- names the prompt: "turn <n>", the nth message from the person this run of the request's live session
+--- showed (View's data-turn), or "<session> seq <n>", the nth message of a kept session (data-seq).
+function Nav.fork_from(s: Server, req: Web.Request, given: string): Web.Response
+  local fork, wake = s.options.library.fork, s.options.wake
+  if fork == nil or wake == nil then return Request.fail("this page forks no session") end
+  if s.root.facts.session == 0 then return Request.fail("the meta session has not started") end
+  local session, seq_text = given:match("^(%d+) seq (%d+)$")
+  local turn = given:match("^turn (%d+)$")
+  local lane = Request.lane_of(s, req) or s.root
+  local id = if session ~= nil then id_of(session) elseif turn ~= nil then lane.facts.session else nil end
+  if id == nil or id == 0 then return Request.fail("name the prompt to fork from") end
+  local loaded, why = s.options.library.load(id)
+  if loaded == nil then return Request.fail(why) end
+  local at: integer? = if seq_text ~= nil then id_of(seq_text) else nil end
+  if turn ~= nil then
+    -- The run showed the last of the session's messages from the person: count back from them.
+    local from_person: mut {integer} = {}
+    for i, one in ipairs(loaded.messages) do
+      local m = Json.object_of(one)
+      local blocks = if m ~= nil then Json.array_of(m["content"]) else nil end
+      local first = if blocks ~= nil then Json.object_of(blocks[1]) else nil end
+      if m ~= nil and m["role"] == "user" and not (first ~= nil and first["type"] == "tool_result") then
+        from_person[#from_person + 1] = i
+      end
+    end
+    local back = lane.facts.prompts - (id_of(turn) or 0)
+    at = if back >= 0 then from_person[#from_person - back] else nil end
+  end
+  if at == nil or at < 1 or at > #loaded.messages then
+    return Request.fail("that prompt is not in session #" .. tostring(id))
+  end
+  local made, fork_why = fork(id, at - 1, if lane.facts.session == id and lane.facts.model ~= "" then lane.facts.model else loaded.model end, 0)
+  if made == nil then return Request.fail("the fork: " .. fork_why) end
+  local rename = s.options.library.rename
+  if rename ~= nil then local _, _ = rename(made, "fork of #" .. tostring(id)) end
+  local ok, wake_why = wake(made, 0)
+  if not ok then
+    return Request.fail("session #" .. tostring(made) .. " did not start: " .. wake_why)
+  end
+  return Request.go_to(s, req, s.directory.url_of(made))
+end
+
+--- Every session as the list and detail views show it: the live ones, then the asleep ones, then the archived ones.
+--- Those of project `p` alone, where it is given.
+function Nav.rows(s: Server, archived_too: boolean, here: integer, p?: integer): {View.Row}
+  local out: mut {View.Row} = {}
+  local all, _ = s.options.library.list()
+  local list: mut {Sessions.Summary} = {}
+  for _, one in ipairs(all or {}) do
+    if p == nil or (one.project or HOME) == p then list[#list + 1] = one end
+  end
+  local by: mut {integer: Sessions.Summary} = {}
+  for _, one in ipairs(all or {}) do
+    by[one.id] = one
+  end
+  local seen: mut {integer: boolean} = {}
+  local can_archive = s.options.library.archive ~= nil
+  for _, lane in ipairs(s.lanes) do
+    local id = lane.facts.session
+    local k = by[id]
+    if id > 0 and (p == nil or (if k ~= nil then k.project or HOME else s.directory.project_of(id) end) == p) then
+      seen[id] = true
+      out[#out + 1] = { id = id, title = Palette.called(lane.name, if k ~= nil then k.first else "" end), kind = "live", state = Lanes.state_of(lane),
+        started = if k ~= nil then k.started else "" end, model = lane.facts.model, messages = if k ~= nil then k.messages else 0 end,
+        cost = if k ~= nil then k.cost else 0 end, context = if k ~= nil then k.context else 0 end, first = if k ~= nil then k.first else "" end,
+        parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here,
+        number = if k ~= nil then k.number else nil end, ref = if k ~= nil then k.ref else nil end,
+        url = s.directory.url_of(id), unread = k ~= nil and (k.last or 0) > Lanes.read_of(s, id) }
+    end
+  end
+  for _, one in ipairs(list) do
+    if seen[one.id] == nil and (archived_too or one.archived ~= true) then
+      local kind = if one.archived == true then "archived" elseif one.id ~= s.root.facts.session then "asleep" else "" end
+      out[#out + 1] = { id = one.id, title = Palette.called(one.name, one.first), kind = kind, state = "", started = one.started, model = one.model,
+        messages = one.messages, cost = one.cost, context = one.context, first = one.first, parent = one.parent,
+        can_continue = s.options.wake ~= nil, can_archive = can_archive, here = false, url = s.directory.url_of(one.id),
+        unread = (one.last or 0) > Lanes.read_of(s, one.id), number = one.number, ref = one.ref }
+    end
+  end
+  return out
+end
+
+--- The routes of server `s`.
+function Nav.routes(s: Server): {Web.Route}
   local root, files, dir = s.root, s.files, s.directory
-  local asleep, first_paint, linked, past_view, ran, session_rows, to_project = d.asleep, d.first_paint, d.linked, d.past_view, d.ran, d.session_rows, d.to_project
+  local function asleep(p?: integer): {Sessions.Summary} return Lanes.asleep(s, p) end
+  local function first_paint(n?: integer): Page.Painted? return Stream.first_paint(s, n) end
+  local function linked(html: string): string return Lanes.linked(s, html) end
+  local function past_view(given: string): string?, string return Stream.past_view(s, given) end
+  local function ran(req: Web.Request, call: string) Lanes.ran(s, req, call) end
+  local function session_rows(archived_too: boolean, here: integer, p?: integer): {View.Row} return Nav.rows(s, archived_too, here, p) end
+  local function to_project(req: Web.Request, given: string, found_only?: boolean): Web.Response
+    return Nav.to_project(s, req, given, found_only)
+  end
   local find_ref, meta_of, project_of, session_of_path, url_of = dir.find_ref, dir.meta_of, dir.project_of, dir.session_of_path, dir.url_of
   local ui_fail, ui_html, zone_of = Request.fail, Request.html, Request.zone
   local function go_to(req: Web.Request, url: string): Web.Response return Request.go_to(s, req, url) end

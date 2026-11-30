@@ -29,21 +29,17 @@
 --- @public
 
 local Child = require("cosmic.child")
-local Config = require("cosmic.agent.config")
 local Codec = require("cosmic.codec")
 local Cookies = require("cosmic.web.cookies")
 local Time = require("cosmic.time")
 local Csp = require("cosmic.web.csp")
 local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
-local Htmx = require("cosmic.web.htmx")
 local Keys = require("cosmic.agent.web.keys")
 local Line = require("cosmic.agent.web.line")
-local Palette = require("cosmic.agent.web.palette")
 local Events = require("cosmic.agent.web.events")
 local View = require("cosmic.agent.web.view")
 local Json = require("cosmic.json")
-local String = require("cosmic.string")
 local Lane = require("cosmic.agent.web.lane")
 local Children = require("cosmic.agent.web.children")
 local Commands = require("cosmic.agent.web.commands")
@@ -55,7 +51,6 @@ local FILES = Page.FILES
 local prefs_of = Page.prefs_of
 local page = Page.render
 local version = Page.version
-local Calls = require("cosmic.agent.web.calls")
 local Auth = require("cosmic.agent.auth")
 local Net = require("cosmic.net")
 local Clock = require("cosmic.clock")
@@ -63,17 +58,12 @@ local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Url = require("cosmic.url")
 local Rand = require("cosmic.rand")
-local Sse = require("cosmic.web.sse")
 local Web = require("cosmic.web")
 local Assets = require("cosmic.web.assets")
 local Fs = require("cosmic.fs")
-local type Sessions = require("cosmic.agent.sessions")
 
---- The first project's id ([`Sessions.HOME`]): the one a session the store names no project of is in.
-local HOME <const> = 1
 --- The role of a project's meta session ([`Sessions.META`]).
 local META_ROLE <const> = "meta"
-local Settings = require("cosmic.agent.settings")
 local Types = require("cosmic.agent.web.types")
 local Server = require("cosmic.agent.web.server")
 local Lanes = require("cosmic.agent.web.lanes")
@@ -213,9 +203,6 @@ function Serve.origin(text: string): string?, string
   return parts.scheme .. "://" .. host .. ":" .. tostring(port), ""
 end
 
---- The session id `text` names (digits alone), or nil.
-local id_of = Lane.id_of
-
 --- A new random text: 24 bytes as base64url.
 local function random_text(): string
   return Codec.base64url(assert(Rand.entropy(24)))
@@ -277,470 +264,19 @@ function Serve.build(options: Serve.Options): Serve.Built
   local hosts: mut {string} = { "127.0.0.1", "localhost" }
   if public ~= nil then hosts[#hosts + 1] = assert(Url.parse(public)).host end
   local lanes, root, directory = s.lanes, s.root, s.directory
-  local function context_target_now(): integer return Server.context_target(s) end
-  local listed = directory.listed
-  local keys_value = directory.keys_value
-  local settings_set = directory.settings_set
-  local forget_list = directory.forget_list
-  local projects = directory.projects
-  local summary = directory.summary
-  local project_of = directory.project_of
-  local meta_of = directory.meta_of
-  local url_of = directory.url_of
-  local refs = directory.refs
-  local known = directory.known
-
-  -- The live sessions' state and feed ([`cosmic.agent.web.lanes`]).
-  local function header(lane: Lane) Lanes.header(s, lane) end
+  local keys_value, meta_of, project_of = directory.keys_value, directory.meta_of, directory.project_of
+  local store, pages = options.events, s.pages
   local function ui_feed(lane: Lane, line: string) Lanes.feed(s, lane, line) end
-  local function read_of(id: integer): integer return Lanes.read_of(s, id) end
-  local function page_publish(id: string, ev: Sse.Event) Lanes.to_page(s, id, ev) end
-  local pages = s.pages
-  local store = options.events
-
-  local called = Palette.called
-
   local function live(n: integer): Lane? return Server.live(s, n) end
-
-  local function lane_of(req: Web.Request): Lane? return Request.lane_of(s, req) end
-
-  local function ran(req: Web.Request, call: string) Lanes.ran(s, req, call) end
-  local state_of = Lanes.state_of
-  local function asleep(p?: integer): {Sessions.Summary} return Lanes.asleep(s, p) end
-  local function lane_for(req: Web.Request): Lane? return Lanes.lane_for(s, req) end
-
-  local function signed_in(req: Web.Request): boolean return Request.signed_in(s, req) end
+  local function from_page(req: Web.Request): boolean return Request.from_page(s, req) end
+  local not_from_page = Request.not_from_page
 
   local function guard(inner: Web.Handler): Web.Handler
     return function(req: Web.Request): Web.Response
-      if OPEN[req.path] == true or signed_in(req) then return inner(req) end
+      if OPEN[req.path] == true or Request.signed_in(s, req) then return inner(req) end
       return Web.text("this page is for the URL that `cosmic agent serve` printed\n", { status = 401 })
     end
   end
-
-  local function from_page(req: Web.Request): boolean return Request.from_page(s, req) end
-
-  local not_from_page = Request.not_from_page
-
-  local ui_html = Request.html
-
-  local ui_fail = Request.fail
-
-  local function go_to(req: Web.Request, url: string): Web.Response
-    return Request.go_to(s, req, url)
-  end
-
-  --- To the page of the project `given` names (its id, or its name in any case): its meta session's, which starts
-  --- where it has none. A name no project has makes one, unless `found_only` (a link, not a command).
-  local function to_project(req: Web.Request, given: string, found_only?: boolean): Web.Response
-    local wanted = given:match("^%s*(.-)%s*$") or ""
-    if wanted == "" then return ui_fail("name a project: /projects lists them") end
-    local p = 0
-    for _, one in ipairs(projects()) do
-      if p == 0 and (tostring(one.id) == wanted or one.name:lower() == wanted:lower()) then
-        p = one.id
-      end
-    end
-    if p == 0 then
-      local make = options.library.new_project
-      if found_only == true or make == nil then
-        if Htmx.partial(req) then return ui_fail("no project " .. wanted) end
-        return Web.text("no project " .. wanted .. "\n", { status = 404 })
-      end
-      local made, why = make(wanted)
-      if made == nil then return ui_fail("the project: " .. why) end
-      p = made
-      forget_list()
-      ran(req, "/project " .. wanted .. " (made project " .. tostring(made) .. ")")
-    end
-    local meta = meta_of(p)
-    if meta == 0 then
-      local found = options.found
-      if found == nil then return ui_fail("this page starts no meta session") end
-      local id, why = found(p)
-      if id == nil then return ui_fail("the project's meta session: " .. why) end
-      meta = id
-      forget_list()
-    end
-    return go_to(req, url_of(meta))
-  end
-
-  --- A fork from a prompt: a new session that holds what came before the prompt, opened live. `given`
-  --- names the prompt: "turn <n>", the nth message from the person this run of the request's live session
-  --- showed (View's data-turn), or "<session> seq <n>", the nth message of a kept session (data-seq).
-  local function fork_from(req: Web.Request, given: string): Web.Response
-    local fork, wake = options.library.fork, options.wake
-    if fork == nil or wake == nil then return ui_fail("this page forks no session") end
-    if root.facts.session == 0 then return ui_fail("the meta session has not started") end
-    local session, seq_text = given:match("^(%d+) seq (%d+)$")
-    local turn = given:match("^turn (%d+)$")
-    local lane = lane_of(req) or root
-    local id = if session ~= nil then id_of(session) elseif turn ~= nil then lane.facts.session else nil end
-    if id == nil or id == 0 then return ui_fail("name the prompt to fork from") end
-    local loaded, why = options.library.load(id)
-    if loaded == nil then return ui_fail(why) end
-    local at: integer? = if seq_text ~= nil then id_of(seq_text) else nil end
-    if turn ~= nil then
-      -- The run showed the last of the session's messages from the person: count back from them.
-      local from_person: mut {integer} = {}
-      for i, one in ipairs(loaded.messages) do
-        local m = Json.object_of(one)
-        local blocks = if m ~= nil then Json.array_of(m["content"]) else nil end
-        local first = if blocks ~= nil then Json.object_of(blocks[1]) else nil end
-        if m ~= nil and m["role"] == "user" and not (first ~= nil and first["type"] == "tool_result") then
-          from_person[#from_person + 1] = i
-        end
-      end
-      local back = lane.facts.prompts - (id_of(turn) or 0)
-      at = if back >= 0 then from_person[#from_person - back] else nil end
-    end
-    if at == nil or at < 1 or at > #loaded.messages then
-      return ui_fail("that prompt is not in session #" .. tostring(id))
-    end
-    local made, fork_why = fork(id, at - 1, if lane.facts.session == id and lane.facts.model ~= "" then lane.facts.model else loaded.model end, 0)
-    if made == nil then return ui_fail("the fork: " .. fork_why) end
-    local rename = options.library.rename
-    if rename ~= nil then local _, _ = rename(made, "fork of #" .. tostring(id)) end
-    local ok, wake_why = wake(made, 0)
-    if not ok then
-      return ui_fail("session #" .. tostring(made) .. " did not start: " .. wake_why)
-    end
-    return go_to(req, url_of(made))
-  end
-
-  local pics = s.pics
-  local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
-    return Stream.send(s, lane, kind, text, images)
-  end
-  local function past_view(given: string): string?, string return Stream.past_view(s, given) end
-  local function first_paint(n?: integer): Page.Painted? return Stream.first_paint(s, n) end
-
-  --- What a function prints, added to the end of the log.
-  --- /connect's services ([`Line.SERVICES`]), by name: the setting each keeps its secret in, and what it is called.
-  local CONNECT: mut {string: Line.Service} = {}
-  for _, one in ipairs(Line.SERVICES) do
-    CONNECT[one.name] = one
-  end
-
-  --- A function's result as the log shows it, kept with the lane's events so a page that loads afresh shows it too.
-  --- No secret is kept or shown: the saved ones (/connect's) are cut out of it, whatever made it.
-  local function fn_html(req: Web.Request, name: string, body: string): string
-    local value = options.library.value
-    if value ~= nil then
-      for _, spec in pairs(CONNECT) do
-        local secret = value(spec.setting)
-        if secret ~= nil and #secret >= 8 then
-          local at = body:find(secret, 1, true)
-          while at ~= nil do
-            body = body:sub(1, at - 1) .. "(a secret)" .. body:sub(at + #secret)
-            at = body:find(secret, at, true)
-          end
-        end
-      end
-    end
-    -- The lane's view keeps the run of function rows: the newest open, the ones before it folded.
-    local lane = lane_of(req)
-    local html = if lane ~= nil then View.fn_add(lane.view, name, body) else View.fn(name, body) end
-    if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
-    if lane ~= nil then
-      -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.
-      if #lane.kept.events >= Lanes.KEPT or lane.kept.total + #html > Lanes.KEPT_BYTES then
-        lane.kept, lane.cut, lane.cut_open = Server.new_kept(), lane.saved, lane.view.open
-      end
-      Lanes.keep(lane.kept, { event = "log", data = html })
-    end
-    return html
-  end
-
-  local function to_log(req: Web.Request, name: string, body: string): Web.Response
-    local res = ui_html(fn_html(req, name, body))
-    local ok, _ = Htmx.apply(res, { retarget = "#log", reswap = "beforeend" })
-    if not ok then return ui_fail("the log") end
-    return res
-  end
-
-  --- What /connect prints with no token: where each service stands, or one service's, with what connects it.
-  --- `saved` names the service whose secret was just saved: its row says new sessions use it.
-  local function connections(only?: string, saved?: string): string?, string
-    local set, why = options.library.settings()
-    if set == nil then return nil, "the settings: " .. why end
-    local rows: mut {View.Connection} = {}
-    for _, spec in ipairs(Line.SERVICES) do
-      local name = spec.name
-      if only == nil or only == name then
-        local setting, label = spec.setting, spec.label
-        local has = set[setting] == true
-        local row: View.Connection = { name = label, connected = has,
-          state = if has then "connected (a " .. spec.secret .. " is saved)" else "not connected" end,
-          action = if has then View.cmd("/connect " .. name .. " off") .. " forgets it." else nil end }
-        if name == "github" then
-          local sign_in = options.library.github
-          local st = if sign_in ~= nil then sign_in.state() else nil end
-          if st ~= nil and st.state == "in" then
-            row.connected, row.state = true, "signed in as " .. (st.login or "?")
-            row.action = if has then "A saved token is used first; " .. View.cmd("/connect github off") .. " forgets it." else nil end
-          elseif not has then
-            row.action = "Run " .. View.cmd("/connect github") .. " to sign in, or " .. View.cmd("/connect github <token>") .. " to save a token."
-          end
-        elseif name == "openrouter" and not has then
-          row.action = '<a href="/ui/openrouter/start">Sign in with OpenRouter</a>, or run ' .. View.cmd("/connect openrouter <key>") .. "."
-        elseif name == "anthropic" and not has then
-          row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then run " ..
-            View.cmd("/connect anthropic <key>") .. "."
-        elseif name == "anthropic-admin" and not has then
-          row.state = "not connected: the agent reads no organization cost"
-          row.action = View.out_link("https://console.anthropic.com/settings/admin-keys", "Get an Admin API key") ..
-            ", then run " .. View.cmd("/connect anthropic-admin <key>") .. "."
-        end
-        if has and saved == name then
-          row.action = "New sessions use it. " .. (row.action or "")
-        end
-        rows[#rows + 1] = row
-      end
-    end
-    local note = ""
-    if note == "" and options.started ~= nil and not options.started() then
-      note = "The session starts once an API key is set: /connect anthropic <key>."
-    end
-    return View.connections(rows, note), ""
-  end
-
-  --- /connect [service [token | off]]. A token is kept, never printed, and never told to the model: the log and
-  --- the next prompt say only that one was saved.
-  local function connect(req: Web.Request, given: string): Web.Response
-    local service, tail = given:match("^%s*(%S+)%s*(.-)%s*$")
-    local rest = tail or ""
-    if service == nil or service == "" then
-      ran(req, "/connect")
-      local html, why = connections()
-      if html == nil then return ui_fail(why) end
-      return to_log(req, "connect", html)
-    end
-    service = service:lower()
-    local spec = CONNECT[service]
-    if spec == nil then
-      return ui_fail("/connect knows github, openrouter, anthropic and anthropic-admin, not " .. service)
-    end
-    local setting, secret = spec.setting, spec.secret
-    local changed = options.changed
-    if rest == "off" then
-      ran(req, "/connect " .. service .. " off")
-      local ok, why = options.library.set(setting, nil)
-      if not ok then return ui_fail(why) end
-      local sign_in = options.library.github
-      if service == "github" and sign_in ~= nil then
-        local out_ok, out_why = sign_in.logout()
-        if not out_ok then return ui_fail(out_why) end
-      end
-      if changed ~= nil then changed() end
-      local html, hwhy = connections(service)
-      if html == nil then return ui_fail(hwhy) end
-      return to_log(req, "connect " .. service, html)
-    end
-    if rest == Serve.SECRET then
-      -- The page puts the secret here from the line as it posts; it never did.
-      return ui_fail("type the " .. secret .. " in the line, then pick its row")
-    end
-    if rest ~= "" then
-      if #rest > Settings.MAX_VALUE or rest:find("%s") ~= nil then
-        return ui_fail("a " .. secret .. " is one word, with a limit in bytes of " .. tostring(Settings.MAX_VALUE))
-      end
-      ran(req, "/connect " .. service .. " (a " .. secret .. " was saved)")
-      local ok, why = options.library.set(setting, rest)
-      if not ok then return ui_fail(why) end
-      if changed ~= nil then changed() end
-      local html, hwhy = connections(service, service)
-      if html == nil then return ui_fail(hwhy) end
-      return to_log(req, "connect " .. service, html)
-    end
-    ran(req, "/connect " .. service)
-    if service == "github" then
-      local sign_in = options.library.github
-      local set, _ = options.library.settings()
-      if sign_in ~= nil and (set == nil or set[setting] ~= true) then
-        local st = sign_in.state()
-        -- Not signed in: start the sign-in at once, so the code is in the log.
-        if st.state == "out" then
-          local started, why = sign_in.start()
-          if started == nil then return ui_fail(why) end
-          st = started
-        end
-        return to_log(req, "connect github", View.github(st))
-      end
-    end
-    local html, why = connections(service)
-    if html == nil then return ui_fail(why) end
-    return to_log(req, "connect " .. service, html)
-  end
-
-  --- /branch-prefix [prefix]: the allowed namespace for branches this agent pushes.
-  local function branch_prefix(req: Web.Request, given: string): Web.Response
-    local value = options.library.value
-    if given == "" then
-      ran(req, "/branch-prefix")
-      local prefix = if value ~= nil then value("COSMIC_AGENT_BRANCH_PREFIX") else nil end
-      return to_log(req, "branch-prefix", "<p>Branches the agent pushes start with " ..
-          View.cmd(prefix or "agent/") .. ". /branch-prefix &lt;prefix/&gt; sets it.</p>")
-    end
-    local prefix = given:match("^%s*(.-)%s*$") or ""
-    if prefix:sub(-1) ~= "/" or prefix:find("^[%w._/-]+$") == nil or prefix:find("..", 1, true) ~= nil or
-        prefix:find("//", 1, true) ~= nil or prefix:find("^[-/.]") ~= nil or prefix:find("/[.]") ~= nil then
-      return ui_fail("/branch-prefix takes a branch prefix ending with /, for example /branch-prefix cosmic-agent/")
-    end
-    ran(req, "/branch-prefix " .. prefix)
-    local ok, why = options.library.set("COSMIC_AGENT_BRANCH_PREFIX", prefix)
-    if not ok then return ui_fail(why) end
-    local changed = options.changed
-    if changed ~= nil then changed() end
-    return to_log(req, "branch-prefix", "<p>Branches the agent pushes now start with " .. View.cmd(prefix) ..
-        ". New sessions use it; restart existing sessions to pick it up.</p>")
-  end
-
-  --- /context [tokens]: the session length to aim for, shown or set.
-  local function context_target(req: Web.Request, given: string): Web.Response
-    if given == "" then
-      ran(req, "/context")
-      local now = context_target_now()
-      return to_log(req, "context", '<p>The session length to aim for is ' .. String.counted(now, "token") .. '. /context &lt;tokens&gt; sets it.</p>')
-    end
-    local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
-    if n == nil or n <= 0 then
-      return ui_fail("/context takes a number of tokens: /context 250000")
-    end
-    ran(req, "/context " .. tostring(n))
-    local ok, why = options.library.set("CONTEXT_TARGET", tostring(n))
-    if not ok then return ui_fail(why) end
-    local changed = options.changed
-    if changed ~= nil then changed() end
-    -- Every live session's bar measures by it from now on: the next header it sends shows the new share.
-    for _, lane in ipairs(lanes) do
-      lane.facts.target = n
-    end
-    return to_log(req, "context", "<p>The session length to aim for is now " .. String.counted(n, "token") .. ".</p>")
-  end
-
-  --- /model --default [name] and /effort --default [value]: the default of new sessions, shown, set or (as `reset`)
-  --- cleared. It is the AGENT_MODEL or AGENT_EFFORT setting; a flag still wins, and the session open is not changed.
-  local function saved_default(req: Web.Request, cmd: string, rest: string): Web.Response
-    local setting = if cmd == "model" then "AGENT_MODEL" else "AGENT_EFFORT" end
-    local value = options.library.value
-    local said = "/" .. cmd .. " --default"
-    if rest ~= "" then said = said .. " " .. rest end
-    if rest == "" then
-      ran(req, said)
-      local now = if value ~= nil then value(setting) else nil end
-      -- Only a value that would be taken is shown, so what is printed has no markup.
-      if now ~= nil then
-        local fit, _ = Config.default(cmd, now)
-        if not fit then now = nil end
-      end
-      local shown = if now ~= nil then now else "not set" end
-      return to_log(req, cmd, "<p>The default " .. cmd .. " is " .. shown ..
-          ". " .. said .. " &lt;" .. cmd .. "&gt; sets it; reset clears it.</p>")
-    end
-    local wanted: string? = rest
-    if rest == "reset" then
-      wanted = nil
-    else
-      local ok, why = Config.default(cmd, rest)
-      if not ok then return ui_fail(why) end
-    end
-    ran(req, said)
-    local ok, why = options.library.set(setting, wanted)
-    if not ok then return ui_fail(why) end
-    local changed = options.changed
-    if changed ~= nil then changed() end
-    local starts = "start with the built-in " .. cmd
-    if wanted ~= nil then starts = "start with " .. cmd .. " " .. wanted end
-    return to_log(req, cmd, "<p>New sessions " .. starts .. ", unless a flag says otherwise.</p>")
-  end
-
-  --- Every session as the list and detail views show it: the live ones, then the asleep ones, then the archived ones.
-  --- Those of project `p` alone, where it is given.
-  local function session_rows(archived_too: boolean, here: integer, p?: integer): {View.Row}
-    local out: mut {View.Row} = {}
-    local all, _ = options.library.list()
-    local list: mut {Sessions.Summary} = {}
-    for _, one in ipairs(all or {}) do
-      if p == nil or (one.project or HOME) == p then list[#list + 1] = one end
-    end
-    local by: mut {integer: Sessions.Summary} = {}
-    for _, one in ipairs(all or {}) do
-      by[one.id] = one
-    end
-    local seen: mut {integer: boolean} = {}
-    local can_archive = options.library.archive ~= nil
-    for _, lane in ipairs(lanes) do
-      local id = lane.facts.session
-      local k = by[id]
-      if id > 0 and (p == nil or (if k ~= nil then k.project or HOME else project_of(id) end) == p) then
-        seen[id] = true
-        out[#out + 1] = { id = id, title = called(lane.name, if k ~= nil then k.first else "" end), kind = "live", state = state_of(lane),
-          started = if k ~= nil then k.started else "" end, model = lane.facts.model, messages = if k ~= nil then k.messages else 0 end,
-          cost = if k ~= nil then k.cost else 0 end, context = if k ~= nil then k.context else 0 end, first = if k ~= nil then k.first else "" end,
-          parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here,
-          number = if k ~= nil then k.number else nil end, ref = if k ~= nil then k.ref else nil end,
-          url = url_of(id), unread = k ~= nil and (k.last or 0) > read_of(id) }
-      end
-    end
-    for _, one in ipairs(list) do
-      if seen[one.id] == nil and (archived_too or one.archived ~= true) then
-        local kind = if one.archived == true then "archived" elseif one.id ~= root.facts.session then "asleep" else "" end
-        out[#out + 1] = { id = one.id, title = called(one.name, one.first), kind = kind, state = "", started = one.started, model = one.model,
-          messages = one.messages, cost = one.cost, context = one.context, first = one.first, parent = one.parent,
-          can_continue = options.wake ~= nil, can_archive = can_archive, here = false, url = url_of(one.id),
-          unread = (one.last or 0) > read_of(one.id), number = one.number, ref = one.ref }
-      end
-    end
-    return out
-  end
-
-  local function viewing(req: Web.Request, lane: Lane): integer
-    return Request.viewing(s, req, lane)
-  end
-
-  local function palette_input(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
-    -- The page's project alone: its meta session first, then its other live sessions.
-    local p = project_of(viewing(req, lane))
-    local meta = meta_of(p)
-    local live_rows: mut {Palette.Live} = {}
-    local working = 0
-    for _, one in ipairs(lanes) do
-      local id = one.facts.session
-      if id > 0 and project_of(id) == p then
-        local k = summary(id)
-        local row: Palette.Live = { id = id, name = one.name, task = one.task, state = state_of(one),
-          number = if k ~= nil then k.number else nil end, ref = if k ~= nil then k.ref else nil end }
-        if id == meta then table.insert(live_rows, 1, row) else live_rows[#live_rows + 1] = row end
-        if id ~= meta and one.facts.busy and not one.ended then working = working + 1 end
-      end
-    end
-    local sessions: mut {Sessions.Summary} = {}
-    for _, one in ipairs(listed()) do
-      if (one.project or HOME) == p then sessions[#sessions + 1] = one end
-    end
-    local shown_projects: mut {Palette.Project} = {}
-    for _, one in ipairs(projects()) do
-      shown_projects[#shown_projects + 1] = { id = one.id, name = one.name, sessions = one.sessions, here = one.id == p }
-    end
-    local settings = settings_set()
-    return {
-      q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
-      times = Cookies.parse(req:header("cookie"))["agent_times"], keys = keys_value(), clock = prefs_of(req).clock, facts = lane.facts, can_sleep = lane ~= root and not lane.ended and lane.close ~= nil,
-      can_restart = options.restart ~= nil,
-      live = live_rows, working = working, asleep = asleep(p), sessions = sessions, shown = viewing(req, lane),
-      root = meta, models = options.library.models, projects = shown_projects, can_project = options.library.new_project ~= nil,
-      keyed = settings["OPENROUTER_API_KEY"] == true,
-      can_wake = options.wake ~= nil, can_archive = options.library.archive ~= nil,
-      can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil,
-    }
-  end
-
-  --- The page's calls by name (POST /ui/do), over what this server lends them ([`cosmic.agent.web.calls`]).
-  local calls = Calls.new(s, {
-    branch_prefix = branch_prefix, connect = connect, context_target = context_target, fork_from = fork_from, header = header,
-    lane_for = lane_for, ran = ran, saved_default = saved_default, to_log = to_log, to_project = to_project, ui_send = ui_send,
-  })
 
   local routes: mut {Web.Route} = {
     Web.get("/login", function(req: Web.Request): Web.Response
@@ -765,33 +301,25 @@ function Serve.build(options: Serve.Options): Serve.Built
     routes[#routes + 1] = r
   end
   -- A picture's ([`cosmic.agent.web.pictures`]).
-  for _, r in ipairs(pics.routes(from_page, not_from_page, function(id: integer): {Json.Value}?
+  for _, r in ipairs(s.pics.routes(from_page, not_from_page, function(id: integer): {Json.Value}?
     local loaded, _ = options.library.load(id)
     return if loaded ~= nil then loaded.messages else nil end
   end)) do
     routes[#routes + 1] = r
   end
-  -- The page's commands and functions ([`cosmic.agent.web.commands`]).
-  for _, r in ipairs(Commands.routes(s, {
-      calls = calls, fn_html = fn_html, lane_for = lane_for, palette_input = palette_input, ran = ran,
-      session_rows = session_rows, ui_send = ui_send,
-  })) do
+  -- The page's commands and functions ([`cosmic.agent.web.commands`]), its calls among them.
+  for _, r in ipairs(Commands.routes(s)) do
     routes[#routes + 1] = r
   end
   -- The page's events and what they say ([`cosmic.agent.web.events`]).
   for _, r in ipairs(Events.routes{
       store = store, files = files, origins = { origin, origin_name, public or origin },
-      not_from_page = not_from_page, ui_html = ui_html,
+      not_from_page = not_from_page, ui_html = Request.html,
   }) do
     routes[#routes + 1] = r
   end
   -- Between sessions and to them ([`cosmic.agent.web.nav`]).
-  for _, r in ipairs(Nav.routes(s, {
-      asleep = asleep, first_paint = first_paint, past_view = past_view, ran = ran, session_rows = session_rows, to_project = to_project,
-      linked = function(html: string): string
-        return Serve.link_sessions(html, known, root.facts.session, refs)
-      end,
-  })) do
+  for _, r in ipairs(Nav.routes(s)) do
     routes[#routes + 1] = r
   end
   -- The account's: the budget, and the OpenRouter and GitHub sign-ins ([`cosmic.agent.web.account`]).
@@ -808,7 +336,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     routes[#routes + 1] = Web.get(path, function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local want = if query ~= nil then Url.query_first(query, "v") else nil end
-      return page(files, name, kind, nil, nil, prefs_of(req), nil, want, if name == "index.html" then first_paint() else nil end)
+      return page(files, name, kind, nil, nil, prefs_of(req), nil, want, if name == "index.html" then Stream.first_paint(s) else nil end)
     end)
   end
 
@@ -862,7 +390,7 @@ function Serve.build(options: Serve.Options): Serve.Built
     version = function(): string return version(files) end,
     files_changed = function()
       for id, _ in pairs(pages) do
-        page_publish(id, { event = "reload", data = "files" })
+        Lanes.to_page(s, id, { event = "reload", data = "files" })
       end
     end,
     lane = function(send: function(line: string): boolean, string, parent: integer, task: string, close?: function()): Serve.Feed

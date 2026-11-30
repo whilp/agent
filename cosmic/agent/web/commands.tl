@@ -1,6 +1,6 @@
 --- The routes of the page's commands and functions: stop and resume a turn, a command by name (POST /ui/do: a
 --- reader's choice a cookie keeps, else [`cosmic.agent.web.calls`]), a function's result for the log, and the line's
---- and the palette's rows. Each answers from the server's state and what serve lends it ([`Commands.Deps`]).
+--- and the palette's rows. Each answers from the server's state.
 
 local Calls = require("cosmic.agent.web.calls")
 local Clock = require("cosmic.clock")
@@ -17,26 +17,69 @@ local View = require("cosmic.agent.web.view")
 local Web = require("cosmic.web")
 local Request = require("cosmic.agent.web.request")
 local Server = require("cosmic.agent.web.server")
+local Lanes = require("cosmic.agent.web.lanes")
+local Nav = require("cosmic.agent.web.nav")
+local Stream = require("cosmic.agent.web.stream")
 
 local PREFS = Page.PREFS
 
+local type Sessions = require("cosmic.agent.sessions")
+
+--- The first project's id ([`Sessions.HOME`]): the one a session the store names no project of is in.
+local HOME <const> = 1
+
 local record Commands
-  --- What serve lends the routes beyond its state: the calls by name, and its own helpers.
-  record Deps
-    calls: {string: function(c: Calls.Call): Web.Response}
-    fn_html: function(req: Web.Request, name: string, body: string): string
-    lane_for: function(req: Web.Request): Lane?
-    palette_input: function(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
-    ran: function(req: Web.Request, call: string)
-    session_rows: function(archived_too: boolean, here: integer, p?: integer): {View.Row}
-    ui_send: function(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
-  end
 end
 
---- The routes of server `s`, over `d`.
-function Commands.routes(s: Server, d: Commands.Deps): {Web.Route}
+--- What the palette and the line are drawn from: the page's project, its live and kept sessions, and the reader's settings.
+local function palette_input(s: Server, req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
+  -- The page's project alone: its meta session first, then its other live sessions.
+  local p = s.directory.project_of(Request.viewing(s, req, lane))
+  local meta = s.directory.meta_of(p)
+  local live_rows: mut {Palette.Live} = {}
+  local working = 0
+  for _, one in ipairs(s.lanes) do
+    local id = one.facts.session
+    if id > 0 and s.directory.project_of(id) == p then
+      local k = s.directory.summary(id)
+      local row: Palette.Live = { id = id, name = one.name, task = one.task, state = Lanes.state_of(one),
+        number = if k ~= nil then k.number else nil end, ref = if k ~= nil then k.ref else nil end }
+      if id == meta then table.insert(live_rows, 1, row) else live_rows[#live_rows + 1] = row end
+      if id ~= meta and one.facts.busy and not one.ended then working = working + 1 end
+    end
+  end
+  local sessions: mut {Sessions.Summary} = {}
+  for _, one in ipairs(s.directory.listed()) do
+    if (one.project or HOME) == p then sessions[#sessions + 1] = one end
+  end
+  local shown_projects: mut {Palette.Project} = {}
+  for _, one in ipairs(s.directory.projects()) do
+    shown_projects[#shown_projects + 1] = { id = one.id, name = one.name, sessions = one.sessions, here = one.id == p }
+  end
+  local settings = s.directory.settings_set()
+  return {
+    q = q, theme = theme, reveal = Cookies.parse(req:header("cookie"))["agent_reveal"],
+    times = Cookies.parse(req:header("cookie"))["agent_times"], keys = s.directory.keys_value(), clock = Page.prefs_of(req).clock, facts = lane.facts, can_sleep = lane ~= s.root and not lane.ended and lane.close ~= nil,
+    can_restart = s.options.restart ~= nil,
+    live = live_rows, working = working, asleep = Lanes.asleep(s, p), sessions = sessions, shown = Request.viewing(s, req, lane),
+    root = meta, models = s.options.library.models, projects = shown_projects, can_project = s.options.library.new_project ~= nil,
+    keyed = settings["OPENROUTER_API_KEY"] == true,
+    can_wake = s.options.wake ~= nil, can_archive = s.options.library.archive ~= nil,
+    can_rename = s.options.library.rename ~= nil, can_spawn = s.options.spawn ~= nil, events = s.store ~= nil,
+  }
+end
+
+--- The routes of server `s`.
+function Commands.routes(s: Server): {Web.Route}
   local root, store, secure, dir = s.root, s.store, s.secure, s.directory
-  local calls, fn_html, lane_for, palette_input, ran, session_rows, ui_send = d.calls, d.fn_html, d.lane_for, d.palette_input, d.ran, d.session_rows, d.ui_send
+  local calls = Calls.new(s)
+  local function fn_html(req: Web.Request, name: string, body: string): string return Lanes.fn_html(s, req, name, body) end
+  local function lane_for(req: Web.Request): Lane? return Lanes.lane_for(s, req) end
+  local function ran(req: Web.Request, call: string) Lanes.ran(s, req, call) end
+  local function session_rows(archived_too: boolean, here: integer, p?: integer): {View.Row} return Nav.rows(s, archived_too, here, p) end
+  local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
+    return Stream.send(s, lane, kind, text, images)
+  end
   local forget_list, project_name, projects = dir.forget_list, dir.project_name, dir.projects
   local not_from_page, theme_of, ui_fail, ui_form, ui_html, zone_of = Request.not_from_page, Request.theme, Request.fail, Request.form, Request.html, Request.zone
   local function from_page(req: Web.Request): boolean return Request.from_page(s, req) end
@@ -109,7 +152,7 @@ function Commands.routes(s: Server, d: Commands.Deps): {Web.Route}
       local query, _ = req:query()
       local text = if query ~= nil then Url.query_first(query, "text") or "" else "" end
       local lane = lane_of(req) or root
-      local input = palette_input(req, "", lane, theme_of(req))
+      local input = palette_input(s, req, "", lane, theme_of(req))
       local rows = Line.items(input, text)
       if #rows.items == 0 then return ui_html("") end
       return ui_html(View.palette(rows.items, rows.query))
@@ -120,7 +163,7 @@ function Commands.routes(s: Server, d: Commands.Deps): {Web.Route}
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
       local lane = lane_of(req) or root
-      return ui_html(View.palette(Palette.items(palette_input(req, q, lane, theme_of(req))), q))
+      return ui_html(View.palette(Palette.items(palette_input(s, req, q, lane, theme_of(req))), q))
     end),
   }
 end

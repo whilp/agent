@@ -1,5 +1,5 @@
 --- The page's calls (POST /ui/do: "/model haiku" is cmd "model", arg "haiku"), by name: each answers its request,
---- from the server's state and what serve lends it ([`Calls.Deps`]). Serve builds the table once and dispatches to it.
+--- from the server's state. Serve builds the table once and dispatches to it.
 
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
@@ -10,6 +10,14 @@ local Tutorial = require("cosmic.agent.web.tutorial")
 local Web = require("cosmic.web")
 local Request = require("cosmic.agent.web.request")
 local Server = require("cosmic.agent.web.server")
+local Config = require("cosmic.agent.config")
+local Lanes = require("cosmic.agent.web.lanes")
+local Line = require("cosmic.agent.web.line")
+local Nav = require("cosmic.agent.web.nav")
+local Settings = require("cosmic.agent.settings")
+local Stream = require("cosmic.agent.web.stream")
+local String = require("cosmic.string")
+local View = require("cosmic.agent.web.view")
 
 local id_of = Lane.id_of
 
@@ -20,33 +28,230 @@ local record Calls
     cmd: string
     given: string
   end
-  --- What serve lends the calls beyond its state: its own helpers.
-  record Deps
-    branch_prefix: function(req: Web.Request, given: string): Web.Response
-    connect: function(req: Web.Request, given: string): Web.Response
-    context_target: function(req: Web.Request, given: string): Web.Response
-    fork_from: function(req: Web.Request, given: string): Web.Response
-    header: function(lane: Lane)
-    lane_for: function(req: Web.Request): Lane?
-    ran: function(req: Web.Request, call: string)
-    saved_default: function(req: Web.Request, cmd: string, rest: string): Web.Response
-    to_log: function(req: Web.Request, name: string, body: string): Web.Response
-    to_project: function(req: Web.Request, given: string, found_only?: boolean): Web.Response
-    ui_send: function(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
-  end
 end
 
---- The calls by name of server `s`, over `d`.
-function Calls.new(s: Server, d: Calls.Deps): {string: function(c: Calls.Call): Web.Response}
+--- The calls by name of server `s`.
+function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
   local o, dir = s.options, s.directory
   local lanes, root = s.lanes, s.root
-  local branch_prefix, connect, context_target, fork_from, header = d.branch_prefix, d.connect, d.context_target, d.fork_from, d.header
-  local lane_for, ran, saved_default, to_log, to_project, ui_send = d.lane_for, d.ran, d.saved_default, d.to_log, d.to_project, d.ui_send
+  local function header(lane: Lane) Lanes.header(s, lane) end
+  local function lane_for(req: Web.Request): Lane? return Lanes.lane_for(s, req) end
+  local function ran(req: Web.Request, call: string) Lanes.ran(s, req, call) end
+  local function to_log(req: Web.Request, name: string, body: string): Web.Response return Lanes.to_log(s, req, name, body) end
+  local function to_project(req: Web.Request, given: string, found_only?: boolean): Web.Response
+    return Nav.to_project(s, req, given, found_only)
+  end
+  local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
+    return Stream.send(s, lane, kind, text, images)
+  end
+  local function fork_from(req: Web.Request, given: string): Web.Response return Nav.fork_from(s, req, given) end
   local keys_value, meta_of, project_of, summary, url_of = dir.keys_value, dir.meta_of, dir.project_of, dir.summary, dir.url_of
   local ui_fail, ui_html = Request.fail, Request.html
   local function go_to(req: Web.Request, url: string): Web.Response return Request.go_to(s, req, url) end
   local function live(n: integer): Lane? return Server.live(s, n) end
   local function request_project(req: Web.Request): integer return Request.project(s, req) end
+  --- /connect's services ([`Line.SERVICES`]), by name: the setting each keeps its secret in, and what it is called.
+  local CONNECT: mut {string: Line.Service} = {}
+  for _, one in ipairs(Line.SERVICES) do
+    CONNECT[one.name] = one
+  end
+
+  --- What /connect prints with no token: where each service stands, or one service's, with what connects it.
+  --- `saved` names the service whose secret was just saved: its row says new sessions use it.
+  local function connections(only?: string, saved?: string): string?, string
+    local set, why = s.options.library.settings()
+    if set == nil then return nil, "the settings: " .. why end
+    local rows: mut {View.Connection} = {}
+    for _, spec in ipairs(Line.SERVICES) do
+      local name = spec.name
+      if only == nil or only == name then
+        local setting, label = spec.setting, spec.label
+        local has = set[setting] == true
+        local row: View.Connection = { name = label, connected = has,
+          state = if has then "connected (a " .. spec.secret .. " is saved)" else "not connected" end,
+          action = if has then View.cmd("/connect " .. name .. " off") .. " forgets it." else nil end }
+        if name == "github" then
+          local sign_in = s.options.library.github
+          local st = if sign_in ~= nil then sign_in.state() else nil end
+          if st ~= nil and st.state == "in" then
+            row.connected, row.state = true, "signed in as " .. (st.login or "?")
+            row.action = if has then "A saved token is used first; " .. View.cmd("/connect github off") .. " forgets it." else nil end
+          elseif not has then
+            row.action = "Run " .. View.cmd("/connect github") .. " to sign in, or " .. View.cmd("/connect github <token>") .. " to save a token."
+          end
+        elseif name == "openrouter" and not has then
+          row.action = '<a href="/ui/openrouter/start">Sign in with OpenRouter</a>, or run ' .. View.cmd("/connect openrouter <key>") .. "."
+        elseif name == "anthropic" and not has then
+          row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then run " ..
+            View.cmd("/connect anthropic <key>") .. "."
+        elseif name == "anthropic-admin" and not has then
+          row.state = "not connected: the agent reads no organization cost"
+          row.action = View.out_link("https://console.anthropic.com/settings/admin-keys", "Get an Admin API key") ..
+            ", then run " .. View.cmd("/connect anthropic-admin <key>") .. "."
+        end
+        if has and saved == name then
+          row.action = "New sessions use it. " .. (row.action or "")
+        end
+        rows[#rows + 1] = row
+      end
+    end
+    local note = ""
+    if note == "" and s.options.started ~= nil and not s.options.started() then
+      note = "The session starts once an API key is set: /connect anthropic <key>."
+    end
+    return View.connections(rows, note), ""
+  end
+
+  --- /connect [service [token | off]]. A token is kept, never printed, and never told to the model: the log and
+  --- the next prompt say only that one was saved.
+  local function connect(req: Web.Request, given: string): Web.Response
+    local service, tail = given:match("^%s*(%S+)%s*(.-)%s*$")
+    local rest = tail or ""
+    if service == nil or service == "" then
+      Lanes.ran(s, req, "/connect")
+      local html, why = connections()
+      if html == nil then return Request.fail(why) end
+      return Lanes.to_log(s, req, "connect", html)
+    end
+    service = service:lower()
+    local spec = CONNECT[service]
+    if spec == nil then
+      return Request.fail("/connect knows github, openrouter, anthropic and anthropic-admin, not " .. service)
+    end
+    local setting, secret = spec.setting, spec.secret
+    local changed = s.options.changed
+    if rest == "off" then
+      Lanes.ran(s, req, "/connect " .. service .. " off")
+      local ok, why = s.options.library.set(setting, nil)
+      if not ok then return Request.fail(why) end
+      local sign_in = s.options.library.github
+      if service == "github" and sign_in ~= nil then
+        local out_ok, out_why = sign_in.logout()
+        if not out_ok then return Request.fail(out_why) end
+      end
+      if changed ~= nil then changed() end
+      local html, hwhy = connections(service)
+      if html == nil then return Request.fail(hwhy) end
+      return Lanes.to_log(s, req, "connect " .. service, html)
+    end
+    if rest == Line.SECRET then
+      -- The page puts the secret here from the line as it posts; it never did.
+      return Request.fail("type the " .. secret .. " in the line, then pick its row")
+    end
+    if rest ~= "" then
+      if #rest > Settings.MAX_VALUE or rest:find("%s") ~= nil then
+        return Request.fail("a " .. secret .. " is one word, with a limit in bytes of " .. tostring(Settings.MAX_VALUE))
+      end
+      Lanes.ran(s, req, "/connect " .. service .. " (a " .. secret .. " was saved)")
+      local ok, why = s.options.library.set(setting, rest)
+      if not ok then return Request.fail(why) end
+      if changed ~= nil then changed() end
+      local html, hwhy = connections(service, service)
+      if html == nil then return Request.fail(hwhy) end
+      return Lanes.to_log(s, req, "connect " .. service, html)
+    end
+    Lanes.ran(s, req, "/connect " .. service)
+    if service == "github" then
+      local sign_in = s.options.library.github
+      local set, _ = s.options.library.settings()
+      if sign_in ~= nil and (set == nil or set[setting] ~= true) then
+        local st = sign_in.state()
+        -- Not signed in: start the sign-in at once, so the code is in the log.
+        if st.state == "out" then
+          local started, why = sign_in.start()
+          if started == nil then return Request.fail(why) end
+          st = started
+        end
+        return Lanes.to_log(s, req, "connect github", View.github(st))
+      end
+    end
+    local html, why = connections(service)
+    if html == nil then return Request.fail(why) end
+    return Lanes.to_log(s, req, "connect " .. service, html)
+  end
+
+  --- /branch-prefix [prefix]: the allowed namespace for branches this agent pushes.
+  local function branch_prefix(req: Web.Request, given: string): Web.Response
+    local value = s.options.library.value
+    if given == "" then
+      Lanes.ran(s, req, "/branch-prefix")
+      local prefix = if value ~= nil then value("COSMIC_AGENT_BRANCH_PREFIX") else nil end
+      return Lanes.to_log(s, req, "branch-prefix", "<p>Branches the agent pushes start with " ..
+          View.cmd(prefix or "agent/") .. ". /branch-prefix &lt;prefix/&gt; sets it.</p>")
+    end
+    local prefix = given:match("^%s*(.-)%s*$") or ""
+    if prefix:sub(-1) ~= "/" or prefix:find("^[%w._/-]+$") == nil or prefix:find("..", 1, true) ~= nil or
+        prefix:find("//", 1, true) ~= nil or prefix:find("^[-/.]") ~= nil or prefix:find("/[.]") ~= nil then
+      return Request.fail("/branch-prefix takes a branch prefix ending with /, for example /branch-prefix cosmic-agent/")
+    end
+    Lanes.ran(s, req, "/branch-prefix " .. prefix)
+    local ok, why = s.options.library.set("COSMIC_AGENT_BRANCH_PREFIX", prefix)
+    if not ok then return Request.fail(why) end
+    local changed = s.options.changed
+    if changed ~= nil then changed() end
+    return Lanes.to_log(s, req, "branch-prefix", "<p>Branches the agent pushes now start with " .. View.cmd(prefix) ..
+        ". New sessions use it; restart existing sessions to pick it up.</p>")
+  end
+
+  --- /context [tokens]: the session length to aim for, shown or set.
+  local function context_target(req: Web.Request, given: string): Web.Response
+    if given == "" then
+      Lanes.ran(s, req, "/context")
+      local now = Server.context_target(s)
+      return Lanes.to_log(s, req, "context", '<p>The session length to aim for is ' .. String.counted(now, "token") .. '. /context &lt;tokens&gt; sets it.</p>')
+    end
+    local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
+    if n == nil or n <= 0 then
+      return Request.fail("/context takes a number of tokens: /context 250000")
+    end
+    Lanes.ran(s, req, "/context " .. tostring(n))
+    local ok, why = s.options.library.set("CONTEXT_TARGET", tostring(n))
+    if not ok then return Request.fail(why) end
+    local changed = s.options.changed
+    if changed ~= nil then changed() end
+    -- Every live session's bar measures by it from now on: the next header it sends shows the new share.
+    for _, lane in ipairs(s.lanes) do
+      lane.facts.target = n
+    end
+    return Lanes.to_log(s, req, "context", "<p>The session length to aim for is now " .. String.counted(n, "token") .. ".</p>")
+  end
+
+  --- /model --default [name] and /effort --default [value]: the default of new sessions, shown, set or (as `reset`)
+  --- cleared. It is the AGENT_MODEL or AGENT_EFFORT setting; a flag still wins, and the session open is not changed.
+  local function saved_default(req: Web.Request, cmd: string, rest: string): Web.Response
+    local setting = if cmd == "model" then "AGENT_MODEL" else "AGENT_EFFORT" end
+    local value = s.options.library.value
+    local said = "/" .. cmd .. " --default"
+    if rest ~= "" then said = said .. " " .. rest end
+    if rest == "" then
+      Lanes.ran(s, req, said)
+      local now = if value ~= nil then value(setting) else nil end
+      -- Only a value that would be taken is shown, so what is printed has no markup.
+      if now ~= nil then
+        local fit, _ = Config.default(cmd, now)
+        if not fit then now = nil end
+      end
+      local shown = if now ~= nil then now else "not set" end
+      return Lanes.to_log(s, req, cmd, "<p>The default " .. cmd .. " is " .. shown ..
+          ". " .. said .. " &lt;" .. cmd .. "&gt; sets it; reset clears it.</p>")
+    end
+    local wanted: string? = rest
+    if rest == "reset" then
+      wanted = nil
+    else
+      local ok, why = Config.default(cmd, rest)
+      if not ok then return Request.fail(why) end
+    end
+    Lanes.ran(s, req, said)
+    local ok, why = s.options.library.set(setting, wanted)
+    if not ok then return Request.fail(why) end
+    local changed = s.options.changed
+    if changed ~= nil then changed() end
+    local starts = "start with the built-in " .. cmd
+    if wanted ~= nil then starts = "start with " .. cmd .. " " .. wanted end
+    return Lanes.to_log(s, req, cmd, "<p>New sessions " .. starts .. ", unless a flag says otherwise.</p>")
+  end
+
   local calls: mut {string: function(c: Calls.Call): Web.Response} = {}
   --- A call that needs its session live is given its lane.
   local function on_lane(f: function(c: Calls.Call, lane: Lane): Web.Response): function(c: Calls.Call): Web.Response
