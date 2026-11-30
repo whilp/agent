@@ -469,6 +469,22 @@ local function test_the_worker_keeps_only_the_shell()
   end)
 end
 
+local function test_the_page_names_its_scripts_by_their_content()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    local page = get(client, "/").body
+    local v = page:match('src="/app%.js%?v=(%x+)"')
+    assert(v ~= nil and #v == 16, page)
+    assert(page:match('href="/app%.css%?v=%x+"') ~= nil and page:match('src="/times%.js%?v=%x+"') ~= nil, page)
+    -- That version is kept for good; the bare URL, or another version, for no time.
+    local named = get(client, "/app.js", { query = { v = v } })
+    assert(named.status == 200 and named.headers["cache-control"] == "public, max-age=31536000, immutable", named.headers["cache-control"])
+    assert(get(client, "/app.js").headers["cache-control"] == "no-store")
+    assert(get(client, "/app.js", { query = { v = "0123456789abcdef" } }).headers["cache-control"] == "no-store")
+  end)
+end
+
 local function test_the_page_lists_the_kept_sessions()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)

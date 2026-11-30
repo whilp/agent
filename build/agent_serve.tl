@@ -521,10 +521,14 @@ function Serve.sent_line(ns: integer, zone?: Time.Zone, name?: string): string
     c.abbreviation, where)
 end
 
+--- The page's files index.html names by their content ([`page`]).
+local VERSIONED <const>: {string} = { "events.js", "app.js", "reveal.js", "times.js", "app.css" }
+
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
-local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, prefs?: Prefs, status?: integer): Web.Response
+local function page(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, prefs?: Prefs, status?: integer,
+    want?: string): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -538,6 +542,15 @@ local function page(source: Assets.Source, name: string, content_type: string, p
       return true
     end
     local _ = put("<!--htmx-->", Html.raw(Htmx.head{ sse = true }))
+    -- The scripts and the styles by their content ("/app.js?v=<hash>"): a URL names one version of its file,
+    -- so the browser and the service worker keep it for good and never run an old one.
+    for _, one in ipairs(VERSIONED) do
+      local got, _ = source:get(one)
+      if got ~= nil then
+        local attr = if one:match("%.css$") ~= nil then 'href="/' else 'src="/' end
+        local _ = put(attr .. one .. '"', attr .. one .. "?v=" .. got.sha256:sub(1, 16) .. '"')
+      end
+    end
     local _ = put("<!--past-->", past or "")
     -- The reader's choices from the page's cookies, so the first paint has them: its colors (View.theme names only
     -- known ones), its language, whether replies show word by word, whether times show, its clock, less motion.
@@ -559,7 +572,10 @@ local function page(source: Assets.Source, name: string, content_type: string, p
       end
     end
   end
-  return Web.text(data, { status = status, headers = { ["content-type"] = content_type, ["cache-control"] = "no-store" } })
+  -- Asked for by its content's hash ("?v="), and this is that content: it never changes, so it is kept for good.
+  local cache = if want ~= nil and want ~= "" and file.sha256:sub(1, #want) == want and #want >= 8 then
+    "public, max-age=31536000, immutable" else "no-store" end
+  return Web.text(data, { status = status, headers = { ["content-type"] = content_type, ["cache-control"] = cache } })
 end
 
 --- What the page's files are now, as one text, so a page open in a browser knows an edit was
@@ -2684,7 +2700,9 @@ function Serve.build(options: Serve.Options): Serve.Built
   for _, one in ipairs(FILES) do
     local path, name, kind = one[1] or "", one[2] or "", one[3] or ""
     routes[#routes + 1] = Web.get(path, function(req: Web.Request): Web.Response
-      return page(files, name, kind, nil, nil, prefs_of(req))
+      local query, _ = req:query()
+      local want = if query ~= nil then Url.query_first(query, "v") else nil end
+      return page(files, name, kind, nil, nil, prefs_of(req), nil, want)
     end)
   end
 

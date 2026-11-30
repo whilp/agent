@@ -1,11 +1,13 @@
 "use strict";
-// Keeps the page's shell, so the installed app opens (and says the server is gone) when the
-// server is not running. It asks the network first, so a page never runs an old script while
-// the server is up. htmx, under /_web/ at a path that names its version, is kept as it is first
-// fetched. Events, commands, fragments and sessions always go to the network.
-const CACHE = "cosmic-agent-v6";
-const SHELL = ["/", "/app.js", "/reveal.js", "/times.js", "/events.js", "/app.css", "/icon.svg", "/icon-192.png", "/manifest.webmanifest",
+// Keeps the page's shell, so the installed app opens (and says the server is gone) when the server is not running.
+// The page names its scripts and styles by their content ("/app.js?v=<hash>"): such a URL is one version of its
+// file for good, so it comes from the cache at once, with no wait on the network, and is never stale. htmx, under
+// /_web/ at a path that names its version, the same. The page itself ("/") asks the network first, a moment, then
+// the cached copy. Events, commands, fragments and sessions always go to the network.
+const CACHE = "cosmic-agent-v7";
+const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png",
   "/plex-sans-400.woff2", "/plex-sans-400i.woff2", "/plex-sans-600.woff2", "/plex-mono-400.woff2", "/plex-mono-600.woff2"];
+const NAMED = ["/app.js", "/reveal.js", "/times.js", "/events.js", "/app.css"];
 
 self.addEventListener("install", (ev) => {
   ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -17,20 +19,25 @@ self.addEventListener("activate", (ev) => {
     .then(() => self.clients.claim()));
 });
 
+// A file kept by its URL: from the cache, else the network (and kept). A new version of a named file lets the older go.
+function kept(req, url) {
+  return caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+    if (res.ok) {
+      const copy = res.clone();
+      caches.open(CACHE).then(async (c) => {
+        if (NAMED.includes(url.pathname)) for (const old of await c.keys()) { const u = new URL(old.url); if (u.pathname === url.pathname && u.search !== url.search) c.delete(old); }
+        c.put(req, copy);
+      });
+    }
+    return res;
+  }));
+}
+
 self.addEventListener("fetch", (ev) => {
   const url = new URL(ev.request.url);
   if (ev.request.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/_web/")) {
-    ev.respondWith(caches.match(ev.request).then((hit) => hit || fetch(ev.request).then((res) => {
-      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(ev.request, copy)); }
-      return res;
-    })));
-    return;
-  }
+  if (url.pathname.startsWith("/_web/") || (NAMED.includes(url.pathname) && url.searchParams.has("v"))) { ev.respondWith(kept(ev.request, url)); return; }
   if (!SHELL.includes(url.pathname)) return;
-  // The page's files come from the cache at once (so the app paints at launch, with no wait on the
-  // network), and are fetched again behind it for the next launch. The page itself ("/") waits for
-  // the network a moment, since the server paints its theme; past that, the cached copy.
   const fresh = fetch(ev.request).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(ev.request, copy)); }
     return res;
@@ -42,6 +49,7 @@ self.addEventListener("fetch", (ev) => {
     ev.respondWith(Promise.race([page, late.then((hit) => hit || page)]));
     return;
   }
+  // Fonts and icons: from the cache at once, fetched again behind it for the next launch.
   ev.respondWith(caches.match(ev.request).then((hit) => {
     if (hit) { ev.waitUntil(fresh.catch(() => {})); return hit; }
     return fresh.catch(() => caches.match(ev.request));
