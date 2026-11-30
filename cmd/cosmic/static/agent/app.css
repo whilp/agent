@@ -175,7 +175,10 @@ time.ts { display: none; float: right; margin: 0 0 0 12px; color: var(--dim); fo
 html[data-times="on"] time.ts { display: inline; }
 /* Not :hover: iOS takes a tap that shows something on hover as the hover alone, and the tap's click (a link, a
    report's row) never comes. times.js marks the tapped message after its click instead. */
-.msg.stamped > time.ts, details.msg.report.stamped > summary > time.ts { display: inline; }
+/* Out of the flow, in the gap above the message's top right: showing it moves no words. */
+.msg.stamped, details.msg.report.stamped > summary { position: relative; }
+.msg.stamped > time.ts, details.msg.report.stamped > summary > time.ts { display: block; position: absolute; right: 0; bottom: 100%;
+  margin: 0 0 4px; line-height: 14px; float: none; }
 /* A day's line (times.js): the day's name, then a rule to the edge. */
 .day { display: flex; align-items: center; gap: 8px; margin: 20px 0 4px; color: var(--dim); font: var(--t-small)/1.4 var(--sans);
   user-select: none; -webkit-user-select: none; }
