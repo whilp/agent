@@ -44,6 +44,7 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Host = require("cosmic.agent.host")
 local Json = require("cosmic.json")
+local Markers = require("build.markers")
 local McpModule = require("cosmic.agent.mcp_module")
 local Nearby = require("build.nearby")
 local Pipeline = require("build.pipeline")
@@ -651,7 +652,8 @@ local function checks_of(loading: Loading): Host.Checks
       end }
     local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
     if made.code ~= nil then return {} end
-    return made.lines
+    -- As `cosmic fix` reads a file of a tree, the findings its `-- checked:` markers hold are not findings.
+    return Markers.unheld(path, text, made.lines)
   end
 end
 

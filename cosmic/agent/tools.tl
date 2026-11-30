@@ -984,9 +984,25 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
     text = "[The snippet ran once, with these rewrites, which keep what it meant; what it did is done, so do not " ..
       "run it again:\n" .. table.concat(rewrites, "\n") .. "]\n" .. text
   end
+  local whole_error = tostring(trouble)
+  local error_cut = answer["ok"] ~= true and #whole_error > RUN_BYTES
+  local shown_error = whole_error
+  if error_cut then
+    -- A long error (Host.check's findings of a big file) is cut as the output is: its head, and what was cut.
+    local head = String.cut(whole_error, RUN_BYTES)
+    local nl = head:match("^.*()\n")
+    if nl ~= nil and nl > #head // 2 then head = head:sub(1, nl - 1) end
+    local _, more = whole_error:sub(#head + 1):gsub("\n", "")
+    shown_error = head .. "\n... " .. String.counted(more, "more line") .. " (" .. String.counted(#whole_error - #head, "byte") ..
+      ") of the error cut; the whole is kept in sessions.db"
+  end
   local r = if answer["ok"] == true then ok(text) else
-    fail(text .. (if text:sub(-1) == "\n" then "" else "\n" end) .. "Error: " .. tostring(trouble)) end
-  if cut then r.raw = said end
+    fail(text .. (if text:sub(-1) == "\n" then "" else "\n" end) .. "Error: " .. shown_error) end
+  if error_cut then
+    r.raw = said .. (if said == "" or said:sub(-1) == "\n" then "" else "\n" end) .. "Error: " .. whole_error
+  elseif cut then
+    r.raw = said
+  end
   r.changes = changes_in(answer["changes"])
   if answer["ok"] == true then r.answer = context.answered end
   return r

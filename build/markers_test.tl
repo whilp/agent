@@ -117,6 +117,27 @@ local function test_a_line_of_its_own_holds_the_markers_of_several_stages()
   assert(Markers.counts(source, "a.tl")["declared key_type"] == 1)
 end
 
+local function test_held_findings_are_dropped_with_their_summary_line_and_the_others_stay()
+  local lines = {
+    "a.tl:2:5: x is nil (nil_not_allowed): give a value",
+    "a.tl: 1 error of nil_not_allowed in its bodies on line 2; follow the fix above",
+    "a.tl:3:1: a (b) c (enum_member): fix (cosmic.array: x)",
+    "a.tl: 1 error of enum_member in its bodies on line 3; follow the fix above",
+    "a.tl:4:1: two (index_may_be_nil): fix",
+    "a.tl:4:9: two (index_may_be_nil): fix",
+    "a.tl: 2 errors of index_may_be_nil in its bodies on line 4; follow the fix above",
+    "b.tl:2:1: another file's (nil_not_allowed): fix",
+  }
+  local both = text("-- header", "x() " .. KEY .. " nil_not_allowed", "f()", "g() " .. KEY .. " index_may_be_nil*2")
+  local kept = Markers.unheld("a.tl", both, lines)
+  assert(#kept == 3 and kept[1]:find("enum_member", 1, true) ~= nil and kept[3]:find("b.tl", 1, true) ~= nil,
+    table.concat(kept, "\n"))
+  -- one marker for two findings holds neither
+  local short = text("-- header", "x() " .. KEY .. " nil_not_allowed", "f()", "g() " .. KEY .. " index_may_be_nil")
+  assert(#Markers.unheld("a.tl", short, lines) == 6)
+  assert(#Markers.unheld("a.tl", "no markers", lines) == #lines)
+end
+
 local function test_a_marker_a_line_holds_twice_loses_only_what_is_stale()
   -- one count held by a comment above and one at the end of the line
   local source = text("-- checked: any_use", "f() -- checked: any_use")

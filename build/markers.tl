@@ -269,6 +269,52 @@ function Markers.counts(text: string, name: string): {string: integer}
   return out
 end
 
+--- The checker's `lines` for `file` (`text`) but for the findings its markers hold, as the tree's check holds them
+--- ([`build.ceilings`]): the findings of a code on a line are all dropped, with the line that counts them, where there
+--- are no more than the line's markers hold, and all kept where there are more. A line that is not of the file, or
+--- not a finding, stays.
+function Markers.unheld(file: string, text: string, lines: {string}): {string}
+  if not Markers.mentions(text) then return lines end
+  local held: mut {integer: mut {string: integer}} = {}
+  for _, mark in ipairs(Markers.read(text, file).marks) do
+    for _, segment in ipairs(mark.segments) do
+      for code, n in pairs(segment.counts) do
+        local on = held[mark.line] or {}
+        held[mark.line] = on
+        on[code] = (on[code] or 0) + n
+      end
+    end
+  end
+  local prefix = file .. ":"
+  local found: mut {string: integer} = {}
+  for _, line in ipairs(lines) do
+    if line:sub(1, #prefix) == prefix then
+      local y, code = line:sub(#prefix + 1):match("^(%d+):%d+: .- %(([%l_]+)%): ")
+      if y ~= nil and code ~= nil then
+        local key = y .. " " .. code
+        found[key] = (found[key] or 0) + 1
+      end
+    end
+  end
+  local out: mut {string} = {}
+  for _, line in ipairs(lines) do
+    local drop = false
+    if line:sub(1, #prefix) == prefix then
+      local y, code = line:sub(#prefix + 1):match("^(%d+):%d+: .- %(([%l_]+)%): ")
+      if y == nil or code == nil then
+        y, code = line:sub(#prefix + 1):match("^ %d+ errors? of ([%l_]+) in its .- on line (%d+)")
+        if y ~= nil and code ~= nil then y, code = code, y end
+      end
+      if y ~= nil and code ~= nil then
+        local on = held[math.tointeger(tonumber(y)) or 0]
+        drop = on ~= nil and (found[y .. " " .. code] or 0) <= (on[code] or 0)
+      end
+    end
+    if not drop then out[#out + 1] = line end
+  end
+  return out
+end
+
 function Markers.bare(line: string): string
   local best: integer? = nil
   for _, stage in ipairs(STAGES) do

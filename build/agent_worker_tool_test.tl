@@ -216,6 +216,10 @@ local function test_the_run_tool_shows_what_a_snippet_printed_returned_and_was_r
   assert(not long.is_error and long.text:find("Output cut", 1, true) ~= nil and long.text:find("line 4000\n", 1, true) ~= nil and
       long.text:find("\nline 1\n", 1, true) ~= nil and long.text:find("line 2000\n", 1, true) == nil and
       long.text:find(" cut ...]\n", 1, true) ~= nil and #long.text < 4300 and long.raw ~= nil, long.text:sub(1, 200))
+  -- A long error is cut to its head with a count, and kept whole.
+  local failed = tools_run("run", { code = "error(string.rep(\"finding of the file\\n\", 2000))\n" }, context)
+  assert(failed.is_error and #failed.text < 4600 and failed.text:find("more lines", 1, true) ~= nil and
+      failed.raw ~= nil and #failed.raw! > 30000, failed.text:sub(1, 300))
   -- Past 64KB, the count is of all that was cut, not of what the worker sent.
   local huge = tools_run("run", { code = "for i = 1, 40000 do print(\"line \" .. tostring(i)) end\n" }, context)
   local cut_bytes = tonumber(huge.text:match("%[%.%.%. (%d+) bytes cut %.%.%.%]")) or 0
@@ -1131,6 +1135,20 @@ local function test_a_snippet_checks_a_file_it_wrote_without_running_it()
   assert(after["refused"] ~= nil, shown(after))
   local gone = run(w, "Host.check(\"none.tl\")\n", nil, dir)
   assert(gone["ok"] ~= true, shown(gone))
+  worker_close(w)
+end
+
+--- A finding a `-- checked:` marker holds is no finding to Host.check, as to `cosmic fix`; one a marker does not hold is.
+local function test_host_check_leaves_the_findings_its_markers_hold()
+  local w = set_of_worker()
+  local dir = Fs.mkdtemp("agent-worker-")!
+  assert(Fs.write(dir .. "/held.tl", "local s: string = 1 -- checked: not_assignable\nreturn s\n"))
+  local held = run(w, "Host.check(\"held.tl\")\nreturn { passed = true }\n", nil, dir)
+  assert(held["ok"] == true, shown(held))
+  assert(Fs.write(dir .. "/held.tl", "local s: string = 1 -- checked: not_assignable\nlocal t: string = 2\nreturn s .. t\n"))
+  local loose = run(w, "Host.check(\"held.tl\")\n", nil, dir)
+  assert(loose["ok"] ~= true and tostring(loose["error"]):find("held.tl:2:", 1, true) ~= nil and
+      tostring(loose["error"]):find("held.tl:1:", 1, true) == nil, shown(loose))
   worker_close(w)
 end
 
