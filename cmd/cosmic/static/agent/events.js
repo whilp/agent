@@ -250,6 +250,7 @@
     track("csp", ev.violatedDirective, null, { blocked: String(ev.blockedURI).slice(0, 120) });
   });
 
+  const ver = (sel, attr) => { const el = document.querySelector(sel); const m = el && /[?&]v=([0-9a-f]+)/.exec(el.getAttribute(attr)); return m ? m[1] : undefined; };
   // The visit: what kind of screen, and how soon the page painted and was ready.
   const nav = performance.getEntriesByType("navigation")[0];
   track("view", location.pathname.replace(/\/\d+/g, "/:id"), null, {
@@ -257,7 +258,15 @@
     touch: matchMedia("(pointer: coarse)").matches, app: matchMedia("(display-mode: standalone)").matches,
     theme: document.documentElement.dataset.theme, sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
     net: navigator.connection ? navigator.connection.effectiveType : undefined,
+    // What the page ran: its scripts' and styles' content versions (index.html names them "?v=<hash>"), and
+    // whether the page itself came from the service worker's cache (no bytes over the network).
+    js: ver("script[src^='/app.js']", "src"), css: ver("link[href^='/app.css']", "href"),
+    cached: nav ? nav.transferSize === 0 && nav.decodedBodySize > 0 : undefined,
   });
+  // The service worker's cache (its name carries its version), where one controls the page.
+  if (navigator.serviceWorker && navigator.serviceWorker.controller && window.caches) {
+    caches.keys().then((keys) => track("sw", "cache", null, { keys: keys.join(",").slice(0, 200) }), () => {});
+  }
   let lcp = 0, longs = 0, longMs = 0;
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) lcp = e.startTime; }).observe({ type: "largest-contentful-paint", buffered: true }); } catch (err) { /* not here */ }
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { longs++; longMs += e.duration; } }).observe({ type: "longtask", buffered: true }); } catch (err) { /* not here */ }
