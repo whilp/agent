@@ -754,28 +754,35 @@ function fill(row) { draft(row.dataset.fill); box.focus(); caretEnd(); slashShow
 // completes from the rows of "/cl", not of "/c".
 let slashNow = null;
 function slashShow() { slashNow = slashFetch(); return slashNow; }
-async function slashFetch() {
+// One ask for rows is out at a time; a change of the line meanwhile asks again once it is back.
+let slashOut = null, slashAgain = false;
+function slashFetch() {
   if (secretFor) { slashClose(); return; }
   const query = slashQuery();
   if (query === null || val() === slashShut) { slashClose(); return; }
   slashShut = "";
+  if (slashOut) { slashAgain = true; return slashOut; }
   const n = ++slashAsked;
-  let base = {};
-  try { base = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { /* none */ }
-  let html = null;
-  try {
-    const ask = secretOf(query) ? query.replace(SECRET, "$1" + PLACE) : query;
-    const res = await fetch("/ui/line?text=" + encodeURIComponent(ask), { headers: { ...base, "HX-Request": "true", "HX-Current-URL": location.href } });
-    html = res.ok ? await res.text() : null;
-  } catch (err) { /* the server is away */ }
-  if (n !== slashAsked || html === null || slashQuery() === null || slash.querySelector(".htmx-request")) return;
-  if (html.trim() === "") { slashClose(); return; }
-  htmx.swap(slash, html, { swapStyle: htmx.config.defaultSwapStyle });
-  slash.dataset.q = query;
-  if (!slashRows().length) { slashClose(); return; }
-  slash.hidden = false;
-  form.classList.add("picking");
-  slashPick(0);
+  // htmx asks, with the page's headers and address. Its rows go in unless the rows were closed since, or a row
+  // posts. What this answers settles once the rows are in, or are not coming.
+  const ask = secretOf(query) ? query.replace(SECRET, "$1" + PLACE) : query;
+  const handler = (_elt, info) => {
+    if (n !== slashAsked || !info.xhr || info.xhr.status !== 200 || slashQuery() !== query || slash.querySelector(".htmx-request")) return;
+    htmx.swap(slash, info.xhr.responseText, { swapStyle: htmx.config.defaultSwapStyle });
+    slash.dataset.q = query;
+    if (!slashRows().length) { slashClose(); return; }
+    slash.hidden = false;
+    form.classList.add("picking");
+    slashPick(0);
+  };
+  const out = htmx.ajax("GET", "/ui/line", { source: slash, target: slash, values: { text: ask }, handler })
+    .catch(() => {})
+    .then(() => {
+      slashOut = null;
+      if (slashAgain) { slashAgain = false; return slashShow(); }
+    });
+  slashOut = out;
+  return out;
 }
 box.addEventListener("input", slashShow);
 box.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== box && !slash.matches(":hover")) slashClose(); }, 150));
@@ -818,8 +825,9 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
 });
 // A row that runs hides the rows at once, so a key pressed before its answer goes to the line or the log; its
 // element stays until the answer, for htmx.
-slash.addEventListener("htmx:beforeRequest", () => { slashAsked++; slash.hidden = true; form.classList.remove("picking"); unstash(); if (!val()) try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
-slash.addEventListener("htmx:afterRequest", () => setTimeout(slashClose));
+// (Not the ask for the rows, which #slash makes itself.)
+slash.addEventListener("htmx:beforeRequest", (ev) => { if (ev.target === slash) return; slashAsked++; slash.hidden = true; form.classList.remove("picking"); unstash(); if (!val()) try { localStorage.removeItem(DRAFT); } catch (err) { /* none */ } });
+slash.addEventListener("htmx:afterRequest", (ev) => { if (ev.target !== slash) setTimeout(slashClose); });
 slash.addEventListener("pointerdown", (ev) => ev.preventDefault());
 slash.addEventListener("pointermove", (ev) => {
   const el = ev.target.closest(".item");
@@ -1375,7 +1383,7 @@ document.addEventListener("drop", (ev) => {
 // OK?: the newest pending proposal in the log (a session asks to change a config or start a session) takes the
 // line. Enter on an empty line (or Run) approves it, Esc (or No) denies it, and words sent deny it and go to the
 // session as a message, so it hears why. The card's answer swaps it out of pending, and the line is itself again.
-const ask = $("ask"), PLAIN = box.placeholder;
+const PLAIN = box.placeholder;
 // The placeholder says where words go: to the session, or on a kept page, to /continue first.
 function placeholder() {
   if (asking) return;
@@ -1386,34 +1394,20 @@ function placeholder() {
 }
 observe("past", placeholder, { childList: true });
 
+// The line's OK? bar is the server's (View.ask, out of band, with its Run and No): the newest proposal not yet
+// answered, its id in data-proposal. Here only its keys: Enter runs it, Esc and words say no.
 let asking = null;
-function pendingProposal() {
-  const all = $("log").querySelectorAll(".msg.proposal[data-proposal]:not(.done)");
-  return all.length ? all[all.length - 1] : null;
-}
-function askPart(tag, cls, text) { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e; }
 function askShow() {
-  const card = pendingProposal();
-  const id = card ? card.dataset.proposal : null;
+  const bar = $("ask");
+  const id = bar && !bar.hidden ? bar.dataset.proposal || null : null;
   if (id === asking) return;
   asking = id;
   form.classList.toggle("ask", !!id);
-  ask.hidden = !id;
-  if (!id) { ask.replaceChildren(); placeholder(); return; }
-  const run = askPart("button", "run", "Run"), no = askPart("button", "no", "No");
-  run.type = no.type = "button";
-  run.addEventListener("click", () => answer(true));
-  no.addEventListener("click", () => answer(false));
-  // What it does, and under it why the session asks.
-  const text = document.createElement("span");
-  text.className = "asktext";
-  text.append(askPart("span", "what", card.dataset.what || "proposal #" + id));
-  if (card.dataset.why) text.append(askPart("span", "why", card.dataset.why));
-  ask.replaceChildren(askPart("span", "okq", "OK?"), text, run, no);
+  if (!id) { placeholder(); return; }
   box.placeholder = "Enter runs it · Esc says no · words say no, and why";
 }
 function answer(yes) { if (asking) command(yes ? "approve" : "deny", asking); }
-observe("log", askShow, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+new MutationObserver(askShow).observe(form, { childList: true, subtree: true });
 askShow();
 placeholder();
 box.addEventListener("keydown", (ev) => {

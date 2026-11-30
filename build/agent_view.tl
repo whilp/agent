@@ -23,8 +23,16 @@ local plural = require("build.plural")
 local human = require("build.human")
 
 local record View
+  --- A proposal not yet answered: its id, what it would do, and why the session asks.
+  record Ask
+    id: integer
+    what: string
+    why: string
+  end
   --- What the fragments show across events: totals, the model, whether a turn is on.
   record State
+    --- The proposals not yet answered, oldest first: the line's OK? bar answers the newest ([`View.ask`]).
+    asks: mut {View.Ask}
     mut model: string
     mut cost: number
     mut tokens: integer
@@ -363,7 +371,7 @@ View.opened = {}
 View.UNREAD = '<div id="unread" class="unread">New</div>'
 
 function View.new(): View.State
-  return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", target = 250000, busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
+  return { asks = {}, model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", target = 250000, busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
     changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, now = 0,
     fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {}, err_seq = 0, retrying = false }
 end
@@ -1231,20 +1239,25 @@ local function list_items(object: {string: Json.Value}, name: string): string
   return table.concat(out)
 end
 
---- The card of a proposal (a `propose` event: the root asks to change a child's config, or to start a child with
---- one): what it would change and why it asks. The page's line answers the newest pending card ("OK?": Enter approves,
---- Esc denies, through `/ui/do` cmd approve or deny), read from its `data-proposal` and `data-what`. It is
---- `#proposal-<id>`, which [`View.proposal_done`] swaps for the answer.
-function View.proposal(object: {string: Json.Value}): string
-  local id = Json.integer_of(object["id"]) or 0
+--- What a proposal would do ("change the config of #4"), and that with its task where it has one.
+local function proposal_what(object: {string: Json.Value}): string, string
   local target = Json.integer_of(object["target"]) or 0
   local task = Json.string_of(object["task"]) or ""
-  local reason = Json.string_of(object["reason"]) or ""
   local kind = Json.string_of(object["kind"])
   local what = if kind == "change" then "change the config of #" .. tostring(target)
     elseif kind == "project" then "make a project" elseif kind == "restart" then "restart the server" else "start a session" end
+  return what, what .. (if task ~= "" then ": " .. task else "" end)
+end
+
+--- The card of a proposal (a `propose` event: the root asks to change a child's config, or to start a child with
+--- one): what it would change and why it asks. The line's OK? bar ([`View.ask`]) answers the newest one not yet
+--- answered. It is `#proposal-<id>`, which [`View.proposal_done`] swaps for the answer.
+function View.proposal(object: {string: Json.Value}): string
+  local id = Json.integer_of(object["id"]) or 0
+  local task = Json.string_of(object["task"]) or ""
+  local reason = Json.string_of(object["reason"]) or ""
+  local what, summary = proposal_what(object)
   local wider = list_items(object, "wider")
-  local summary = what .. (if task ~= "" then ": " .. task else "" end)
   return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal" data-proposal="' .. tostring(id) .. '" data-what="' ..
     Html.raw_attr(Html.escape_attr(summary)) .. '"' ..
     (if reason ~= "" then ' data-why="' .. Html.raw_attr(Html.escape_attr(reason)) .. '"' else "" end) .. '><div class="head"><span class="who">proposal #' ..
@@ -1253,6 +1266,23 @@ function View.proposal(object: {string: Json.Value}): string
     '<ul class="lines">' .. list_items(object, "lines") .. "</ul>" ..
     (if wider ~= "" then '<div class="wider">wider than now:<ul>' .. wider .. "</ul></div>" else "" end) ..
     (if reason ~= "" then '<div class="reason">' .. esc(reason) .. "</div>" else "" end) .. "</div>"
+end
+
+--- The line's OK? bar, out of band: the newest proposal not yet answered (`state.asks`), what it would do and why,
+--- with Run and No (`/ui/do` cmd approve or deny); hidden where none waits. The page's keys answer it too (Enter runs
+--- it, Esc says no), read from its `data-proposal`.
+function View.ask(state: View.State): string
+  local a = state.asks[#state.asks]
+  if a == nil then return '<div id="ask" hx-swap-oob="true" hidden></div>' end
+  local id = tostring(a.id)
+  local function answer(cmd: string, class: string, label: string): string
+    return '<button type="button" class="' .. class .. '" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"' .. cmd .. '","arg":"' .. id ..
+        '"}\'>' .. label .. "</button>"
+  end
+  return '<div id="ask" hx-swap-oob="true" data-proposal="' .. id .. '"><span class="okq">OK?</span><span class="asktext"><span class="what">' ..
+      esc(if a.what ~= "" then a.what else "proposal #" .. id end) .. "</span>" ..
+      (if a.why ~= "" then '<span class="why">' .. esc(a.why) .. "</span>" else "" end) .. "</span>" ..
+      answer("approve", "run", "Run") .. answer("deny", "no", "No") .. "</div>"
 end
 
 --- What replaces a proposal's card once the person answers it (a `proposal` event: its id, status and note).
@@ -1469,9 +1499,15 @@ function View.render_object(state: View.State, object: {string: Json.Value}): {V
     return log(note("(an event of " .. plural.count(Json.integer_of(object["bytes"]) or 0, "byte") .. " was not sent)"))
   elseif kind == "propose" then
     state.open = 0
-    return log(View.proposal(object))
+    local _, summary = proposal_what(object)
+    table.insert(state.asks, { id = Json.integer_of(object["id"]) or 0, what = summary, why = Json.string_of(object["reason"]) or "" })
+    return log(View.proposal(object) .. View.ask(state))
   elseif kind == "proposal" then
-    return log(View.proposal_done(object))
+    local id = Json.integer_of(object["id"]) or 0
+    for i = #state.asks, 1, -1 do
+      if state.asks[i]!.id == id then table.remove(state.asks, i) end
+    end
+    return log(View.proposal_done(object) .. View.ask(state))
   elseif kind == "exit" then
     state.open = 0
     state.busy = false
@@ -1898,7 +1934,7 @@ end
 function View.clear(): string
   return '<div id="log" hx-swap-oob="innerHTML"></div>' .. clear_live() .. clear_resume() .. View.actions(View.new(), true) ..
     '<span id="meta" hx-swap-oob="true"></span><span id="session" hx-swap-oob="true"></span>' ..
-    View.chips("", "", false) .. View.meter(View.new())
+    View.chips("", "", false) .. View.meter(View.new()) .. View.ask(View.new())
 end
 
 --- A session's page whose session is not there (an old link, a store made afresh): the bar with the way back, why,

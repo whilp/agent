@@ -549,7 +549,9 @@ local function test_a_proposal_shows_a_card_and_its_answer_replaces_it()
   assert(html:find("network: off → on", 1, true) ~= nil and html:find("wider than now", 1, true) ~= nil, html)
   assert(html:find("it &lt;must&gt; fetch", 1, true) ~= nil, html)
   assert(html:find('data-why="it &lt;must&gt; fetch"', 1, true) ~= nil, html)
-  assert(html:find('data-proposal="4" data-what="change the config of #7"', 1, true) ~= nil and html:find("<button", 1, true) == nil, html)
+  -- The card has no buttons: the line's OK? bar, after it, answers it.
+  local card = html:sub(1, (html:find('<div id="ask"', 1, true) or 0) - 1)
+  assert(html:find('data-proposal="4" data-what="change the config of #7"', 1, true) ~= nil and card:find("<button", 1, true) == nil, html)
   assert(out[1]!.keep)
   local done = View.render(state, '{"type":"proposal","id":4,"status":"approved","note":"network: off → on"}')[1]!.data
   assert(done:find('id="proposal-4"', 1, true) ~= nil and done:find('hx-swap-oob="true"', 1, true) ~= nil, done)

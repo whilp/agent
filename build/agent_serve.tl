@@ -1803,7 +1803,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         last, limit, bottom = first - 1, Serve.MAX_EVENT // 2, false
       end
     end
-    local now: Sse.Event = { event = "log", data = header_html(lane) .. View.meta(lane.view) }
+    local now: Sse.Event = { event = "log", data = header_html(lane) .. View.meta(lane.view) .. View.ask(lane.view) }
     out[#out + 1] = now
     return out
   end
