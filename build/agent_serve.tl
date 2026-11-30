@@ -1384,8 +1384,11 @@ function Serve.build(options: Serve.Options): Serve.Built
     local line = if text == nil then Json.encode({ type = kind })
       elseif images ~= nil and #images > 0 then Json.encode({ type = kind, text = text, images = Json.array(images) })
       else Json.encode({ type = kind, text = text }) end
+    if kind == "resume" and lane.view.busy then return ui_fail("a turn is on") end
     local ok, trouble = lane.send(assert(line))
     if not ok then return ui_fail("the session: " .. trouble) end
+    -- The rpc tells no start of a resumed turn: the view hears of it here, so a failed turn's cell says Retrying.
+    if kind == "resume" then ui_feed(lane, '{"type":"retry"}') end
     return Web.empty(204)
   end
 

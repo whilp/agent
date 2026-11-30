@@ -554,7 +554,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").cat
 
 // A turn that failed for a while ("try again in 20 s") offers Retry once the wait is over.
 function arm() {
-  const b = document.querySelector("#resume button[data-wait]");
+  const b = document.querySelector("#log button.retry[data-wait]:not([data-armed]), #resume button[data-wait]");
   if (!b || b.dataset.armed) return;
   b.dataset.armed = "1";
   let left = Number(b.dataset.wait) || 0;
@@ -567,6 +567,7 @@ function arm() {
   tick();
 }
 new MutationObserver(arm).observe(scroller, { childList: true });
+new MutationObserver(arm).observe(log, { childList: true });
 
 // ---- Moves: the prompt menu, "/" in the composer, keys between turns, pictures anywhere on the page.
 

@@ -22,7 +22,7 @@ local function test_a_turn_sets_the_buttons_and_its_end_sets_them_back()
   assert(not state.busy and ended[1]!.data:find('<div class="note">stopped</div>', 1, true) ~= nil, ended[1]!.data)
   assert(ended[1]!.data:find('aria-label="Send"', 1, true) ~= nil and ended[1]!.data:find('id="stop"', 1, true) == nil)
   local failed = View.render(state, '{"type":"end","ok":false,"error":"429 <slow>"}')
-  assert(failed[1]!.data:find('<div class="msg bad">429 &lt;slow&gt;</div>', 1, true) ~= nil, failed[1]!.data)
+  assert(failed[1]!.data:find('<div class="detail">429 &lt;slow&gt;</div>', 1, true) ~= nil, failed[1]!.data)
 end
 
 local function test_a_steer_shows_after_the_results_it_rode_with()
@@ -255,7 +255,8 @@ local function test_a_turn_that_did_not_end_well_offers_to_go_on()
   local state = View.new()
   View.render(state, '{"type":"message","message":{"role":"user","content":"hi"}}')
   local failed = View.render(state, '{"type":"end","ok":false,"error":"429 rate limited: try again in 20 s"}')[1]!.data
-  assert(failed:find('id="resume" class="note again"', 1, true) ~= nil and failed:find('data-wait="20">Retry<', 1, true) ~= nil, failed)
+  assert(failed:find('<details class="runs err" id="err-1">', 1, true) ~= nil and failed:find('data-wait="20">Retry<', 1, true) ~= nil, failed)
+  assert(failed:find(">Rate limited by Anthropic<", 1, true) ~= nil and failed:find('<div id="resume" hx-swap-oob="true"></div>', 1, true) ~= nil, failed)
   View.render(state, '{"type":"message","message":{"role":"user","content":"again"}}')
   local stopped = View.render(state, '{"type":"end","ok":false,"error":"aborted"}')[1]!.data
   assert(stopped:find(">Continue<", 1, true) ~= nil, stopped)
@@ -263,6 +264,55 @@ local function test_a_turn_that_did_not_end_well_offers_to_go_on()
   View.render(state, '{"type":"message","message":{"role":"user","content":"x"}}')
   local quiet = View.render(state, '{"type":"end","ok":true}')[1]!.data
   assert(quiet:find("no reply", 1, true) ~= nil and quiet:find('<div id="resume" hx-swap-oob="true"></div>', 1, true) ~= nil, quiet)
+end
+
+--- A provider's error is said by what went wrong, with the link that fixes it where there is one.
+local function test_a_failure_is_said_by_what_went_wrong()
+  local credit = View.failure("OpenRouter has no credit for this request (HTTP 402): add credit at https://openrouter.ai/credits " ..
+      "or pick a cheaper --model. 402: This request would exceed your available credits.")
+  assert(credit.head == "Out of OpenRouter credit" and credit.link == "Add credit" and credit.url:find("^https://openrouter%.ai/") ~= nil, credit.head)
+  local low = View.failure('HTTP 400: {"type":"error","error":{"message":"Your credit balance is too low to access the Anthropic API."}}')
+  assert(low.head == "Out of Anthropic credit" and low.url:find("console.anthropic.com", 1, true) ~= nil, low.head)
+  assert(View.failure("HTTP 401: bad key", "openai/gpt-5").head == "OpenRouter refused the key")
+  assert(View.failure("HTTP 429: slow down").head == "Rate limited by Anthropic")
+  assert(View.failure("HTTP 529: Overloaded").head == "Anthropic is overloaded")
+  assert(View.failure("HTTP 502: bad gateway", "x/y").head == "OpenRouter had a server error")
+  assert(View.failure("connect: connection refused", "claude-opus-4-5").head == "Could not reach Anthropic")
+  assert(View.failure("the stream failed: the model stopped with an error").head == "The reply stopped part way")
+  assert(View.failure("the model is not available").head == "The turn failed")
+end
+
+--- A failed turn is one cell: a retry updates it in place (Retrying, then Recovered after retry, shut), a retry that fails
+--- before it shows anything counts one more try in the same cell, and the failed turn's groups stop saying Running.
+local function test_a_retry_updates_the_failed_cell_in_place()
+  local state = View.new()
+  View.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
+  local call = View.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"run","input":{"code":"print(1)"}}]}}')[1]!.data
+  assert(call:find("Running 1 action", 1, true) ~= nil, call)
+  local why = "OpenRouter has no credit for this request (HTTP 402): add credit at https://openrouter.ai/credits or pick a cheaper --model."
+  local failed = View.render(state, '{"type":"end","ok":false,"error":"' .. why .. '"}')[1]!.data
+  assert(failed:find('id="g-1-sum" hx-swap-oob="outerHTML"', 1, true) ~= nil and failed:find("Ran 1 action (1 failed)", 1, true) ~= nil, failed)
+  assert(failed:find(">Out of OpenRouter credit<", 1, true) ~= nil and failed:find('class="fix" href="https://openrouter.ai/settings/credits"', 1, true) ~= nil, failed)
+  -- The raw words are inside, their URL a link named by its host.
+  assert(failed:find('<a href="https://openrouter.ai/credits" target="_blank" rel="noopener">openrouter.ai</a> or pick', 1, true) ~= nil, failed)
+  assert(next(state.tools) == nil and #state.pending == 0)
+  local retrying = View.render(state, '{"type":"retry"}')[1]!.data
+  assert(state.busy and retrying:find('id="err-1" hx-swap-oob="outerHTML"', 1, true) ~= nil and retrying:find(">Retrying<", 1, true) ~= nil, retrying)
+  -- The retry fails before it shows anything: the same cell, two tries.
+  local again = View.render(state, '{"type":"end","ok":false,"error":"HTTP 503: unavailable"}')[1]!.data
+  assert(again:find('id="err-1" hx-swap-oob="outerHTML"', 1, true) ~= nil and again:find(">Anthropic had a server error<", 1, true) ~= nil, again)
+  assert(again:find(">2 tries<", 1, true) ~= nil and again:find("err-2", 1, true) == nil, again)
+  View.render(state, '{"type":"retry"}')
+  local outs = View.render(state, '{"type":"delta","text":"Back.\\n\\n"}')
+  assert(#outs == 2 and outs[1]!.event == "log" and outs[2]!.event == "delta", tostring(#outs))
+  local back = outs[1]!.data
+  assert(back:find('<details class="runs err" id="err-1" hx-swap-oob="outerHTML">', 1, true) ~= nil and back:find(" open", 1, true) == nil, back)
+  assert(back:find(">Recovered after retry<", 1, true) ~= nil and back:find("Anthropic had a server error, 2 tries", 1, true) ~= nil, back)
+  assert(back:find("Retry<", 1, true) == nil and state.err == nil, back)
+  -- A new prompt after a failure takes the Retry off its cell.
+  View.render(state, '{"type":"end","ok":false,"error":"HTTP 500: oops"}')
+  local prompt = View.render(state, '{"type":"message","message":{"role":"user","content":"next"}}')[1]!.data
+  assert(prompt:find('id="err-2" hx-swap-oob="outerHTML"', 1, true) ~= nil and prompt:find("Retry<", 1, true) == nil, prompt)
 end
 
 local function test_an_unfinished_session_offers_to_finish()

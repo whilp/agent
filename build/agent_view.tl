@@ -74,6 +74,23 @@ local record View
     mut fn_n: integer
     --- The calls the page ran that printed a function row, so the prompt after them does not show them again.
     shown: mut {string: boolean}
+    --- The failed turn's cell ([`View.failure`]), nil for none: a retry updates it in place. The last id used, and
+    --- whether a retry of it is on (Serve's resume, a `retry` line) and has shown nothing yet.
+    mut err?: View.Failure
+    mut err_seq: integer
+    mut retrying: boolean
+  end
+
+  --- What a failed turn's cell says: a short state ("Out of OpenRouter credit"), a link that fixes it ("" for none),
+  --- the raw error (shown when the cell opens), the seconds to wait before Retry, and how many tries failed.
+  record Failure
+    mut id: integer
+    mut head: string
+    mut link: string
+    mut url: string
+    mut detail: string
+    mut wait: string
+    mut tries: integer
   end
 
   --- A group of run calls (snippets): how many, how many have answered, how many failed, the newest one's first line.
@@ -281,6 +298,9 @@ local record View
   --- A function's result added to the log: the newest of a run of them shows open, the ones before fold into one
   --- shut "Ran N actions" row (hx-swap-oob parts move them).
   fn_add: function(state: View.State, name: string, body: string): string
+  --- A failed turn's error as its cell says it: a short state by what went wrong (no credit, a refused key, a rate
+  --- limit, an overloaded or failing server, no network), a link that fixes it where there is one, the raw words.
+  failure: function(why: string, model?: string): View.Failure
   --- A group of actions as its row says it: "Running 3 actions", "Ran 3 actions", "Ran 3 actions (1 failed)".
   actions_name: function(n: integer, done: boolean, failures?: integer): string
   --- The send and stop buttons and the status line; `live` is false once the session has ended.
@@ -295,7 +315,7 @@ View.UNREAD = '<div id="unread" class="unread">New</div>'
 function View.new(): View.State
   return { model = "", cost = 0, tokens = 0, context = 0, cached = 0, inputs = 0, effort = "", busy = false, replied = false, session = 0, unfinished = false, tools = {}, pending = {},
     changes = {}, live = "", settled = 0, prompts = 0, open = 0, seq = 0, groups = {}, owner = {}, slot = {}, now = 0,
-    fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {} }
+    fn_seq = 0, fn_prev = 0, fn_prev_shut = "", fn_group = 0, fn_n = 0, shown = {}, err_seq = 0, retrying = false }
 end
 
 function View.escape(text: string): string
@@ -842,6 +862,139 @@ local function group_html(id: integer, g: View.Group, boxes: string): string
     tostring(id) .. '-body">' .. boxes .. "</div></details>"
 end
 
+--- Who served the turn, by the error's words or else the model's name (a maker/model name is OpenRouter's).
+local function provider_of(lower: string, model: string): string
+  if lower:find("openrouter", 1, true) ~= nil then return "OpenRouter" end
+  if lower:find("anthropic", 1, true) ~= nil then return "Anthropic" end
+  return if model:find("/", 1, true) ~= nil then "OpenRouter" else "Anthropic" end
+end
+
+local CREDIT: {string: string} = {
+  OpenRouter = "https://openrouter.ai/settings/credits",
+  Anthropic = "https://console.anthropic.com/settings/billing",
+}
+
+local NETWORK = { "timed out", "timeout", "could not connect", "couldn't connect", "connection", "resolve", "network",
+  "unreachable", "stalled", "no route", "tls", "handshake", "reset by peer", "eof" }
+
+function View.failure(why: string, model?: string): View.Failure
+  local lower = why:lower()
+  local who = provider_of(lower, model or "")
+  local status = math.tointeger(tonumber(why:match("HTTP (%d%d%d)") or why:match("^(%d%d%d)%f[%D]") or ""))
+  local f: View.Failure = { id = 0, head = "The turn failed", link = "", url = "", detail = why,
+    wait = why:match("try again in (%d+) ?s") or "", tries = 1 }
+  if status == 402 or lower:find("credit balance", 1, true) ~= nil or lower:find("no credit", 1, true) ~= nil or
+      lower:find("insufficient credit", 1, true) ~= nil or lower:find("insufficient_quota", 1, true) ~= nil then
+    f.head, f.link, f.url = "Out of " .. who .. " credit", "Add credit", CREDIT[who]!
+  elseif status == 401 or status == 403 then
+    f.head = who .. " refused the key"
+  elseif status == 429 or lower:find("rate limit", 1, true) ~= nil or lower:find("rate_limit", 1, true) ~= nil then
+    f.head = "Rate limited by " .. who
+  elseif status == 529 or lower:find("overloaded", 1, true) ~= nil then
+    f.head = who .. " is overloaded"
+  elseif status ~= nil and status >= 500 then
+    f.head = who .. " had a server error"
+  elseif status == nil then
+    for _, word in ipairs(NETWORK) do
+      if lower:find(word, 1, true) ~= nil then
+        f.head = "Could not reach " .. who
+        break
+      end
+    end
+    if lower:find("stream failed", 1, true) ~= nil then f.head = "The reply stopped part way" end
+  end
+  return f
+end
+
+--- Raw words with each URL a link named by its host: the cell's detail shows no raw URL.
+local function linked(text: string): string
+  local out: mut {string} = {}
+  local at = 1
+  while true do
+    local s, e = text:find("https?://[%w%-%._~:/%?#@!%$&%*%+,;=%%]+", at)
+    if s == nil or e == nil then break end
+    local url = text:sub(s, e)
+    local trail = url:match("[%.,;:]+$") or ""
+    url = url:sub(1, #url - #trail)
+    local host = url:match("^https?://([^/%?#]+)") or url
+    out[#out + 1] = esc(text:sub(at, s - 1)) .. '<a href="' .. Html.raw_attr(Html.escape_attr(url)) ..
+      '" target="_blank" rel="noopener">' .. esc(host) .. "</a>" .. esc(trail)
+    at = e + 1
+  end
+  out[#out + 1] = esc(text:sub(at))
+  return table.concat(out)
+end
+
+--- A failed turn's cell, by its state: "failed" (a ✗, what went wrong, the link that fixes it, Retry), "retrying" (a
+--- pulse) or "recovered" (a ✓); shut, with the raw error inside. `oob` swaps it in place of the one drawn before.
+local function failure_cell(f: View.Failure, mode: string, oob?: boolean, retry?: boolean): string
+  local cls = if mode == "retrying" then "running" elseif mode == "recovered" then "ok" else "bad" end
+  local st = if mode == "retrying" then "…" elseif mode == "recovered" then "✓" else "✗" end
+  local head = if mode == "retrying" then "Retrying" elseif mode == "recovered" then "Recovered after retry" else f.head end
+  local tries = if f.tries > 1 then '<span class="meta">' .. plural.count(f.tries, "try", "tries") .. "</span>" else "" end
+  if mode == "recovered" then
+    tries = '<span class="meta">' .. esc(f.head) .. (if f.tries > 1 then ", " .. plural.count(f.tries, "try", "tries") else "" end) .. "</span>"
+  end
+  local acts = ""
+  if mode == "failed" then
+    if f.link ~= "" then
+      acts = '<a class="fix" href="' .. Html.raw_attr(Html.escape_attr(f.url)) .. '" target="_blank" rel="noopener">' .. esc(f.link) .. "</a>"
+    end
+    if retry ~= false then
+      acts = acts .. '<button type="button" class="retry" hx-post="/ui/resume" hx-swap="none" hx-disabled-elt="this"' ..
+        (if f.wait ~= "" then ' data-wait="' .. f.wait .. '"' else "" end) .. ">Retry</button>"
+    end
+  end
+  local id = "err-" .. tostring(f.id)
+  return '<details class="runs err" id="' .. id .. '"' .. (if oob == true then ' hx-swap-oob="outerHTML"' else "" end) ..
+    '><summary><span class="gs ' .. cls .. '"><span class="st">' .. st .. '</span><span class="name">' .. esc(head) ..
+    "</span>" .. tries .. acts .. '</span></summary><div class="runbody"><div class="detail">' .. linked(f.detail) ..
+    "</div></div></details>"
+end
+
+--- A retry is on (Serve sent resume): the failed turn's cell says Retrying, and the turn is on.
+local function retry_started(state: View.State): string
+  state.busy = true
+  state.replied = false
+  local f = state.err
+  if f == nil then return View.actions(state, true) end
+  state.retrying = true
+  return failure_cell(f, "retrying", true) .. clear_resume() .. View.actions(state, true)
+end
+
+--- The retried turn came back (its first words or call, or an end that went well): its cell says so, and shuts.
+local function recovered(state: View.State): string
+  local f = state.err
+  if f == nil or not state.retrying then return "" end
+  state.err, state.retrying = nil, false
+  return failure_cell(f, "recovered", true)
+end
+
+--- The failed cell loses its Retry: a new prompt, not a retry, came after it.
+local function failure_settled(state: View.State): string
+  local f = state.err
+  if f == nil then return "" end
+  state.err, state.retrying = nil, false
+  return failure_cell(f, "failed", true, false)
+end
+
+--- A turn that failed ends its open groups: a call that never answered counts as failed, so no row keeps saying Running.
+local function end_groups(state: View.State): string
+  local out: mut {string} = {}
+  for gid, g in pairs(state.groups) do
+    if g.done < g.n then
+      g.bad = g.bad + (g.n - g.done)
+      g.done = g.n
+      out[#out + 1] = group_head(gid, g, true)
+    end
+  end
+  for id in pairs(state.owner) do state.owner[id] = nil end
+  for id in pairs(state.slot) do state.slot[id] = nil end
+  for id in pairs(state.tools) do state.tools[id] = nil end
+  while #state.pending > 0 do table.remove(state.pending) end
+  return table.concat(out)
+end
+
 --- The assistant's message as parts: its words as markdown, then a box for each tool call.
 local function assistant_items(object: {string: Json.Value}, message: {string: Json.Value}, results?: {string: {string: Json.Value}},
                                state?: View.State, at?: integer): {Item}
@@ -966,11 +1119,21 @@ function View.render(state: View.State, line: string): {View.Out}
   local function log(html: string): {View.Out}
     return { { event = "log", data = html, keep = true } }
   end
+  local function with_back(back: string, outs: {View.Out}): {View.Out}
+    if back == "" then return outs end
+    local all: mut {View.Out} = { { event = "log", data = back, keep = true } }
+    for _, one in ipairs(outs) do all[#all + 1] = one end
+    return all
+  end
+  if kind == "retry" then
+    return log(retry_started(state))
+  end
   if kind == "delta" then
     local text = Json.string_of(object["text"])
     if text == nil then return {} end
     local first = state.live == ""
     state.replied = true
+    local out_back = recovered(state)
     state.live = state.live .. text
     local cut = settled_length(state.live)
     if cut > state.settled then
@@ -979,12 +1142,12 @@ function View.render(state: View.State, line: string): {View.Out}
       local from = state.settled
       state.settled = cut
       local html = Highlight.markdown(Html.raw(Markdown.html(state.live:sub(from + 1, cut))))
-      return { { event = "delta", data = (if first then '<span class="typing"></span>' else "" end) .. html, keep = false } }
+      return with_back(out_back, { { event = "delta", data = (if first then '<span class="typing"></span>' else "" end) .. html, keep = false } })
     end
     if first then
-      return { { event = "delta", data = '<span class="typing"></span>', keep = false } }
+      return with_back(out_back, { { event = "delta", data = '<span class="typing"></span>', keep = false } })
     end
-    return {}
+    return with_back(out_back, {})
   end
   if kind == "message" or kind == "end" or kind == "exit" or kind == "error" then
     state.live, state.settled = "", 0
@@ -1008,7 +1171,7 @@ function View.render(state: View.State, line: string): {View.Out}
     local role = Json.string_of(message["role"])
     if role == "assistant" then
       state.replied = true
-      return log(assistant(object, message, state))
+      return log(recovered(state) .. assistant(object, message, state))
     end
     local blocks = Json.array_of(message["content"])
     local results: mut {string} = {}
@@ -1064,7 +1227,7 @@ function View.render(state: View.State, line: string): {View.Out}
       'data-turn="' .. tostring(state.prompts) .. '"'), state.now)
     -- That prompt named the calls before it: the next one names its own.
     for call in pairs(state.shown) do state.shown[call] = nil end
-    return log(said .. clear_resume() .. View.actions(state, true))
+    return log(failure_settled(state) .. said .. clear_resume() .. View.actions(state, true))
   elseif kind == "model" then
     local model = Json.string_of(object["model"]) or ""
     state.model = model
@@ -1103,14 +1266,35 @@ function View.render(state: View.State, line: string): {View.Out}
     if object["ok"] ~= true then
       -- A turn that did not end well offers to go on: the turn starts again from where it stopped.
       local why = Json.string_of(object["error"]) or "the turn failed"
-      local stopped = aborted(why)
-      local wait = why:match("try again in (%d+) ?s")
-      html = (if stopped then note("stopped") else bad(why) end) .. html ..
-        '<div id="resume" class="note again" hx-swap-oob="true">' .. (if stopped then "Stopped." else "The turn failed." end) ..
-        ' <button type="button" hx-post="/ui/resume" hx-swap="none"' .. (if wait ~= nil then ' data-wait="' .. wait .. '"' else "" end) ..
-        ">" .. (if stopped then "Continue" else "Retry" end) .. "</button></div>"
+      local ended = end_groups(state)
+      local was = state.err
+      if aborted(why) then
+        if was ~= nil and state.retrying then
+          -- A retry stopped: its cell offers Retry again.
+          state.retrying = false
+          html = ended .. note("stopped") .. failure_cell(was, "failed", true) .. html .. clear_resume()
+        else
+          html = ended .. note("stopped") .. html ..
+            '<div id="resume" class="note again" hx-swap-oob="true">Stopped. ' ..
+            '<button type="button" hx-post="/ui/resume" hx-swap="none">Continue</button></div>'
+        end
+      elseif was ~= nil and state.retrying and not state.replied then
+        -- The retry failed before it showed anything: the same cell, one more try, as it went wrong this time.
+        local f = View.failure(why, state.model)
+        f.id, f.tries = was.id, was.tries + 1
+        state.err, state.retrying = f, false
+        html = ended .. failure_cell(f, "failed", true) .. html .. clear_resume()
+      else
+        -- One cell says what went wrong, links the fix, offers Retry, and keeps the raw words shut inside it.
+        local back = if state.retrying then recovered(state) else failure_settled(state) end
+        local f = View.failure(why, state.model)
+        state.err_seq = state.err_seq + 1
+        f.id = state.err_seq
+        state.err, state.retrying = f, false
+        html = ended .. back .. failure_cell(f, "failed") .. html .. clear_resume()
+      end
     else
-      html = (if state.replied then "" else note("no reply") end) .. html .. clear_resume()
+      html = recovered(state) .. (if state.replied then "" else note("no reply") end) .. html .. clear_resume()
     end
     state.replied = false
     return log(html)

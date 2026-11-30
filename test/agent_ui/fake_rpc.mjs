@@ -1,7 +1,7 @@
 // A fake `cosmic agent rpc` child for playtesting the page with no model: it reads commands
 // (one JSON object a line) on stdin and writes scripted events on stdout, as the real child does.
 // "propose" asks the person to start a session (a propose event, which the page's line answers).
-// A prompt's words pick the turn: markdown | tools | edit | refused | diff | error | long | slow | fail | big | blocked | (else: an echo).
+// A prompt's words pick the turn: markdown | tools | edit | refused | diff | error | long | slow | funds | fail | big | blocked | (else: an echo).
 // FAKE_SPEED=4 runs the scripts four times as fast; FAKE_UNFINISHED=1 starts with an unfinished turn.
 // "rename as <name>" names the session (a name event); "tell root <text>" sends the root (#7) a prompt (a tell event).
 // FAKE_SESSIONS=<file> keeps the children and names there, one JSON line each, for test/agent_ui/serve.tl's library.
@@ -115,6 +115,12 @@ const SCRIPTS = {
     say("The output was long (5000 lines).");
   },
   async slow() { const t = "This is a slow answer. ".repeat(40); if (await stream(t, 150)) say(t); },
+  // Out of credit with a call still unanswered: OpenRouter's 402, as cosmic.agent.openrouter explains it.
+  async funds() {
+    emit({ type: "message", message: { role: "assistant", content: [{ type: "tool_use", id: "call_credit", name: "run", input: { code: "print(1)" } }] } });
+    await sleep(200);
+    throw new Error("OpenRouter has no credit for this request (HTTP 402): add credit at https://openrouter.ai/credits or pick a cheaper --model. 402: This request would exceed your available credits.");
+  },
   async fail() { await sleep(200); throw new Error("the model is not available"); },
   async big() { emit({ type: "large", of: "message", bytes: 2400000 }); say("A large event was cut."); },
   async blocked() { emit({ type: "blocked", name: "bash", reason: "the sandbox refuses network access" }); say("I could not run it."); },
@@ -171,6 +177,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   else if (c.type === "model") { model = c.text; emit({ type: "model", model }); }
   else if (c.type === "effort") { emit({ type: "effort", effort: c.text }); }
   else if (c.type === "clear") { if (turn) emit({ type: "error", error: "clear: a turn is on" }); else emit({ type: "cleared", id: sessionId, into: 900 + (process.pid % 90) }); }
-  else if (c.type === "resume") { emit({ type: "message", message: { role: "user", content: "(resume)" } }); run("resume"); }
+  // As the real rpc does, a resumed turn tells no message of its own: it goes on from where it stopped.
+  else if (c.type === "resume") { if (!turn) run("resume"); }
   else emit({ type: "error", error: "unknown command " + c.type });
 });

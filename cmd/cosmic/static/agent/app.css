@@ -504,6 +504,18 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 #resume.again { display: flex; align-items: center; gap: 8px; }
 #resume.again button { margin-left: 0; background: none; color: var(--accent-muted); border-color: var(--line); }
 
+/* A failed turn is one cell: what went wrong, the link that fixes it, Retry; the raw words shut inside. A retry updates it
+   in place (Retrying, then Recovered after retry). */
+.runs.err .gs .name { font-weight: 400; color: var(--dim); }
+.runs.err .gs.bad .name { color: var(--fg); }
+.runs.err .gs .meta { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.runs.err .gs .fix { color: var(--accent-muted); font-size: var(--t-small); flex: none; }
+.runs.err .gs .retry { flex: none; margin-left: 0; padding: 1px 10px; background: none; color: var(--accent-muted); border-color: var(--line);
+  font: var(--t-small)/1.4 var(--sans); }
+.runs.err .detail { color: var(--dim); font: var(--t-small)/1.5 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch;
+  padding: 2px 12px 4px 1.5em; }
+.runs.err .detail a { color: var(--accent-muted); }
+
 /* The session list: groups, a dot for a live session, and a bar of flat buttons over it. */
 .sgroup { font: var(--t-small) var(--sans); color: var(--dim); padding: 14px 0 2px; }
 .srow.live .stitle::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok);

@@ -266,9 +266,33 @@ check(await p.locator("#live").textContent() === "", "a stopped turn leaves no l
 // A failed turn.
 await p.fill("#text", "error now");
 await p.keyboard.press("Enter");
-await p.waitForSelector("#log .msg.bad >> text=429", { timeout: 4000 });
-check(true, "a failed turn shows its error");
+await p.waitForSelector("#log .runs.err .gs.bad", { timeout: 4000 });
+const rate = p.locator("#log .runs.err").nth((await p.locator("#log .runs.err").count()) - 1);
+check((await rate.locator("summary .name").textContent()) === "Rate limited by Anthropic", "a failed turn is one cell that says what went wrong: Rate limited by Anthropic");
+check(/429/.test(await rate.locator(".detail").textContent()) && !(await rate.evaluate((d) => d.open)), "the raw error is in the cell, shut");
+check(/Retry in \d+ s/.test(await rate.locator("button.retry").textContent()) && await rate.locator("button.retry").isDisabled(), "a rate limit's Retry waits out the time it names");
+check((await p.locator("#resume").textContent()).trim() === "", "a failed turn shows no separate Retry row");
 check((await p.getAttribute("#send", "aria-label")) === "Send", "after a failure the composer sends again");
+
+// Out of credit, with a call unanswered: one cell (the state, Add credit, Retry), the group ended; a retry that works updates it.
+await p.fill("#text", "out of funds");
+await p.keyboard.press("Enter");
+await p.waitForSelector("#log .runs.err .gs.bad >> text=Out of OpenRouter credit", { timeout: 4000 });
+const funds = p.locator("#log .runs.err").nth((await p.locator("#log .runs.err").count()) - 1);
+check(await rate.locator("button.retry").count() === 0, "a new prompt takes the Retry off the cell before it");
+check((await funds.locator("a.fix").textContent()) === "Add credit" && /^https:\/\/openrouter\.ai\//.test(await funds.locator("a.fix").getAttribute("href")), "out of credit links Add credit");
+check(!/https?:/.test(await funds.locator("summary").textContent()) && !/https?:/.test(await funds.locator(".detail").textContent()), "the cell shows no raw URL");
+await shot(p, "err-failed");
+const ended = p.locator("#log details.runs:not(.err)").last();
+check(/^Ran 1 action \(1 failed\)$/.test(await ended.locator("summary .name").textContent()) && await ended.locator(".gs.running").count() === 0, "a failed turn ends its actions group: no Running row stays");
+await funds.locator("button.retry").click();
+await p.waitForSelector("#log .runs.err .gs.ok >> text=Recovered after retry", { timeout: 4000 });
+check(await p.locator("#log .runs.err").count() === 2 && !(await funds.evaluate((d) => d.open)), "a retry that works updates the same cell in place, shut: Recovered after retry");
+check(/Out of OpenRouter credit/.test(await funds.locator("summary").textContent()), "the recovered cell still names what went wrong");
+await p.waitForSelector("#log .msg.assistant >> text=You said: resume", { timeout: 4000 });
+await shot(p, "err-recovered");
+await p.waitForSelector("#log .msg.assistant >> text=You said: resume", { timeout: 4000 });
+check((await p.getAttribute("#send", "aria-label")) === "Send", "the retried turn ends and the composer sends again");
 
 // The line: "/" lists the functions; Tab on one puts its name in the line and lists its values; Enter runs one.
 await p.focus("#text");
