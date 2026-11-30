@@ -24,9 +24,24 @@ local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local View = require("cosmic.agent.web.view")
+local Assets = require("cosmic.web.assets")
+local Htmx = require("cosmic.web.htmx")
+local Page = require("cosmic.agent.web.page")
+local Url = require("cosmic.url")
+local Web = require("cosmic.web")
 local String = require("cosmic.string")
 
 local record Events
+  --- What the server lends the routes ([`Events.routes`]).
+  record Deps
+    --- Where events are kept, where this server keeps them, and the page's files.
+    store?: Events.Store
+    files: Assets.Source
+    --- The origins a page of this server's sends from.
+    origins: {string}
+    not_from_page: function(what: string): Web.Response
+    ui_html: function(body: string): Web.Response
+  end
   --- One event, as it is kept.
   record Event
     ts: integer
@@ -448,6 +463,52 @@ function Events.json(events: {Events.Event}): string
       session = nullable(e.session), data = decoded(e.data) }
   end
   return Json.encode({ events = Json.array(list) }) or '{"events":[]}'
+end
+
+--- The routes of the page's events: its batches in, and what they say out (a page, and JSON for a script).
+function Events.routes(d: Events.Deps): {Web.Route}
+  local store, files, not_from_page, ui_html = d.store, d.files, d.not_from_page, d.ui_html
+  local page, prefs_of = Page.render, Page.prefs_of
+  local function allowed(from: string): boolean
+    for _, one in ipairs(d.origins) do
+      if from == one then return true end
+    end
+    return false
+  end
+  return {
+    -- The page's events, in batches: on the cookie and the Origin alone, as a beacon (sent as the page is hidden)
+    -- carries no header of the page's.
+    Web.post("/events/batch", function(req: Web.Request): Web.Response
+      local from = req:header("origin")
+      if from == nil or not allowed(from) then
+        return not_from_page("an event")
+      end
+      if store == nil then return Web.empty(204) end
+      local body, _ = req:text()
+      if body == nil then return Web.text("no body\n", { status = 400 }) end
+      local _, why = Events.ingest(store, body)
+      if why ~= "" then
+        return Web.text(why .. "\n", { status = if #body > Events.MAX_BODY then 413 else 400 end })
+      end
+      return Web.empty(204)
+    end),
+    -- What the events say: the timings, what is used most, the latest trouble.
+    Web.get("/events/view", function(req: Web.Request): Web.Response
+      if store == nil then return Web.text("this server keeps no events\n", { status = 404 }) end
+      local html = Events.html(Events.summary(store))
+      if Htmx.partial(req) then return ui_html(html) end
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
+    end),
+    -- The latest events as JSON (`?n=` how many, at most 1000; `?kind=` one kind), for a script.
+    Web.get("/events/recent.json", function(req: Web.Request): Web.Response
+      if store == nil then return Web.text("this server keeps no events\n", { status = 404 }) end
+      local query, _ = req:query()
+      local n = if query ~= nil then math.tointeger(tonumber(Url.query_first(query, "n") or "")) else nil end
+      local kind = if query ~= nil then Url.query_first(query, "kind") else nil end
+      return Web.text(Events.json(Events.recent(store, n or 200, kind)),
+        { headers = { ["content-type"] = "application/json", ["cache-control"] = "no-store" } })
+    end),
+  }
 end
 
 return Events

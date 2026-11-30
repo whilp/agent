@@ -1811,38 +1811,6 @@ function Serve.build(options: Serve.Options): Serve.Built
       local lane = lane_of(req) or root
       return ui_html(View.palette(Palette.items(palette_input(req, q, lane, theme_of(req))), q))
     end),
-    -- The page's events, in batches: on the cookie and the Origin alone, as a beacon (sent as the page is hidden)
-    -- carries no header of the page's.
-    Web.post("/events/batch", function(req: Web.Request): Web.Response
-      local from = req:header("origin")
-      if from == nil or not (from == origin or from == origin_name or from == public) then
-        return not_from_page("an event")
-      end
-      if store == nil then return Web.empty(204) end
-      local body, _ = req:text()
-      if body == nil then return Web.text("no body\n", { status = 400 }) end
-      local _, why = Events.ingest(store, body)
-      if why ~= "" then
-        return Web.text(why .. "\n", { status = if #body > Events.MAX_BODY then 413 else 400 end })
-      end
-      return Web.empty(204)
-    end),
-    -- What the events say: the timings, what is used most, the latest trouble.
-    Web.get("/events/view", function(req: Web.Request): Web.Response
-      if store == nil then return Web.text("this server keeps no events\n", { status = 404 }) end
-      local html = Events.html(Events.summary(store))
-      if Htmx.partial(req) then return ui_html(html) end
-      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
-    end),
-    -- The latest events as JSON (`?n=` how many, at most 1000; `?kind=` one kind), for a script.
-    Web.get("/events/recent.json", function(req: Web.Request): Web.Response
-      if store == nil then return Web.text("this server keeps no events\n", { status = 404 }) end
-      local query, _ = req:query()
-      local n = if query ~= nil then math.tointeger(tonumber(Url.query_first(query, "n") or "")) else nil end
-      local kind = if query ~= nil then Url.query_first(query, "kind") else nil end
-      return Web.text(Events.json(Events.recent(store, n or 200, kind)),
-        { headers = { ["content-type"] = "application/json", ["cache-control"] = "no-store" } })
-    end),
     Web.get("/ui/balance", function(_req: Web.Request): Web.Response
       -- The composer bar's short form: empty where it is not known (no key, no network), so the bar shows nothing.
       local read = options.library.usage
@@ -1931,6 +1899,13 @@ function Serve.build(options: Serve.Options): Serve.Built
   }
 
   -- The key table, with the reader's keys from the AGENT_KEYS setting, as a script app.js finds already run.
+  -- The page's events and what they say ([`cosmic.agent.web.events`]).
+  for _, r in ipairs(Events.routes{
+    store = store, files = files, origins = { origin, origin_name, public or origin },
+    not_from_page = not_from_page, ui_html = ui_html,
+  }) do
+    routes[#routes + 1] = r
+  end
   -- Between sessions and to them ([`cosmic.agent.web.nav`]).
   for _, r in ipairs(Nav.routes{
     root = root, files = files, wake = options.wake,
