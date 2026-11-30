@@ -50,6 +50,7 @@ local String = require("cosmic.string")
 local Facts = require("cosmic.agent.web.facts")
 local Lane = require("cosmic.agent.web.lane")
 local Calls = require("cosmic.agent.web.calls")
+local Directory = require("cosmic.agent.web.directory")
 local Auth = require("cosmic.agent.auth")
 local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
@@ -791,135 +792,31 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
   local root = new_lane(options.send, 0, "")
 
-  -- The kept sessions, the settings set and the projects: the library keeps each for a moment, so the many reads of
-  -- one request read the store once ([`cosmic.agent.web.library`]).
-  local function listed(): {Sessions.Summary}
-    local list, _ = options.library.list()
-    return list or {}
-  end
-  --- The reader's key bindings ([`cosmic.agent.web.keys`]): the AGENT_KEYS setting, nil where none.
-  local function keys_value(): string?
-    local value = options.library.value
-    if value == nil then return nil end
-    return value("AGENT_KEYS")
-  end
-  local function settings_set(): {string: boolean}
-    local set, _ = options.library.settings()
-    return set or {}
-  end
-  --- Something changed the sessions outside the library (a session the server started, say): it reads them afresh.
-  local function forget_list()
-    local forget = options.library.forget
-    if forget ~= nil then forget() end
-  end
-  local function projects(): {Sessions.Project}
-    local read = options.library.projects
-    if read == nil then return {} end
-    local list, _ = read()
-    return list or {}
-  end
-
-  --- The kept summary of session `id`, however old; nil where none is kept.
-  local function summary(id: integer): Sessions.Summary?
-    if id <= 0 then return nil end
-    for _, one in ipairs(listed()) do
-      if one.id == id then return one end
-    end
-    local read = options.library.summary
-    if read == nil then return nil end
-    local one, _ = read(id)
-    return one
-  end
-
-  --- The project session `id` is in: the first where none is known.
-  local function project_of(id: integer): integer
-    local one = summary(id)
-    return if one ~= nil then one.project or HOME else HOME end
-  end
-
-  --- The meta session of project `p`: the server's first (the root lane) for its own project, else the newest kept
-  --- one its config marks; 0 for none.
-  local function meta_of(p: integer): integer
-    local first = root.facts.session
-    if first > 0 and project_of(first) == p then return first end
-    local found = 0
-    for _, one in ipairs(listed()) do
-      if one.meta == true and one.archived ~= true and (one.project or HOME) == p and one.id > found then
-        found = one.id
+  -- The kept sessions as this server names and finds them ([`cosmic.agent.web.directory`]).
+  local lib = options.library
+  local directory = Directory.new({ list = lib.list, summary = lib.summary, find_ref = lib.find_ref, meta = lib.meta,
+    forget = lib.forget, settings = lib.settings, value = lib.value, projects = lib.projects },
+    function(): integer return root.facts.session end,
+    function(id: integer): boolean
+      for _, lane in ipairs(lanes) do
+        if lane.facts.session == id then return true end
       end
-    end
-    -- A project's meta older than the sessions the list holds.
-    local read = options.library.meta
-    if found == 0 and read ~= nil then
-      local id, _ = read(p)
-      found = id or 0
-    end
-    return found
-  end
-
-  --- The page's address of session `id`: `/` for the server's first meta session, else `/s/` and its ref
-  --- (`/s/web/2`), or its id where it has none.
-  local function url_of(id: integer): string
-    if id == root.facts.session then return "/" end
-    local one = summary(id)
-    if one ~= nil and one.ref ~= nil then return "/s/" .. assert(one.ref) end
-    return "/s/" .. tostring(id)
-  end
-
-  --- The name of project `p`: "" where it is not known.
-  local function project_name(p: integer): string
-    for _, one in ipairs(projects()) do
-      if one.id == p then return one.name end
-    end
-    return ""
-  end
-  --- What the chips of the page's log read: a project's name, a session's ref ("web/2"), and the session a ref names.
-  --- The session a ref names ("web/2"), however old; nil where none does.
-  local function find_ref(given: string): integer?
-    local lower = given:lower()
-    for _, one in ipairs(listed()) do
-      if one.ref == lower then return one.id end
-    end
-    local read = options.library.find_ref
-    if read == nil then return nil end
-    local id, _ = read(lower)
-    return id
-  end
-
-  local refs: View.Refs = {
-    url = function(id: integer): string return url_of(id) end,
-    project = function(p: integer): string?
-      local name = project_name(p)
-      return if name ~= "" then name else nil end
-    end,
-    ref = function(id: integer): string?
-      local one = summary(id)
-      return if one ~= nil then one.ref else nil end
-    end,
-    find = function(given: string): integer? return find_ref(given) end,
-  }
-
-  --- The session a page's path names: `/` the server's first, `/s/<id>`, or `/s/<ref>` (`/s/web/2`); a full URL's
-  --- path too. Nil where it names none.
-  local function session_of_path(path?: string): integer?
-    local at = (path or ""):gsub("^https?://[^/]+", ""):gsub("[?#].*$", "")
-    if at == "/" or at == "" then
-      return if root.facts.session > 0 then root.facts.session else nil end
-    end
-    local digits = at:match("^/s/(%d+)$")
-    if digits ~= nil then return id_of(digits) end
-    local ref = at:match("^/s/([%w-]+/%d+)$")
-    if ref ~= nil then return find_ref(ref) end
-    return nil
-  end
-
-  -- Whether a page may link to session `id`: a live one, or one kept in this directory, however old.
-  local function known(id: integer): boolean
-    for _, lane in ipairs(lanes) do
-      if lane.facts.session == id then return true end
-    end
-    return summary(id) ~= nil
-  end
+      return false
+    end)
+  local listed = directory.listed
+  local keys_value = directory.keys_value
+  local settings_set = directory.settings_set
+  local forget_list = directory.forget_list
+  local projects = directory.projects
+  local summary = directory.summary
+  local project_of = directory.project_of
+  local meta_of = directory.meta_of
+  local url_of = directory.url_of
+  local project_name = directory.project_name
+  local find_ref = directory.find_ref
+  local refs = directory.refs
+  local session_of_path = directory.session_of_path
+  local known = directory.known
 
   local function ui_publish(lane: Lane, out: View.Out)
     lane.seq = lane.seq + 1
