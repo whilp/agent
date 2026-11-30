@@ -600,10 +600,13 @@ local function page(source: Assets.Source, name: string, content_type: string, p
       local n = tostring(live)
       -- Without both, the child's page would show and steer the root: an edit of index.html that drops either
       -- text is an error here, not a page that quietly talks to the wrong session.
-      local headed = put([[hx-headers='{"x-agent-ui": "1"}']], [[hx-headers='{"x-agent-ui": "1", "x-agent-session": "]] .. n .. [["}' data-session="]] .. n .. '"')
+      -- The child's events name it, and so does its view (data-session): its other requests name it by the page's
+      -- address (HX-Current-URL). An edit of index.html that drops either text is an error here, not a page that
+      -- quietly shows the root.
       local connected = put('sse-connect="/ui/events"', 'sse-connect="/ui/events?s=' .. n .. '"')
-      if not headed or not connected then
-        return Web.text("index.html has lost hx-headers='{\"x-agent-ui\": \"1\"}' or sse-connect=\"/ui/events\", " ..
+      local viewed = put('id="view"', 'id="view" data-session="' .. n .. '"')
+      if not connected or not viewed then
+        return Web.text("index.html has lost sse-connect=\"/ui/events\" or id=\"view\", " ..
             "which a child session's page needs\n", { status = 500 })
       end
     end
@@ -1162,7 +1165,14 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   local function lane_of(req: Web.Request): Lane?
     local given = named_session(req)
-    if given == nil or given == "" then return root end
+    if given == nil then
+      -- An htmx request names its page's address: a live session's page is that session's, any other the root's.
+      local current = req:header("hx-current-url")
+      local at = if current ~= nil then session_of_path(current) else nil end
+      if at ~= nil and at ~= root.view.session then return live(at) or root end
+      return root
+    end
+    if given == "" then return root end
     local n = id_of(given)
     if n == nil then return nil end
     if n == root.view.session then return root end
@@ -1285,24 +1295,20 @@ function Serve.build(options: Serve.Options): Serve.Built
     return res
   end
 
-  --- Sends the page to `url`: a whole load for htmx (HX-Redirect), else a redirect. To a live or asleep session's
-  --- page ("/" or "/s/<id>") it says which (X-Agent-Switch: its id, "" for "/"): the page goes there in place, with a
-  --- new event stream (which wakes one asleep), and loads none of its files again.
+  --- Sends the page to `url`: a redirect, or for htmx a whole load (HX-Redirect). To a session's page ("/",
+  --- "/s/<ref>") htmx goes in place (HX-Location): it swaps in that page's #view, whose new event stream brings the
+  --- session's log (and wakes one asleep), and loads none of the page's files again.
   local function go_to(req: Web.Request, url: string): Web.Response
+    local seen = Htmx.request(req)
+    local n = if url ~= "/" then session_of_path(url) else nil end
+    if seen.active and not seen.boosted and (url == "/" or (n ~= nil and known(n))) then
+      local res = Web.empty(200)
+      local ok, bad = Htmx.apply(res, { location = { path = url, target = "#view", select = "#view", swap = "outerHTML" } })
+      if not ok then return ui_fail(tostring(bad)) end
+      return res
+    end
     local res, bad = Htmx.redirect_to(req, url)
     if res == nil then return ui_fail(tostring(bad)) end
-    if url == "/" then
-      Web.set_header(res, "x-agent-switch", "")
-    else
-      local n = session_of_path(url)
-      local switchable = n ~= nil and live(n) ~= nil
-      if n ~= nil and not switchable then
-        for _, one in ipairs(asleep()) do
-          if one.id == n then switchable = true end
-        end
-      end
-      if n ~= nil and switchable then Web.set_header(res, "x-agent-switch", tostring(n)) end
-    end
     return res
   end
 
@@ -2112,7 +2118,9 @@ function Serve.build(options: Serve.Options): Serve.Built
   local function show_session(req: Web.Request, given: string): Web.Response
     local n = id_of(given)
     local wake = options.wake
-    if n ~= nil and wake ~= nil and live(n) == nil and not Htmx.partial(req) then
+    -- A whole page: a load, or htmx's swap of the page's #view (a move to the session, by HX-Location).
+    local whole = not Htmx.partial(req) or req:header("hx-target") == "view"
+    if n ~= nil and wake ~= nil and live(n) == nil and whole then
       -- An asleep session starts again as its page opens.
       for _, one in ipairs(asleep()) do
         if one.id == n then
@@ -2124,7 +2132,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         end
       end
     end
-    if n ~= nil and live(n) ~= nil and not Htmx.partial(req) then
+    if n ~= nil and live(n) ~= nil and whole then
       return page(files, "index.html", "text/html; charset=utf-8", nil, n, prefs_of(req))
     end
     local html, why = past_view(given)
@@ -2133,10 +2141,10 @@ function Serve.build(options: Serve.Options): Serve.Built
       -- why and the way back; a 404, so a script still sees it is not there.
       local list = View.fn_sessions(session_rows(false, root.view.session), Clock.now_ns() // 1000000000, zone_of(req))
       local shown = Serve.link_sessions(View.missing(given, why, list), known, root.view.session, refs)
-      if Htmx.partial(req) then return ui_html(shown) end
+      if not whole then return ui_html(shown) end
       return page(files, "index.html", "text/html; charset=utf-8", shown, nil, prefs_of(req), 404)
     end
-    if Htmx.partial(req) then return ui_html(html) end
+    if not whole then return ui_html(html) end
     return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
   end
 
@@ -2431,7 +2439,7 @@ function Serve.build(options: Serve.Options): Serve.Built
         if meta == 0 or (at ~= nil and shown == meta) then
           return Web.empty(204)
         end
-        return Web.redirect(url_of(meta))
+        return go_to(req, url_of(meta))
       end
       local ids: mut {integer} = {}
       for _, id in ipairs(Serve.slots(meta, session_rows(false, meta, p))) do
@@ -2440,7 +2448,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local id = ids[n - 1]
       if id == nil or (at ~= nil and shown == id) then return Web.empty(204) end
       ran(req, "/go " .. tostring(id))
-      return Web.redirect(url_of(id))
+      return go_to(req, url_of(id))
     end),
     -- The session before or after the one the page shows (its path in `at`), in Ctrl+1..9's order, wrapping round:
     -- the keys that step through the project's sessions. One session alone is a 204.
@@ -2465,7 +2473,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       local to = if way == "after" then here % #ids + 1 else (here - 2) % #ids + 1 end
       local id = ids[to]!
       ran(req, "/go " .. tostring(id))
-      return Web.redirect(url_of(id))
+      return go_to(req, url_of(id))
     end),
     Web.get("/ui/go/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""

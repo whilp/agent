@@ -32,7 +32,8 @@
   window.agentEvent = track;
 
   function session() {
-    const s = document.body && document.body.dataset.session;
+    const view = document.getElementById("view");
+    const s = view && view.dataset.session;
     const m = s || (location.pathname.match(/^\/s\/(\d+)/) || [])[1];
     return m ? Number(m) : null;
   }
@@ -195,7 +196,7 @@
   document.body.addEventListener("htmx:sseError", () => { if (!downAt) { downAt = now(); track("sse", "down"); } });
 
   // The log: how soon the first part of it was in, and how soon a reply showed after a send.
-  const log = document.getElementById("log"), live = document.getElementById("live");
+  let log = document.getElementById("log"), live = document.getElementById("live");
   let firstLog = true;
   // An empty session's log stays empty: it is shown once the stream's replay is in (its first message; nothing came in
   // the 300 ms after it). Without this, first_log waited for the session's first new part, seconds later.
@@ -219,12 +220,24 @@
     const head = typeof e.data === "string" ? (e.data.match(/^<[a-z]+(?: (?:id|class|hx-swap-oob)="[^"]*")*/) || [""])[0] : "";
     lastEvent = { type: e.type, id: e.lastEventId, bytes: typeof e.data === "string" ? e.data.length : 0, head: head.slice(0, 120) };
   });
-  if (log) new MutationObserver(() => {
+  const emptied = new MutationObserver(() => {
     const n = log.childElementCount;
     if (held >= 6 && n <= 1) track("error", "log_emptied", null, { before: held, after: n, event: lastEvent || undefined });
     held = n;
-  }).observe(log, { childList: true });
+  });
+  if (log) emptied.observe(log, { childList: true });
   if (live) painted.observe(live, { childList: true, characterData: true, subtree: true });
+  // Another session's view swapped in (app.js): its log and live box are watched in place of the old ones.
+  document.body.addEventListener("htmx:load", (ev) => {
+    if (!ev.detail || !ev.detail.elt || ev.detail.elt.id !== "view") return;
+    painted.disconnect();
+    emptied.disconnect();
+    log = document.getElementById("log");
+    live = document.getElementById("live");
+    held = 0;
+    if (log) { painted.observe(log, { childList: true }); emptied.observe(log, { childList: true }); }
+    if (live) painted.observe(live, { childList: true, characterData: true, subtree: true });
+  });
 
   // The on-screen keyboard (app.js marks <html class="kb">), and toasts.
   let kb = document.documentElement.classList.contains("kb"), kbAt = now();

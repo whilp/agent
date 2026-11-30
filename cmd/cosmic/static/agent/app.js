@@ -4,7 +4,20 @@
 // line's "/" calls, keeping the log at its end, the composer's Enter and height, and the reload
 // when the page's files change.
 const $ = (id) => document.getElementById(id);
-const scroller = $("scroller"), box = $("text"), form = $("form");
+const box = $("text"), form = $("form");
+// The session's view (#view: #past, and #scroller with #log, #live and #resume) is swapped whole when the page goes
+// to another session (htmx, by the server's HX-Location). Its parts are found again then, and what watches them
+// (observe below) watches the new ones.
+let scroller = $("scroller");
+const watching = [];
+function observe(id, fn, options) {
+  const o = new MutationObserver(fn);
+  watching.push({ o, id, options });
+  const el = $(id);
+  if (el) o.observe(el, options);
+  return o;
+}
+const inScroller = (ev) => ev.target instanceof Node && scroller.contains(ev.target);
 const jump = $("jump"), notice = $("notice");
 // The composer's text; .typed on its box lights Send.
 const val = () => box.value;
@@ -48,21 +61,21 @@ function follow() {
   following = requestAnimationFrame(step);
 }
 // Our own easing fires scroll events too; they must not decide whether the reader is at the end.
-scroller.addEventListener("scroll", () => { if (following) return; stuck = atEnd(); jump.hidden = stuck; }, { passive: true });
+document.addEventListener("scroll", (ev) => { if (ev.target !== scroller || following) return; stuck = atEnd(); jump.hidden = stuck; }, { passive: true, capture: true });
 // The reader's hand takes over at once.
-for (const name of ["wheel", "touchstart", "keydown", "pointerdown"]) scroller.addEventListener(name, stopFollow, { passive: true });
+for (const name of ["wheel", "touchstart", "keydown", "pointerdown"]) document.addEventListener(name, (ev) => { if (inScroller(ev)) stopFollow(); }, { passive: true });
 // A copy bar moving from cell to cell (below) is no new content: it neither scrolls nor shows ↓ Latest.
 const inBar = (n) => { const el = n instanceof Element ? n : n.parentElement; return !!el && !!el.closest("#cellbar, #codebar"); };
 const barMove = (r) => inBar(r.target) || (r.type === "childList" && [...r.addedNodes, ...r.removedNodes].every((n) => n.id === "cellbar" || n.id === "codebar"));
-new MutationObserver((records) => {
+observe("scroller", (records) => {
   if (records.every(barMove)) return;
   if (stuck) follow();
   else jump.hidden = false;
-}).observe(scroller, { childList: true, subtree: true, characterData: true });
+}, { childList: true, subtree: true, characterData: true });
 
 // The live answer. The server sends only the blocks that just ended and htmx appends them, so the blocks
 // already shown are never rebuilt (no flash, a selection stays, nothing moves). They fade in one after another.
-const live = $("live");
+let live = $("live");
 let shown = 0;
 document.body.addEventListener("htmx:sseBeforeMessage", (ev) => {
   const e = ev.detail;
@@ -226,7 +239,7 @@ function placeStats() {
 phone.addEventListener("change", placeStats);
 placeStats();
 new MutationObserver(showModel).observe($("top"), { childList: true, subtree: true, characterData: true, attributes: true });
-new MutationObserver(showModel).observe($("past"), { childList: true });
+observe("past", showModel, { childList: true });
 showModel();
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
@@ -273,55 +286,41 @@ function wake() {
   clearTimeout(wakeTimer);
   wakeTimer = setTimeout(() => { if (link.className !== "up" && navigator.onLine !== false) reload(); }, 3000);
 }
-// The page's event stream (the sse extension makes it through htmx.createEventSource), so it can be opened afresh.
-let stream = null;
-const makeStream = htmx.createEventSource || ((url) => new EventSource(url, { withCredentials: true }));
-htmx.createEventSource = (url) => { stream = makeStream(url); return stream; };
-// A new stream, in place: the server sends a fresh one the log afresh (it clears it, then the session's end), so
-// the page needs no reload of its files. The extension opens the new one half a second after the old one fails.
-function reopen() {
-  const s = stream;
-  if (!s || typeof s.onerror !== "function") { reload(); return; }
-  s.close();
-  // At once, not after the extension's half-second wait, and with no "error" in the console: nothing failed.
-  const later = window.setTimeout, said = console.error;
-  window.setTimeout = (fn) => later(fn, 0);
-  console.error = () => {};
-  try { s.onerror(new Event("error")); } finally { window.setTimeout = later; console.error = said; }
-}
-// Another live (or asleep) session, in place: the server's answer to /go names it (X-Agent-Switch), and the page
-// takes its address, its headers and a new event stream, which brings its log, header and buttons (and wakes an
-// asleep one). No file is loaded again, so a switch on a phone costs a round trip, not a page load.
-function switchTo(url, id) {
-  history.pushState({ agentSwitch: true }, "", url);
-  let headers = {};
-  try { headers = JSON.parse(document.body.getAttribute("hx-headers") || "{}"); } catch (err) { /* none */ }
-  if (id) { headers["x-agent-session"] = id; document.body.dataset.session = id; }
-  else { delete headers["x-agent-session"]; delete document.body.dataset.session; }
-  document.body.setAttribute("hx-headers", JSON.stringify(headers));
-  scroller.setAttribute("sse-connect", id ? "/ui/events?s=" + id : "/ui/events");
+// Another session, in place: the server's answer to /go (and Ctrl+1..9) is an HX-Location, and htmx swaps in that
+// session's #view, whose new event stream brings its log, header and buttons (and wakes an asleep one). The SSE
+// extension closes the old stream as its element goes. No file is loaded again, so a switch on a phone costs a
+// round trip, not a page load. What the old view had open (a menu, "/", a search) closes; the new one follows its end.
+document.body.addEventListener("htmx:beforeSwap", (ev) => {
+  const t = ev.detail && ev.detail.target;
+  if (!t || t.id !== "view") return;
   slashClose();
   closeMenu();
   findClose();
   unmark();
-  $("past").replaceChildren();
-  $("log").replaceChildren();
-  $("live").replaceChildren();
+});
+document.body.addEventListener("htmx:load", (ev) => {
+  const el = ev.detail && ev.detail.elt;
+  if (!el || el.id !== "view") return;
+  scroller = $("scroller");
+  log = $("log");
+  live = $("live");
+  for (const w of watching) { w.o.disconnect(); const at = $(w.id); if (at) w.o.observe(at, w.options); }
   stuck = true;
   jump.hidden = true;
-  if (window.agentEvent) window.agentEvent("nav", "switch", null, { to: id ? "s" : "root" });
-  reopen();
-}
-document.body.addEventListener("htmx:beforeOnLoad", (ev) => {
-  const xhr = ev.detail && ev.detail.xhr;
-  if (!xhr || !stream) return;
-  const to = xhr.getResponseHeader("HX-Redirect"), id = xhr.getResponseHeader("X-Agent-Switch");
-  if (!to || id === null || !(to === "/" || /^\/s\/(\d+|[\w-]+\/\d+)$/.test(to))) return;
-  ev.preventDefault();
-  switchTo(to, id);
+  shown = 0;
+  above = null;
+  if (window.agentEvent) window.agentEvent("nav", "switch", null, { to: el.dataset.session ? "s" : "root" });
+  showModel();
+  placeholder();
+  askShow();
+  arm();
 });
-// Back and Forward over switches load the page that address names.
-addEventListener("popstate", (ev) => { if (!(ev.state && ev.state.htmx)) location.reload(); });
+// The view of the page's own address again, with a new event stream: the server sends the log afresh. How it
+// swaps (the whole #view, from the page) is #view's own hx-swap and hx-select.
+function refreshView() { htmx.ajax("GET", location.pathname, { source: "#view", target: "#view" }); }
+// Back and Forward: no copies of old views are kept (a view is its event stream), so a step back loads its page.
+htmx.config.historyCacheSize = 0;
+htmx.config.refreshOnHistoryMiss = true;
 // Leaving the app: drop the composer's focus (the draft is kept), or iOS brings the keyboard back
 // over an old page on return. Coming back after a while: the event stream is surely dead, so it is opened
 // afresh, which brings the log up to date; no reload of the page (wake() still reloads if it does not come up).
@@ -333,7 +332,7 @@ document.addEventListener("visibilitychange", () => {
     if (document.activeElement === box) box.blur();
     return;
   }
-  if (leftAt && Date.now() - leftAt > STALE_MS) reopen();
+  if (leftAt && Date.now() - leftAt > STALE_MS) refreshView();
   fit();
   setTimeout(fit, 300);
   wake();
@@ -436,7 +435,7 @@ async function addPictures(files) {
     wait.className = "chip busy";
     chips.append(wait);
     try {
-      const res = await fetch("/ui/image", { method: "POST", body: await shrink(f), headers: { "x-agent-ui": "1" } });
+      const res = await fetch("/ui/image", { method: "POST", body: await shrink(f), headers: { "x-agent-ui": "1", "HX-Current-URL": location.href } });
       if (!res.ok) throw new Error("the server answered " + res.status);
       wait.replaceWith(chip((await res.text()).trim()));
     } catch (err) {
@@ -482,7 +481,7 @@ form.addEventListener("htmx:confirm", (ev) => {
 // waiting for the server's answer (a round trip, a long one on a phone's network). The server's own
 // copy of the message replaces it; a send that fails puts the text back.
 let sent = null;
-const log = $("log");
+let log = $("log");
 function dropPending() { for (const p of log.querySelectorAll(".msg.sending")) p.remove(); }
 // A kept session's page has the line too. Words sent there keep the draft and run /continue: the session goes
 // live, its page opens with the draft still in the line, and Enter sends it.
@@ -525,13 +524,13 @@ form.addEventListener("htmx:beforeRequest", (ev) => {
 });
 // The server's message is in the log after the pending one: the pending one goes. (Watched in the DOM: the SSE
 // extension swaps without an afterSwap event on the log.)
-new MutationObserver(() => {
+observe("log", () => {
   for (const p of log.querySelectorAll(".msg.sending")) {
     let n = p.nextElementSibling;
     while (n && !n.matches(".msg.user")) n = n.nextElementSibling;
     if (n) p.remove();
   }
-}).observe(log, { childList: true });
+}, { childList: true });
 form.addEventListener("htmx:afterRequest", (ev) => {
   if (ev.target !== form) return;
   if (!ev.detail.successful) {
@@ -597,9 +596,11 @@ document.addEventListener("keydown", (ev) => {
   // Ctrl+1 is the meta session, Ctrl+2..Ctrl+9 the other sessions, lowest number first. ⌘digit stays the browser's
   // (its tabs). A slot with no session, or the one shown, answers 204: the page stays.
   const slot = /^Digit([1-9])$/.exec(ev.code || "");
-  if (slot && ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); location.assign("/slot/" + slot[1] + "?at=" + encodeURIComponent(location.pathname)); }
+  if (slot && ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) { ev.preventDefault(); goSession("/slot/" + slot[1]); }
 });
-function stepSession(way) { location.assign("/step/" + way + "?at=" + encodeURIComponent(location.pathname)); }
+// The server answers with the session's address (HX-Location), or 204 where the page stays.
+function goSession(path) { htmx.ajax("GET", path + "?at=" + encodeURIComponent(location.pathname), { swap: "none" }); }
+function stepSession(way) { goSession("/step/" + way); }
 // A function's result goes at the end of the log ("you ran /sessions"): the log follows it there.
 document.body.addEventListener("htmx:afterSwap", (ev) => {
   const t = ev.detail && ev.detail.target;
@@ -643,8 +644,8 @@ function arm() {
   };
   tick();
 }
-new MutationObserver(arm).observe(scroller, { childList: true });
-new MutationObserver(arm).observe(log, { childList: true });
+observe("scroller", arm, { childList: true });
+observe("log", arm, { childList: true });
 
 // ---- Moves: the prompt menu, "/" in the composer, keys between turns, pictures anywhere on the page.
 
@@ -746,7 +747,7 @@ function closeMenu() {
 }
 document.addEventListener("pointerdown", (ev) => { if (!menu.hidden && !menu.contains(ev.target)) closeMenu(); }, true);
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !menu.hidden) { ev.preventDefault(); closeMenu(); } });
-for (const name of ["wheel", "touchmove"]) scroller.addEventListener(name, () => { if (!menu.hidden) closeMenu(); }, { passive: true });
+for (const name of ["wheel", "touchmove"]) document.addEventListener(name, (ev) => { if (inScroller(ev) && !menu.hidden) closeMenu(); }, { passive: true });
 document.addEventListener("contextmenu", (ev) => {
   const el = promptOf(ev.target);
   if (!el || ev.target.closest("a") || String(getSelection() || "") !== "") return;
@@ -1444,7 +1445,7 @@ function placeholder() {
   const ref = document.querySelector("#pastbar .sid.ref")?.textContent;
   box.placeholder = id ? "Words here continue " + (ref || "#" + id) + " · / for functions" : PLAIN;
 }
-new MutationObserver(placeholder).observe($("past"), { childList: true });
+observe("past", placeholder, { childList: true });
 
 let asking = null;
 function pendingProposal() {
@@ -1473,7 +1474,7 @@ function askShow() {
   box.placeholder = "Enter runs it · Esc says no · words say no, and why";
 }
 function answer(yes) { if (asking) command(yes ? "approve" : "deny", asking); }
-new MutationObserver(askShow).observe($("log"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+observe("log", askShow, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 askShow();
 placeholder();
 box.addEventListener("keydown", (ev) => {

@@ -111,6 +111,18 @@ local function get(client: Web.TestClient, path: string, opts?: Web.TestOptions)
   return client:get(path, { query = given.query, stream = given.stream, headers = headers(given.headers) })
 end
 
+--- Where a response sends the page: htmx's HX-Location (a move in place, to a session's page), its HX-Redirect, or
+--- nil. A move in place swaps the page's #view.
+local function moved_to(res: Web.TestResponse): string?
+  local location = res.headers["hx-location"]
+  if location == nil then return res.headers["hx-redirect"] end
+  local spec, _ = Json.decode_object(location)
+  if spec == nil or spec["target"] ~= "#view" or spec["select"] ~= "#view" or spec["swap"] ~= "outerHTML" then return nil end
+  local path = spec["path"]
+  if path is string then return path end
+  return nil
+end
+
 local function signed_in(client: Web.TestClient)
   local res = get(client, "/login", { query = { token = TOKEN } })
   assert(res.status == 303 and res.headers["location"] == "/", tostring(res.status))
@@ -882,14 +894,14 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     assert(offered:find("New session: fix the bug", 1, true) ~= nil, offered)
     local made = ui_post(client, "/ui/do", { cmd = "child", arg = " fix the bug " }, { ["x-agent-ui"] = "1", origin = ORIGIN,
       ["hx-request"] = "true" })
-    assert(made.headers["hx-redirect"] == "/s/8", made.body)
+    assert(moved_to(made) == "/s/8", made.body)
     assert(asked[1] == "fix the bug@7", tostring(asked[1]))
     local lane = assert(feed)
     lane.feed('{"type":"message","message":{"role":"user","content":"child words"}}')
     -- Its page names it in its events and its commands.
     local page = get(client, "/s/8").body
     assert(page:find('sse-connect="/ui/events?s=8"', 1, true) ~= nil, page)
-    assert(page:find('"x-agent-session": "8"', 1, true) ~= nil, page)
+    assert(page:find('id="view" data-session="8"', 1, true) ~= nil, page)
     local res = get(client, "/ui/events", { query = { s = "8" }, stream = true })
     local body = assert(res.stream)
     local first = ui_wrote(body, 3)
@@ -901,12 +913,19 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
       ["x-agent-session"] = "8" }).status == 204)
     assert(child_sent[1] == '{"text":"go on","type":"steer"}' and #root_sent == 0, tostring(child_sent[1]))
     assert(ui_post(client, "/ui/send", { text = "root" }).status == 204 and #root_sent == 1)
+    -- A page that moved to the child in place names it by its address alone (HX-Current-URL), not by a header.
+    assert(ui_post(client, "/ui/send", { text = "by url" }, { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true",
+      ["hx-current-url"] = ORIGIN .. "/s/8" }).status == 204)
+    assert(child_sent[2] == '{"text":"by url","type":"steer"}' and #root_sent == 1, tostring(child_sent[2]))
+    -- htmx's swap of the page's #view gets the child's whole page, and its fragment request the view alone.
+    local swapped = get(client, "/s/8", { headers = { ["hx-request"] = "true", ["hx-target"] = "view" } }).body
+    assert(swapped:find('id="view" data-session="8"', 1, true) ~= nil, swapped)
     -- The palette shows the meta session and its siblings, and the meta session's own URL is the page itself.
     local tree = get(client, "/ui/palette").body
     assert(tree:find("Meta #7", 1, true) ~= nil and tree:find("#8 fix the bug", 1, true) ~= nil, tree)
     assert(tree:find('hx-get="/ui/go/8"', 1, true) ~= nil, tree)
     local go = get(client, "/ui/go/7", { headers = { ["hx-request"] = "true" } })
-    assert(go.headers["hx-redirect"] == "/", tostring(go.status))
+    assert(moved_to(go) == "/", tostring(go.status))
     -- A session at work can be stopped from any page; an idle one is put to sleep from its own.
     local stops = get(client, "/ui/palette").body
     assert(stops:find("Stop every other session", 1, true) ~= nil, stops)
@@ -917,12 +936,12 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     assert(get(client, "/ui/palette", { headers = mine }).body:find("Put this session to sleep", 1, true) ~= nil)
     assert(get(client, "/ui/palette").body:find("Put this session to sleep", 1, true) == nil)
     local slept = ui_post(client, "/ui/do", { cmd = "sleep" }, mine)
-    assert(slept.headers["hx-redirect"] == "/" and closed == 1, slept.body)
+    assert(moved_to(slept) == "/" and closed == 1, slept.body)
     lane.finish("done")
     assert(get(client, "/ui/events", { query = { s = "8" } }).status == 404)
     -- /tutorial starts a session of role tutorial, begun by "[begin]", and goes to it.
     local tut = ui_post(client, "/ui/do", { cmd = "tutorial" }, { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" })
-    assert(tut.headers["hx-redirect"] == "/s/8", tut.body)
+    assert(moved_to(tut) == "/s/8", tut.body)
     assert(asked[#asked] == "[begin]@7 as tutorial", asked[#asked])
   end)
 end
@@ -1101,12 +1120,12 @@ local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
     local page: {string: string} = { ["x-agent-ui"] = "1", ["origin"] = ORIGIN, ["hx-request"] = "true",
       ["hx-current-url"] = "http://127.0.0.1:8765/s/21" }
     local went = ui_post(client, "/ui/do", { cmd = "project", arg = "WEB" }, page)
-    assert(went.headers["hx-redirect"] == "/s/20" and #made == 0, went.body)
+    assert(moved_to(went) == "/s/20" and #made == 0, went.body)
     local fresh = ui_post(client, "/ui/do", { cmd = "project", arg = " docs " }, page)
-    assert(fresh.headers["hx-redirect"] == "/s/30" and made[1] == "docs" and founded[1] == 3, fresh.body)
+    assert(moved_to(fresh) == "/s/30" and made[1] == "docs" and founded[1] == 3, fresh.body)
     -- A new session of the page's project is a sibling of its meta session.
     local child = ui_post(client, "/ui/do", { cmd = "child", arg = "fix it" }, page)
-    assert(child.headers["hx-redirect"] == "/s/40" and spawned[1] == "fix it@20", tostring(spawned[1]))
+    assert(moved_to(child) == "/s/40" and spawned[1] == "fix it@20", tostring(spawned[1]))
     -- The lists and the picker are of the page's project.
     local on21 = { headers = { ["hx-request"] = "true", ["hx-current-url"] = "http://127.0.0.1:8765/s/21" } }
     local listed = get(client, "/ui/fn/sessions", on21).body
@@ -1202,11 +1221,11 @@ local function test_a_kept_session_is_continued_and_archived()
     assert(asked:find("#12 put away (", 1, true) ~= nil, asked)
     local page: {string: string} = { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" }
     local went = ui_post(client, "/ui/do", { cmd = "continue", arg = "4" }, page)
-    assert(went.headers["hx-redirect"] == "/s/4" and woken[1] == "4@0", went.body)
+    assert(moved_to(went) == "/s/4" and woken[1] == "4@0", went.body)
     local put = ui_post(client, "/ui/do", { cmd = "archive", arg = "4" }, page)
-    assert(put.headers["hx-redirect"] == "/" and archived[4] == true, put.body)
+    assert(moved_to(put) == "/" and archived[4] == true, put.body)
     local back = ui_post(client, "/ui/do", { cmd = "continue", arg = "12" }, page)
-    assert(back.headers["hx-redirect"] == "/s/12" and archived[12] == false and woken[2] == "12@0", back.body)
+    assert(moved_to(back) == "/s/12" and archived[12] == false and woken[2] == "12@0", back.body)
     assert(ui_post(client, "/ui/do", { cmd = "archive", arg = "7" }, page).headers["hx-retarget"] == "#notice")
   end)
 end
@@ -1259,12 +1278,12 @@ local function test_a_fork_from_a_prompt_holds_what_came_before_it()
     signed_in(client)
     local page: {string: string} = { ["x-agent-ui"] = "1", origin = ORIGIN, ["hx-request"] = "true" }
     local went = ui_post(client, "/ui/do", { cmd = "fork", arg = "turn 2" }, page)
-    assert(went.headers["hx-redirect"] == "/s/21" and forked[1] == "7:6:m@0" and woken[1] == "21@0", went.body)
+    assert(moved_to(went) == "/s/21" and forked[1] == "7:6:m@0" and woken[1] == "21@0", went.body)
     assert(names[21] == "fork of #7")
     local first = ui_post(client, "/ui/do", { cmd = "fork", arg = "turn 1" }, page)
-    assert(first.headers["hx-redirect"] == "/s/22" and forked[2] == "7:2:m@0", forked[2])
+    assert(moved_to(first) == "/s/22" and forked[2] == "7:2:m@0", forked[2])
     local kept = ui_post(client, "/ui/do", { cmd = "fork", arg = "7 seq 1" }, page)
-    assert(kept.headers["hx-redirect"] == "/s/23" and forked[3] == "7:0:m@0", forked[3])
+    assert(moved_to(kept) == "/s/23" and forked[3] == "7:0:m@0", forked[3])
     for _, bad in ipairs({ "turn 3", "7 seq 9", "8 seq 1", "nonsense" }) do
       assert(ui_post(client, "/ui/do", { cmd = "fork", arg = bad }, page).headers["hx-retarget"] == "#notice", bad)
     end

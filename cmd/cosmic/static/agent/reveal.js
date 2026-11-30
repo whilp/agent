@@ -8,7 +8,7 @@
 // To remove it: delete this file, its <script> in index.html, its FILES row in agent_serve.tl, and the
 // "Word reveal" block of app.css.
 (() => {
-  const live = document.getElementById("live");
+  let live = document.getElementById("live");
   if (!live) return;
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   // The cookie /reveal sets; the page can read it, as it says nothing but the reader's choice.
@@ -103,6 +103,14 @@
       units.slice(0, keep).forEach((u) => u.classList.remove("rq"));
       add(units.slice(keep));
     });
+  });
+  // Another session's view swapped in (app.js): its live box, and nothing of the old one's words left to show.
+  document.body.addEventListener("htmx:load", (ev) => {
+    if (!ev.detail || !ev.detail.elt || ev.detail.elt.id !== "view") return;
+    live = document.getElementById("live") || live;
+    blocks.clear();
+    handoff = null;
+    flush();
   });
   // Turned off, or less motion asked for, while words wait: they show at once.
   document.body.addEventListener("reveal", (ev) => {

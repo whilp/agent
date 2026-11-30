@@ -126,6 +126,8 @@ header#top > span:empty:not(#link) { display: none; }
 @media (prefers-reduced-motion: reduce) { #notice > .note { animation: none; } }
 
 /* the log, or a kept session in its place: one centered column */
+/* The session's view: a wrapper htmx swaps whole on a move to another session, no box of its own. */
+#view { display: contents; }
 main#scroller, #past { --pad-top: 20px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 32px; overscroll-behavior: contain;
   padding: 20px max(16px, calc((100% - var(--col)) / 2)) 28px; }
 #log { display: contents; }
