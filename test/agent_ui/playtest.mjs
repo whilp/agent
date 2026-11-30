@@ -1012,7 +1012,7 @@ if (process.env.SERVE_MATCH) {
     check(at.inCell && at.above && at.left, "the cell's bar sits in the gap above its top left " + JSON.stringify(at));
     await p.evaluate(() => { document.getElementById("scroller").scrollTop -= 120; });
     await p.waitForTimeout(100);
-    const glued = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return !!cell && !bar.hidden && Math.abs(bar.getBoundingClientRect().bottom - cell.getBoundingClientRect().top) < 2; });
+    const glued = await p.evaluate(() => { const bar = document.getElementById("cellbar"), cell = bar.closest("#log > *"); return !!cell && !bar.hidden && Math.abs(cell.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 7) < 2; });
     check(glued, "the bar moves with its cell as the log scrolls");
     // Showing the bar on another cell moves nothing: no cell, no scroll.
     const rects = () => p.evaluate(() => ({ top: document.getElementById("scroller").scrollTop, cells: [...document.querySelectorAll("#log > *")].map((el) => Math.round(el.getBoundingClientRect().top)).join(","), jump: document.getElementById("jump").hidden }));
