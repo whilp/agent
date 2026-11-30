@@ -5,7 +5,9 @@
 local Codec = require("cosmic.codec")
 local Directory = require("cosmic.agent.web.directory")
 local Facts = require("cosmic.agent.web.facts")
+local Json = require("cosmic.json")
 local Lane = require("cosmic.agent.web.lane")
+local Pictures = require("cosmic.agent.web.pictures")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
 local Url = require("cosmic.url")
@@ -39,6 +41,16 @@ local record Server
   store?: Events.Store
   --- The page's files.
   files: Assets.Source
+  --- The pages connected now, by id (/ui/events gives each its own), and the lane each shows; the newest remembered.
+  pages: mut {string: Lane}
+  page_order: mut {string}
+  --- The page's pictures ([`cosmic.agent.web.pictures`]).
+  pics: Pictures.Store
+  --- When the reader last read each session (Unix seconds, by its id as text), and what they opened or shut by hand
+  --- ([`View.opened`]), the newest last: kept in settings.db (Library.hold), so a reload, another device and a
+  --- restart know them.
+  reads: mut {string: Json.Value}
+  open_order: mut {string}
 end
 
 --- The most events the hub replays to a page, and the longest event sent whole (`Serve.KEPT`, `Serve.MAX_EVENT`).
@@ -53,6 +65,27 @@ end
 --- Events kept for a page that loads late, none yet.
 function Server.new_kept(): Lane.Kept
   return { events = {}, sizes = {}, total = 0 }
+end
+
+--- A JSON object the server keeps as `name` (Library.held), read once: empty where none is kept.
+function Server.held_object(options: Types.Options, name: string): mut {string: Json.Value}
+  local held = options.library.held
+  local text = if held ~= nil then held(name) else nil end
+  if text == nil then return {} end
+  local object, _ = Json.decode_object(text)
+  local out: mut {string: Json.Value} = {}
+  for k, v in pairs(object or {}) do
+    out[k] = v
+  end
+  return out
+end
+
+--- Keeps `object` as `name` (Library.hold), where the library keeps anything.
+function Server.hold_object(s: Server, name: string, object: {string: Json.Value})
+  local hold = s.options.library.hold
+  if hold == nil then return end
+  local text, _ = Json.encode(object)
+  if text ~= nil then local _, _ = hold(name, text) end
 end
 
 --- The session length to aim for (the CONTEXT_TARGET setting), which a lane's composer bar measures the context by.
@@ -110,6 +143,18 @@ function Server.new(options: Types.Options, files: Assets.Source): Server
       end
       return false
     end)
+  -- What the reader opened and shut, as it was kept: into View.opened, which draws boxes so.
+  local open_order: mut {string} = {}
+  local was_open = Server.held_object(options, "ui_open")
+  local by = Json.object_of(was_open["open"]) or {}
+  local into: mut {string: boolean} = {}
+  for _, one in ipairs(Json.array_of(was_open["order"]) or {}) do
+    if one is string and by[one] is boolean then
+      open_order[#open_order + 1] = one
+      into[one] = by[one] == true
+    end
+  end
+  View.opened = into
   return {
     options = options,
     hub = Sse.new_hub{ replay = KEPT, queue = KEPT, max_event_bytes = MAX_EVENT },
@@ -120,6 +165,7 @@ function Server.new(options: Types.Options, files: Assets.Source): Server
     public = public, secure = secure,
     lanes = lanes, root = root, made = 1,
     directory = directory, store = options.events, files = files,
+    pages = {}, page_order = {}, pics = Pictures.new(), reads = Server.held_object(options, "ui_read"), open_order = open_order,
   }
 end
 

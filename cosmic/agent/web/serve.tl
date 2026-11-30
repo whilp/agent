@@ -36,7 +36,6 @@ local Time = require("cosmic.time")
 local Csp = require("cosmic.web.csp")
 local Hash = require("cosmic.hash")
 local Headers = require("cosmic.web.headers")
-local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local Keys = require("cosmic.agent.web.keys")
 local Line = require("cosmic.agent.web.line")
@@ -45,11 +44,9 @@ local Events = require("cosmic.agent.web.events")
 local View = require("cosmic.agent.web.view")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
-local Facts = require("cosmic.agent.web.facts")
 local Lane = require("cosmic.agent.web.lane")
 local Children = require("cosmic.agent.web.children")
 local Commands = require("cosmic.agent.web.commands")
-local Pictures = require("cosmic.agent.web.pictures")
 local Release = require("cosmic.agent.web.release")
 local Page = require("cosmic.agent.web.page")
 local Nav = require("cosmic.agent.web.nav")
@@ -60,7 +57,6 @@ local page = Page.render
 local version = Page.version
 local Calls = require("cosmic.agent.web.calls")
 local Auth = require("cosmic.agent.auth")
-local Markdown = require("cosmic.markdown")
 local Net = require("cosmic.net")
 local Clock = require("cosmic.clock")
 local Poll = require("cosmic.poll")
@@ -80,6 +76,7 @@ local META_ROLE <const> = "meta"
 local Settings = require("cosmic.agent.settings")
 local Types = require("cosmic.agent.web.types")
 local Server = require("cosmic.agent.web.server")
+local Lanes = require("cosmic.agent.web.lanes")
 local Request = require("cosmic.agent.web.request")
 
 local record Serve
@@ -153,10 +150,10 @@ local record Serve
   main: function(setup: Serve.Setup): integer
 end
 
-Serve.KEPT = 2000
+Serve.KEPT = Lanes.KEPT
 Serve.SECRET = Line.SECRET
-Serve.KEPT_BYTES = 8 * 1024 * 1024
-Serve.MAX_EVENT = 1024 * 1024
+Serve.KEPT_BYTES = Lanes.KEPT_BYTES
+Serve.MAX_EVENT = Lanes.MAX_EVENT
 --- The most of a fresh page's first part of history: the bottom of the log, sent first so the page draws it at once.
 Serve.TAIL = 32 * 1024
 Serve.LINGER_NS = 500 * 1000 * 1000
@@ -194,24 +191,6 @@ local function stub(line: string): string
   local kind = if object ~= nil then object["type"] else nil end
   local text, _ = Json.encode({ type = "large", of = if kind is string then kind else "event" end, bytes = #line })
   return text or '{"type":"large"}'
-end
-
-local type Kept = Lane.Kept
-
-local function new_kept(): Kept
-  return { events = {}, sizes = {}, total = 0 }
-end
-
---- Keeps `ev`, letting the oldest go past the limits.
-local function keep_event(k: Kept, ev: Sse.Event)
-  local size = #(ev.data or "")
-  k.events[#k.events + 1] = ev
-  k.sizes[#k.sizes + 1] = size
-  k.total = k.total + size
-  while #k.events > Serve.KEPT or k.total > Serve.KEPT_BYTES do
-    table.remove(k.events, 1)
-    k.total = k.total - (table.remove(k.sizes, 1) or 0)
-  end
 end
 
 local DAY_NAMES <const> = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
@@ -300,15 +279,6 @@ Serve.slots = Nav.slots
 
 Serve.words = View.words
 
---- The HTML of an assistant's message, or nil for any other message or one with no words.
-local function message_html(m?: Json.Value): string?
-  local message = Json.object_of(m)
-  if message == nil or message["role"] ~= "assistant" then return nil end
-  local words = Serve.words(message["content"])
-  if words == "" then return nil end
-  return Html.raw(Markdown.html(words))
-end
-
 function Serve.build(options: Serve.Options): Serve.Built
   local files = options.assets or Serve.assets()
   -- The server's state ([`cosmic.agent.web.server`]): its lanes, hub, sign-in and directory.
@@ -327,278 +297,33 @@ function Serve.build(options: Serve.Options): Serve.Built
   local project_of = directory.project_of
   local meta_of = directory.meta_of
   local url_of = directory.url_of
-  local project_name = directory.project_name
   local refs = directory.refs
   local known = directory.known
 
-  local function ui_publish(lane: Lane, out: View.Out)
-    lane.seq = lane.seq + 1
-    local data = if out.event == "log" then Serve.link_sessions(out.data, known, root.facts.session, refs) else out.data end
-    if #data > Serve.MAX_EVENT then
-      data = View.too_long(#data)
-    end
-    local ev: Sse.Event = { id = tostring(lane.seq), event = out.event, data = data }
-    if out.keep then
-      -- Past the limits, the kept events start over here, and what came before is drawn from the saved session:
-      -- letting the oldest go lost the parts (messages, tool boxes) the later ones update.
-      if #lane.kept.events >= Serve.KEPT or lane.kept.total + #data > Serve.KEPT_BYTES then
-        lane.kept, lane.cut = new_kept(), lane.saved
-      end
-      keep_event(lane.kept, ev)
-    end
-    hub:publish(lane.topic, ev)
+  -- The live sessions' state and feed ([`cosmic.agent.web.lanes`]).
+  local function header_html(lane: Lane): string return Lanes.header_html(s, lane) end
+  local function header(lane: Lane) Lanes.header(s, lane) end
+  local function ui_feed(lane: Lane, line: string) Lanes.feed(s, lane, line) end
+  local function saved_log(id: integer): Sessions.Loaded?, {Json.Value}, string
+    return Lanes.saved_log(s, id)
   end
-
-  --- The pages connected now, by id (/ui/events gives each its own), and the lane each shows; the newest
-  --- PAGES are remembered.
-  local PAGES <const> = 200
-  local pages: mut {string: Lane} = {}
-  local page_order: mut {string} = {}
-  local function remember_page(id: string, lane: Lane)
-    pages[id] = lane
-    page_order[#page_order + 1] = id
-    while #page_order > PAGES do
-      local gone = table.remove(page_order, 1)
-      if gone ~= nil then pages[gone] = nil end
-    end
-  end
-  --- Sends `ev` to one page only: what is for its reader alone, not kept for replay by others.
-  local function page_publish(id: string, ev: Sse.Event)
-    hub:publish("page:" .. id, ev)
-  end
-
-  --- Shows a lane's header: its session and its name.
-  local function header_html(lane: Lane): string
-    local id = lane.facts.session
-    if id <= 0 then return "" end
-    -- The header names the session by its ref ("web/2"); the model, size and cost are the composer's and the meter's.
-    local one = summary(id)
-    return View.session_head(id, if one ~= nil then one.ref else nil end, lane.name, project_name(project_of(id)))
-  end
-  local function header(lane: Lane)
-    if lane.facts.session <= 0 then return end
-    ui_publish(lane, { event = "log", keep = true, data = header_html(lane) })
-  end
-
-  -- Session `id`'s saved messages, with the HTML of each assistant's words beside them, and its pictures remembered
-  -- for the page: nil and why where it cannot be read. Set below, once the pictures' store is known.
-  local saved_log: function(id: integer): Sessions.Loaded?, {Json.Value}, string = function(_id: integer): Sessions.Loaded?, {Json.Value}, string
-    return nil, {}, "not yet"
-  end
-
+  local function read_of(id: integer): integer return Lanes.read_of(s, id) end
+  local function opened_span(): string return Lanes.opened_span(s) end
+  local function page_publish(id: string, ev: Sse.Event) Lanes.to_page(s, id, ev) end
+  local pages = s.pages
+  local function remember_page(id: string, lane: Lane) Lanes.remember_page(s, id, lane) end
   local store = options.events
-
-  -- What the reader read and opened, kept for the server in settings.db (Library.hold, a JSON value each), so a
-  -- reload, another device and a restart know it. Where the library keeps nothing, they last as long as the server.
-  --- A JSON object the server keeps as `name`, read once.
-  local function kept_object(name: string): mut {string: Json.Value}
-    local held = options.library.held
-    local text = if held ~= nil then held(name) else nil end
-    if text == nil then return {} end
-    local object, _ = Json.decode_object(text)
-    local out: mut {string: Json.Value} = {}
-    for k, v in pairs(object or {}) do
-      out[k] = v
-    end
-    return out
-  end
-  local function keep_object(name: string, object: {string: Json.Value})
-    local hold = options.library.hold
-    if hold == nil then return end
-    local text, _ = Json.encode(object)
-    if text ~= nil then local _, _ = hold(name, text) end
-  end
-  --- When the reader last read each session (Unix seconds, by its id as text): what the page saw last of it.
-  local reads: mut {string: Json.Value} = kept_object("ui_read")
-  local function read_of(id: integer): integer
-    return Json.integer_of(reads[tostring(id)]) or 0
-  end
-  --- What the reader opened (true) or shut (false) by hand ([`View.opened`]), the newest last; at most OPENED kept.
-  local OPENED <const> = 2000
-  local open_order: mut {string} = {}
-  do
-    local was_open = kept_object("ui_open")
-    local list = Json.array_of(was_open["order"]) or {}
-    local by = Json.object_of(was_open["open"]) or {}
-    local into: mut {string: boolean} = {}
-    for _, one in ipairs(list) do
-      if one is string and by[one] is boolean then
-        open_order[#open_order + 1] = one
-        into[one] = by[one] == true
-      end
-    end
-    View.opened = into
-  end
-
-  --- What the reader opened or shut by hand, the newest SHOWN_OPENED, for a page to apply to what it was sent drawn
-  --- before (kept events): `<span id="opened" data-keys="{...}">`.
-  local SHOWN_OPENED <const> = 300
-  local function opened_span(): string
-    local recent: mut {string: Json.Value} = {}
-    for i = math.max(1, #open_order - SHOWN_OPENED + 1), #open_order do
-      local key = open_order[i]
-      local v = if key ~= nil then View.opened[key] else nil end
-      if key ~= nil and v ~= nil then recent[key] = v end
-    end
-    local text = Json.encode(recent) or "{}"
-    if text == "[]" then text = "{}" end
-    return View.opened_mark(text)
-  end
-
-  --- A turn's times, as the server sees them: from the page's send (or the turn's start) to its first words,
-  --- and to its end.
-  local function turn_times(lane: Lane, was_busy: boolean, object: {string: Json.Value})
-    if store == nil then return end
-    local now = Clock.monotonic_ns()
-    if not was_busy and lane.facts.busy then
-      lane.turn_at = if lane.sent_at > 0 then lane.sent_at else now end
-      lane.sent_at, lane.first = 0, false
-      if lane.turn_at < now then
-        Events.note(store, "turn", "start", (now - lane.turn_at) / 1e6, lane.facts.session)
-      end
-    end
-    if lane.turn_at > 0 and not lane.first and object["type"] == "delta" then
-      lane.first = true
-      Events.note(store, "turn", "first_words", (now - lane.turn_at) / 1e6, lane.facts.session)
-    end
-    if was_busy and not lane.facts.busy and lane.turn_at > 0 then
-      local trouble = object["error"]
-      Events.note(store, "turn", "total", (now - lane.turn_at) / 1e6, lane.facts.session, {
-        ok = object["ok"] == true, error = if trouble is string then View.cut(trouble, 200) else Json.null end,
-        child = lane ~= root })
-      if trouble is string and trouble ~= "" then
-        Events.note(store, "error", "turn", nil, lane.facts.session, { error = View.cut(trouble, 200) })
-      end
-      lane.turn_at = 0
-    end
-  end
-
-  local function ui_feed(lane: Lane, line: string)
-    local before = lane.facts.session
-    local was_busy = lane.facts.busy
-    local open = lane.view.open
-    lane.view.now = Clock.now_ns() // 1000000000
-    -- Each line is decoded once, here: the view and the lane read the same object.
-    local object, _ = Json.decode_object(line)
-    if object == nil then return end
-    local outs = View.render_object(lane.view, object)
-    local cut = lane.cut
-    for _, out in ipairs(outs) do
-      ui_publish(lane, out)
-    end
-    -- Kept events that started over in this line (ui_publish: past their limits) may update the group that was
-    -- open before it. They start over only there, not at each prompt: the saved messages lack what only the log
-    -- shows (notes, errors, proposals, reports), so a page drawn from them showed a part of the log.
-    if lane.cut ~= cut then lane.cut_open = open end
-    -- Each message the session tells of is saved before it is told (cosmic.agent's add).
-    local kind = object["type"]
-    if kind == "message" or (kind == "large" and object["of"] == "message") then
-      lane.saved = lane.saved + 1
-    end
-    turn_times(lane, was_busy, object)
-    if kind == "cleared" then
-      -- The context is empty again: the log starts over, on every page that shows it, and a page that loads late
-      -- is given only what came after.
-      lane.facts = Facts.cleared(lane.facts)
-      lane.view, lane.kept, lane.ran = View.new(lane.facts), new_kept(), {}
-      lane.saved, lane.cut, lane.cut_open = 0, 0, 0
-      local into = object["into"]
-      -- Not kept: a page that loads afresh is shown it first (snapshot, below).
-      lane.intro = View.cleared(if into is number then math.tointeger(into) or 0 else 0 end)
-      ui_publish(lane, { event = "log", keep = false, data = lane.intro })
-      if lane.name ~= "" then header(lane) end
-    elseif kind == "name" then
-      local given = object["name"]
-      lane.name = if given is string then given else "" end
-      header(lane)
-    elseif kind == "session" and lane.facts.session > 0 then
-      if before == 0 then
-        -- A session that starts again shows what it said before, ahead of its new turns.
-        -- Not kept: a page that loads afresh reads it from the saved messages.
-        local id = lane.facts.session
-        local loaded, html, _ = saved_log(id)
-        lane.saved = if loaded ~= nil then #loaded.messages else 0 end
-        lane.cut = lane.saved
-        if loaded ~= nil and #loaded.messages > 0 then
-          ui_publish(lane, { event = "log", keep = false, data = View.history(id, loaded.messages, html, loaded.ats) })
-        end
-        -- A session that starts again has the name it was given before.
-        local one = summary(id)
-        if one ~= nil and one.name ~= nil then lane.name = assert(one.name) end
-      end
-      -- The header shows the session's number in its project, its project's name, and its own name.
-      header(lane)
-    end
-  end
 
   local called = Palette.called
 
   local function live(n: integer): Lane? return Server.live(s, n) end
 
-  local named_session = Request.named_session
-
   local function lane_of(req: Web.Request): Lane? return Request.lane_of(s, req) end
 
-  --- Notes that the page ran `call` in the session of `req`, for its next prompt (its `ran`); at most 20 kept.
-  local function ran(req: Web.Request, call: string)
-    local lane = lane_of(req)
-    if lane == nil then return end
-    if #lane.ran >= 20 then table.remove(lane.ran, 1) end
-    local said = call:gsub("[%c%]]", " ")
-    table.insert(lane.ran, said)
-    lane.ran_req, lane.ran_call = req, said
-  end
-
-  --- A lane's line of the page's tree of live sessions: its state, in words.
-  local function state_of(lane: Lane): string
-    if lane.ended then return "ended" end
-    if lane.facts.busy then return "working" end
-    if lane.facts.session == 0 then return "starting" end
-    return "idle"
-  end
-
-  --- The sessions that are kept, not archived and not live, newest first, by id, with their first prompt: siblings of
-  --- the meta session (the root lane), each of which wakes as its page opens.
-  --- Those of project `p` alone (less its meta session), where it is given.
-  local function asleep(p?: integer): {Sessions.Summary}
-    local out: mut {Sessions.Summary} = {}
-    local id = root.facts.session
-    if id == 0 then return out end
-    local meta = if p ~= nil then meta_of(p) else id end
-    for _, one in ipairs(listed()) do
-      if one.id ~= id and one.id ~= meta and live(one.id) == nil and one.archived ~= true and
-          (p == nil or (one.project or HOME) == p) then
-        out[#out + 1] = one
-      end
-    end
-    return out
-  end
-
-  --- As [`lane_of`], but a session that is asleep (a server that started again under an open page) is started again
-  --- first, so its open page goes on.
-  local function lane_for(req: Web.Request): Lane?
-    local lane = lane_of(req)
-    if lane ~= nil then return lane end
-    local wake = options.wake
-    if wake == nil then return nil end
-    local n = id_of(named_session(req))
-    if n == nil then return nil end
-    -- A server that just started knows its sessions once the meta session names itself: a page that comes
-    -- back at once (its events, after a restart) waits for that, as a 404 would end its event stream for good.
-    local waited = 0
-    while root.facts.session == 0 and not root.ended and waited < Serve.START_NS do
-      local _, _ = Clock.sleep(50 * 1000 * 1000)
-      waited = waited + 50 * 1000 * 1000
-    end
-    for _, one in ipairs(asleep()) do
-      if one.id == n then
-        local ok, _ = wake(n, root.facts.session)
-        if ok then return live(n) end
-        return nil
-      end
-    end
-    return nil
-  end
+  local function ran(req: Web.Request, call: string) Lanes.ran(s, req, call) end
+  local state_of = Lanes.state_of
+  local function asleep(p?: integer): {Sessions.Summary} return Lanes.asleep(s, p) end
+  local function lane_for(req: Web.Request): Lane? return Lanes.lane_for(s, req) end
 
   local function signed_in(req: Web.Request): boolean return Request.signed_in(s, req) end
 
@@ -615,12 +340,13 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   local zone_of = Request.zone
 
-
   local ui_html = Request.html
 
   local ui_fail = Request.fail
 
-  local function go_to(req: Web.Request, url: string): Web.Response return Request.go_to(s, req, url) end
+  local function go_to(req: Web.Request, url: string): Web.Response
+    return Request.go_to(s, req, url)
+  end
 
   --- To the page of the project `given` names (its id, or its name in any case): its meta session's, which starts
   --- where it has none. A name no project has makes one, unless `found_only` (a link, not a command).
@@ -702,9 +428,7 @@ function Serve.build(options: Serve.Options): Serve.Built
 
   local ui_form = Request.form
 
-  -- The pictures of the page ([`cosmic.agent.web.pictures`]).
-  local pics = Pictures.new()
-  local remember_pictures = pics.remember_all
+  local pics = s.pics
 
   local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
     if store ~= nil then
@@ -725,7 +449,9 @@ function Serve.build(options: Serve.Options): Serve.Built
   --- What a function prints, added to the end of the log.
   --- /connect's services ([`Line.SERVICES`]), by name: the setting each keeps its secret in, and what it is called.
   local CONNECT: mut {string: Line.Service} = {}
-  for _, one in ipairs(Line.SERVICES) do CONNECT[one.name] = one end
+  for _, one in ipairs(Line.SERVICES) do
+    CONNECT[one.name] = one
+  end
 
   --- A function's result as the log shows it, kept with the lane's events so a page that loads afresh shows it too.
   --- No secret is kept or shown: the saved ones (/connect's) are cut out of it, whatever made it.
@@ -749,10 +475,10 @@ function Serve.build(options: Serve.Options): Serve.Built
     if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
     if lane ~= nil then
       -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.
-      if #lane.kept.events >= Serve.KEPT or lane.kept.total + #html > Serve.KEPT_BYTES then
-        lane.kept, lane.cut, lane.cut_open = new_kept(), lane.saved, lane.view.open
+      if #lane.kept.events >= Lanes.KEPT or lane.kept.total + #html > Lanes.KEPT_BYTES then
+        lane.kept, lane.cut, lane.cut_open = Server.new_kept(), lane.saved, lane.view.open
       end
-      keep_event(lane.kept, { event = "log", data = html })
+      Lanes.keep(lane.kept, { event = "log", data = html })
     end
     return html
   end
@@ -918,7 +644,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     local changed = options.changed
     if changed ~= nil then changed() end
     -- Every live session's bar measures by it from now on: the next header it sends shows the new share.
-    for _, lane in ipairs(lanes) do lane.facts.target = n end
+    for _, lane in ipairs(lanes) do
+      lane.facts.target = n
+    end
     return to_log(req, "context", "<p>The session length to aim for is now " .. String.counted(n, "token") .. ".</p>")
   end
 
@@ -956,18 +684,6 @@ function Serve.build(options: Serve.Options): Serve.Built
     local starts = "start with the built-in " .. cmd
     if wanted ~= nil then starts = "start with " .. cmd .. " " .. wanted end
     return to_log(req, cmd, "<p>New sessions " .. starts .. ", unless a flag says otherwise.</p>")
-  end
-
-  --- A kept session as the page shows it, read only, by its id as the URL gives it.
-  saved_log = function(id: integer): Sessions.Loaded?, {Json.Value}, string
-    local loaded, why = options.library.load(id)
-    if loaded == nil then return nil, {}, why end
-    remember_pictures(loaded.messages)
-    local html: mut {Json.Value} = {}
-    for i, m in ipairs(loaded.messages) do
-      html[i] = message_html(m) or ""
-    end
-    return loaded, html, ""
   end
 
   local function past_view(given: string): string?, string
@@ -1031,7 +747,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     local parts, any = history(lane)
     if not any then
       -- "Context cleared" alone is the log.
-      if lane.intro ~= "" then out[#out + 1] = { event = "log", data = Serve.link_sessions(lane.intro, known, root.facts.session, refs) } end
+      if lane.intro ~= "" then
+        out[#out + 1] = { event = "log", data = Serve.link_sessions(lane.intro, known, root.facts.session, refs) }
+      end
     else
       -- From the end: each event takes parts while they fit its limit (at least one part).
       local last, limit, bottom = #parts, Serve.TAIL, true
@@ -1114,9 +832,9 @@ function Serve.build(options: Serve.Options): Serve.Built
     return out
   end
 
-  local function viewing(req: Web.Request, lane: Lane): integer return Request.viewing(s, req, lane) end
-
-
+  local function viewing(req: Web.Request, lane: Lane): integer
+    return Request.viewing(s, req, lane)
+  end
 
   local function palette_input(req: Web.Request, q: string, lane: Lane, theme: string): Palette.Input
     -- The page's project alone: its meta session first, then its other live sessions.
@@ -1160,7 +878,6 @@ function Serve.build(options: Serve.Options): Serve.Built
     branch_prefix = branch_prefix, connect = connect, context_target = context_target, fork_from = fork_from, header = header,
     lane_for = lane_for, ran = ran, saved_default = saved_default, to_log = to_log, to_project = to_project, ui_send = ui_send,
   })
-
 
   local routes: mut {Web.Route} = {
     Web.get("/login", function(req: Web.Request): Web.Response
@@ -1264,8 +981,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       end
       if at > now then at = now end
       if at > read_of(id) then
-        reads[tostring(id)] = at
-        keep_object("ui_read", reads)
+        Lanes.mark_read(s, id, at)
         forget_list()
       end
       local from = req:header("x-agent-page") or ""
@@ -1287,24 +1003,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       if #key > 200 or key:match("^g?:?t%-[%w_%-]+:?%a*$") == nil or (open ~= "1" and open ~= "0") then
         return Web.text("name a box and open 1 or 0\n", { status = 400 })
       end
-      for i, one in ipairs(open_order) do
-        if one == key then
-          table.remove(open_order, i)
-          break
-        end
-      end
-      open_order[#open_order + 1] = key
-      local by = View.opened
-      by[key] = open == "1"
-      while #open_order > OPENED do
-        local gone = table.remove(open_order, 1)
-        if gone ~= nil then by[gone] = nil end
-      end
-      local object: mut {string: Json.Value} = {}
-      for k, v in pairs(by) do
-        object[k] = v
-      end
-      keep_object("ui_open", { order = Json.array(open_order), open = object })
+      Lanes.mark_open(s, key, open == "1")
       -- The reader's other pages open or shut it too.
       local from = req:header("x-agent-page") or ""
       local span = opened_span()
@@ -1324,22 +1023,24 @@ function Serve.build(options: Serve.Options): Serve.Built
   end
   -- The page's commands and functions ([`cosmic.agent.web.commands`]).
   for _, r in ipairs(Commands.routes(s, {
-    calls = calls, fn_html = fn_html, lane_for = lane_for, palette_input = palette_input, ran = ran,
-    session_rows = session_rows, ui_send = ui_send,
+      calls = calls, fn_html = fn_html, lane_for = lane_for, palette_input = palette_input, ran = ran,
+      session_rows = session_rows, ui_send = ui_send,
   })) do
     routes[#routes + 1] = r
   end
   -- The page's events and what they say ([`cosmic.agent.web.events`]).
   for _, r in ipairs(Events.routes{
-    store = store, files = files, origins = { origin, origin_name, public or origin },
-    not_from_page = not_from_page, ui_html = ui_html,
+      store = store, files = files, origins = { origin, origin_name, public or origin },
+      not_from_page = not_from_page, ui_html = ui_html,
   }) do
     routes[#routes + 1] = r
   end
   -- Between sessions and to them ([`cosmic.agent.web.nav`]).
   for _, r in ipairs(Nav.routes(s, {
-    asleep = asleep, first_paint = first_paint, past_view = past_view, ran = ran, session_rows = session_rows, to_project = to_project,
-    linked = function(html: string): string return Serve.link_sessions(html, known, root.facts.session, refs) end,
+      asleep = asleep, first_paint = first_paint, past_view = past_view, ran = ran, session_rows = session_rows, to_project = to_project,
+      linked = function(html: string): string
+        return Serve.link_sessions(html, known, root.facts.session, refs)
+      end,
   })) do
     routes[#routes + 1] = r
   end
@@ -1480,7 +1181,9 @@ function Serve.main(setup: Serve.Setup): integer
   local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
     local why, result, cut = Children.read_out(running, function(line: string)
       built.feed(line)
-      if line:find('"end"', 1, true) ~= nil and Children.kind_of(line) == "end" then busy = false end
+      if line:find('"end"', 1, true) ~= nil and Children.kind_of(line) == "end" then
+        busy = false
+      end
       hand_on(line)
     end)
     over = true
