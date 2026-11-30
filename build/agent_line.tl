@@ -50,7 +50,7 @@ local function rows_of(input: Palette.Input, q: string, keep: function(item: Vie
     q = q, theme = input.theme, reveal = input.reveal, times = input.times, keys = input.keys, clock = input.clock, view = input.view, can_sleep = input.can_sleep, live = input.live,
     working = input.working, asleep = input.asleep, sessions = input.sessions, shown = input.shown, root = input.root,
     models = input.models, keyed = input.keyed, can_wake = input.can_wake, can_archive = input.can_archive,
-    can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events, usage = input.usage,
+    can_rename = input.can_rename, can_spawn = input.can_spawn, events = input.events,
     projects = input.projects, can_project = input.can_project,
   }
   local out: mut {View.Item} = {}
@@ -107,7 +107,6 @@ function Line.fns(input: Palette.Input): {Line.Fn}
   add("connect", "service [token] · GitHub, OpenRouter, Anthropic", true, true)
   add("context", "tokens · the session length to aim for", false, true)
   add("branch-prefix", "prefix/ · branches the agent pushes", false, true)
-  if input.usage == true then add("usage", "OpenRouter budget and credits", false, false) end
   add("theme", "name · the page's colors", false, true)
   add("reveal", "on | off · show a reply word by word", false, true)
   add("times", "on | off · show every message's time, not only on hover", false, true)
@@ -155,8 +154,6 @@ local function named_row(input: Palette.Input, fn: Line.Fn): View.Item
   local name = fn.name
   if name == "sessions" or name == "projects" then
     return { group = "Functions", fn = true, label = "/" .. name, hint = fn.about, words = name, method = "get", url = "/ui/fn/" .. name, target = "#log", swap = "beforeend" }
-  elseif name == "usage" then
-    return { group = "Functions", fn = true, label = "/usage", hint = fn.about, words = name, method = "get", url = "/ui/fn/usage", target = "#log", swap = "beforeend" }
   elseif name == "events" then
     return { group = "Functions", fn = true, label = "/events", hint = fn.about, words = name, method = "get", url = "/ui/fn/events", target = "#log", swap = "beforeend" }
   elseif name == "continue" or name == "archive" then

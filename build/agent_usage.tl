@@ -1,18 +1,12 @@
---- What OpenRouter says of the key's budget and the account's credits, for the agent page: `/usage` shows it
---- and the composer's bar shows the short form. The HTTP is the caller's ([`Usage.read`] takes a getter), so
+--- What OpenRouter says of the key's budget and the account's credits, for the agent page: the composer's bar
+--- shows the short form. (The agent itself reads budgets with Host.budget, [`cosmic.agent.budget`].) The HTTP is the caller's ([`Usage.read`] takes a getter), so
 --- every part here is pure and a test can feed it fixed replies.
 ---
 --- Two endpoints answer. GET /key gives the key's spend, its limit and what is left of it, and any key may
 --- ask. GET /credits gives the account's credits bought and used, and OpenRouter may ask a management key
 --- for it: where it refuses, the key's own numbers are shown and the page says so.
 
-local Html = require("cosmic.html")
 local Json = require("cosmic.json")
-
---- `text` escaped for HTML, as a string.
-local function esc(text: string): string
-  return Html.raw(Html.escape(text))
-end
 
 local record Usage
   --- What the replies hold. A number the replies lack is nil. All sums are US dollars.
@@ -49,8 +43,6 @@ local record Usage
   --- How much of the budget is spent, in whole percent: the key's spend of its limit where it has one, else the
   --- account's credits used. Nil where neither is known.
   percent: function(info: Usage.Info): integer?
-  --- The page's panel, as markup.
-  html: function(info: Usage.Info): string
 end
 
 --- The number at `name` of `object`: a JSON number or a numeric string. Nil where it is neither.
@@ -154,29 +146,6 @@ function Usage.percent(info: Usage.Info): integer?
     return math.floor(used * 100 / credits + 0.5)
   end
   return nil
-end
-
-function Usage.html(info: Usage.Info): string
-  local rows: mut {string} = {}
-  local function row(name: string, value?: number, about?: string)
-    if value == nil then return end
-    local line = "<tr><th>" .. esc(name) .. "</th><td>" .. esc(money(value)) .. "</td><td>" ..
-      esc(about or "") .. "</td></tr>"
-    rows[#rows + 1] = line
-  end
-  row("Account balance", info.balance, "credits bought less credits used")
-  row("Credits bought", info.credits)
-  row("Credits used", info.used)
-  row("Key limit", info.limit, if info.limit == nil then nil else "this key may spend up to this" end)
-  row("Key left", info.left)
-  row("Key spent", info.spent)
-  row("Spent today", info.daily)
-  row("Spent this week", info.weekly)
-  row("Spent this month", info.monthly)
-  local note = if info.credits_note ~= "" then '<p class="note">' .. esc(info.credits_note) .. "</p>" else "" end
-  local head = if info.label ~= "" then '<p class="note">Key ' .. esc(info.label) ..
-      (if info.free then " (free tier)" else "" end) .. "</p>" else "" end
-  return head .. '<table class="usage">' .. table.concat(rows) .. "</table>" .. note
 end
 
 return Usage

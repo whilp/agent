@@ -1895,7 +1895,7 @@ function Serve.build(options: Serve.Options): Serve.Built
       root = meta, models = options.library.models, projects = shown_projects, can_project = options.library.new_project ~= nil,
       keyed = settings["OPENROUTER_API_KEY"] == true,
       can_wake = options.wake ~= nil, can_archive = options.library.archive ~= nil,
-      can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil, usage = options.library.usage ~= nil,
+      can_rename = options.library.rename ~= nil, can_spawn = options.spawn ~= nil, events = store ~= nil,
     }
   end
   local function palette_items(req: Web.Request, q: string, lane: Lane, theme: string): {View.Item}
@@ -2387,12 +2387,6 @@ function Serve.build(options: Serve.Options): Serve.Built
           shown[#shown + 1] = { id = one.id, name = one.name, sessions = one.sessions, here = one.id == p }
         end
         return ui_html(fn_html(req, name, View.fn_projects(shown)))
-      elseif name == "usage" then
-        local read = options.library.usage
-        if read == nil then return ui_fail("this page shows no usage") end
-        local info, why = read()
-        if info == nil then return ui_fail("usage: " .. why) end
-        return ui_html(fn_html(req, name, Usage.html(info)))
       elseif name == "events" then
         if store == nil then return ui_fail("this server keeps no events") end
         return ui_html(fn_html(req, name, Events.html(Events.summary(store))))

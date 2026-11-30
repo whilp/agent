@@ -26,7 +26,6 @@ local function test_credits_that_are_refused_leave_the_keys_numbers_and_say_why(
   local info = assert(Usage.parse(KEY, refused))
   assert(info.left == 37.5 and info.balance == nil)
   assert(info.credits_note:find("management keys", 1, true) ~= nil, info.credits_note)
-  assert(Usage.html(info):find("management keys", 1, true) ~= nil)
 end
 
 local function test_numbers_given_as_text_are_read()
@@ -58,13 +57,6 @@ local function test_read_asks_both_paths_and_names_a_failed_fetch()
     return nil, "HTTP 403"
   end))
   assert(half.credits_note == "credits: HTTP 403" and half.left == 37.5)
-end
-
-local function test_html_escapes_and_lists_the_sums()
-  local info = assert(Usage.parse('{"data":{"label":"<b>k</b>","usage":1}}'))
-  local html = Usage.html(info)
-  assert(html:find("<b>k", 1, true) == nil and html:find("&lt;b&gt;k", 1, true) ~= nil, html)
-  assert(html:find("Key spent", 1, true) ~= nil and html:find("$1.00", 1, true) ~= nil, html)
 end
 
 local function test_target_reads_tokens_with_a_unit_and_defaults_to_250k()

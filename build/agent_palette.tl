@@ -77,8 +77,6 @@ local record Palette
     can_spawn: boolean
     --- Whether the server keeps events ([`build.agent_events`]): the Events row shows them.
     events?: boolean
-    --- Whether the server can read OpenRouter's usage ([`build.agent_usage`]): the Usage function is offered.
-    usage?: boolean
     --- The projects, the page's marked `here`; nil or empty where the server keeps none.
     projects?: {Palette.Project}
     --- Whether the server may make a project.

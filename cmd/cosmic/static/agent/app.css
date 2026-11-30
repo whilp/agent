@@ -372,10 +372,6 @@ pre { margin: 8px 0; overflow-x: auto; font: var(--t-ui)/1.5 var(--mono); white-
 #stats[hidden], #stats > [hidden] { display: none; }
 #stats > span { display: inline-flex; align-items: center; gap: 4px; line-height: 1; }
 #stats .warn { color: var(--bad); }
-table.usage { border-collapse: collapse; width: 100%; }
-table.usage th { text-align: left; font-weight: 600; padding: 4px 10px 4px 0; white-space: nowrap; }
-table.usage td { padding: 4px 10px 4px 0; font-variant-numeric: tabular-nums; }
-table.usage td:last-child { color: var(--dim); }
 
 /* Pictures: the composer's chips, one row of same-size thumbnails that scrolls sideways, so adding one never moves the text. */
 #chips { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; }
