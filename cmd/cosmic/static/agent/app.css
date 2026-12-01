@@ -599,7 +599,8 @@ body:has(#pastbar[data-list="projects"]) header#top #session { display: none; }
 @media (pointer: coarse), (hover: none), (max-width: 600px) {
   /* The header names the session, nothing else; the connection's dot only when it is not up. The context ring is in
      the composer bar, without the cache and budget figures. */
-  header#top #meta, header#top #status, header#top #link.up { display: none; }
+  /* Only "offline" shows: a dot that shows until the stream opens would move "cosmic" on every page load. */
+  header#top #meta, header#top #status, header#top #link:not(.down) { display: none; }
   header#top #session { display: inline; font-size: var(--t-body); }
   #link { font-size: var(--t-body); } /* the session's size, so the dot sits on its letters */
   /* the composer: a rounded field on the page's ground, the home indicator's inset under it */

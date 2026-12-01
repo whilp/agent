@@ -96,11 +96,16 @@ function Stream.kept_paint(s: Server, given: string): Page.Painted?, string
   end
   local bar = LogView.kept_bar(id, loaded.model, s.options.wake ~= nil and Server.live(s, id) == nil, effort,
     if one ~= nil then one.ref else nil end)
+  -- The header as the session's own page has it: its project, its number, its name.
+  local p = s.directory.project_of(id)
+  local ref: string? = if one ~= nil then one.ref else nil end
+  local name = if one ~= nil and one.name ~= nil then one.name! else "" end
   -- Its context as it would be sent again: what its last request held.
   local st = View.new()
   st.facts.context, st.facts.target = if one ~= nil then one.context else 0 end, s.root.facts.target
   return { log = Lanes.linked(s, table.concat(shown)), mark = "", older = Paging.older(named, first - 1, true, false), kept = id,
-    bar = Lanes.linked(s, Html.raw(bar)), meter = Html.raw(View.meter(st)) }, ""
+    bar = Lanes.linked(s, Html.raw(bar)), meter = Html.raw(View.meter(st)),
+    head = Html.raw(View.session_head(id, ref, name, s.directory.project_name(p), p)) }, ""
 end
 
 --- The header, the totals and the rest of the page around the log as they are now, out of band.
@@ -169,7 +174,8 @@ function Stream.first_paint(s: Server, n?: integer): Page.Painted?
     local part = parts[i]!
     shown[#shown + 1] = if #part > Lanes.MAX_EVENT then Html.raw(View.too_long(#part)) else part end
   end
-  return { log = Lanes.linked(s, table.concat(shown)), mark = painted_mark(lane), older = Paging.older(log_named(lane), first - 1, true, false) }
+  return { log = Lanes.linked(s, table.concat(shown)), mark = painted_mark(lane), older = Paging.older(log_named(lane), first - 1, true, false),
+    head = Lanes.header_html(s, lane) }
 end
 
 --- The routes of the page's stream and what it posts: /ui/events, /ui/send, /ui/read and /ui/open.

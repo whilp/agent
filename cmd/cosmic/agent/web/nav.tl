@@ -399,7 +399,9 @@ function Nav.routes(s: Server): {Web.Route}
       end
       local html = linked(project_view(req, p))
       local n: integer? = if meta ~= root.facts.session and live(meta) ~= nil then meta else nil end
-      return page(files, "index.html", "text/html; charset=utf-8", html, n, prefs_of(req))
+      local lane = live(meta)
+      return page(files, "index.html", "text/html; charset=utf-8", html, n, prefs_of(req), nil, nil, nil,
+        if lane ~= nil then Lanes.header_html(s, lane) else nil end)
     end),
     -- A session's own URL: a live child's page, or a kept session's, the whole page with it shown, or for htmx the
     -- kept view alone.

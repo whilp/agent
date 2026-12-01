@@ -44,6 +44,9 @@ local record Page
     bar?: string
     --- A kept session's context and cache meters ([`View.meter`]), in place of index.html's empty ones.
     meter?: string
+    --- The header's session ([`View.session_head`]), in place of index.html's empty one, so the header does not move
+    --- as the stream fills it.
+    head?: string
   end
   --- A choice of the reader's that a cookie keeps (/theme, /reveal, /clock, /times): the cookie's value for what was
   --- given (nil and why where it is none; "" lets the cookie go), and the detail of the event the page applies it on.
@@ -178,7 +181,7 @@ local VERSIONED <const>: {string} = { "boot.js", "end.js", "events.js", "app.js"
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
 function Page.render(source: Assets.Source, name: string, content_type: string, past?: Html.SafeHtml, live?: integer, prefs?: Page.Prefs, status?: integer,
-                     want?: string, painted?: Page.Painted): Web.Response
+                     want?: string, painted?: Page.Painted, head?: string): Web.Response
   local file, why = source:get(name)
   if file == nil then
     return Web.text("the page's file " .. name .. ": " .. why .. "\n", { status = 500 })
@@ -212,6 +215,10 @@ function Page.render(source: Assets.Source, name: string, content_type: string, 
       local _ = put('<span id="kept-chips" class="set"></span>', chips)
     end
     local _ = put("<!--past-->", shown)
+    if painted ~= nil and painted.head ~= nil then head = painted.head end
+    if head ~= nil and head ~= "" then
+      local _ = put('<span id="session"></span>', (head:gsub(' hx%-swap%-oob="true"', "", 1)))
+    end
     -- The services /connect takes a secret for (Line.SERVICES), for the line's lock: each one's name and what its
     -- secret is called.
     local services: mut {string: Json.Value} = {}

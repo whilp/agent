@@ -699,6 +699,8 @@ local function test_a_session_is_addressed_by_its_ref()
     local by_ref = get(client, "/s/home/2")
     assert(by_ref.status == 200 and by_ref.body:find('<span class="sid ref" data-id="4">home/2</span>', 1, true) ~= nil, by_ref.body)
     assert(get(client, "/s/home/1").status == 200)
+    -- The header comes in the page itself, so it does not move as the stream fills it.
+    assert(by_ref.body:find('<span id="session" data-id="4"><span class="sep">/</span>', 1, true) ~= nil, by_ref.body)
     assert(get(client, "/slot/2").headers["location"] == "/s/home/2")
     -- The keys know the page they were pressed on by its ref.
     assert(get(client, "/slot/2", { query = { at = "/s/home/2" } }).status == 204)
