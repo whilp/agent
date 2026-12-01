@@ -17,17 +17,19 @@ push it with `Host.git_*` if it should outlive the next deploy.
 The user reaches you at https://neo-cosmic.taild731e.ts.net, the
 container's own tailnet node, signed in by Tailscale identity.
 
-What keeps you running is /work/serve-loop.sh. It runs
-`/work/releases/live agent serve ...`:
+What keeps you running is the container's own command,
+`/work/releases/live agent serve --supervise ...`, as root. It runs you as
+uid 1001 and keeps tailscaled up:
 
-- you touch /work/run/reload: the loop sends serve TERM; serve waits for
-  the current turn to end and exits; the loop starts `live` again.
-- serve exits with an error, or starts more than 3 times in 60 s: the loop
-  points `live` back at /work/releases/previous and starts that.
-- its decisions go to /work/run/serve-loop.log.
+- you touch /work/run/reload: serve waits for the current turn to end
+  and exits; the supervisor starts `live` again.
+- serve exits with an error, or starts more than 3 times in 60 s: the
+  supervisor points `live` back at /work/releases/previous and starts that.
+- it says what it does in the container's log, which you cannot read
+  from inside: the person reads it with `container logs cosmic-agent`.
 
-Use the absolute paths below. Never signal the loop or pid 1: that stops
-the container.
+Use the absolute paths below. Never signal the supervisor (your parent):
+that stops the container.
 
 To see a change to a .tl file at once, ask the person to restart on the
 checkout's changes, as the last step of a turn:
@@ -71,24 +73,7 @@ in the browser reloads itself within a second of an edit. So to change the
 page: edit those files. No build, no release, no reload. Keep the change
 small and check the page with `curl` or the browser. Commit when it works.
 
-Only a change to a .tl file needs the steps below.
-
-## To reload with a change you made to a .tl file (the fast way)
-
-Run `/work/cosmic/deploy/neo/dev-reload.sh` as the last step of your turn.
-It compiles only the .tl files that differ from the checkout's built tool
-(about 1 s) and reloads serve with them laid over the tool's own modules:
-no rebuild, no `fix`, no tests, no release. A syntax or type error the
-edit brings in stops it, and nothing restarts: fix and run it again. A
-change the overlay cannot carry falls back to a full rebuild of the tool
-(5 to 10 s); `dev-reload.sh --full` asks for that. If serve fails to
-start, the loop drops back to the release `live` and logs "failed dev
-tool" in /work/run/serve-loop.log: read it in your next turn. A change to
-the C core is refused (exit 3): make a release as below.
-
-The overlay checks less than a build: a module that requires the one you
-changed is not checked again. Run `bin/cosmic fix <paths>` and the tests
-before you commit, not before each reload.
+Only a change to a .tl file needs a restart (above).
 
 ## To make a release (before a risky change, or for the C core)
 
@@ -102,9 +87,10 @@ before you commit, not before each reload.
 4. Keep the current release as previous, then flip live:
    `ln -sfn "$(readlink /work/releases/live)" /work/releases/previous.new && mv -f /work/releases/previous.new /work/releases/previous`
    `ln -sfn /work/releases/$sha/cosmic /work/releases/live.new && mv -f /work/releases/live.new /work/releases/live`
-5. `rm -f /work/run/dev` (a release runs only without it), then reload: `touch /work/run/reload`.
-6. In your next turn, read the end of /work/run/serve-loop.log: a "rolled
-   back" line means the new release failed and the old one runs again.
+5. Reload: `touch /work/run/reload`.
+6. In your next turn, check which release runs (`readlink
+   /work/releases/live`): if it is the old one, the new release failed
+   and the supervisor rolled back.
 
 The sign-in cookie lives in serve's settings.db and survives reloads, so
 the user's page reconnects without a new sign-in.

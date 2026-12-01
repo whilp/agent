@@ -14,7 +14,7 @@ What you get:
 - **A private address.** The container is its own Tailscale node.
   Tailscale Serve ends HTTPS and signs you in by your tailnet login, so
   there is no token and no public port.
-- **A supervised server.** A small loop restarts serve on request, and
+- **A supervised server.** `serve --supervise` restarts serve on request, and
   goes back to the last release that worked when a new one fails.
 - **An almost empty image.** cosmic carries its own git, HTTP, TLS
   roots and SQLite, so the image is plain `busybox`: a shell and its
@@ -51,9 +51,10 @@ choose.
   Peers reach `tailscale serve` there, but nothing in the container gets
   a route into your tailnet.
 - **`CAP_SYS_ADMIN`, once.** Apple's runtime mounts masks over parts of
-  `/proc`. cosmic's own sandbox needs to mount a clean `/proc`, so the
-  entrypoint unmounts the masks. It then drops every capability before
-  serve starts. The capability exists only inside the VM.
+  `/proc`. cosmic's own sandbox needs to mount a clean `/proc`, so
+  `serve --supervise`, the container's first process, runs as root and
+  unmounts the masks. It then starts serve as uid 1001, with no
+  capabilities and no_new_privs. The capability exists only inside the VM.
 
 Do not publish serve on a public port, and do not trust identity headers
 from a proxy you do not control. Treat any turn you allow as code
@@ -65,11 +66,13 @@ both out of images, logs and public backups.
 
 ```text
 container "cosmic-agent" (busybox)
-  /work/entrypoint.sh          pid 1, as root
-    tailscaled                 root, userspace networking
-    /work/serve-loop.sh        user agent (uid 1001), no capabilities
-      /work/releases/live agent serve ...
+  /work/releases/live agent serve --supervise    first process, as root
+    tailscaled                                   root, userspace networking
+    /work/releases/live agent serve ...          uid 1001, no capabilities
   Tailscale Serve  https :443  ->  /run/cosmic/cosmic.sock  ->  serve
+
+There are no scripts: the container's command line and serve's flags
+are the whole setup.
 ```
 
 The volume, `cosmic-work`, is mounted at `/work`, and the checkout over
@@ -85,9 +88,7 @@ it at `/work/cosmic`:
 - `/work/releases/<id>/cosmic`: copied, finished tools. `live` and
   `previous` are symlinks to two of them. Never change a release in
   place.
-- `/work/run`: `reload` (touch it to reload), `serve.pid`,
-  `serve-loop.log`, `login` (the one allowed tailnet login, one line),
-  and `dev` and `overlay` while a development tool runs.
+- `/work/run`: `reload` (touch it to reload).
 - `/work/tailscale`: the `tailscale` and `tailscaled` programs in `bin`,
   and the node's private `state`.
 
@@ -139,13 +140,9 @@ container run --rm -c 4 -m 4G -w /src -v ~/<agent-build>:/src \
 Put these in a folder on the Mac, `~/<seed>`:
 
 1. `cosmic`: the tool just built (`~/<agent-build>/.cosmic-linux`).
-2. `entrypoint.sh`, `serve-loop.sh` and `dev-reload.sh`. The repository's
-   `deploy/` directory has working ones, and the next sections show what
-   each must do.
-3. `tailscale` and `tailscaled` for arm64 Linux, from
+2. `tailscale` and `tailscaled` for arm64 Linux, from
    `pkgs.tailscale.com/stable` (they are static). Check the tarball's
    SHA-256 against a trusted value before you unpack it.
-4. `login`: your exact tailnet login, one line.
 
 Then copy them in, from a container that mounts the volume while nothing
 else does (two VMs writing one ext4 volume corrupt it):
@@ -155,10 +152,7 @@ container run --rm -v cosmic-work:/work -v ~/<seed>:/seed busybox:musl sh -c '
   set -e
   id=first
   mkdir -p /work/run /work/home /work/tailscale/bin /work/releases/$id
-  cp /seed/entrypoint.sh /seed/serve-loop.sh /seed/dev-reload.sh /work/
-  chmod 755 /work/*.sh
   cp /seed/tailscale /seed/tailscaled /work/tailscale/bin/
-  cp /seed/login /work/run/login
   cp /seed/cosmic /work/releases/$id/cosmic
   ln -s /work/releases/$id/cosmic /work/releases/live
   ln -s /work/releases/$id/cosmic /work/releases/previous
@@ -169,74 +163,47 @@ container run --rm -v cosmic-work:/work -v ~/<seed>:/seed busybox:musl sh -c '
 Do not point `live` at a build directory. A rebuild can replace that
 file while serve still runs it.
 
-### 5. the entrypoint
+### 5. the command
 
-`/work/entrypoint.sh` runs as root and must:
-
-1. unmount the `/proc` masks and `/sys/firmware`
-   (`/proc/keys`, `/proc/timer_list`, `/proc/bus`, `/proc/fs`,
-   `/proc/irq`, `/proc/sys`);
-2. make the user `agent` (uid 1001) if it is missing, since the image's
-   root file system is new in each container
-   (`adduser -D -H -u 1001 -h /work/home -s /bin/sh agent`), and make
-   `/run/cosmic` (mode 0700, owned by `agent`);
-3. start `tailscaled` in the background:
+The container runs one command, as root. With `--supervise`, serve keeps
+itself up:
 
 ```text
-mkdir -p /run/tailscale
-/work/tailscale/bin/tailscaled --tun=userspace-networking \
-  --statedir=/work/tailscale/state --socket=/run/tailscale/tailscaled.sock \
-  >>/work/tailscale/tailscaled.log 2>&1 &
+/work/releases/live agent serve --supervise --user 1001:1001 \
+  --tailscaled /work/tailscale --releases /work/releases \
+  --restart-file /work/run/reload \
+  --commands --sandbox off \
+  --socket /run/cosmic/cosmic.sock \
+  --login <your-tailnet-login> \
+  --origin https://<node>.<tailnet>.ts.net \
+  --assets /work/cosmic/cmd/cosmic/static/agent
 ```
 
-4. drop to `agent`, and run the loop with a clean environment. busybox's
-   `setpriv` cannot change users, so set no_new_privs with it and change
-   users with `chpst`: a process that is not root holds no capabilities,
-   and no_new_privs keeps it from gaining any back.
+The supervisor does these, in turn:
 
-```text
-exec setpriv --nnp chpst -u agent:agent \
-  env -i HOME=/work/home USER=agent PATH=/bin:/usr/bin LANG=C.UTF-8 \
-  /work/serve-loop.sh
-```
-
-### 6. the loop
-
-`/work/serve-loop.sh` runs as `agent`. At its smallest it starts serve
-and starts it again when serve exits:
-
-```text
-while :; do
-  rm -f /run/cosmic/cosmic.sock
-  /work/releases/live agent serve --commands --sandbox off \
-    --socket /run/cosmic/cosmic.sock \
-    --login "$(cat /work/run/login)" \
-    --origin https://<node>.<tailnet>.ts.net \
-    --assets /work/cosmic/cmd/cosmic/static/agent \
-    --restart-file /work/run/reload &
-  echo $! > /work/run/serve.pid
-  wait $!
-done
-```
-
-A loop you can leave running also does these:
-
-- **Reload on request.** serve watches `/work/run/reload` itself. It waits
-  for ongoing turns to end, up to ten minutes, removes the file, and exits.
-  The loop starts it again. The agent asks with a file, not a signal, so it
-  never has to find a pid. The supervisor still sends `TERM` to serve when
-  the container stops.
+- **Unmask and drop.** As root, it unmounts the `/proc` masks and
+  `/sys/firmware`, and makes serve's `HOME` and the directories of
+  `--socket` and `--restart-file` belong to uid 1001. It starts serve as
+  uid 1001 (`--user`), with no capabilities and no_new_privs.
+- **Run tailscaled.** `--tailscaled <dir>` keeps `<dir>/bin/tailscaled`
+  up in userspace networking, with its state in `<dir>/state`, its log
+  in `<dir>/tailscaled.log`, and its socket at
+  `/run/tailscale/tailscaled.sock`. It outlives serve's restarts.
+- **Start serve from `live`, and start it again.** serve watches the
+  restart file itself. It waits for ongoing turns to end, up to ten
+  minutes, removes the file, and exits, and the supervisor starts
+  `live` again. An approved restart onto a new tool keeps it under
+  `--releases` and points `live` at it first.
 - **Roll back.** If serve exits with an error, or starts more than three
-  times in 60 seconds, point `live` back at `previous` and swap the two
-  links. Roll back once only: if the older release fails too before it
-  has run 60 seconds, keep it and retry with a wait that starts at 30
-  seconds and doubles to 5 minutes. Two broken releases then do not flip
-  forever.
-- **Log decisions** to `/work/run/serve-loop.log`.
-- **Stop cleanly** on `TERM`: stop serve and exit.
+  times in 60 seconds, it points `live` back at `previous` and swaps the
+  two links. It rolls back once only: if the older release fails too
+  before it has run 60 seconds, it keeps it and retries with a wait that
+  starts at 30 seconds and doubles to 5 minutes.
+- **Stop cleanly** on `TERM`: serve ends its turns and exits, then
+  tailscaled stops, then the supervisor.
 
-The `deploy/` directory in the repository has a complete loop that does
-all of this, and a `dev-reload.sh` (see below).
+It writes what it does to standard error, which `container logs
+cosmic-agent` shows.
 
 The flags, in turn: `--commands` lets snippets run programs, `--sandbox
 off` leaves isolation to the VM, `--socket` and `--login` make serve
@@ -251,8 +218,8 @@ Two other ways to reach serve:
   for the node's name at a private socket, and take it down when it
   stops. It signs in the node owner's login (a tagged node needs
   `--login`). The `serve --bg` step below is then not needed, but
-  tailscaled must let serve's user change Serve: run
-  `tailscale set --operator=agent` once.
+  tailscaled must let serve's user change Serve: set it as tailscaled's
+  operator (`tailscale set --operator=...`) once.
 - **No Tailscale.** Publish the port on the Mac's loopback alone
   (`container run -p 127.0.0.1:8765:8765 ...`), and run serve with
   `--bind 0.0.0.0`. Open the URL serve prints; `serve --url` prints it
@@ -262,8 +229,9 @@ Two other ways to reach serve:
 
 ```text
 container run -d --name cosmic-agent --cap-add CAP_SYS_ADMIN -c 2 -m 3G \
-  -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic \
-  busybox:musl /work/entrypoint.sh
+  -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic -w /work/cosmic \
+  -e HOME=/work/home -e USER=agent -e PATH=/bin:/usr/bin -e LANG=C.UTF-8 \
+  busybox:musl <the command of step 5>
 ```
 
 On the first start only, sign the container's node in and set up HTTPS:
@@ -278,7 +246,7 @@ container exec cosmic-agent /work/tailscale/bin/tailscale \
 
 Approve the node in the tailnet if it asks. Check that the address
 `serve` prints is the one in `--origin`. Open it in a browser on a
-device signed in as the login in `/work/run/login`. Set the API key in
+device signed in as the login you gave `--login`. Set the API key in
 the page's settings. It goes to `settings.db` in `/work/home`.
 
 The node state and the Serve configuration stay on the volume. A
@@ -312,9 +280,9 @@ of your own and a log folder that exists, and load it with
 ## changing things from inside the agent
 
 Give the agent its own steps in `/work/cosmic/CLAUDE.md`: the paths
-above, how to reload, and never to signal the loop or pid 1, which stops
+above, how to reload, and never to signal the supervisor, which stops
 the container. Keep that file out of git (add it to `.git/info/exclude`).
-There are four ways to change what runs, from fastest to slowest.
+There are three ways to change what runs, from fastest to slowest.
 
 - **The page.** The page is plain files in
   `cmd/cosmic/static/agent/`. serve reads them on every request, and an
@@ -324,16 +292,6 @@ There are four ways to change what runs, from fastest to slowest.
   compiles the `.tl` files that differ from the tool that runs and
   starts itself again on them, keeping its pid. About 2 seconds from
   the prompt to the change on the page.
-- **A `.tl` file, with an overlay.** `dev-reload.sh` compiles only the
-  `.tl` files that differ from the checkout's built tool, in about a
-  second, and starts serve on that tool with them laid over its own
-  modules. It writes the tool's path to `/work/run/dev` and touches
-  `/work/run/reload`. A syntax or type error stops it before anything
-  restarts. A change the overlay cannot carry falls back to a rebuild of
-  the tool (5 to 10 seconds); a change to the C core is refused, and
-  needs a release. The overlay does not check the modules that require
-  the one you changed, so run `bin/cosmic fix <paths>` and the tests
-  before you commit.
 - **A release.** Use this for a risky change, a change to the C core, or
   a deployment that should last. The steps are:
 
@@ -349,7 +307,6 @@ ln -sfn "$(readlink /work/releases/live)" /work/releases/previous.new
 mv -f /work/releases/previous.new /work/releases/previous
 ln -sfn /work/releases/$id/cosmic /work/releases/live.new
 mv -f /work/releases/live.new /work/releases/live
-rm -f /work/run/dev
 touch /work/run/reload
 ```
 
@@ -361,11 +318,10 @@ Two rules for every reload:
 
 - **Reload last.** Make the reload the last step of a turn. serve waits
   for the turn to end, so the agent cannot watch its own restart. Check
-  `/work/run/serve-loop.log` and send a new prompt in the next turn. A
-  line `rolled back` means the new release failed. The loop does not
-  roll back a server that stays up but misbehaves: if that happens, set
-  `live` to a good release, remove `/work/run/dev`, and touch
-  `/work/run/reload`.
+  `container logs cosmic-agent` and send a new prompt in the next turn. A
+  line `rolled back` means the new release failed. The supervisor does
+  not roll back a server that stays up but misbehaves: if that happens,
+  set `live` to a good release and touch `/work/run/reload`.
 - **Back up first.** Before a reload that changes the database schema,
   or any risky one, copy `sessions.db` with SQLite's `VACUUM INTO`, not
   `cp`, because serve has it open. There is no `sqlite3` program; the
@@ -391,14 +347,15 @@ container while `cosmic-agent` runs. Build on the Mac's side instead:
    commits of its own, keep a branch at them and rebase them onto the
    new commit.
 3. **Back up `sessions.db`**, as above.
-4. **Pipe the tool in** as `agent`, then flip the links and touch
+4. **Pipe the tool in**, owned by uid 1001, then flip the links and touch
    `/work/run/reload` as in the release steps above:
 
 ```text
 id=$(git -C ~/<agent-build> rev-parse --short HEAD)
-container exec -i cosmic-agent setpriv --nnp chpst -u agent:agent sh -c "
+container exec -i cosmic-agent sh -c "
     umask 077; mkdir -p /work/releases/$id
-    cat > /work/releases/$id/cosmic; chmod 700 /work/releases/$id/cosmic" \
+    cat > /work/releases/$id/cosmic; chmod 700 /work/releases/$id/cosmic
+    chown -R 1001:1001 /work/releases/$id" \
   < ~/<agent-build>/.cosmic-linux
 ```
 
@@ -413,15 +370,13 @@ the container freely:
 ```text
 container stop cosmic-agent
 container rm cosmic-agent
-container run -d --name cosmic-agent --cap-add CAP_SYS_ADMIN -c 2 -m 3G \
-  -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic \
-  busybox:musl /work/entrypoint.sh
+container run ... (as in step 7)
 ```
 
-Do not remove the volume. The scripts run from `/work`, so a change to
-the copies in the checkout does nothing until you copy them to `/work`
-and restart the container. Keep the old copies and a backup of the
-volume, so a broken loop does not strand the agent.
+Do not remove the volume. The supervisor is the release `live` itself,
+so a new release also changes the supervisor, but only once the
+container starts again: a reload restarts serve, not the supervisor.
+Keep a backup of the volume.
 
 ## see also
 

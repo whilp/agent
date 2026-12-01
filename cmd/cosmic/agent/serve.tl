@@ -46,7 +46,7 @@ local github_user = Base.github_user
 --- The options of `serve` alone, which its rpc child is not given.
 local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true, ["--restart-file"] = true, ["--releases"] = true,
   ["--manager"] = true, ["--reach"] = true, ["--url"] = true, ["--new-token"] = true, ["--supervise"] = true,
-  ["--tailscaled"] = true }
+  ["--tailscaled"] = true, ["--user"] = true }
 
 --- Of [`SERVE_ONLY`], the options that take no value.
 local SERVE_BARE <const>: {string: boolean} = { ["--open"] = true, ["--manager"] = true, ["--url"] = true, ["--new-token"] = true,
@@ -131,8 +131,28 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
       args[#args + 1] = "--restart-file"
       args[#args + 1] = at .. "/reload"
     end
+    -- --user uid[:gid]: serve runs as that user, the supervisor as root.
+    local run_as = got.values["--user"]
+    local user, group: integer?, integer? = nil, nil
+    if run_as ~= nil then
+      local u, g = run_as:match("^(%d+):?(%d*)$")
+      user = math.tointeger(tonumber(u or ""))
+      group = math.tointeger(tonumber(if g ~= nil and g ~= "" then g else u or "" end))
+      if user == nil or group == nil or user < 1 or group < 1 then
+        r.complain("serve: --user is uid or uid:gid, each 1 or more, not " .. run_as)
+        return REFUSED
+      end
+    end
+    -- What serve writes in, made the user's: its HOME, the socket's directory, the restart file's.
+    local own: mut {string} = {}
+    local home = Env.get("HOME")
+    if home ~= nil and home ~= "" and home ~= "/" then own[#own + 1] = home end
+    local socket = got.values["--socket"]
+    if socket ~= nil then own[#own + 1] = Fs.dirname(socket) end
+    local restart_file = got.values["--restart-file"]
+    if restart_file ~= nil then own[#own + 1] = Fs.dirname(restart_file) end
     return Supervise.main({ args = args, releases = got.values["--releases"], tailscaled = got.values["--tailscaled"],
-      say = r.complain })
+      user = user, group = group, own = own, say = r.complain })
   end
   if got.set["--new-token"] == true then
     r.complain("serve: --new-token goes with --url")

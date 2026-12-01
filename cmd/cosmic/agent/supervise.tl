@@ -11,6 +11,8 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
+local sys = require("cosmic.sys")
+local Testing = require("cosmic.internal.testing")
 
 local record Supervise
   --- What the supervisor remembers across starts.
@@ -39,6 +41,13 @@ local record Supervise
     tailscaled?: string
     --- The socket tailscaled serves at, where [`cosmic.tailscale`] looks (/run/tailscale/tailscaled.sock) by default.
     socket?: string
+    --- With --user: the user and group serve runs as. The supervisor then runs as root (a container's first
+    --- process): it unmasks /proc for cosmic's sandbox, makes `own` the user's, keeps tailscaled as root, and starts
+    --- serve as the user, with no capabilities and no_new_privs.
+    user?: integer
+    group?: integer
+    --- Directories made for the user before serve starts (the directory of --socket).
+    own?: {string}
     --- For tests: how many times serve is started before the supervisor stops; nil for no end.
     rounds?: integer
     say: function(line: string)
@@ -139,6 +148,34 @@ local function rest(guard: Signal.Guard, seconds: integer): boolean
   return guard:cancelled() ~= 0
 end
 
+--- The masks a container runtime puts over /proc and /sys, which keep cosmic's sandbox from mounting a /proc of its
+--- own: what a root supervisor unmounts before it drops to the user.
+local MASKS <const>: {string} = { "/proc/keys", "/proc/timer_list", "/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys",
+  "/sys/firmware" }
+
+--- As root: unmounts the masks, and makes each of `own` a directory of `user` alone. "" or why not.
+function Supervise.prepare(user: integer, group: integer, own: {string}, say: function(string)): string
+  if sys.getuid() ~= 0 then
+    return "--user is for a supervisor that runs as root (a container's first process); this one runs as " ..
+      tostring(sys.getuid())
+  end
+  local MNT_DETACH <const> = 2
+  for _, path in ipairs(MASKS) do
+    local ok, why, errno = Testing.umount2(path, MNT_DETACH)
+    -- EINVAL: no mask there; ENOENT: no such path.
+    if not ok and errno ~= sys.EINVAL and errno ~= sys.ENOENT then
+      say("supervise: " .. path .. " stays masked: " .. why)
+    end
+  end
+  for _, dir in ipairs(own) do
+    local made, made_why = Fs.mkdirs(dir, tonumber("700", 8))
+    if made == nil then return dir .. ": " .. tostring(made_why) end
+    local owned, owned_why = sys.chown(dir, user, group)
+    if not owned then return dir .. ": " .. tostring(owned_why) end
+  end
+  return ""
+end
+
 --- The socket tailscaled serves its API at, where [`cosmic.tailscale`] looks for it.
 local TAILSCALED_SOCKET <const> = "/run/tailscale/tailscaled.sock"
 
@@ -181,6 +218,17 @@ function Supervise.main(setup: Supervise.Setup): integer
   local own, _ = Proc.executable()
   local s = Supervise.state()
   local dir = setup.releases
+  local user, group = setup.user, setup.group
+  local credentials: Child.Credentials? = nil
+  if user ~= nil then
+    local why = Supervise.prepare(user, group or user, setup.own or {}, say)
+    if why ~= "" then
+      say("supervise: " .. why)
+      local _, _ = guard:close()
+      return 1
+    end
+    credentials = { user = user, group = group or user }
+  end
   local ts_dir = setup.tailscaled
   local ts: Child.Handle? = if ts_dir ~= nil then start_tailscaled(ts_dir, setup.socket or TAILSCALED_SOCKET, say) else nil end
   --- Starts tailscaled again where it has ended.
@@ -215,7 +263,7 @@ function Supervise.main(setup: Supervise.Setup): integer
       argv[#argv + 1] = word
     end
     local began = Clock.monotonic_ns()
-    local child, start_why = Child.start(argv, { timeout_ns = Child.FOREVER })
+    local child, start_why = Child.start(argv, { timeout_ns = Child.FOREVER, credentials = credentials })
     local code, signal = 1, 0
     local stopping = false
     if child == nil then

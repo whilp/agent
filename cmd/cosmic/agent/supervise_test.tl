@@ -106,3 +106,13 @@ local function test_supervise_keeps_tailscaled_up(tmp: string)
   assert(starts:find("--tun=userspace-networking --statedir=" .. ts .. "/state --socket=" .. tmp .. "/sock", 1, true) ~= nil, starts)
   assert(log:find("tailscaled ended; starting it again", 1, true) ~= nil, log)
 end
+
+--- --user is for a root supervisor: one that is not root refuses it, rather than start serve as itself.
+local function test_user_needs_a_root_supervisor()
+  local sys = require("cosmic.sys")
+  if sys.getuid() == 0 then
+    Test.skip("this test runs as root, where --user is taken")
+  end
+  local why = Supervise.prepare(1001, 1001, {}, function(_line: string) end)
+  assert(why:find("runs as root", 1, true) ~= nil, why)
+end

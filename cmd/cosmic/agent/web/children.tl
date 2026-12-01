@@ -129,7 +129,7 @@ function Children.new(d: Children.Deps): Children.Pool
     lane.finish(why)
   end
 
-  -- A server that starts again (deploy/neo/dev-reload.sh) leaves its sessions asleep: each starts again when a
+  -- A server that starts again (a restart, in place or by its supervisor) leaves its sessions asleep: each starts again when a
   -- session tells it something or its page opens, so no idle session holds memory.
   --- Starts a sibling of meta session `parent` (0: the first) with `task` as its first prompt ("" for none): a new one,
   --- in that meta session's project, or session `id` where given (one a session made, or one that ended), under its
