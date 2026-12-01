@@ -353,10 +353,18 @@ end
 --- among them, each ended by a line feed, whatever line ends the file has. A tag outside it (in a string, a function's
 --- doc, the code) says nothing. [`FILE_BLOCK`] is the same cut in SQL.
 local function leading_block(text: string): string
+  -- Line by line from the start, up to the first that is no comment: a copy of the whole source with its line ends
+  -- made LF, for each module of a build, was most of the time of [`build.positions`]' reach.
   local out: mut {string} = {}
-  for line in (text:gsub("\r\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
+  local start = 1
+  while true do
+    local stop = text:find("\n", start, true)
+    local line = if stop ~= nil then text:sub(start, stop - 1) else text:sub(start) end
+    if stop ~= nil and line:sub(-1) == "\r" then line = line:sub(1, -2) end
     if line:sub(1, 2) ~= "--" then break end
     out[#out + 1] = line
+    if stop == nil then break end
+    start = stop + 1
   end
   return table.concat(out, "\n") .. "\n"
 end
