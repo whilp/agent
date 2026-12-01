@@ -50,11 +50,13 @@ choose.
 - **Userspace networking.** `tailscaled` runs with `--tun=userspace-networking`.
   Peers reach `tailscale serve` there, but nothing in the container gets
   a route into your tailnet.
-- **`CAP_SYS_ADMIN`, once.** Apple's runtime mounts masks over parts of
-  `/proc`. cosmic's own sandbox needs to mount a clean `/proc`, so
-  `serve --supervise`, the container's first process, runs as root and
-  unmounts the masks. It then starts serve as uid 1001, with no
-  capabilities and no_new_privs. The capability exists only inside the VM.
+- **No root at all.** The whole container runs as uid 1001, with no
+  capabilities. Apple's runtime mounts masks over parts of `/proc`, and a
+  user namespace may mount a `/proc` of its own (which cosmic's sandbox
+  needs) only where all of it is visible, so the container is started
+  with `--masked-path NONE --read-only-path NONE`: then the sandbox works
+  for a user that is not root. A tmpfs at `/run` gives the user a place
+  for the sockets.
 
 Do not publish serve on a public port, and do not trust identity headers
 from a proxy you do not control. Treat any turn you allow as code
@@ -66,9 +68,9 @@ both out of images, logs and public backups.
 
 ```text
 container "cosmic-agent" (busybox)
-  /work/releases/live agent serve --supervise    first process, as root
-    tailscaled                                   root, userspace networking
-    /work/releases/live agent serve ...          uid 1001, no capabilities
+  /work/releases/live agent serve --supervise    first process, uid 1001
+    tailscaled                                   uid 1001, userspace networking
+    /work/releases/live agent serve ...          uid 1001
   Tailscale Serve  https :443  ->  /run/cosmic/cosmic.sock  ->  serve
 
 There are no scripts: the container's command line and serve's flags
@@ -156,7 +158,7 @@ container run --rm -v cosmic-work:/work -v ~/<seed>:/seed busybox:musl sh -c '
   cp /seed/cosmic /work/releases/$id/cosmic
   ln -s /work/releases/$id/cosmic /work/releases/live
   ln -s /work/releases/$id/cosmic /work/releases/previous
-  chown -R 1001:1001 /work/home /work/run /work/releases
+  chown -R 1001:1001 /work/home /work/run /work/releases /work/tailscale
   chmod -R go-rwx /work/home /work/run /work/releases'
 ```
 
@@ -165,11 +167,11 @@ file while serve still runs it.
 
 ### 5. the command
 
-The container runs one command, as root. With `--supervise`, serve keeps
-itself up:
+The container runs one command, as uid 1001. With `--supervise`, serve
+keeps itself up:
 
 ```text
-/work/releases/live agent serve --supervise --user 1001:1001 \
+/work/releases/live agent serve --supervise \
   --tailscaled /work/tailscale --releases /work/releases \
   --restart-file /work/run/reload \
   --commands --sandbox off \
@@ -181,10 +183,11 @@ itself up:
 
 The supervisor does these, in turn:
 
-- **Unmask and drop.** As root, it unmounts the `/proc` masks and
-  `/sys/firmware`, and makes serve's `HOME` and the directories of
-  `--socket` and `--restart-file` belong to uid 1001. It starts serve as
-  uid 1001 (`--user`), with no capabilities and no_new_privs.
+- **Make serve's directories.** It makes serve's `HOME` and the
+  directories of `--socket` and `--restart-file` (their parents 0755,
+  each 0700). (Run as root with `--user uid:gid`, it would also unmount
+  the `/proc` masks itself and drop to that user; a container started as
+  the user, as here, has no need.)
 - **Run tailscaled.** `--tailscaled <dir>` keeps `<dir>/bin/tailscaled`
   up in userspace networking, with its state in `<dir>/state`, its log
   in `<dir>/tailscaled.log`, and its socket at
@@ -228,17 +231,18 @@ Two other ways to reach serve:
 ### 7. start it, and join the tailnet
 
 ```text
-container run -d --name cosmic-agent --cap-add CAP_SYS_ADMIN -c 2 -m 3G \
+container run -d --name cosmic-agent --user 1001:1001 \
+  --masked-path NONE --read-only-path NONE --tmpfs /run -c 2 -m 3G \
   -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic -w /work/cosmic \
   -e HOME=/work/home -e USER=agent -e PATH=/bin:/usr/bin -e LANG=C.UTF-8 \
-  -e COSMIC_PORTABLE_CACHE=/var/cosmic-supervisor \
   busybox:musl <the command of step 5>
 ```
 
-`COSMIC_PORTABLE_CACHE` gives the supervisor, which runs as root, a cache of
-its own: the tool's launcher takes a cache only of its own user, and serve,
-as `agent`, keeps its own in its `HOME`. The supervisor does not pass the
-variable on to serve.
+`--user 1001:1001` runs everything as that user, with no capabilities.
+`--masked-path NONE --read-only-path NONE` leave `/proc` unmasked, so
+cosmic's sandbox can mount one of its own; `--tmpfs /run` is where
+tailscaled's and serve's sockets go. Everything under `/work` but the
+checkout must belong to uid 1001 (step 4).
 
 On the first start only, sign the container's node in and set up HTTPS:
 
@@ -358,10 +362,9 @@ container while `cosmic-agent` runs. Build on the Mac's side instead:
 
 ```text
 id=$(git -C ~/<agent-build> rev-parse --short HEAD)
-container exec -i cosmic-agent sh -c "
+container exec -i --user 1001:1001 cosmic-agent sh -c "
     umask 077; mkdir -p /work/releases/$id
-    cat > /work/releases/$id/cosmic; chmod 700 /work/releases/$id/cosmic
-    chown -R 1001:1001 /work/releases/$id" \
+    cat > /work/releases/$id/cosmic; chmod 700 /work/releases/$id/cosmic" \
   < ~/<agent-build>/.cosmic-linux
 ```
 

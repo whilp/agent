@@ -18,8 +18,9 @@ The user reaches you at https://neo-cosmic.taild731e.ts.net, the
 container's own tailnet node, signed in by Tailscale identity.
 
 What keeps you running is the container's own command,
-`/work/releases/live agent serve --supervise ...`, as root. It runs you as
-uid 1001 and keeps tailscaled up:
+`/work/releases/live agent serve --supervise ...`, run as uid 1001 like
+everything in the container (no root, no capabilities; cosmic's sandbox
+works). It keeps tailscaled up:
 
 - you touch /work/run/reload: serve waits for the current turn to end
   and exits; the supervisor starts `live` again.
