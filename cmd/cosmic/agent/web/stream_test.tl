@@ -335,9 +335,9 @@ local function fetch_older(client: Web.TestClient, html: string): {string}
     assert(res.body:find('<div id="log" hx-swap-oob="afterbegin">', 1, true) == 1, res.body:sub(1, 80))
     assert(#res.body <= Serve.TAIL + 4096, tostring(#res.body))
     got[#got + 1] = res.body
-    url = res.body:match('<div id="older" hx%-swap%-oob="true" hx%-get="([^"]+)" hx%-trigger="near"')
+    url = res.body:match('<div id="older" hx%-swap%-oob="true"[^>]- hx%-get="([^"]+)" hx%-trigger="near"')
     if url == nil then
-      assert(res.body:find('<div id="older" hx-swap-oob="true"></div>', 1, true) ~= nil, res.body:sub(-200))
+      assert(res.body:find('<div id="older" hx%-swap%-oob="true"[^>]- data%-before="0"></div>') ~= nil, res.body:sub(-200))
     end
     assert(#got < 100, "the pages end")
   end

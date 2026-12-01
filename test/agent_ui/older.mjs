@@ -16,10 +16,23 @@ const until = async (f, n = 40) => { for (let i = 0; i < n; i++) { if (await f()
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1000, height: 800 } });
 const p = await ctx.newPage();
+// The first frame, before the deferred scripts run: the log shows already, at its end (no empty page, then the log).
+await p.addInitScript(() => {
+  requestAnimationFrame(() => {
+    const log = document.getElementById("log"), sc = document.getElementById("scroller");
+    window.firstFrame = { shown: !!log && getComputedStyle(log).display !== "none" && log.childElementCount > 0,
+      end: !!sc && sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 48, scripts: document.documentElement.classList.contains("ready") };
+  });
+});
 const older = [];
 p.on("request", (r) => { if (r.url().includes("/ui/older")) older.push(r.url()); });
 await p.goto(login);
 await p.waitForFunction(() => document.getElementById("link").className === "up", null, { timeout: 10000 });
+older.length = 0;
+await p.goto(origin + "/");
+await p.waitForFunction(() => document.getElementById("link").className === "up", null, { timeout: 10000 });
+const ff = await p.evaluate(() => window.firstFrame);
+check(ff && ff.shown && ff.end, `the first frame shows the log at its end (${JSON.stringify(ff)})`);
 await p.evaluate(() => { window.sameDocument = true; });
 
 const html = await (await ctx.request.get(origin + "/")).text();

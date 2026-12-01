@@ -38,6 +38,10 @@ local record Page
     mark: string
     --- The element above the log that fetches its earlier parts (in place of index.html's empty `#older`).
     older: string
+    --- A kept session's id, where the page is one's: it has no event stream, since nothing comes.
+    kept?: integer
+    --- A kept session's bar, above its log, with its composer buttons ([`LogView.kept_bar`]).
+    bar?: string
   end
   --- A choice of the reader's that a cookie keeps (/theme, /reveal, /clock, /times): the cookie's value for what was
   --- given (nil and why where it is none; "" lets the cookie go), and the detail of the event the page applies it on.
@@ -62,6 +66,7 @@ end
 Page.FILES = {
   { "/", "index.html", "text/html; charset=utf-8" },
   { "/boot.js", "boot.js", "text/javascript; charset=utf-8" },
+  { "/end.js", "end.js", "text/javascript; charset=utf-8" },
   { "/app.js", "app.js", "text/javascript; charset=utf-8" },
   { "/composer.js", "composer.js", "text/javascript; charset=utf-8" },
   { "/line.js", "line.js", "text/javascript; charset=utf-8" },
@@ -165,7 +170,7 @@ Page.PREFS = {
 }
 
 --- The page's files index.html names by their content ([`Page.render`]).
-local VERSIONED <const>: {string} = { "boot.js", "events.js", "app.js", "composer.js", "line.js", "cells.js", "reveal.js", "times.js", "app.css" }
+local VERSIONED <const>: {string} = { "boot.js", "end.js", "events.js", "app.js", "composer.js", "line.js", "cells.js", "reveal.js", "times.js", "app.css" }
 
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
@@ -226,8 +231,20 @@ function Page.render(source: Assets.Source, name: string, content_type: string, 
     local drawn = painted ~= nil and data:find(log, 1, true) ~= nil and data:find('sse-connect="/ui/events"', 1, true) ~= nil
     if painted ~= nil and drawn then
       local _ = put(log, log:sub(1, -7) .. painted.log .. "</div>")
-      local _ = put('<div id="older"></div>', painted.older)
-      local _ = put('sse-connect="/ui/events"', 'sse-connect="/ui/events?painted=' .. Html.raw_attr(Html.escape_attr(painted.mark)) .. '"')
+      local bar = painted.bar or ""
+      local at = bar:find('<span id="kept-chips"', 1, true)
+      if at ~= nil then
+        local chips = bar:sub(at):gsub(' hx%-swap%-oob="true"', "", 1)
+        bar = bar:sub(1, at - 1)
+        local _ = put('<span id="kept-chips" class="set"></span>', chips)
+      end
+      local _ = put('<div id="older"></div>', bar .. painted.older)
+      if painted.kept ~= nil then
+        -- A kept session's page: no event stream (data-kept says whose it is).
+        local _ = put('sse-connect="/ui/events"', 'data-kept="' .. tostring(painted.kept) .. '"')
+      else
+        local _ = put('sse-connect="/ui/events"', 'sse-connect="/ui/events?painted=' .. Html.raw_attr(Html.escape_attr(painted.mark)) .. '"')
+      end
     end
     if live ~= nil then
       -- A child session's own page: its events and its commands name it, so they reach its child.

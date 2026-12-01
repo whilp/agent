@@ -127,7 +127,7 @@ let log = $("log");
 function dropPending() { for (const p of log.querySelectorAll(".msg.sending")) p.remove(); }
 // A kept session's page has the line too. Words sent there keep the draft and run /continue: the session goes
 // live, its page opens with the draft still in the line, and Enter sends it.
-function keptId() { const bar = document.querySelector("#past #pastbar[data-kept]"); return bar ? bar.dataset.kept : null; }
+function keptId() { const bar = document.querySelector("#pastbar[data-kept]"); return bar ? bar.dataset.kept : null; }
 form.addEventListener("htmx:beforeRequest", (ev) => {
   if (ev.target !== form || secretFor || !keptId() || !slash.hidden || val().trim().startsWith("/")) return;
   ev.preventDefault();

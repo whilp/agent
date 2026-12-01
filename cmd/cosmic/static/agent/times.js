@@ -215,7 +215,8 @@
   const shownLog = () => { const past = document.getElementById("past"); return past && past.childElementCount ? past : document.getElementById("log"); };
   // By its unique id (data-id), not the number its bar shows, which counts within its project.
   const sessionOf = (log) => {
-    const el = log.id === "past" ? document.querySelector("#pastbar[data-id]") : document.querySelector("#session[data-id]");
+    const el = log.id === "past" ? document.querySelector("#past #pastbar[data-id]") :
+      document.querySelector("#scroller #pastbar[data-id]") || document.querySelector("#session[data-id]");
     return el ? el.dataset.id : "";
   };
   const atOf = (t) => Math.floor(Date.parse(t.getAttribute("datetime") || "") / 1000) || 0;

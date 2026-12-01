@@ -38,9 +38,14 @@ local function test_the_page_shows_one_kept_session()
   local fx = fixture()
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
-    local res = get(client, "/ui/past/4")
-    assert(res.status == 200, tostring(res.status))
-    assert(res.body:find("<p><strong>ok</strong> &lt;b&gt;</p>", 1, true) ~= nil, res.body)
+    -- "Read it" is a move to its page, which is drawn as a live session's is: its log in #log, with no event stream.
+    local res = get(client, "/ui/past/4", { headers = { ["hx-request"] = "true" } })
+    local to = assert(Testing.moved_to(res), tostring(res.status))
+    assert(to:match("4%?read=1$") ~= nil, to)
+    local page = get(client, (to:gsub("%?.*$", "")), { query = { read = "1" } }).body
+    local log = assert(page:match('<div id="log" sse%-swap="log" hx%-swap="beforeend">(.-)</main>'), page)
+    assert(log:find("<p><strong>ok</strong> &lt;b&gt;</p>", 1, true) ~= nil, log)
+    assert(page:find('sse-connect=', 1, true) == nil and page:find('data-kept="4"', 1, true) ~= nil, page)
     for _, bad in ipairs({ "9", "x", "1e3" }) do
       assert(get(client, "/s/" .. bad).status == 404, bad)
     end
@@ -91,8 +96,11 @@ local function test_a_kept_session_has_its_own_url()
     assert(whole.body:find('id="pastbar"', 1, true) ~= nil and whole.body:find("<!--past-->", 1, true) == nil)
     -- Its tool's result is in the call's box.
     assert(whole.body:find('<div class="tool ok" id="t-t1">', 1, true) ~= nil, whole.body)
+    -- Asked for into a part of the page, it is a move to its page; into #view, the page itself.
     local part = get(client, "/s/4", { headers = { ["hx-request"] = "true" } })
-    assert(part.body:find("<!doctype", 1, true) == nil and part.body:find('id="pastbar"', 1, true) ~= nil, part.body)
+    assert((Testing.moved_to(part) or ""):match("4$") ~= nil, tostring(part.status))
+    local view = get(client, "/s/4", { headers = { ["hx-request"] = "true", ["hx-target"] = "view" } })
+    assert(view.body:find('id="pastbar"', 1, true) ~= nil, view.body)
     assert(get(client, "/s/5").status == 404 and get(client, "/s/x").status == 404)
     -- The live session's URL is the page itself.
     local live = get(client, "/s/9")

@@ -4,10 +4,10 @@
 // file for good, so it comes from the cache at once, with no wait on the network, and is never stale. htmx, under
 // /_web/ at a path that names its version, the same. The page itself ("/") asks the network first, a moment, then
 // the cached copy. Events, commands, fragments and sessions always go to the network.
-const CACHE = "cosmic-agent-v8";
+const CACHE = "cosmic-agent-v9";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png",
   "/plex-sans-400.woff2", "/plex-sans-400i.woff2", "/plex-sans-600.woff2", "/plex-mono-400.woff2", "/plex-mono-600.woff2"];
-const NAMED = ["/boot.js", "/app.js", "/composer.js", "/line.js", "/cells.js", "/reveal.js", "/times.js", "/events.js", "/app.css"];
+const NAMED = ["/boot.js", "/end.js", "/app.js", "/composer.js", "/line.js", "/cells.js", "/reveal.js", "/times.js", "/events.js", "/app.css"];
 
 self.addEventListener("install", (ev) => {
   ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

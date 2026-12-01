@@ -13,6 +13,7 @@ local Lane = require("cmd.cosmic.agent.web.lane")
 local Log = require("cmd.cosmic.agent.web.log")
 local Line = require("cmd.cosmic.agent.web.line")
 local Markdown = require("cosmic.markdown")
+local Paging = require("cmd.cosmic.agent.web.paging")
 local Protocol = require("cosmic.agent.protocol")
 local Request = require("cmd.cosmic.agent.web.request")
 local Server = require("cmd.cosmic.agent.web.server")
@@ -117,6 +118,44 @@ function Lanes.saved_log(s: Server, id: integer): Sessions.Loaded?, {Json.Value}
     html[i] = Lanes.message_html(m) or ""
   end
   return loaded, html, ""
+end
+
+--- A lane's log as the page draws it: its saved messages up to the cut (the session's start in this server, or where
+--- its log last went past its limits), then its log's cells ([`cmd.cosmic.agent.web.log`]). Its parts, top first
+--- ("Context cleared" first where the context was), and whether it has any but that note.
+function Lanes.history(s: Server, lane: Lane): {string}, boolean
+  local parts: mut {string} = {}
+  local id = lane.facts.session
+  if id <= 0 then return parts, false end
+  local note = lane.intro:match('^<div id="log" hx%-swap%-oob="innerHTML">(.*)</div>$')
+  if note ~= nil then parts[1] = note end
+  -- Read and drawn as a kept session's page is ([`Lanes.saved_log`]), up to the cut; not read where the log holds it all.
+  local loaded: Sessions.Loaded? = nil
+  local drawn: {Json.Value} = {}
+  if lane.cut > 0 then
+    local got, got_html, _ = Lanes.saved_log(s, id)
+    loaded, drawn = got, got_html
+  end
+  if loaded ~= nil then
+    local slice: mut {Json.Value} = {}
+    local html: mut {Json.Value} = {}
+    for i, m in ipairs(loaded.messages) do
+      if i <= lane.cut then
+        slice[#slice + 1] = m
+        html[#html + 1] = Json.string_of(drawn[i]) or ""
+      end
+    end
+    if #slice > 0 then
+      local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
+      for _, part in ipairs(LogView.history_parts(id, slice, html, open, loaded.ats, Lanes.read_of(s, id))) do
+        parts[#parts + 1] = part
+      end
+    end
+  end
+  for _, cell in ipairs(lane.log.cells) do
+    parts[#parts + 1] = cell
+  end
+  return parts, #parts > (if note ~= nil then 1 else 0 end)
 end
 
 --- When the reader last read session `id` (Unix seconds; 0 for never).
@@ -242,11 +281,15 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
       -- A session that starts again shows what it said before, ahead of its new turns.
       -- Not kept: a page that loads afresh reads it from the saved messages.
       local id = lane.facts.session
-      local loaded, html, _ = Lanes.saved_log(s, id)
+      local loaded, _, _ = Lanes.saved_log(s, id)
       lane.saved = if loaded ~= nil then #loaded.messages else 0 end
       lane.cut = lane.saved
       if loaded ~= nil and #loaded.messages > 0 then
-        Lanes.publish(s, lane, { event = "log", keep = false, data = LogView.history(id, loaded.messages, html, loaded.ats) })
+        -- Its end, and #older for the rest, as a page that loads afresh is drawn: never the whole of a long session.
+        local parts = Paging.slim(Lanes.history(s, lane), "")
+        local first = Paging.tail_start(parts, s.options.tail or Paging.TAIL)
+        Lanes.publish(s, lane, { event = "log", keep = false, data = table.concat(parts, "", first) ..
+            Paging.older(Paging.live(id, lane.cut), first - 1, true, true) })
       end
       -- A session that starts again has the name it was given before.
       local one = s.directory.summary(id)

@@ -283,6 +283,9 @@ function placeholder() {
   box.placeholder = id ? "Words here continue " + (ref || "#" + id) + " · / for functions" : PLAIN;
 }
 observe("past", placeholder, { childList: true });
+// A kept session's page is a whole view (#view), swapped in: its bar comes with it.
+document.body.addEventListener("htmx:afterSwap", placeholder);
+setTimeout(placeholder);
 
 // The line's OK? bar is the server's (View.ask, out of band, with its Run and No): the newest proposal not yet
 // answered, its id in data-proposal. Here only its keys: Enter runs it, Esc and words say no.
@@ -299,7 +302,7 @@ function askShow() {
 function answer(yes) { if (asking) command(yes ? "approve" : "deny", asking); }
 new MutationObserver(askShow).observe(form, { childList: true, subtree: true });
 askShow();
-placeholder();
+setTimeout(placeholder);
 box.addEventListener("keydown", (ev) => {
   if (!asking || secretFor || !slash.hidden || ev.isComposing) return;
   if (ev.key === "Enter" && !ev.shiftKey && val().trim() === "") { ev.preventDefault(); ev.stopImmediatePropagation(); answer(true); }

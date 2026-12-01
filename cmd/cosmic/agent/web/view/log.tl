@@ -887,24 +887,29 @@ function LogView.history_parts(id: integer, messages: {Json.Value}, html: {Json.
   return parts
 end
 
---- A kept session, read only: its bar, then its messages.
---- The bar carries the session's own model and effort (`effort` "" for the default), which the composer bar shows
---- on this page in place of the live session's.
-function LogView.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
-                      ats?: {integer}, ref?: string): string
-  -- One bar of flat buttons: what this is, then what can be done from here.
-  -- One bar: what this is, then Info. The line under it talks to this session: /continue makes it live.
+--- A kept session's bar, read only (its ref and model, Info), and its composer buttons out of band. The bar carries the
+--- session's own model and effort (`effort` "" for the default), which the composer bar shows on this page in place of
+--- the live session's; `can_continue` where words in the line continue it (data-kept).
+function LogView.kept_bar(id: integer, model: string, can_continue?: boolean, effort?: string, ref?: string): string
   local kept = if can_continue == true then ' data-kept="' .. tostring(id) .. '"' else "" end
   local own = ' data-model="' .. esc(model) .. '" data-name="' .. esc(if model ~= "" then model_name(model) else "" end) ..
     '" data-effort="' .. esc(effort or "") .. '"'
   -- Its unique id as data, for the page's script; the bar shows its ref ("web/2"), or the id where it has none.
   local sid = if ref ~= nil then '<span class="sid ref" data-id="' .. tostring(id) .. '">' .. esc(ref) .. "</span>"
     else '<span class="sid">' .. tostring(id) .. "</span>" end
-  local bar = '<div class="note" id="pastbar"' .. kept .. own .. ' data-id="' .. tostring(id) .. '"><span class="where">Read only · ' .. sid ..
+  return '<div class="note" id="pastbar"' .. kept .. own .. ' data-id="' .. tostring(id) .. '"><span class="where">Read only · ' .. sid ..
     (if model ~= "" then " · " .. esc(model_name(model)) else "" end) .. "</span>" ..
     ' <button type="button" class="flat" hx-get="/ui/info/' .. tostring(id) ..
-    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button></div>'
-  return bar .. LogView.history(id, messages, html, ats) .. View.chips(model, effort or "", true)
+    '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/info/' .. tostring(id) .. '">Info</button></div>' ..
+    View.chips(model, effort or "", true)
+end
+
+--- A kept session, read only, whole: its bar ([`LogView.kept_bar`]), then its messages.
+function LogView.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
+                      ats?: {integer}, ref?: string): string
+  local bar = LogView.kept_bar(id, model, can_continue, effort, ref)
+  local cut = bar:find('<span id="kept-chips"', 1, true) or (#bar + 1)
+  return bar:sub(1, cut - 1) .. LogView.history(id, messages, html, ats) .. bar:sub(cut)
 end
 
 --- What a page that connects afresh is sent first, before the kept events: an empty log, so a

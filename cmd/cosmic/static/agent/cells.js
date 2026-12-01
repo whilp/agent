@@ -191,6 +191,8 @@ function findGo(dir, from, keep) {
   return false;
 }
 function findOpen() {
+  // The whole log: its earlier pages come one after another (app.js), and each found again as it arrives.
+  if (window.agentOlderAll) window.agentOlderAll();
   findFrom = cur();
   finder.hidden = false;
   form.classList.add("finding");
@@ -199,6 +201,7 @@ function findOpen() {
   findBox.focus();
 }
 function findClose() { finder.hidden = true; form.classList.remove("finding"); }
+document.body.addEventListener("htmx:load", (ev) => { if (ev.detail.elt && ev.detail.elt.id === "older" && findRe) findShow(); });
 findBox.addEventListener("input", () => {
   findRe = pattern(findBox.value);
   const all = cells(), from = findFrom ? all.indexOf(findFrom) : all.length - 1;

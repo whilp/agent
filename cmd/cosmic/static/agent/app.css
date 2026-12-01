@@ -132,7 +132,7 @@ main#scroller, #past { --pad-top: 20px; flex: 1; overflow-y: auto; display: flex
   padding: 20px max(16px, calc((100% - var(--col)) / 2)) 28px; }
 #log { display: contents; }
 /* A log that came with the page shows once app.js has put it at its end, so no frame shows its top. */
-html:not(.ready) #log { display: none; }
+html:not(.ready):not(.shown) #log { display: none; }
 main#scroller > *, #log > *, #past > * { flex-shrink: 0; }
 /* What fetches the log's earlier parts (app.js): no height, no gap of its own. */
 #older { height: 0; margin-bottom: -32px; }

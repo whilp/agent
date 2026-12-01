@@ -428,7 +428,7 @@ async function portrait(name) {
   check(!(await p.evaluate(() => document.scrollingElement.scrollWidth > innerWidth)), "a kept session fits the width");
   await shot("session");
   await p.goBack();
-  await p.waitForFunction(() => document.getElementById("past").childElementCount === 0);
+  await p.waitForFunction(() => !document.getElementById("pastbar"));
 
   // The composer fits the width, Send fully on screen, even with a long unbroken word typed.
   await p.fill("#text", "x".repeat(300));

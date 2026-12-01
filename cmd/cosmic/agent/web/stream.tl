@@ -9,7 +9,9 @@ local Json = require("cosmic.json")
 local Lane = require("cmd.cosmic.agent.web.lane")
 local Lanes = require("cmd.cosmic.agent.web.lanes")
 local Log = require("cmd.cosmic.agent.web.log")
+local Html = require("cosmic.html")
 local Page = require("cmd.cosmic.agent.web.page")
+local Paging = require("cmd.cosmic.agent.web.paging")
 local Protocol = require("cosmic.agent.protocol")
 local Request = require("cmd.cosmic.agent.web.request")
 local Server = require("cmd.cosmic.agent.web.server")
@@ -29,7 +31,7 @@ local record Stream
   TAIL: integer
 end
 
-Stream.TAIL = 32 * 1024
+Stream.TAIL = Paging.TAIL
 
 --- The most pictures to a message.
 local MAX_IMAGES <const> = 6
@@ -62,10 +64,20 @@ function Stream.send(s: Server, lane: Lane, kind: Protocol.CommandKind, text?: s
   return Web.empty(204)
 end
 
-function Stream.past_view(s: Server, given: string): string?, string
+--- A kept session's log ([`LogView.history_parts`]) and what it was read from, or nil and why.
+local function kept_parts(s: Server, id: integer): Sessions.Loaded?, {string}, string
+  local loaded, html, why = Lanes.saved_log(s, id)
+  if loaded == nil then return nil, {}, why end
+  return loaded, LogView.history_parts(id, loaded.messages, html, nil, loaded.ats), ""
+end
+
+--- A kept session's page as it first paints, as a live one's does ([`Stream.first_paint`]): the end of its log, #older
+--- for the rest, and its bar (read only, Info, its composer buttons); no event stream, since nothing comes. Nil and why
+--- where there is no such session.
+function Stream.kept_paint(s: Server, given: string): Page.Painted?, string
   local id = id_of(given)
   if id == nil then return nil, "a session's id is a number" end
-  local loaded, html, why = Lanes.saved_log(s, id)
+  local loaded, whole, why = kept_parts(s, id)
   if loaded == nil then return nil, why end
   -- Its own effort, where its config keeps one, for the composer bar on its page.
   local effort = ""
@@ -75,47 +87,18 @@ function Stream.past_view(s: Server, given: string): string?, string
     if config ~= nil then effort = config.effort or "" end
   end
   local one = s.directory.summary(id)
-  local shown_page = LogView.past(id, loaded.model, loaded.messages, html, s.options.wake ~= nil and Server.live(s, id) == nil, effort, loaded.ats,
+  local named = Paging.kept(id)
+  local parts = Paging.slim(whole, "&amp;" .. named)
+  local first = Paging.tail_start(parts, s.options.tail or Stream.TAIL)
+  local shown: mut {string} = {}
+  for i = first, #parts do
+    local part = parts[i]!
+    shown[#shown + 1] = if #part > Lanes.MAX_EVENT then View.too_long(#part) else part end
+  end
+  local bar = LogView.kept_bar(id, loaded.model, s.options.wake ~= nil and Server.live(s, id) == nil, effort,
     if one ~= nil then one.ref else nil end)
-  return Lanes.linked(s, shown_page), ""
-end
-
---- A lane's log as the page draws it: its saved messages up to the cut (the session's start in this server, or where
---- its log last went past its limits), then its log's cells ([`cmd.cosmic.agent.web.log`]). Its parts, top first
---- ("Context cleared" first where the context was), and whether it has any but that note.
-local function history(s: Server, lane: Lane): {string}, boolean
-  local parts: mut {string} = {}
-  local id = lane.facts.session
-  if id <= 0 then return parts, false end
-  local note = lane.intro:match('^<div id="log" hx%-swap%-oob="innerHTML">(.*)</div>$')
-  if note ~= nil then parts[1] = note end
-  -- Read and drawn as a kept session's page is ([`Lanes.saved_log`]), up to the cut; not read where the log holds it all.
-  local loaded: Sessions.Loaded? = nil
-  local drawn: {Json.Value} = {}
-  if lane.cut > 0 then
-    local got, got_html, _ = Lanes.saved_log(s, id)
-    loaded, drawn = got, got_html
-  end
-  if loaded ~= nil then
-    local slice: mut {Json.Value} = {}
-    local html: mut {Json.Value} = {}
-    for i, m in ipairs(loaded.messages) do
-      if i <= lane.cut then
-        slice[#slice + 1] = m
-        html[#html + 1] = Json.string_of(drawn[i]) or ""
-      end
-    end
-    if #slice > 0 then
-      local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-      for _, part in ipairs(LogView.history_parts(id, slice, html, open, loaded.ats, Lanes.read_of(s, id))) do
-        parts[#parts + 1] = part
-      end
-    end
-  end
-  for _, cell in ipairs(lane.log.cells) do
-    parts[#parts + 1] = cell
-  end
-  return parts, #parts > (if note ~= nil then 1 else 0 end)
+  return { log = Lanes.linked(s, table.concat(shown)), mark = "", older = Paging.older(named, first - 1, true, false), kept = id,
+    bar = Lanes.linked(s, bar) }, ""
 end
 
 --- The header, the totals and the rest of the page around the log as they are now, out of band.
@@ -123,105 +106,15 @@ local function now_html(s: Server, lane: Lane): string
   return Log.around(lane.log) .. Lanes.header_html(s, lane) .. View.meta(lane.view) .. LogView.ask(lane.view)
 end
 
---- Where the last of `parts` that fits `limit` bytes starts (at least the last part).
-local function tail_start(parts: {string}, limit: integer): integer
-  local first, size = #parts, #(parts[#parts] or "")
-  while first > 1 and size + #parts[first - 1]! <= limit do
-    first = first - 1
-    size = size + #parts[first]!
-  end
-  return first
+--- `named`'s parts before part `before` ([`Paging.page`]), into #log.
+local function older_page(s: Server, parts: {string}, before: integer, named: string): string
+  return Paging.page(parts, before, named, "log", function(html: string): string
+    return Lanes.linked(s, html)
+  end, Lanes.MAX_EVENT)
 end
 
---- The least of a shut box's body ([`lazy`]) that is left out of the log as a page is drawn it: smaller ones stay.
-local LAZY_MIN <const> = 512
-
---- `html` with the bodies of its shut code and output boxes left out, each fetched from /ui/fold as the reader opens it.
---- About four fifths of a long session's bytes are what its calls ran and printed, which the reader sees only in those
---- boxes. A box the reader opened (` open`) keeps its body.
-local function lazy(html: string): string
-  local out: mut {string} = {}
-  local i = 1
-  while true do
-    local at, stop, kind, key = html:find('<details class="(%a+)" data%-key="(t%-[%w_%-]+:%a+)">', i)
-    if at == nil or stop == nil then break end
-    local summary_end = html:find("</summary>", stop, true)
-    local close = html:find("</details>", stop, true)
-    out[#out + 1] = html:sub(i, at - 1)
-    if key ~= nil and (kind == "code" or kind == "output") and summary_end ~= nil and close ~= nil and summary_end < close and
-        close - summary_end - 10 >= LAZY_MIN then
-      out[#out + 1] = '<details class="' .. kind .. '" data-key="' .. key .. '" hx-get="/ui/fold?key=' .. key ..
-        '" hx-trigger="toggle once" hx-swap="beforeend">' .. html:sub(stop + 1, summary_end + 9) .. "</details>"
-    else
-      out[#out + 1] = if close ~= nil then html:sub(at, close + 9) else html:sub(at, stop) end
-    end
-    i = if close ~= nil then close + 10 else stop + 1 end
-  end
-  out[#out + 1] = html:sub(i)
-  return table.concat(out)
-end
-
---- The log's parts as a page is drawn them: each [`lazy`].
-local function slim(parts: {string}): {string}
-  local out: mut {string} = {}
-  for k, part in ipairs(parts) do
-    out[k] = lazy(part)
-  end
-  return out
-end
-
---- The body of the box `key` ([`lazy`]) in `parts`, or nil.
-local function fold_body(parts: {string}, key: string): string?
-  local needle = ' data-key="' .. key .. '"'
-  for k = #parts, 1, -1 do
-    local part = parts[k]!
-    local at = part:find(needle, 1, true)
-    if at ~= nil then
-      local summary_end = part:find("</summary>", at, true)
-      local close = part:find("</details>", at, true)
-      if summary_end ~= nil and close ~= nil and summary_end < close then
-        return part:sub(summary_end + 10, close - 1)
-      end
-    end
-  end
-  return nil
-end
-
---- The most of the log's earlier parts one fetch of /ui/older gives: about a screenful or two on a phone.
-local PAGE <const> = 32 * 1024
-
---- The element above the log that fetches its earlier parts: those before part `before` of the lane's log as drawn
---- under `mark` (its session and cut). The first fetches at once (`load`: the page has some of what came before before
---- the reader scrolls); each after that when it nears the view (`near`, which app.js sends). Empty where nothing
---- came before. Out of band where `oob`.
-local function older(mark: string, before: integer, first: boolean, oob: boolean): string
-  local swap = if oob then ' hx-swap-oob="true"' else "" end
-  if before <= 0 then return '<div id="older"' .. swap .. "></div>" end
-  return '<div id="older"' .. swap .. ' hx-get="/ui/older?painted=' .. mark .. "&amp;before=" .. tostring(before) ..
-    '" hx-trigger="' .. (if first then "load" else "near" end) .. '" hx-swap="none"></div>'
-end
-
---- What names a lane's log for its earlier parts: its session and its cut.
-local function log_mark(lane: Lane): string
-  return tostring(lane.facts.session) .. "." .. tostring(lane.cut)
-end
-
---- The parts of `parts` before part `before` that fit [`PAGE`] (at least one), put above what the log has, and
---- the element that fetches those before them.
-local function older_page(s: Server, lane: Lane, parts: {string}, before: integer): string
-  local last = math.min(before, #parts)
-  if last <= 0 then return older("", 0, false, true) end
-  local first = last
-  local size = #parts[last]!
-  while first > 1 and size + #parts[first - 1]! <= PAGE do
-    first = first - 1
-    size = size + #parts[first]!
-  end
-  local data = Lanes.linked(s, table.concat(parts, "", first, last))
-  if #data > Lanes.MAX_EVENT then
-    data = View.too_long(#data)
-  end
-  return '<div id="log" hx-swap-oob="afterbegin">' .. data .. "</div>" .. older(log_mark(lane), first - 1, false, true)
+local function log_named(lane: Lane): string
+  return Paging.live(lane.facts.session, lane.cut)
 end
 
 --- What a page that loads afresh is given: the last of the lane's [`history`] (at most [`Stream.TAIL`]), the element
@@ -229,23 +122,23 @@ end
 --- are now. A session of any length opens with one event the size of its end.
 local function snapshot(s: Server, lane: Lane): {Sse.Event}
   -- No element above the log fetches anything where nothing came before (it may be another session's, after /go).
-  local out: mut {Sse.Event} = { { event = "log", data = older("", 0, false, true) } }
+  local out: mut {Sse.Event} = { { event = "log", data = Paging.older("", 0, false, true) } }
   if lane.facts.session <= 0 then return out end
-  local whole, any = history(s, lane)
-  local parts = slim(whole)
+  local whole, any = Lanes.history(s, lane)
+  local parts = Paging.slim(whole, "")
   if not any then
     -- "Context cleared" alone is the log.
     if lane.intro ~= "" then
-      out[#out + 1] = { event = "log", data = Lanes.linked(s, lane.intro) }
+      out[#out + 1] = { event = "log", data = Lanes.linked(s, lane.intro) .. Paging.older(log_named(lane), 0, false, true) }
     end
   else
     -- The bottom goes into the empty log; what came before it goes above.
-    local first = tail_start(parts, s.options.tail or Stream.TAIL)
+    local first = Paging.tail_start(parts, s.options.tail or Stream.TAIL)
     local data = Lanes.linked(s, table.concat(parts, "", first, #parts))
     if #data > Lanes.MAX_EVENT then
       data = View.too_long(#data)
     end
-    out[#out + 1] = { event = "log", data = data .. older(log_mark(lane), first - 1, true, true) }
+    out[#out + 1] = { event = "log", data = data .. Paging.older(log_named(lane), first - 1, true, true) }
   end
   local now = now_html(s, lane)
   out[#out + 1] = { event = "log", data = now }
@@ -263,17 +156,17 @@ end
 function Stream.first_paint(s: Server, n?: integer): Page.Painted?
   local lane = if n ~= nil then Server.live(s, n) else s.root end
   if lane == nil or lane.facts.session <= 0 then return nil end
-  local whole, _ = history(s, lane)
-  local parts = slim(whole)
+  local whole, _ = Lanes.history(s, lane)
+  local parts = Paging.slim(whole, "")
   -- Only the last of the log (at most [`Stream.TAIL`]): every deferred script waits for the whole document, and a
   -- phone over a tailnet relay never ran the scripts of a 293 KB page. The page fetches the rest a page at a time.
-  local first = if #parts > 0 then tail_start(parts, s.options.tail or Stream.TAIL) else 1 end
+  local first = Paging.tail_start(parts, s.options.tail or Stream.TAIL)
   local shown: mut {string} = {}
   for i = first, #parts do
     local part = parts[i]!
     shown[#shown + 1] = if #part > Lanes.MAX_EVENT then View.too_long(#part) else part end
   end
-  return { log = Lanes.linked(s, table.concat(shown)), mark = painted_mark(lane), older = older(log_mark(lane), first - 1, true, false) }
+  return { log = Lanes.linked(s, table.concat(shown)), mark = painted_mark(lane), older = Paging.older(log_named(lane), first - 1, true, false) }
 end
 
 --- The routes of the page's stream and what it posts: /ui/events, /ui/send, /ui/read and /ui/open.
@@ -323,29 +216,50 @@ function Stream.routes(s: Server): {Web.Route}
       end
       return Sse.EventStream(req, sub, { retry_ms = 500, initial = initial })
     end),
-    -- The log's earlier parts, a page at a time, for the element above the log ([`older`]): those before part
-    -- `before` of the log the page was drawn (`painted`, its session and cut). A log drawn afresh since (a context
-    -- cleared, a log past its limits) has none of them: the element goes.
+    -- The log's earlier parts, a page at a time, for #older ([`Paging.older`]): those before part `before` of the log the
+    -- page was drawn: a live session's (`painted`, its session and cut) or a kept one's (`kept`). A live log drawn
+    -- afresh since (a context cleared, a log past its limits) has none of them: #older goes, and the page is told to
+    -- draw its view again (HX-Trigger agentStale).
     Web.get("/ui/older", function(req: Web.Request): Web.Response
-      local lane = Request.lane_of(s, req)
       local query, _ = req:query()
-      local painted = if query ~= nil then Url.query_first(query, "painted") or "" else "" end
-      local before = math.tointeger(tonumber(if query ~= nil then Url.query_first(query, "before") or "" else "" end)) or 0
-      if lane == nil or painted ~= log_mark(lane) or before <= 0 then
-        return Request.html(older("", 0, false, true))
+      local function given(name: string): string
+        return if query ~= nil then Url.query_first(query, name) or "" else "" end
       end
-      local parts, _ = history(s, lane)
-      return Request.html(older_page(s, lane, slim(parts), before))
-    end),
-    -- The body of a shut box the page was drawn without ([`lazy`]), as the reader opens it: "" where the log no
-    -- longer has it.
-    Web.get("/ui/fold", function(req: Web.Request): Web.Response
+      local before = math.tointeger(tonumber(given("before"))) or 0
+      local kept = id_of(given("kept"))
+      if kept ~= nil then
+        local loaded, whole, _ = kept_parts(s, kept)
+        if loaded == nil or before <= 0 then
+          return Request.html(Paging.older("", 0, false, true))
+        end
+        local named = Paging.kept(kept)
+        return Request.html(older_page(s, Paging.slim(whole, "&amp;" .. named), before, named))
+      end
       local lane = Request.lane_of(s, req)
+      if lane == nil or "painted=" .. given("painted") ~= log_named(lane) then
+        return Web.html(Html.trust(Paging.older("", 0, false, true)), { headers = { ["cache-control"] = "no-store", ["hx-trigger"] = "agentStale" } })
+      end
+      local whole, _ = Lanes.history(s, lane)
+      return Request.html(older_page(s, Paging.slim(whole, ""), before, log_named(lane)))
+    end),
+    -- The body of a shut box the page was drawn without ([`Paging.lazy`]), as the reader opens it: a live session's, or
+    -- a kept one's (`kept`); "" where the log no longer has it.
+    Web.get("/ui/fold", function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local key = if query ~= nil then Url.query_first(query, "key") or "" else "" end
-      if lane == nil or key:match("^t%-[%w_%-]+:%a+$") == nil then return Request.html("") end
-      local parts, _ = history(s, lane)
-      local body = fold_body(parts, key)
+      local kept = id_of(if query ~= nil then Url.query_first(query, "kept") or "" else "" end)
+      if key:match("^t%-[%w_%-]+:%a+$") == nil then return Request.html("") end
+      local whole: {string} = {}
+      if kept ~= nil then
+        local _, got, _ = kept_parts(s, kept)
+        whole = got
+      else
+        local lane = Request.lane_of(s, req)
+        if lane == nil then return Request.html("") end
+        local got, _ = Lanes.history(s, lane)
+        whole = got
+      end
+      local body = Paging.fold_body(whole, key)
       return Request.html(if body ~= nil then Lanes.linked(s, body) else "" end)
     end),
     Web.post("/ui/send", function(req: Web.Request): Web.Response

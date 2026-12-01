@@ -378,16 +378,16 @@ await p.keyboard.press("Enter");
 await p.waitForSelector("#pastbar");
 check(atSession(p, 6), "opening a session pushes its URL");
 check(await p.isVisible("#form") && /continue home\/\d+ /.test(await p.getAttribute("#text", "placeholder")), "a kept session's page has the line, and words continue it");
-check(await p.locator("#past .tool.ok pre.out").count() === 1, "a kept session's tool shows its result");
+check(await p.locator("#log .tool.ok pre.out").count() === 1, "a kept session's tool shows its result");
 await shot(p, "3-desktop-session");
 await p.goBack();
-await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 4000 });
+await p.waitForFunction(() => !document.getElementById("pastbar"), null, { timeout: 4000 });
 check(new URL(p.url()).pathname === "/" && await p.isVisible("#form"), "Back returns to the live session");
 await p.goto(origin + "/s/5");
 await p.waitForSelector("#pastbar .sid.ref >> text=/^home\\/\\d+$/");
 check(true, "a session's URL loads it directly");
 check(!(await p.locator("#pastbar button", { hasText: "live session" }).count()), "a session's page has no back-to-live button");
-const earlier = await p.locator("#past .msg").count();
+const earlier = await p.locator("#log .msg").count();
 check(!(await p.locator("#pastbar button:has-text('Continue')").count()), "a kept session's page has no Continue button");
 check(await p.evaluate(() => document.getElementById("kept-model-chip").textContent === document.getElementById("pastbar").dataset.name) &&
   await p.isVisible("#kept-model-chip") && !(await p.isVisible("#model-chip")), "a kept session's page shows its own model on the bar");
@@ -395,7 +395,7 @@ await p.click("#text");
 await p.keyboard.type("/continue");
 await p.waitForSelector("#slash .item.fn >> text=/continue");
 await p.keyboard.press("Enter");
-await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 10000 });
+await p.waitForFunction(() => !document.getElementById("pastbar"), null, { timeout: 10000 });
 check(atSession(p, 5), "/continue in the line opens it live");
 await p.waitForSelector("#link.up", { timeout: 10000 });
 await p.waitForFunction((n) => document.querySelectorAll("#log .msg").length >= n, earlier, { timeout: 5000 }).catch(() => {});
@@ -575,7 +575,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
   if (offered) {
     await p.fill("#text", "carry on please");
     await p.keyboard.press("Enter");
-    const live = await p.waitForFunction(() => document.getElementById("past").childElementCount === 0, null, { timeout: 10000 }).then(() => true, () => false);
+    const live = await p.waitForFunction(() => !document.getElementById("pastbar"), null, { timeout: 10000 }).then(() => true, () => false);
     check(live, "words on a kept session's page make it live");
     if (live) {
       await p.waitForSelector("#link.up", { timeout: 10000 }).catch(() => {});

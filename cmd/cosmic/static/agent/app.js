@@ -109,11 +109,12 @@ document.body.addEventListener("htmx:sseMessage", () => {
 // A long log comes a page at a time: #older, above the log, fetches the page before what it has (the server puts it
 // above, with the next #older). The first fetches as the page loads; each after that when it nears the view, two
 // screens ahead, so a reader scrolling back seldom waits. The reader not at the end stays where they were.
-let near = null;
+let near = null, allOlder = false;
 function watchOlder() {
   if (near) near.disconnect();
   const el = $("older");
   if (!el || !el.hasAttribute("hx-get")) return;
+  if (allOlder) { setTimeout(() => { if (el.isConnected) htmx.trigger(el, "near"); }); return; }
   // Made afresh each time: a switch to another session (below) brings another #scroller.
   near = new IntersectionObserver((seen) => {
     for (const one of seen) if (one.isIntersecting && one.target.isConnected) htmx.trigger(one.target, "near");
@@ -126,7 +127,13 @@ document.body.addEventListener("htmx:beforeSwap", (ev) => {
   const was = { top: scroller.scrollTop, height: scroller.scrollHeight };
   queueMicrotask(() => { if (!stuck) scroller.scrollTop = was.top + scroller.scrollHeight - was.height; });
 });
-document.body.addEventListener("htmx:load", (ev) => { if (ev.detail.elt && (ev.detail.elt.id === "older" || ev.detail.elt.id === "view")) watchOlder(); });
+document.body.addEventListener("htmx:load", (ev) => {
+  const el = ev.detail.elt;
+  if (el && el.id === "view") allOlder = false;
+  if (el && (el.id === "older" || el.id === "view")) watchOlder();
+});
+// Find (cells.js) looks through the whole log: every earlier page is fetched, one after another, from then on.
+window.agentOlderAll = () => { allOlder = true; watchOlder(); };
 watchOlder();
 
 // The on-screen keyboard: iOS keeps the layout viewport and shrinks only the visual one, and pans
@@ -270,7 +277,12 @@ document.body.addEventListener("htmx:sseError", () => { link.className = "down";
 // A phone that slept or lost its network often holds a dead event stream: when the page is back
 // or the network is, and the stream is not up a moment later, reload (the draft is kept).
 let wakeTimer = 0;
+// A kept session's page has no event stream: nothing comes, so there is nothing to be connected to.
+const streamless = () => !document.querySelector("[sse-connect]");
+function keptLink() { if (streamless()) { link.className = "up"; link.title = "read only"; link.textContent = ""; } }
+keptLink();
 function wake() {
+  if (streamless()) return;
   clearTimeout(wakeTimer);
   wakeTimer = setTimeout(() => { if (link.className !== "up" && navigator.onLine !== false) reload(); }, 3000);
 }
@@ -298,6 +310,7 @@ document.body.addEventListener("htmx:load", (ev) => {
   scroller.scrollTop = goal();
   shown = 0;
   above = null;
+  keptLink();
   if (window.agentEvent) window.agentEvent("nav", "switch", null, { to: el.dataset.session ? "s" : "root" });
   placeholder();
   askShow();
@@ -306,6 +319,26 @@ document.body.addEventListener("htmx:load", (ev) => {
 // The view of the page's own address again, with a new event stream: the server sends the log afresh. How it
 // swaps (the whole #view, from the page) is #view's own hx-swap and hx-select.
 function refreshView() { htmx.ajax("GET", location.pathname, { source: "#view", target: "#view" }); }
+// A page drawn before its log started over (a context cleared, a log past its limits) asks for earlier parts the
+// server no longer names so: it draws its view again.
+document.body.addEventListener("agentStale", () => refreshView());
+// A page left open while its session goes on grows without end: every cell the stream sends stays. Once its log
+// passes MAX_CELLS cells (or the page MAX_NODES elements), and the reader is at its end with nothing going on, the
+// view is drawn again: its end, and #older for the rest, as a page that loads afresh. Nothing the reader sees moves.
+const MAX_CELLS = 600, MAX_NODES = 40000;
+let trimTimer = 0;
+function trimLater() { clearTimeout(trimTimer); trimTimer = setTimeout(trim, 5000); }
+function trim() {
+  if (streamless() || ($("log").childElementCount <= MAX_CELLS && document.getElementsByTagName("*").length <= MAX_NODES)) return;
+  const busy = $("send") && $("send").getAttribute("aria-label") === "Steer";
+  const sel = getSelection();
+  const quiet = stuck && !document.hidden && !busy && !live.childElementCount && (!sel || sel.isCollapsed) &&
+    !document.querySelector("#log .cur") && (!$("slash") || $("slash").hidden) && $("past").childElementCount === 0;
+  if (!quiet) { trimLater(); return; }
+  if (window.agentEvent) window.agentEvent("log", "trim", null, { cells: $("log").childElementCount, nodes: document.getElementsByTagName("*").length });
+  refreshView();
+}
+document.body.addEventListener("htmx:sseMessage", trimLater);
 // Back and Forward: no copies of old views are kept (a view is its event stream), so a step back loads its page.
 htmx.config.historyCacheSize = 0;
 htmx.config.refreshOnHistoryMiss = true;

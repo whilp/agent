@@ -168,7 +168,9 @@ function Nav.routes(s: Server): {Web.Route}
   local function asleep(p?: integer): {Sessions.Summary} return Lanes.asleep(s, p) end
   local function first_paint(n?: integer): Page.Painted? return Stream.first_paint(s, n) end
   local function linked(html: string): string return Lanes.linked(s, html) end
-  local function past_view(given: string): string?, string return Stream.past_view(s, given) end
+  local function kept_paint(given: string): Page.Painted?, string
+    return Stream.kept_paint(s, given)
+  end
   local function ran(req: Web.Request, call: string) Lanes.ran(s, req, call) end
   local function session_rows(archived_too: boolean, here: integer, p?: integer): {View.Row}
     return Nav.rows(s, archived_too, here, p)
@@ -202,7 +204,10 @@ function Nav.routes(s: Server): {Web.Route}
     local wake = s.options.wake
     -- A whole page: a load, or htmx's swap of the page's #view (a move to the session, by HX-Location).
     local whole = not Htmx.partial(req) or req:header("hx-target") == "view"
-    if n ~= nil and wake ~= nil and live(n) == nil and whole then
+    -- "Read it" (`?read=1`) reads it as it is kept: it does not start it again.
+    local query, _ = req:query()
+    local read = query ~= nil and Url.query_first(query, "read") == "1"
+    if n ~= nil and wake ~= nil and live(n) == nil and whole and not read then
       -- An asleep session starts again as its page opens.
       for _, one in ipairs(asleep()) do
         if one.id == n then
@@ -217,8 +222,8 @@ function Nav.routes(s: Server): {Web.Route}
     if n ~= nil and live(n) ~= nil and whole then
       return page(files, "index.html", "text/html; charset=utf-8", nil, n, prefs_of(req), nil, nil, first_paint(n))
     end
-    local html, why = past_view(given)
-    if html == nil then
+    local painted, why = kept_paint(given)
+    if painted == nil then
       -- No such session (an old link, a store made afresh): the whole page still, its line and its keys, with
       -- why and the way back; a 404, so a script still sees it is not there.
       local list = ListView.fn_sessions(session_rows(false, root.facts.session), Clock.now_ns() // 1000000000, zone_of(req))
@@ -226,8 +231,10 @@ function Nav.routes(s: Server): {Web.Route}
       if not whole then return ui_html(shown) end
       return page(files, "index.html", "text/html; charset=utf-8", shown, nil, prefs_of(req), 404)
     end
-    if not whole then return ui_html(html) end
-    return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
+    -- A kept session is a page as a live one is ([`Stream.kept_paint`]): asked for into another part of the page (a
+    -- row, a link), it is a move to its page.
+    if not whole then return go_to(req, url_of(n or 0)) end
+    return page(files, "index.html", "text/html; charset=utf-8", nil, nil, prefs_of(req), nil, nil, painted)
   end
 
   return {
@@ -254,9 +261,10 @@ function Nav.routes(s: Server): {Web.Route}
     Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
       if given == "0" then return ui_html("") end
-      local html, why = past_view(given)
-      if html == nil then return ui_fail(why) end
-      return ui_html(html)
+      local n = id_of(given)
+      local painted, why = kept_paint(given)
+      if painted == nil or n == nil then return ui_fail(why) end
+      return go_to(req, url_of(n) .. "?read=1")
     end),
     -- To a live session's own page, as a whole page: its events are another stream.
     -- Ctrl+1 to Ctrl+9 on the page, within the project of the session it shows (its path in `at`): slot 1 is the
