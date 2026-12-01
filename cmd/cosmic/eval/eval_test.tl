@@ -5,6 +5,9 @@ local Json = require("cosmic.json")
 local Runner = require("cmd.cosmic.eval.runner")
 local StandIn = require("cmd.cosmic.eval.standin")
 local Task = require("cmd.cosmic.eval.task")
+local Test = require("cosmic.test")
+
+Test.policy{ grants = { { path = "eval/tasks", letters = "r" }, { path = "eval/testdata", letters = "r" } } }
 
 local function line(v: Json.Value): string
   return assert(Json.encode(v))
@@ -71,4 +74,17 @@ local function test_a_task_loads_its_fixture_and_replay(tmp: string)
   assert(listed ~= nil and #listed == 1, list_why)
   local missing, missing_why = Task.list(tmp, { "nope" })
   assert(missing == nil and missing_why:find("no task nope", 1, true) ~= nil, missing_why)
+end
+
+local function test_every_task_of_the_tree_loads()
+  local tasks, why = Task.list("eval/tasks")
+  assert(tasks ~= nil, why)
+  assert(#tasks >= 46, tostring(#tasks))
+  local mcp, web, round = 0, 0, 0
+  for _, t in ipairs(tasks) do
+    if #t.servers > 0 then mcp = mcp + 1 end
+    if t.site ~= nil then web = web + 1 end
+    if t.round_tree then round = round + 1 end
+  end
+  assert(mcp == 4 and web == 3 and round == 35, ("%d %d %d"):format(mcp, web, round))
 end

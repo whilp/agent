@@ -75,7 +75,56 @@ local function stand_in(replay: string, dir: string): string?, function()?, stri
   return nil, nil, "the stand-in API did not serve in time"
 end
 
-local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: string)): integer
+--- `--shard K/N`: K and N, or nil where it is not given or malformed.
+local function shard_of(text?: string): (integer, integer) | (nil)
+  if text == nil then return nil end
+  local k, n = text:match("^(%d+)/(%d+)$")
+  local ki, ni = math.tointeger(tonumber(k or "")), math.tointeger(tonumber(n or ""))
+  if ki == nil or ni == nil or ki < 1 or ki > ni then return nil end
+  return ki, ni
+end
+
+--- Runs `argv` (this command line) in `jobs` processes of this program, each given `--shard K/N` in place of
+--- `--jobs`, so each runs every Nth run; their lines go to standard output as they print them. Whether each
+--- started; nil and why where one did not.
+local function sharded(argv: {string}, jobs: integer): (true) | (nil, string)
+  local program, why = Proc.executable()
+  if program == nil then return nil, tostring(why) end
+  local words: mut {string} = { program }
+  local i = 1
+  while i <= #argv do
+    local word = argv[i] or ""
+    if word == "--jobs" then
+      i = i + 1
+    elseif word:sub(1, 7) ~= "--jobs=" then
+      words[#words + 1] = word
+    end
+    i = i + 1
+  end
+  local running: mut {Child.Handle} = {}
+  for k = 1, jobs do
+    local line: mut {string} = {}
+    for _, w in ipairs(words) do
+      line[#line + 1] = w
+    end
+    line[#line + 1] = "--shard"
+    line[#line + 1] = tostring(k) .. "/" .. tostring(jobs)
+    local started, start_why = Child.start(line, { stdout = "inherit", stderr = "inherit", timeout_ns = Child.FOREVER })
+    if started == nil then
+      for _, one in ipairs(running) do
+        local _, _ = one:close()
+      end
+      return nil, tostring(start_why)
+    end
+    running[#running + 1] = started
+  end
+  for _, one in ipairs(running) do
+    local _ = one:wait()
+  end
+  return true
+end
+
+local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: string), argv: {string}): integer
   local tasks_dir = assert(got.values["--tasks"])
   local names: {string}? = nil
   local only = got.values["--task"]
@@ -117,11 +166,46 @@ local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: stri
     serve[#serve + 1] = model
   end
   local reps = got.integers["--reps"] or 1
+  local shard_k, shard_n = shard_of(got.values["--shard"])
+  if got.values["--shard"] ~= nil and shard_k == nil then
+    complain("--shard is K/N, K from 1 to N")
+    return bare.refused
+  end
+  local jobs = got.integers["--jobs"] or 1
+  if jobs > 1 and shard_k == nil then
+    local _, _ = db:close()
+    local ok, shard_why = sharded(argv, jobs)
+    if not ok then
+      complain("--jobs: " .. tostring(shard_why))
+      return bare.undone
+    end
+    local again, again_why = Store.open(out .. "/runs.db")
+    if again == nil then
+      complain("runs.db: " .. again_why)
+      return bare.undone
+    end
+    local failed_n, spent = Store.tally(again, round, name)
+    local _, _ = again:close()
+    say(io, ("round %s: %d failed, %s; %s\n"):format(round, failed_n, dollars(spent), out .. "/runs.db"))
+    return if failed_n > 0 then bare.failed else bare.ok end
+  end
+  local fixture: string? = nil
+  local given_fixture = got.values["--fixture"]
+  if given_fixture ~= nil then
+    fixture = Fs.absolute(given_fixture)
+    if fixture == nil then
+      complain("--fixture: no directory " .. given_fixture)
+      return bare.refused
+    end
+  end
   local env = Env.all()
   local failed = 0
   local total_cost = 0.0
+  local index = 0
   for _, task in ipairs(tasks) do
     for rep = 1, reps do
+      index = index + 1
+      if shard_k ~= nil and (index - 1) % shard_n ~= shard_k - 1 then continue end
       if got.set["--again"] ~= true and Store.has(db, round, name, task.name, rep) then continue end
       do
         local dir = out .. "/" .. round .. "/" .. name .. "/" .. task.name .. "-" .. tostring(rep)
@@ -145,7 +229,7 @@ local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: stri
           base_url, stop = url, stopper
         end
         local result = Runner.run({ task = task, rep = rep, tool = tool, serve = serve, dir = dir,
-          timeout = got.integers["--timeout"] or 600, env = env, base_url = base_url })
+          timeout = got.integers["--timeout"] or 600, env = env, base_url = base_url, fixture = fixture })
         stop()
         local kept = Store.put(db, { round = round, tool = name, task = task.name, rep = rep, mode = mode,
           model = model or "", result = result }, Clock.now_ns() // 1000000)
@@ -162,7 +246,9 @@ local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: stri
     end
   end
   local _, _ = db:close()
-  say(io, ("round %s: %d failed, %s; %s\n"):format(round, failed, dollars(total_cost), out .. "/runs.db"))
+  if shard_k == nil then
+    say(io, ("round %s: %d failed, %s; %s\n"):format(round, failed, dollars(total_cost), out .. "/runs.db"))
+  end
   return if failed > 0 then bare.failed else bare.ok end
 end
 
@@ -233,7 +319,7 @@ function verb.run(argv: {string}, given?: verb.Io): integer
     complain(sub .. ": takes no words")
     return bare.refused
   end
-  if sub == "run" then return run(got, io, complain) end
+  if sub == "run" then return run(got, io, complain, argv) end
   if sub == "report" then return report(got, io, complain) end
   local ok, serve_why = StandIn.main(assert(got.values["--replay"]), assert(got.values["--port-file"]))
   if not ok then

@@ -5,7 +5,7 @@
 ---
 --- - `run --tasks DIR [--task NAME,...] [--tool PATH] [--name NAME]
 ---   [--reps N] [--model M] [--serve WORDS] [--round ID] [--out DIR]
----   [--timeout S] [--replay] [--again]` runs each task REPS times with
+---   [--timeout S] [--replay] [--again] [--jobs N] [--fixture DIR]` runs each task REPS times with
 ---   the tool under test (this binary unless `--tool`). The tool says
 ---   how its serve starts sessions (`cosmic agent serve --lines` with
 ---   `--serve`'s words, as the deployed serve has them, and the task's):
@@ -16,7 +16,8 @@
 ---   provider. A run keeps its events as `transcript.jsonl`, and its
 ---   grade, turns, tokens, cost, tool errors, checker refusals (with
 ---   their codes) and seconds in `<out>/runs.db`. A round goes on where it
----   ended: a run the store holds is skipped, unless `--again`.
+---   ended: a run the store holds is skipped, unless `--again`. `--jobs N`
+---   runs N at once, each set in a process of its own (`--shard K/N`).
 --- - `--replay` runs against a stand-in model API, at no cost: each
 ---   turn's request gets the next assistant message of the task's
 ---   `replay.jsonl` (a transcript a run wrote). The harness around the
@@ -59,11 +60,14 @@ local command: Flags.Command = {
         ["--name"] = { value = "name", about = "the tool's name in the store (default: the file's name)" },
         ["--reps"] = { value = "n", about = "runs of each task", integer = { min = 1, max = 100 }, default = "1" },
         ["--model"] = { value = "model", about = "the model, as serve's --model takes it" },
+        ["--fixture"] = { value = "dir", about = "the tree of the tasks whose tree is \"round\", such as a checkout of cosmic (`git archive <commit> | tar -x -C DIR`)" },
         ["--serve"] = { value = "words", about = "more of serve's command line, as the deployed serve has it (\"--commands --sandbox write\")" },
         ["--round"] = { value = "id", about = "the round's name in the store (default: today's date and the mode)" },
         ["--out"] = { value = "dir", about = "where runs and runs.db go (default: ~/.cache/cosmic/eval)" },
         ["--timeout"] = { value = "s", about = "each turn's deadline, in seconds", integer = { min = 10, max = 7200 }, default = "600" },
         ["--replay"] = { about = "answer each turn from the task's replay.jsonl, with a stand-in model API, at no cost" },
+        ["--jobs"] = { value = "n", about = "runs at once, each set of runs in a process of its own (a run waits on the model, not a core)", integer = { min = 1, max = 32 }, default = "1" },
+        ["--shard"] = { value = "k/n", about = "only every nth run, from the kth (what --jobs gives each process)" },
         ["--again"] = { about = "run again what the store already holds" },
       },
     },

@@ -1,0 +1,9 @@
+{
+  "prompt": "In cosmic/agent/tools.tl, rename the constant MAX_LINES to MOST_LINES everywhere it appears, and change nothing else.",
+  "check": "sha256sum cosmic/agent/tools.tl | cut -c1-64",
+  "truth": "\"$TOOL\" - rename < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

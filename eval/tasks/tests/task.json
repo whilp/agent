@@ -1,0 +1,9 @@
+{
+  "prompt": "For every file under cosmic/agent/ whose name ends in _test.tl, count the lines that start `local function test_`. Write to answer.txt one `path count` per line, such as `cosmic/agent/x_test.tl 9`, most first, ties by path.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - tests < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

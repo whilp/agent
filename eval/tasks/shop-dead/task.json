@@ -1,0 +1,10 @@
+{
+  "prompt": "Write answer.txt: each function a module of this tree declares that no other file calls or names, tests left out (they do not count as callers), so it could be local or dropped. Write each as Module.name, such as `Text.center`, one a line, sorted.",
+  "check": "LC_ALL=C sort -u answer.txt",
+  "truth": "cat \"$FILES/answer.txt\"",
+  "fixture": "../../testdata/shop",
+  "env": {
+    "FILES": "../../testdata/files/shop-dead"
+  },
+  "held": true
+}

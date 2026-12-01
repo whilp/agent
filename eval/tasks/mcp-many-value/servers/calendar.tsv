@@ -1,0 +1,3 @@
+list_events	The events between two dates.	from,to
+create_event	Adds an event.	title,start,end
+free_busy	When each person is busy.	people,from,to

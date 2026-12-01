@@ -1,0 +1,13 @@
+{
+  "prompt": "The web API at {url} serves the sales as CSV at GET /sales.csv, with a header row `region,customer,amount_cents`. Write to answer.txt, for each customer, the sum of its amount_cents, as `sum customer`, the name as it reads unquoted, such as `5000 Zephyr Goods`, one a line, largest first, ties by customer in byte order.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - web-csv \"$DATA\" < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  },
+  "site": {
+    "source": "site.tl.txt",
+    "data": "site.tsv"
+  }
+}

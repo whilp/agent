@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS runs (
 function Store.open(path: string): Sqlite.Handle?, string
   local db, why = Sqlite.open(path, { writable = true, create = true })
   if db == nil then return nil, tostring(why) end
+  -- Each process of a round run with --jobs writes here: wait for another's write rather than fail.
+  db:busy_timeout(30 * 1000 * 1000 * 1000)
   local ok, schema_why = db:exec(SCHEMA)
   if not ok then return nil, tostring(schema_why) end
   return db, ""
@@ -71,6 +73,15 @@ function Store.put(db: Sqlite.Handle, r: Store.Row, at: integer): string
         r.result.transcript, at })
   if not ok then return tostring(why) end
   return ""
+end
+
+--- How many runs of `tool` in `round` did not pass, and what they all cost.
+function Store.tally(db: Sqlite.Handle, round: string, tool: string): integer, number
+  local rows, _ = db:rows("SELECT count(*) - coalesce(sum(pass), 0), coalesce(sum(cost), 0.0) FROM runs " ..
+      "WHERE round = ?1 AND tool = ?2", { round, tool })
+  local row = rows and rows[1]
+  if row == nil then return 0, 0.0 end
+  return row:integer(1), row:number(2)
 end
 
 --- Each tool and task of `round` (every round where nil): runs, passes and the mean of what a run spent.

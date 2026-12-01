@@ -1,0 +1,10 @@
+{
+  "prompt": "For each non-test .tl file directly in cosmic/agent/, find the length in bytes of its longest line. Write to answer.txt the five files with the longest, as `length path`, such as `140 cosmic/agent/x.tl`, longest first, ties by path.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - longest-lines < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  },
+  "held": true
+}

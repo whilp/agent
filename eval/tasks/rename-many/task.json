@@ -1,0 +1,9 @@
+{
+  "prompt": "Rename the constant MAX_BYTES to BYTES_MOST in every .tl file under cosmic/ that has it, everywhere it appears as a whole word, and change nothing else.",
+  "check": "for f in $(grep -rlw --include='*.tl' 'BYTES_MOST' cosmic | LC_ALL=C sort); do echo \"$f\"; cat \"$f\"; done | sha256sum | cut -c1-64",
+  "truth": "\"$TOOL\" - rename-many < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

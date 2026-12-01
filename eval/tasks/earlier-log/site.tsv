@@ -1,0 +1,400 @@
+10:00:07 INFO cache lease renewed
+10:00:14 ERROR billing request done
+10:00:21 ERROR queue disk usage above threshold
+10:00:28 INFO storage lease renewed
+10:00:35 INFO gateway disk usage above threshold
+10:00:42 INFO cache disk usage above threshold
+10:00:49 INFO queue disk usage above threshold
+10:00:56 INFO storage config reloaded
+10:01:03 ERROR storage request done
+10:01:10 WARN storage disk usage above threshold
+10:01:17 WARN search disk usage above threshold
+10:01:24 INFO search connection reset by peer
+10:01:31 ERROR cache disk usage above threshold
+10:01:38 INFO search slow response from upstream
+10:01:45 WARN gateway config reloaded
+10:01:52 WARN cache connection reset by peer
+10:01:59 ERROR storage request done
+10:02:06 INFO queue retrying after timeout
+10:02:13 INFO storage connection reset by peer
+10:02:20 INFO queue request done
+10:02:27 INFO storage slow response from upstream
+10:02:34 INFO cache connection reset by peer
+10:02:41 WARN queue lease renewed
+10:02:48 ERROR billing disk usage above threshold
+10:02:55 WARN queue connection reset by peer
+10:03:02 ERROR queue retrying after timeout
+10:03:09 INFO storage lease renewed
+10:03:16 INFO storage request done
+10:03:23 ERROR storage connection reset by peer
+10:03:30 WARN queue slow response from upstream
+10:03:37 INFO gateway lease renewed
+10:03:44 INFO cache config reloaded
+10:03:51 WARN cache retrying after timeout
+10:03:58 INFO queue retrying after timeout
+10:04:05 INFO search disk usage above threshold
+10:04:12 WARN cache config reloaded
+10:04:19 INFO cache lease renewed
+10:04:26 ERROR billing config reloaded
+10:04:33 INFO queue config reloaded
+10:04:40 ERROR gateway disk usage above threshold
+10:04:47 INFO billing slow response from upstream
+10:04:54 INFO billing slow response from upstream
+10:05:01 ERROR storage config reloaded
+10:05:08 INFO search config reloaded
+10:05:15 WARN storage disk usage above threshold
+10:05:22 INFO billing config reloaded
+10:05:29 WARN queue slow response from upstream
+10:05:36 WARN cache disk usage above threshold
+10:05:43 WARN search config reloaded
+10:05:50 ERROR search config reloaded
+10:05:57 INFO queue connection reset by peer
+10:06:04 ERROR billing disk usage above threshold
+10:06:11 ERROR queue slow response from upstream
+10:06:18 INFO storage lease renewed
+10:06:25 INFO gateway retrying after timeout
+10:06:32 INFO queue disk usage above threshold
+10:06:39 ERROR cache connection reset by peer
+10:06:46 ERROR billing request done
+10:06:53 WARN billing config reloaded
+10:07:00 INFO gateway lease renewed
+10:07:07 INFO storage config reloaded
+10:07:14 INFO cache lease renewed
+10:07:21 INFO gateway disk usage above threshold
+10:07:28 WARN storage config reloaded
+10:07:35 ERROR billing config reloaded
+10:07:42 INFO storage request done
+10:07:49 INFO billing config reloaded
+10:07:56 INFO cache slow response from upstream
+10:08:03 INFO billing request done
+10:08:10 ERROR storage config reloaded
+10:08:17 ERROR cache connection reset by peer
+10:08:24 WARN gateway connection reset by peer
+10:08:31 WARN queue slow response from upstream
+10:08:38 ERROR search disk usage above threshold
+10:08:45 INFO billing retrying after timeout
+10:08:52 WARN gateway slow response from upstream
+10:08:59 WARN gateway disk usage above threshold
+10:09:06 INFO storage request done
+10:09:13 WARN billing retrying after timeout
+10:09:20 ERROR gateway retrying after timeout
+10:09:27 INFO queue request done
+10:09:34 ERROR queue retrying after timeout
+10:09:41 WARN billing disk usage above threshold
+10:09:48 INFO storage lease renewed
+10:09:55 INFO queue slow response from upstream
+10:10:02 INFO billing retrying after timeout
+10:10:09 INFO billing request done
+10:10:16 INFO billing disk usage above threshold
+10:10:23 INFO billing slow response from upstream
+10:10:30 WARN billing connection reset by peer
+10:10:37 ERROR search connection reset by peer
+10:10:44 ERROR gateway request done
+10:10:51 ERROR queue disk usage above threshold
+10:10:58 ERROR cache retrying after timeout
+10:11:05 INFO queue retrying after timeout
+10:11:12 INFO billing request done
+10:11:19 ERROR cache retrying after timeout
+10:11:26 INFO billing retrying after timeout
+10:11:33 INFO queue disk usage above threshold
+10:11:40 INFO queue disk usage above threshold
+10:11:47 INFO billing connection reset by peer
+10:11:54 INFO billing disk usage above threshold
+10:12:01 INFO queue config reloaded
+10:12:08 INFO search lease renewed
+10:12:15 WARN storage request done
+10:12:22 INFO storage config reloaded
+10:12:29 WARN cache config reloaded
+10:12:36 INFO queue retrying after timeout
+10:12:43 INFO gateway config reloaded
+10:12:50 INFO queue disk usage above threshold
+10:12:57 INFO queue disk usage above threshold
+10:13:04 WARN storage disk usage above threshold
+10:13:11 ERROR cache lease renewed
+10:13:18 ERROR search request done
+10:13:25 ERROR search connection reset by peer
+10:13:32 ERROR billing slow response from upstream
+10:13:39 INFO billing disk usage above threshold
+10:13:46 INFO gateway slow response from upstream
+10:13:53 INFO billing disk usage above threshold
+10:14:00 WARN cache slow response from upstream
+10:14:07 INFO storage connection reset by peer
+10:14:14 INFO storage lease renewed
+10:14:21 ERROR gateway connection reset by peer
+10:14:28 INFO gateway request done
+10:14:35 WARN search lease renewed
+10:14:42 INFO gateway slow response from upstream
+10:14:49 WARN storage lease renewed
+10:14:56 ERROR queue slow response from upstream
+10:15:03 INFO storage lease renewed
+10:15:10 WARN gateway lease renewed
+10:15:17 INFO queue connection reset by peer
+10:15:24 INFO cache retrying after timeout
+10:15:31 WARN queue retrying after timeout
+10:15:38 INFO gateway config reloaded
+10:15:45 INFO billing disk usage above threshold
+10:15:52 ERROR cache retrying after timeout
+10:15:59 INFO storage disk usage above threshold
+10:16:06 WARN queue config reloaded
+10:16:13 WARN billing slow response from upstream
+10:16:20 INFO queue retrying after timeout
+10:16:27 ERROR billing config reloaded
+10:16:34 WARN search request done
+10:16:41 INFO search retrying after timeout
+10:16:48 WARN gateway connection reset by peer
+10:16:55 INFO queue config reloaded
+10:17:02 INFO gateway disk usage above threshold
+10:17:09 WARN search disk usage above threshold
+10:17:16 INFO cache config reloaded
+10:17:23 INFO storage connection reset by peer
+10:17:30 ERROR billing connection reset by peer
+10:17:37 ERROR search retrying after timeout
+10:17:44 INFO gateway request done
+10:17:51 INFO gateway slow response from upstream
+10:17:58 INFO storage connection reset by peer
+10:18:05 INFO search retrying after timeout
+10:18:12 INFO storage config reloaded
+10:18:19 ERROR storage disk usage above threshold
+10:18:26 WARN search connection reset by peer
+10:18:33 INFO gateway slow response from upstream
+10:18:40 ERROR queue slow response from upstream
+10:18:47 INFO gateway request done
+10:18:54 INFO gateway lease renewed
+10:19:01 INFO queue config reloaded
+10:19:08 ERROR queue slow response from upstream
+10:19:15 ERROR queue config reloaded
+10:19:22 INFO queue request done
+10:19:29 INFO storage request done
+10:19:36 WARN storage lease renewed
+10:19:43 ERROR search config reloaded
+10:19:50 INFO gateway connection reset by peer
+10:19:57 WARN queue config reloaded
+10:20:04 INFO cache config reloaded
+10:20:11 INFO search slow response from upstream
+10:20:18 INFO storage disk usage above threshold
+10:20:25 INFO gateway request done
+10:20:32 ERROR billing slow response from upstream
+10:20:39 INFO storage config reloaded
+10:20:46 ERROR cache lease renewed
+10:20:53 ERROR search config reloaded
+10:21:00 INFO cache lease renewed
+10:21:07 INFO cache request done
+10:21:14 INFO search request done
+10:21:21 INFO cache slow response from upstream
+10:21:28 WARN gateway disk usage above threshold
+10:21:35 INFO billing disk usage above threshold
+10:21:42 ERROR queue connection reset by peer
+10:21:49 INFO search retrying after timeout
+10:21:56 ERROR storage request done
+10:22:03 INFO cache slow response from upstream
+10:22:10 INFO cache connection reset by peer
+10:22:17 INFO cache slow response from upstream
+10:22:24 INFO gateway config reloaded
+10:22:31 INFO storage request done
+10:22:38 INFO queue disk usage above threshold
+10:22:45 WARN cache retrying after timeout
+10:22:52 ERROR queue retrying after timeout
+10:22:59 INFO queue connection reset by peer
+10:23:06 INFO cache slow response from upstream
+10:23:13 ERROR gateway retrying after timeout
+10:23:20 WARN search disk usage above threshold
+10:23:27 INFO gateway disk usage above threshold
+10:23:34 INFO gateway disk usage above threshold
+10:23:41 INFO billing config reloaded
+10:23:48 WARN gateway lease renewed
+10:23:55 INFO storage retrying after timeout
+10:24:02 WARN storage lease renewed
+10:24:09 ERROR billing config reloaded
+10:24:16 INFO storage connection reset by peer
+10:24:23 INFO storage connection reset by peer
+10:24:30 INFO storage connection reset by peer
+10:24:37 INFO cache retrying after timeout
+10:24:44 INFO queue retrying after timeout
+10:24:51 INFO queue request done
+10:24:58 WARN gateway lease renewed
+10:25:05 WARN cache config reloaded
+10:25:12 WARN billing config reloaded
+10:25:19 INFO cache request done
+10:25:26 INFO cache retrying after timeout
+10:25:33 INFO queue retrying after timeout
+10:25:40 ERROR cache retrying after timeout
+10:25:47 ERROR queue disk usage above threshold
+10:25:54 INFO queue config reloaded
+10:26:01 WARN gateway config reloaded
+10:26:08 INFO gateway request done
+10:26:15 ERROR gateway disk usage above threshold
+10:26:22 INFO search retrying after timeout
+10:26:29 ERROR queue config reloaded
+10:26:36 INFO search lease renewed
+10:26:43 INFO queue disk usage above threshold
+10:26:50 INFO queue lease renewed
+10:26:57 INFO billing config reloaded
+10:27:04 ERROR gateway disk usage above threshold
+10:27:11 WARN queue lease renewed
+10:27:18 INFO queue config reloaded
+10:27:25 INFO queue lease renewed
+10:27:32 INFO billing retrying after timeout
+10:27:39 INFO billing request done
+10:27:46 INFO billing disk usage above threshold
+10:27:53 INFO search slow response from upstream
+10:28:00 ERROR billing config reloaded
+10:28:07 INFO cache retrying after timeout
+10:28:14 ERROR queue retrying after timeout
+10:28:21 INFO storage slow response from upstream
+10:28:28 INFO billing request done
+10:28:35 WARN gateway retrying after timeout
+10:28:42 INFO queue retrying after timeout
+10:28:49 WARN queue connection reset by peer
+10:28:56 INFO queue connection reset by peer
+10:29:03 INFO billing lease renewed
+10:29:10 INFO cache connection reset by peer
+10:29:17 WARN queue lease renewed
+10:29:24 INFO billing disk usage above threshold
+10:29:31 INFO queue request done
+10:29:38 INFO queue retrying after timeout
+10:29:45 INFO billing config reloaded
+10:29:52 INFO search lease renewed
+10:29:59 INFO cache disk usage above threshold
+10:30:06 ERROR queue connection reset by peer
+10:30:13 INFO cache lease renewed
+10:30:20 WARN cache request done
+10:30:27 INFO gateway config reloaded
+10:30:34 INFO cache config reloaded
+10:30:41 ERROR cache disk usage above threshold
+10:30:48 WARN storage retrying after timeout
+10:30:55 INFO gateway slow response from upstream
+10:31:02 INFO storage lease renewed
+10:31:09 INFO gateway config reloaded
+10:31:16 INFO gateway lease renewed
+10:31:23 WARN billing disk usage above threshold
+10:31:30 ERROR gateway lease renewed
+10:31:37 INFO storage request done
+10:31:44 INFO gateway lease renewed
+10:31:51 WARN storage config reloaded
+10:31:58 INFO storage config reloaded
+10:32:05 INFO storage lease renewed
+10:32:12 INFO search disk usage above threshold
+10:32:19 ERROR queue connection reset by peer
+10:32:26 ERROR search retrying after timeout
+10:32:33 ERROR queue lease renewed
+10:32:40 WARN search slow response from upstream
+10:32:47 ERROR gateway disk usage above threshold
+10:32:54 INFO billing connection reset by peer
+10:33:01 INFO storage request done
+10:33:08 ERROR search slow response from upstream
+10:33:15 ERROR search lease renewed
+10:33:22 WARN billing retrying after timeout
+10:33:29 INFO search retrying after timeout
+10:33:36 ERROR queue lease renewed
+10:33:43 INFO queue lease renewed
+10:33:50 INFO search disk usage above threshold
+10:33:57 INFO queue connection reset by peer
+10:34:04 ERROR cache slow response from upstream
+10:34:11 INFO queue lease renewed
+10:34:18 INFO cache slow response from upstream
+10:34:25 WARN storage connection reset by peer
+10:34:32 INFO storage lease renewed
+10:34:39 INFO storage lease renewed
+10:34:46 WARN gateway disk usage above threshold
+10:34:53 INFO billing request done
+10:35:00 INFO queue disk usage above threshold
+10:35:07 INFO search disk usage above threshold
+10:35:14 INFO storage lease renewed
+10:35:21 ERROR cache config reloaded
+10:35:28 WARN cache retrying after timeout
+10:35:35 WARN gateway lease renewed
+10:35:42 INFO search retrying after timeout
+10:35:49 INFO billing connection reset by peer
+10:35:56 INFO queue disk usage above threshold
+10:36:03 INFO gateway retrying after timeout
+10:36:10 ERROR cache slow response from upstream
+10:36:17 INFO queue config reloaded
+10:36:24 INFO queue retrying after timeout
+10:36:31 ERROR billing disk usage above threshold
+10:36:38 INFO gateway slow response from upstream
+10:36:45 INFO storage slow response from upstream
+10:36:52 WARN billing lease renewed
+10:36:59 INFO queue disk usage above threshold
+10:37:06 INFO gateway retrying after timeout
+10:37:13 INFO gateway retrying after timeout
+10:37:20 INFO search slow response from upstream
+10:37:27 WARN storage request done
+10:37:34 WARN gateway connection reset by peer
+10:37:41 INFO queue config reloaded
+10:37:48 INFO gateway retrying after timeout
+10:37:55 INFO cache retrying after timeout
+10:38:02 WARN gateway config reloaded
+10:38:09 INFO search slow response from upstream
+10:38:16 INFO cache slow response from upstream
+10:38:23 INFO storage disk usage above threshold
+10:38:30 INFO billing config reloaded
+10:38:37 WARN queue slow response from upstream
+10:38:44 WARN cache config reloaded
+10:38:51 INFO queue connection reset by peer
+10:38:58 WARN gateway slow response from upstream
+10:39:05 INFO gateway lease renewed
+10:39:12 ERROR gateway retrying after timeout
+10:39:19 WARN billing config reloaded
+10:39:26 INFO billing disk usage above threshold
+10:39:33 ERROR billing request done
+10:39:40 INFO billing disk usage above threshold
+10:39:47 INFO search connection reset by peer
+10:39:54 INFO gateway slow response from upstream
+10:40:01 INFO queue connection reset by peer
+10:40:08 INFO search disk usage above threshold
+10:40:15 INFO cache config reloaded
+10:40:22 INFO queue lease renewed
+10:40:29 WARN billing config reloaded
+10:40:36 INFO gateway connection reset by peer
+10:40:43 INFO cache disk usage above threshold
+10:40:50 INFO cache connection reset by peer
+10:40:57 INFO gateway disk usage above threshold
+10:41:04 INFO storage connection reset by peer
+10:41:11 ERROR billing slow response from upstream
+10:41:18 INFO cache request done
+10:41:25 ERROR storage connection reset by peer
+10:41:32 INFO billing connection reset by peer
+10:41:39 INFO cache retrying after timeout
+10:41:46 INFO billing slow response from upstream
+10:41:53 INFO search disk usage above threshold
+10:42:00 INFO search lease renewed
+10:42:07 WARN cache retrying after timeout
+10:42:14 INFO cache connection reset by peer
+10:42:21 INFO queue disk usage above threshold
+10:42:28 INFO cache request done
+10:42:35 INFO search lease renewed
+10:42:42 INFO search retrying after timeout
+10:42:49 INFO billing lease renewed
+10:42:56 INFO queue request done
+10:43:03 INFO search retrying after timeout
+10:43:10 INFO cache retrying after timeout
+10:43:17 WARN billing slow response from upstream
+10:43:24 ERROR search lease renewed
+10:43:31 WARN storage disk usage above threshold
+10:43:38 ERROR cache config reloaded
+10:43:45 INFO queue config reloaded
+10:43:52 INFO billing slow response from upstream
+10:43:59 WARN storage request done
+10:44:06 ERROR gateway connection reset by peer
+10:44:13 INFO billing connection reset by peer
+10:44:20 INFO cache slow response from upstream
+10:44:27 ERROR queue retrying after timeout
+10:44:34 INFO storage connection reset by peer
+10:44:41 ERROR queue request done
+10:44:48 WARN queue lease renewed
+10:44:55 ERROR queue config reloaded
+10:45:02 ERROR queue disk usage above threshold
+10:45:09 ERROR storage disk usage above threshold
+10:45:16 INFO search disk usage above threshold
+10:45:23 INFO search retrying after timeout
+10:45:30 INFO gateway lease renewed
+10:45:37 INFO queue lease renewed
+10:45:44 ERROR storage config reloaded
+10:45:51 INFO search connection reset by peer
+10:45:58 INFO billing slow response from upstream
+10:46:05 INFO search connection reset by peer
+10:46:12 WARN queue connection reset by peer
+10:46:19 INFO cache slow response from upstream
+10:46:26 INFO cache request done
+10:46:33 WARN billing disk usage above threshold
+10:46:40 WARN storage request done

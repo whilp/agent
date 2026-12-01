@@ -1,0 +1,9 @@
+{
+  "prompt": "For each .tl file under cosmic/agent/ whose name does not end in _test.tl, count the distinct modules it names in `require(\"cosmic.<...>\")`. Write to answer.txt the three with the most, as `count path`, such as `7 cosmic/agent/x.tl`, one a line, most first, ties by path.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - requires < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

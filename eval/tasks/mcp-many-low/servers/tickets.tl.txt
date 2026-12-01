@@ -1,0 +1,28 @@
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Mcp = require("cosmic.mcp")
+local Server = require("cosmic.mcp.server")
+
+return function(argv: {string}): integer
+  local text, why = Fs.read(argv[1] or "")
+  if text == nil then error("decoy: the data: " .. tostring(why)) end
+  local tools: mut {Server.ToolSpec} = {}
+  for line in text:gmatch("[^\n]+") do
+    local name, description, params = line:match("^([^\t]+)\t([^\t]+)\t([^\t]*)$")
+    if name ~= nil and description ~= nil and params ~= nil then
+      local properties: mut {string: Json.Value} = {}
+      for param in params:gmatch("[^,]+") do properties[param] = { type = "string" } end
+      tools[#tools + 1] = {
+        tool = { name = name, description = description, inputSchema = Mcp.object_schema(properties) },
+        call = function(_: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+          return Mcp.result({ name .. ": nothing found" })
+        end,
+      }
+    end
+  end
+  -- It is named for the directory of its data, which is its name in the config, as a real server names itself.
+  local named = (argv[1] or ""):match("([^/]+)/[^/]*$") or "server"
+  assert(Server.new{ info = { name = named, version = "1" }, tools = tools }:serve_stdio())
+  return 0
+end

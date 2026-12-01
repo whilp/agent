@@ -1,0 +1,9 @@
+{
+  "prompt": "Write to answer.txt the five largest .tl files under cosmic/ by line count, as `wc -l` counts lines: one `count path` per line, such as `412 cosmic/x.tl` (path from this directory), largest first, ties by path.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - largest < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

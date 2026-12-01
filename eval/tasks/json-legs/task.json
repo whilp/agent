@@ -1,0 +1,10 @@
+{
+  "prompt": "ci/capabilities.json has a `legs` object of arrays of strings. For each leg, count its strings that start `program:`. Write to answer.txt one `count leg` per line, such as `7 linux-x`, most first, ties by name.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - json-legs < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  },
+  "held": true
+}

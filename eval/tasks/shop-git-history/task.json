@@ -1,0 +1,10 @@
+{
+  "prompt": "This tree is a git repository. Write answer.txt: the subject (first line of the message) of each commit on the current branch that changed money.tl, newest first, one a line.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - < \"$FILES/truth.tl\"",
+  "setup": "\"$TOOL\" - < \"$FILES/../shop-git-commit/shop.tl\"",
+  "fixture": "../../testdata/shop",
+  "env": {
+    "FILES": "../../testdata/files/shop-git-history"
+  }
+}

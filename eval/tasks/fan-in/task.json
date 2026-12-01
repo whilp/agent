@@ -1,0 +1,9 @@
+{
+  "prompt": "For each .tl file directly in cosmic/ (not in a subdirectory, and not ending in _test.tl), say cosmic/<x>.tl, count the other .tl files anywhere under cosmic/ that hold the text `require(\"cosmic.<x>\")`. Write to answer.txt the ten with the most, as `count cosmic.<x>`, such as `31 cosmic.x`, most first, ties by name.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - fan-in < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

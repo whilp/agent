@@ -1,0 +1,3 @@
+search_docs	Pages whose text holds the words.	query
+get_page	One page's text.	id
+list_spaces	The wiki's spaces.	

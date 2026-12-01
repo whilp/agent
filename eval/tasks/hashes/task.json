@@ -1,0 +1,9 @@
+{
+  "prompt": "Write to answer.txt the SHA-256 of each .md file directly in doc/guides/ (not in a subdirectory), as `sha256sum` prints it (`<hex>  doc/guides/x.md`), one a line, sorted by path.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - hashes < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

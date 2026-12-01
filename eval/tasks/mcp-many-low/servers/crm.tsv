@@ -1,0 +1,4 @@
+list_contacts	A page of the contacts.	cursor
+get_contact	One contact: name, email, company.	id
+search_contacts	Contacts whose name or company holds the words.	query
+list_deals	A page of the deals, by stage.	cursor,stage

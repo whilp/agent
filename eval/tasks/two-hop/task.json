@@ -1,0 +1,9 @@
+{
+  "prompt": "Take each distinct module cosmic/agent/init.tl names as `require(\"cosmic.<...>\")`. Its file is cosmic/<the name's parts as directories>.tl, or .../init.tl where that is missing (cosmic.agent.tools is cosmic/agent/tools.tl). Write to answer.txt each module's line count, as `wc -l` counts, as `count module`, the module's whole name as init.tl writes it (`120 cosmic.agent.tools`), most first, ties by name.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - two-hop < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

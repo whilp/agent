@@ -1,5 +1,5 @@
 --- `cosmic eval run --replay` end to end: the tasks of eval/tasks run through the tool's own serve lines and `agent
---- rpc`, each turn answered by the stand-in API from the task's replay.jsonl, then graded and kept in runs.db.
+--- rpc`, two at once (--jobs), each turn answered by the stand-in API from the task's replay.jsonl, then graded and kept in runs.db.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -19,14 +19,15 @@ local function test_a_replay_round_passes_and_reports(tmp: string)
     return (assert(Child.run(started.argv, started.options)))
   end
   local tasks = assert(Fs.absolute("eval/tasks"))
-  local ran = eval({ "eval", "run", "--tasks", tasks, "--replay", "--out", out, "--round", "r",
-    "--serve=--sandbox off" })
+  local only = "count-txt,refused-then-fixed"
+  local ran = eval({ "eval", "run", "--tasks", tasks, "--task", only, "--replay", "--out", out, "--round", "r",
+    "--serve=--sandbox off", "--jobs", "2" })
   local said = tostring(ran.stdout) .. tostring(ran.stderr)
   assert(ran.code == 0, said)
   assert(said:find("pass count-txt #1", 1, true) ~= nil and said:find("pass refused-then-fixed #1", 1, true) ~= nil, said)
-  assert(said:find("(1 refused)", 1, true) ~= nil, said)
+  assert(said:find("(1 refused)", 1, true) ~= nil and said:find("round r: 0 failed", 1, true) ~= nil, said)
   -- A round goes on where it ended: nothing is left to run.
-  local again = eval({ "eval", "run", "--tasks", tasks, "--replay", "--out", out, "--round", "r" })
+  local again = eval({ "eval", "run", "--tasks", tasks, "--task", only, "--replay", "--out", out, "--round", "r" })
   assert(again.code == 0 and (again.stdout or ""):find("pass ", 1, true) == nil, tostring(again.stdout))
   local report = eval({ "eval", "report", "--out", out })
   local text = tostring(report.stdout)

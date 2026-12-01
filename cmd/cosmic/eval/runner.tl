@@ -36,6 +36,8 @@ local record Runner
     env: {string: string}
     --- The stand-in API's URL, for a replay run; nil for the real one.
     base_url?: string
+    --- The round's `--fixture`, for a task whose `tree` is "round".
+    fixture?: string
   end
 
   --- What a run's events tell of it.
@@ -147,8 +149,13 @@ local function trimmed(text: string): string
 end
 
 --- Runs the `sh -c` command `command` in `cwd`: its exit code and its output.
+--- The shell of the commands: bash where it is there, as the tasks were written for it.
+local function shell_path(): string
+  return if Fs.stat("/bin/bash") ~= nil then "/bin/bash" else "/bin/sh" end
+end
+
 local function shell(command: string, cwd: string, env: {string: string}, seconds: integer): integer, string, string
-  local got, why = Child.run({ "/bin/sh", "-c", command }, { cwd = cwd, env = env, stdout = "capture",
+  local got, why = Child.run({ shell_path(), "-c", command }, { cwd = cwd, env = env, stdout = "capture",
     stderr = "capture", timeout_ns = Clock.seconds(seconds) })
   if got == nil then return 127, "", tostring(why) end
   return got.code or 128, got.stdout or "", got.stderr or ""
@@ -157,6 +164,10 @@ end
 --- A copy of the task's fixture at `to` (an empty directory where it has none), with its setup run in it. "" or why.
 local function lay(a: Runner.Ask, to: string, env: {string: string}): string
   local fixture = a.task.fixture
+  if a.task.round_tree then
+    fixture = a.fixture
+    if fixture == nil then return "the task starts from the round's tree: give --fixture" end
+  end
   if fixture ~= nil then
     local ok, why = Fs.copy_tree(fixture, to)
     if not ok then return "copying the fixture: " .. tostring(why) end
@@ -243,7 +254,9 @@ function Runner.run(a: Runner.Ask): Runner.Result
     Runner.add(t, line)
   end
   local began = Clock.monotonic_ns()
+  local stop_site: function() = function() end
   local function done(pass: boolean, why: string, session: integer): Runner.Result
+    stop_site()
     assert(Fs.write(transcript, table.concat(kept, "\n") .. (if #kept > 0 then "\n" else "" end)))
     if pass and #t.failed > 0 then pass, why = false, "a turn failed: " .. t.failed[1] end
     return { pass = pass, why = why, seconds = (Clock.monotonic_ns() - began) / 1e9, tally = t, session = session,
@@ -257,22 +270,32 @@ function Runner.run(a: Runner.Ask): Runner.Result
   end
   env["HOME"] = home
   env["XDG_DATA_HOME"], env["XDG_CONFIG_HOME"], env["XDG_STATE_HOME"] = nil, nil, nil
-  env["TOOL"], env["TASK"] = a.tool, a.task.dir
   local base_url = a.base_url
   if base_url ~= nil then
     env["ANTHROPIC_BASE_URL"] = base_url
     env["ANTHROPIC_API_KEY"] = "sk-eval-replay"
     env["OPENROUTER_API_KEY"] = nil
   end
+  -- The commands' variables, which the session is not given: they name the task's files.
   local graded: mut {string: string} = {}
   for k, v in pairs(env) do
     graded[k] = v
+  end
+  for k, v in pairs(a.task.env) do
+    graded[k] = v
+  end
+  graded["TOOL"], graded["TASK"] = a.tool, a.task.dir
+  local first_server, site = a.task.servers[1], a.task.site
+  if first_server ~= nil then
+    graded["DATA"] = first_server.data
+  elseif site ~= nil then
+    graded["DATA"] = site.data
   end
   -- The truth first, from an untouched copy.
   local expected: string? = nil
   local truth = a.task.truth
   if truth ~= nil then
-    local laid = lay(a, truth_dir, env)
+    local laid = lay(a, truth_dir, graded)
     if laid ~= "" then return done(false, "truth: " .. laid, 0) end
     graded["TREE"] = truth_dir
     local code, out, err = shell(truth, truth_dir, graded, 300)
@@ -282,14 +305,64 @@ function Runner.run(a: Runner.Ask): Runner.Result
     expected = trimmed(out)
     local _, _ = Fs.remove_tree(truth_dir)
   end
-  local laid = lay(a, tree, env)
+  local laid = lay(a, tree, graded)
   if laid ~= "" then return done(false, laid, 0) end
+  local extra: mut {string} = {}
+  -- The task's MCP servers, laid out beside the run, outside the tree the session may read.
+  if #a.task.servers > 0 then
+    local servers: mut {string: Json.Value} = {}
+    for _, one in ipairs(a.task.servers) do
+      local own = a.dir .. "/mcp/" .. one.name
+      assert(Fs.mkdirs(own))
+      assert(Fs.write(own .. "/server.tl", assert(Fs.read(one.source))))
+      assert(Fs.write(own .. "/data.tsv", assert(Fs.read(one.data))))
+      local entry: mut {string: Json.Value} = {
+        command = Json.array({ a.tool, "--standalone", own .. "/server.tl", own .. "/data.tsv" }),
+        policy = { grants = Json.array({ { path = own, letters = "r" } }) },
+      }
+      local about = one.about
+      if about ~= nil then entry["description"] = about end
+      servers[one.name] = entry
+    end
+    assert(Fs.write(a.dir .. "/mcp/mcp.json", assert(Json.encode({ servers = servers }))))
+    extra[#extra + 1] = "--mcp"
+    extra[#extra + 1] = a.dir .. "/mcp/mcp.json"
+  end
+  -- The task's web API, at a loopback port the session may connect to.
+  local url: string? = nil
+  if site ~= nil then
+    local own = a.dir .. "/site"
+    assert(Fs.mkdirs(own))
+    assert(Fs.write(own .. "/site.tl", assert(Fs.read(site.source))))
+    assert(Fs.write(own .. "/data.tsv", assert(Fs.read(site.data))))
+    local started, start_why = Child.start({ a.tool, "--standalone", own .. "/site.tl", own .. "/data.tsv", own .. "/port" },
+      { cwd = own, env = env, stdout = "capture", stderr = "capture", timeout_ns = Child.FOREVER })
+    if started == nil then
+      return done(false, "the web API did not start: " .. tostring(start_why), 0)
+    end
+    stop_site = function() local _, _ = started:close() end
+    local deadline = Clock.monotonic_ns() + Clock.seconds(60)
+    while url == nil and Clock.monotonic_ns() < deadline do
+      local port, _ = Fs.read(own .. "/port")
+      if port ~= nil and port:match("^%d+$") ~= nil then
+        url = "http://127.0.0.1:" .. port
+        extra[#extra + 1] = "--connect"
+        extra[#extra + 1] = "127.0.0.1:" .. port
+      else
+        local _, _ = Clock.sleep(Clock.ms(20))
+      end
+    end
+    if url == nil then return done(false, "the web API did not serve in time", 0) end
+  end
   -- The lines the tool's serve starts sessions with.
   local serve: mut {string} = { a.tool, "agent", "serve", "--lines" }
   for _, w in ipairs(a.serve) do
     serve[#serve + 1] = w
   end
   for _, w in ipairs(a.task.serve) do
+    serve[#serve + 1] = w
+  end
+  for _, w in ipairs(extra) do
     serve[#serve + 1] = w
   end
   local got, lines_why = Child.run(serve, { cwd = tree, env = env, stdout = "capture", stderr = "capture",
@@ -312,9 +385,12 @@ function Runner.run(a: Runner.Ask): Runner.Result
   else
     line = Lines.start(child_line, { config = a.task.config, under = meta })
   end
-  local prompts: mut {string} = { a.task.prompt }
+  local function with_url(text: string): string
+    return if url ~= nil then (text:gsub("{url}", url)) else text end
+  end
+  local prompts: mut {string} = { with_url(a.task.prompt) }
   local follow = a.task.follow_up
-  if follow ~= nil then prompts[#prompts + 1] = follow end
+  if follow ~= nil then prompts[#prompts + 1] = with_url(follow) end
   local session, drive_why = drive(line, tree, env, prompts, a.timeout, keep)
   if session == 0 or drive_why ~= "" then return done(false, drive_why, session) end
   graded["TREE"] = tree

@@ -1,0 +1,9 @@
+{
+  "prompt": "Write to answer.txt every line of the .tl files under cosmic/ that holds `TODO`, as `path:line`, such as `cosmic/x.tl:12` (path from this directory, line numbered from 1), one a line, sorted by path, then by line.",
+  "check": "cat answer.txt",
+  "truth": "\"$TOOL\" - todos < \"$SHARED/truth.tl\"",
+  "tree": "round",
+  "env": {
+    "SHARED": "../../testdata/files/truth"
+  }
+}

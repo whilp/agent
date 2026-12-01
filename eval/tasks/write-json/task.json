@@ -1,0 +1,6 @@
+{
+  "prompt": "Write dirsjson.tl in this directory: a cosmic program (Teal, checked) that takes a directory as its first argument and prints one line of JSON: an array with an object for each directory directly inside it, in order of path, each with `name` (the path as the argument and the name joined by `/`, such as `cosmic/web`) and `files` (how many .tl files lie under that directory, at any depth, as a number). Compact: no spaces, the keys of an object sorted (`files` first). Such as `[{\"files\":40,\"name\":\"cosmic/web\"}]`. It must pass `cosmic --standalone --check dirsjson.tl`.",
+  "check": "$TOOL --standalone --check dirsjson.tl > /dev/null 2>&1 && $TOOL --standalone dirsjson.tl cosmic",
+  "truth": "printf '['; sep=''; for d in $(find cosmic -mindepth 1 -maxdepth 1 -type d | sort); do printf '%s{\"files\":%s,\"name\":\"%s\"}' \"$sep\" \"$(find $d -name '*.tl' | wc -l)\" \"$d\"; sep=','; done; printf ']\\n'",
+  "tree": "round"
+}

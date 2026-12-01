@@ -1,0 +1,64 @@
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Mcp = require("cosmic.mcp")
+local Server = require("cosmic.mcp.server")
+
+local PAGE <const> = 25
+
+return function(argv: {string}): integer
+  local text, why = Fs.read(argv[1] or "")
+  if text == nil then error("inventory: the data: " .. tostring(why)) end
+  local order: mut {{string: Json.Value}} = {}
+  local by_id: mut {string: {string: Json.Value}} = {}
+  for line in text:gmatch("[^\n]+") do
+    local id, name, category, price, stock = line:match("^([^\t]+)\t([^\t]+)\t([^\t]+)\t(%d+)\t(%d+)$")
+    if id ~= nil and name ~= nil and category ~= nil and price ~= nil and stock ~= nil then
+      order[#order + 1] = { id = id, name = name }
+      by_id[id] = { id = id, name = name, category = category, price_cents = assert(math.tointeger(tonumber(price))),
+        stock = assert(math.tointeger(tonumber(stock))) }
+    end
+  end
+  local server = Server.new{
+    info = { name = "inventory", version = "1" },
+    tools = { {
+      tool = { name = "list_items", description = "A page of the items, " .. tostring(PAGE) .. " at most, by id: " ..
+          "each one's id and name, and `next`, the cursor of the page after it, which the last page has not.",
+        inputSchema = Mcp.object_schema({ cursor = { type = "string", description = "The page's cursor, " ..
+          "from the page before; none for the first" } }),
+        outputSchema = Mcp.object_schema({ items = { type = "array", items = Mcp.object_schema({
+          id = { type = "string" }, name = { type = "string" } }, { "id", "name" }) },
+          next = { type = "string" } }, { "items" }) },
+      call = function(args: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+        local cursor = args["cursor"]
+        local first = 1
+        if cursor is string then
+          local at = math.tointeger(tonumber(cursor))
+          if at == nil or at < 1 then return Mcp.result({ "list_items: no such cursor: " .. cursor }, true) end
+          first = at
+        end
+        local page: mut {Json.Value} = {}
+        for i = first, math.min(first + PAGE - 1, #order) do
+          local item = order[i]
+          if item ~= nil then page[#page + 1] = item end
+        end
+        local out: mut {string: Json.Value} = { items = Json.array(page) }
+        if first + PAGE <= #order then out["next"] = tostring(first + PAGE) end
+        return Mcp.structured(out)
+      end,
+    }, {
+      tool = { name = "get_item", description = "One item: its id, name, category, price in cents and stock.",
+        inputSchema = Mcp.object_schema({ id = { type = "string" } }, { "id" }),
+        outputSchema = Mcp.object_schema({ id = { type = "string" }, name = { type = "string" },
+          category = { type = "string" }, price_cents = { type = "integer" }, stock = { type = "integer" } },
+          { "id", "name", "category", "price_cents", "stock" }) },
+      call = function(args: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+        local item = by_id[tostring(args["id"])]
+        if item == nil then return Mcp.result({ "no item " .. tostring(args["id"]) }, true) end
+        return Mcp.structured(item)
+      end,
+    } },
+  }
+  assert(server:serve_stdio())
+  return 0
+end

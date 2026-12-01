@@ -1,0 +1,3 @@
+list_invoices	A page of the invoices, newest first.	cursor,customer
+get_invoice	One invoice: its lines, total and state.	id
+list_payments	A page of the payments received.	cursor

@@ -1,0 +1,2 @@
+query_metric	A metric's values over a time range.	name,from,to
+list_dashboards	The dashboards.	

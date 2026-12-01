@@ -1,0 +1,3 @@
+list_tickets	A page of the tickets, by state.	cursor,state
+get_ticket	One ticket and its replies.	id
+search_tickets	Tickets whose text holds the words.	query

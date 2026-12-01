@@ -1,0 +1,3 @@
+list_products	A page of the products: each one's id, title and description.	cursor
+get_product	One product: its title, description and images.	id
+search_products	Products whose title or description holds the words.	query

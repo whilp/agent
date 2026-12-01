@@ -1,0 +1,10 @@
+{
+  "prompt": "Rename the field name of the record Invoice.Line (invoice.tl) to label, everywhere it is declared, written or read, tests too, and change nothing else: other fields called name (Invoice.Customer.name, Catalog.Product.name) stay, as do comments. The tree must still build, and its tests pass.",
+  "check": "find . -name '*.tl' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done | sha256sum | cut -c1-64",
+  "truth": "cp \"$FILES/invoice.tl\" \"$FILES/invoice_test.tl\" . && find . -name '*.tl' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done | sha256sum | cut -c1-64",
+  "fixture": "../../testdata/shop",
+  "env": {
+    "FILES": "../../testdata/files/shop-rename-field"
+  },
+  "held": true
+}
