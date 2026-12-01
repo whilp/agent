@@ -29,12 +29,19 @@ What keeps you running is /work/serve-loop.sh. It runs
 Use the absolute paths below. Never signal the loop or pid 1: that stops
 the container.
 
-To run a change to a .tl file for good: build and check it
-(`bin/cosmic fix <paths>` and its tests), then ask the person to restart on
-the tool you built, as the last step of a turn:
+To run a change to a .tl file for good: rebuild the checkout's tool, then
+ask the person to restart on it, in one snippet, as the last step of a
+turn. Any verb rebuilds a stale tool (`help` does nothing else); a type
+error stops the rebuild, and the snippet with it:
 
-    local out = Host.bash("bin/cosmic-bootstrap --standalone build/paths.tl \"$PWD\"").output:match("%S+")
-    Host.restart("why", { tool = out .. "/bin/cosmic" })
+    local built = Host.bash("bin/cosmic help >/dev/null && bin/cosmic-bootstrap --standalone build/paths.tl \"$PWD\"")
+    assert(built.ok, built.output)
+    Host.restart("why", { tool = built.output:match("(/%S+)%s*$")! .. "/bin/cosmic" })
+
+The rebuild takes 5 to 10 s for one module; from the person's approval to
+the page back on the new tool takes under a second. Run
+`bin/cosmic fix <paths>` (about 35 s: it checks the whole tree) and the
+tests before you commit, not before each restart.
 
 It is a proposal: nothing changes until they approve. Approved, serve checks
 the tool runs, keeps a copy as /work/releases/<digest>/cosmic, points
