@@ -41,14 +41,6 @@ local record Config
     mut role?: string
   end
 
-  --- What [`Config.of_flags`] reads: the settings the flags name, and the words that name none.
-  record Parsed
-    --- The settings.
-    settings: Config.Settings
-    --- The other words, in order.
-    rest: {string}
-  end
-
   --- The most bytes of a kept config.
   MAX: integer
 
@@ -270,58 +262,6 @@ function Config.flags(c: Config.Settings): {string}
   if c.mcp ~= nil then put("--mcp", c.mcp) end
   if c.role ~= nil then put("--role", c.role) end
   return out
-end
-
---- The config that the flags `argv` (words as the command line has them, after the verb) set, and the words
---- that are not of a setting, in order.
-function Config.of_flags(argv: {string}): Config.Parsed
-  local c: Config.Settings = {}
-  local rest: mut {string} = {}
-  local connect: mut {string} = {}
-  local grants: mut {string} = {}
-  local i = 1
-  while i <= #argv do
-    local word = argv[i] or ""
-    i = i + 1
-    local name, inline = word:match("^(%-%-[%w-]+)=(.*)$")
-    name = name or word
-    local function value(): string?
-      if inline ~= nil then return inline end
-      local next_word = argv[i]
-      if next_word ~= nil then i = i + 1 end
-      return next_word
-    end
-    if name == "--model" then
-      c.model = value()
-    elseif name == "--effort" then
-      c.effort = value()
-    elseif name == "--sandbox" then
-      c.sandbox = value()
-    elseif name == "--network" then
-      c.network = true
-    elseif name == "--commands" then
-      c.commands = true
-    elseif name == "--connect" then
-      local v = value()
-      if v ~= nil then connect[#connect + 1] = v end
-    elseif name == "--grant" then
-      local v = value()
-      if v ~= nil then grants[#grants + 1] = v end
-    elseif name == "--modules" then
-      c.modules = value()
-    elseif name == "--budget" then
-      c.budget = value()
-    elseif name == "--mcp" then
-      c.mcp = value()
-    elseif name == "--role" then
-      c.role = value()
-    else
-      rest[#rest + 1] = word
-    end
-  end
-  if #connect > 0 then c.connect = connect end
-  if #grants > 0 then c.grants = grants end
-  return { settings = c, rest = rest }
 end
 
 --- The flags of a setting, by field, with whether each takes a value: what [`Config.apply`] drops from a command

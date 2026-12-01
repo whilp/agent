@@ -40,14 +40,10 @@ local function test_a_default_is_checked_as_a_config_is()
   assert(not ok and why:find("no default", 1, true) ~= nil, why)
 end
 
-local function test_flags_and_config_go_both_ways()
+local function test_a_config_is_written_as_flags()
   local c: Config.Settings = { model = "sonnet", sandbox = "read", network = true, connect = { "a:1", "b:2" }, commands = true, budget = "cost=1" }
   local flags = Config.flags(c)
   assert(table.concat(flags, " ") == "--model sonnet --sandbox read --network --connect a:1 --connect b:2 --commands --budget cost=1")
-  local parsed = Config.of_flags({ "--sandbox=write", "--port", "9", "--grant", "/x:w", "--network", "--new" })
-  local back = parsed.settings
-  assert(back.sandbox == "write" and back.network == true and back.grants![1] == "/x:w")
-  assert(table.concat(parsed.rest, " ") == "--port 9 --new")
 end
 
 local function test_what_a_change_widens()
@@ -68,7 +64,6 @@ local function test_a_role_is_kept_as_json_and_flags_and_restarts()
   local text = assert(Config.encode({ role = "tutorial" }))
   assert(text == '{"role":"tutorial"}' and assert(Config.decode(text)).role == "tutorial", text)
   assert(table.concat(Config.flags({ role = "tutorial" }), " ") == "--role tutorial")
-  assert(Config.of_flags({ "--role", "tutorial" }).settings.role == "tutorial")
   assert(table.concat(Config.apply({ "rpc", "--role", "x" }, { role = "tutorial" }), " ") == "rpc --role tutorial")
   assert(Config.restarts({}, { role = "tutorial" }) and #Config.widens({}, { role = "tutorial" }) == 0)
   local bad, why = Config.encode({ role = "no such" })
