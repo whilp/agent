@@ -1,5 +1,5 @@
 --- `cosmic agent` as the build registers it: [`cmd.cosmic.agent`] with what only the build carries, the formatter
---- ([`build.fix`]), the worker that checks and runs snippets ([`build.agent_worker`]) and the terminal relay
+--- ([`build.fix`]), the snippet checker of the worker that runs snippets ([`build.check`]) and the terminal relay
 --- ([`build.term_relay`]).
 
 local Cli = require("cmd.cosmic.agent")
@@ -28,9 +28,34 @@ end
 
 local KIT <const>: Cli.Kit = {
   format = laid_out,
-  -- Required here alone, since it brings the checker.
-  worker = function(modules?: {string}): integer
-    return require("build.agent_worker").main(modules)
+  -- Required here alone, since it brings the checker; the worker hands it what a snippet may load.
+  check = function(options: Cli.CheckerOptions): (Cli.Checker?, string)
+    local Check = require("build.check")
+    local words = options.words
+    local c, why = Check.new({ loads = options.loads, teal = options.teal, allow = options.allow, prelude = options.prelude,
+      words = { own = words.own, flag = words.flag, check = words.check } })
+    if c == nil then return nil, why end
+    local checker = c
+    -- The last snippet as the checker made it: its load reads the Lua of the tree's modules it holds.
+    local last: Check.Made? = nil
+    return {
+      name = Check.NAME,
+      snippet = function(code: string): Cli.Made
+        local made = Check.snippet(checker, code)
+        last = made
+        return { lua = made.lua, lines = made.lines, fixed = made.fixed }
+      end,
+      file = function(path: string, text: string): {string}
+        return Check.file(checker, path, text)
+      end,
+      load = function(made: Cli.Made, values: {string: {string: Cli.Call}}): Cli.Main?, string
+        local held = last
+        if held == nil or held.lua ~= made.lua then
+          return nil, "the snippet was not the one last checked"
+        end
+        return Check.load(checker, held, values)
+      end,
+    }, ""
   end,
   relay = TermRelay.run,
 }

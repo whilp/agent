@@ -31,6 +31,7 @@ local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Worker = require("cosmic.agent.worker")
+local type SnippetWorker = require("cmd.cosmic.agent.worker")
 
 local record Base
   --- What the build gives the agent, which cosmic itself does not carry: the formatter, the checker and the
@@ -38,8 +39,9 @@ local record Base
   record Kit
     --- A run call's code laid out as `cosmic fix` lays out a Teal file, or nil where the formatter refuses it.
     format: function(code: string): string?
-    --- Runs `cosmic agent worker`, the process the run tool sends its snippets to, with the modules it may load.
-    worker: function(modules?: {string}): integer
+    --- The snippet checker `cosmic agent worker` checks the run tool's snippets with ([`build.check`]), made of its
+    --- options: nil and why where it cannot be made.
+    check: function(options: SnippetWorker.CheckerOptions): (SnippetWorker.Checker?, string)
     --- Runs `argv` with `opts` on a pty of its own, relaying this terminal to it.
     relay: function(argv: {string}, opts: Child.Options): Child.Result?, string
   end

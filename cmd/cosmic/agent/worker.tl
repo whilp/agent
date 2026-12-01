@@ -1,8 +1,8 @@
 --- `cosmic agent worker`: the process that runs cosmic agent's `run` tool. The agent starts one a session, under the
 --- sandbox its tools are held to, when the model first calls `run`, and sends it one snippet of Teal after another. It
---- checks each with a checker that lives as long as it does ([`Pipeline.kept_alone`]), so what a snippet lowers of the
---- standard library is not lowered again for the next, and runs the snippet only where the checker passes it: a snippet
---- is checked as `cosmic -e` checks a chunk, and reaches only `cosmic.*`.
+--- checks each with the snippet checker its caller hands it ([`build.check`], which lives as long as the worker does), and
+--- runs the snippet only where the checker passes it: a snippet is checked as `cosmic -e` checks a chunk, and reaches only
+--- `cosmic.*`.
 ---
 --- It reads requests, one JSON object a line, on standard input, and responds to each with one response line on standard output:
 ---
@@ -39,29 +39,65 @@
 --- the first snippet that requires it, the worker asks the agent for the server's tools, and the checker reads the
 --- module's types from then on. A server whose tools cannot be listed refuses the snippet.
 
-local Driver = require("build.driver")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Host = require("cosmic.agent.host")
 local Json = require("cosmic.json")
-local Markers = require("build.markers")
 local McpModule = require("cosmic.agent.mcp_module")
-local Nearby = require("build.nearby")
-local Pipeline = require("build.pipeline")
-local Rewrite = require("lang.rewrite")
 local Poll = require("cosmic.poll")
 local Worker = require("cosmic.agent.worker")
-local Store = require("cosmic.store")
-local StandardText = require("build.standard_text")
 local String = require("cosmic.string")
-local standalone = require("build.standalone")
 local sys = require("cosmic.sys")
 
 local record worker
-  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not start.
-  --- `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where nil.
-  main: function(modules?: {string}): integer
+  --- A function of an MCP server's module, as it runs: what the snippet's checker reads as the tool's own types.
+  type Call = function(arguments?: {string: Json.Value}): Json.Value
+  type Main = function(...: any): (any...)
+
+  --- A snippet as the checker made it ([`build.check`]'s Made): its Lua where the checker passed it (nil where it
+  --- refused it), the checker's lines, and what rewrites fixed; `load` takes it back.
+  record Made
+    lua?: string
+    lines: {string}
+    fixed: {string}
+  end
+
+  --- What the worker checks snippets with: [`build.check`]'s checker, as the verb makes it. The worker requires no module
+  --- of build/, so it is only the calls it makes.
+  record Checker
+    --- The name each snippet is checked and run as.
+    name: string
+    snippet: function(code: string): worker.Made
+    --- The checker's lines of a file of a tree ([`Host.check`]).
+    file: function(path: string, text: string): {string}
+    --- The chunk of a snippet that passed, with `require` of each MCP module in `values` giving its table.
+    load: function(made: worker.Made, values: {string: {string: worker.Call}}): worker.Main?, string
+  end
+
+  --- How a refusal names the agent's own things.
+  record Words
+    own: {string}
+    flag: string
+    check: function(file: string): string
+  end
+
+  --- What [`worker.main`] makes its checker of: what a snippet may load, the Teal of the MCP modules (which the worker
+  --- adds to as snippets require them), and the agent's own modules and words.
+  record CheckerOptions
+    loads: {string}
+    teal: {string: string}
+    allow: function(name: string): boolean
+    prelude: {{string}}
+    words: worker.Words
+  end
+
+  --- `cosmic agent worker`: responds to requests on standard input until it ends. 0 at its end, 1 where it could not
+  --- start. `modules` is what a snippet may load code from ([`Worker.Options`] `modules`), [`Worker.MODULES`] where
+  --- nil; `make` makes the checker of its options, or says why it could not.
+  main: function(modules: {string}, make: function(options: worker.CheckerOptions): (worker.Checker?, string)): integer
 end
+
+local type Call = worker.Call
 
 --- A response line, as it is sent.
 local type Answer = {string: Json.Value}
@@ -76,12 +112,6 @@ end
 --- The most bytes of the JSON of what a snippet returned a response line holds: well within the line of 1MB the agent reads a
 --- response line in, escaped.
 local MAX_OUTPUT <const> = Worker.OUTPUT_BYTES
-
---- The name each snippet is checked and run as.
-local SNIPPET <const> = "run.tl"
-
---- The most rounds of the checker's rewrites a refused snippet is given ([`lang.rewrite`]).
-local ROUNDS <const> = 4
 
 local function failed(id: Json.Value, why: string): Answer
   return { id = id, error = why }
@@ -308,24 +338,6 @@ local record Modules
   values: mut {string: {string: Call}}
 end
 
---- What a snippet may load code from, and the checker that knows what it loaded.
-local record Loading
-  --- Whether it may require the standard library's modules (`cosmic.*`).
-  cosmic: boolean
-  --- The trees whose modules it may require ([`build.nearby`]).
-  roots: {string}
-  --- The modules of those trees the checker read, by module ([`Pipeline.Options.nearby`]).
-  found: mut {string: Pipeline.Nearby}
-  --- The MCP servers' modules and the standard library, without the trees: what [`Host.check`] reads beside trees of
-  --- its own, so its reads leave `found` as the snippets' checker left it.
-  carried: Driver.Provider
-  options: Pipeline.Options
-  mut kept: Pipeline.Kept
-end
-
---- A function of an MCP server's module, as it runs: what the snippet's checker reads as the tool's own types.
-local type Call = function(arguments?: {string: Json.Value}): Json.Value
-
 --- `result` as the table a snippet reads as a [`Host.Result`].
 local function result_value(result: Host.Result): Json.Value
   local content: mut {Json.Value} = {}
@@ -371,14 +383,14 @@ end
 --- Makes the module of each MCP server `code` requires that `modules` lacks ([`cosmic.agent.mcp_module`]), of the tools
 --- the server lists now, so the snippet's `require` returns it. Returns nil, or the line of why a server's could not be made, which
 --- refuses the snippet.
-local function provide(modules: Modules, code: string): string?
+local function provide(modules: Modules, code: string, name: string): string?
   for server in code:gmatch("require%s*%(?%s*[\"']mcp%.([%w_]+)[\"']") do
     local module = "mcp." .. server
     if modules.teal[module] == nil then
       local tools: {{string: Json.Value}} = {}
       local listed, why = pcall(function() tools = Host.tools(server) end)
       if not listed then
-        return SNIPPET .. ": require(" .. Json.quote(module) .. "): " .. (tostring(why):gsub("^[^:\n]+:%d+: ", ""))
+        return name .. ": require(" .. Json.quote(module) .. "): " .. (tostring(why):gsub("^[^:\n]+:%d+: ", ""))
       end
       local made = McpModule.made(server, tools)
       modules.teal[module] = made.teal
@@ -389,117 +401,10 @@ local function provide(modules: Modules, code: string): string?
 end
 
 --- The modules a snippet may use with no require that are the agent's own, each by the name it is given (the standard
---- library's, `Fs` and `Json` among them, are bound by the checker: [`Pipeline.implied`]): where a snippet reads a field of one
---- ([`Host.read`], `Fs:...`), the require goes before its first line, on that line, so the lines the checker tells of
---- stay the snippet's own.
+--- library's, `Fs` and `Json` among them, are bound by the checker): where a snippet reads a field of one
+--- ([`Host.read`]), the require goes before its first line, on that line, so the lines the checker tells of stay the
+--- snippet's own.
 local PRELUDE <const>: {{string}} = { { "Host", "cosmic.agent.host" } }
-
---- Whether `code` binds `name` itself, as a local (`local Json = ...`, `local A, Json = ...`) or a local function.
-local function binds(code: string, name: string): boolean
-  for names in code:gmatch("%f[%w_]local%s+([%w_,%s]-)%s*[=<:\n]") do
-    if (", " .. names .. ","):find("[,%s]" .. name .. "%s*,") ~= nil then return true end
-  end
-  return code:find("%f[%w_]local%s+function%s+" .. name .. "%f[^%w_]") ~= nil
-end
-
---- The requires of each [`PRELUDE`] module `code` reads a field of and does not bind itself (each it reads, where
---- `whole`), on one line: "" where it reads none.
-local function prelude_of(code: string, whole?: boolean, cosmic?: boolean): string
-  local bound: mut {string} = {}
-  for _, entry in ipairs(PRELUDE) do
-    local name, module = entry[1] or "", entry[2] or ""
-    -- Host is the agent's own; the others are the standard library's, which a snippet may be let load none of.
-    local let = cosmic ~= false or name == "Host"
-    if let and code:find("%f[%w_]" .. name .. "%s*[%.:]") ~= nil and (whole == true or not binds(code, name)) then
-      bound[#bound + 1] = "local " .. name .. " = require(\"" .. module .. "\") "
-    end
-  end
-  -- A snippet that begins with `(`, past a comment even, would be read as a call of the last require: `do end` ends
-  -- the prelude first.
-  if #bound > 0 then bound[#bound + 1] = "do end " end
-  return table.concat(bound)
-end
-
---- `lines` with a column of line 1 told as the snippet's own, `width` bytes of prelude before it taken off.
-local function unshifted(lines: {string}, width: integer): {string}
-  local out: mut {string} = {}
-  for _, line in ipairs(lines) do
-    local column, rest = line:match("^run%.tl:1:(%d+):(.*)$")
-    local at = math.tointeger(tonumber(column))
-    local told = if at ~= nil and rest ~= nil and at > width then
-      "run.tl:1:" .. tostring(at - width) .. ":" .. rest else line end
-    -- A place the message names on line 1 is the snippet's too.
-    out[#out + 1] = told:gsub("declared at 1:(%d+)", function(c: string): string
-      local n = math.tointeger(tonumber(c)) or 0
-      return "declared at 1:" .. tostring(if n > width then n - width else n end)
-    end)
-  end
-  return out
-end
-
---- The edits of `made`, a refusal of a text with `width` bytes of prelude before the snippet, as places of the snippet:
---- an edit within the prelude is left out.
-local function edits_of(made: Pipeline.Alone, width: integer): {Rewrite.Edit}
-  local out: mut {Rewrite.Edit} = {}
-  for _, e in ipairs(made.edits or {}) do
-    if e.offset > width then
-      out[#out + 1] = { code = e.code, y = e.y, x = if e.y == 1 then e.x - width else e.x end, offset = e.offset - width,
-        length = e.length, before = e.before, after = e.after, text = e.text }
-    end
-  end
-  return out
-end
-
---- What `kept` made of `code` and its prelude ([`prelude_of`]). Where the snippet binds a name of the prelude itself,
---- the prelude without it, else the whole one, else the refusal of the first. Otherwise, where that is refused and the
---- snippet alone is not, the snippet alone; where both are, the refusal of the one with the prelude, unless it tells
---- of a name the prelude declares (`declared at 1:C`, C within the prelude). A refusal's edits are the snippet's.
-local function snippet_check(kept: Pipeline.Kept, code: string, cosmic: boolean): Pipeline.Alone
-  local prelude = prelude_of(code, false, cosmic)
-  local whole = prelude_of(code, true, cosmic)
-  -- [`binds`] reads no comment or string apart: where it takes one for a binding and the snippet is refused for it,
-  -- the whole prelude is tried.
-  if whole ~= prelude then
-    local fewer = kept:check(prelude .. code, not cosmic)
-    if fewer.code ~= nil then return fewer end
-    local all = kept:check(whole .. code, not cosmic)
-    if all.code ~= nil then return all end
-    return { code = nil, lines = unshifted(fewer.lines, #prelude), stages = fewer.stages,
-      edits = edits_of(fewer, #prelude) }
-  end
-  if prelude == "" then return kept:check(code, not cosmic) end
-  local made = kept:check(prelude .. code, not cosmic)
-  if made.code ~= nil then return made end
-  local alone = kept:check(code, not cosmic)
-  if alone.code ~= nil then return alone end
-  for _, line in ipairs(made.lines) do
-    for column in line:gmatch("declared at 1:(%d+)") do
-      local at = math.tointeger(tonumber(column)) or 0
-      if at <= #prelude then return alone end
-    end
-  end
-  return { code = nil, lines = unshifted(made.lines, #prelude), stages = made.stages, edits = edits_of(made, #prelude) }
-end
-
---- What `kept` made of `code` ([`snippet_check`]), and, where it refused the snippet and the checker's rewrites of
---- its errors ([`lang.rewrite`]) change it, what it made of the rewritten one and the lines that tell what they
---- changed. The model is told them either way: a rewritten snippet the checker passes runs, and one it still refuses is
---- told with the errors the rewrites leave, so that the next snippet need not put right what they did. A rewrite adds no
---- line, so a line of what is left is the line of the snippet as written.
-local function checked_fixed(kept: Pipeline.Kept, code: string, cosmic: boolean): Pipeline.Alone, {string}
-  local first = snippet_check(kept, code, cosmic)
-  local edits = first.edits
-  if first.code ~= nil or edits == nil or #edits == 0 then return first, {} end
-  local made = first
-  -- The text `made` is of.
-  local checked = code
-  local rewritten = Rewrite.rounds(code, function(text: string): {Rewrite.Edit}
-    if text ~= checked then made, checked = snippet_check(kept, text, cosmic), text end
-    return if made.code ~= nil then {} else made.edits or {} end
-  end, ROUNDS)
-  if rewritten.text ~= checked then made = snippet_check(kept, rewritten.text, cosmic) end
-  return made, Rewrite.told(SNIPPET, rewritten.made)
-end
 
 --- Whether `line` is a reply to a call, not a request: an object with a `call_id` and no `code` at its top. A reply
 --- may hold either word deeper in its value (a column named `code`), so the line is decoded, not searched.
@@ -509,157 +414,9 @@ local function stale(line: string): boolean
   return message ~= nil and message["call_id"] ~= nil and message["code"] == nil
 end
 
---- Whether a snippet loading as `loading` says may require `name`: Host and an MCP server's module always, a
---- `cosmic.*` module where it may load the standard library, and a module of one of its trees.
-local function may_require(loading: Loading, name: string): boolean
-  if name == "cosmic.agent.host" or name:find("^mcp%.[%w_]+$") ~= nil then return true end
-  if name == "cosmic" or name:sub(1, 7) == "cosmic." then return loading.cosmic end
-  return #loading.roots > 0 and Nearby.find(loading.roots, name) ~= nil
-end
-
---- What snippets may load code from, as a refusal says it.
-local function loads_of(loading: Loading): string
-  local words: mut {string} = { "Host", "the MCP servers' modules" }
-  if loading.cosmic then words[#words + 1] = "the standard library (cosmic.*)" end
-  for _, root in ipairs(loading.roots) do
-    words[#words + 1] = "the modules of " .. (if root == "." then "the working directory" else root end)
-  end
-  return table.concat(words, ", ")
-end
-
---- The trees snippets may load modules of, as a refusal says them.
-local function loads_of_trees(loading: Loading): string
-  local words: mut {string} = {}
-  for _, root in ipairs(loading.roots) do
-    words[#words + 1] = if root == "." then "the working directory" else root end
-  end
-  return table.concat(words, " or ")
-end
-
---- The lines refusing each module `code`, or a module of a tree it reaches, requires and `loading` lets it load none
---- of; {} where it lets each.
-local function unloadable(loading: Loading, code: string): {string}
-  local told: mut {string} = {}
-  local seen: mut {string: boolean} = {}
-  local pending: mut {{string}} = { { SNIPPET, code } }
-  while #pending > 0 do
-    local item = assert(table.remove(pending))
-    local file = assert(item[1])
-    local required, _ = Pipeline.requires(file, assert(item[2]))
-    for _, name in ipairs(required or {}) do
-      if seen[file .. " " .. name] == nil then
-        seen[file .. " " .. name] = true
-        local tree_name = name ~= "cosmic" and name:sub(1, 7) ~= "cosmic." and name:find("^mcp%.") == nil
-        local mine = if tree_name and #loading.roots > 0 then Nearby.file(loading.roots, name) else nil end
-        if not may_require(loading, name) and mine ~= nil then
-          -- In cosmic's own checkout: Nearby.find leaves a module the binary carries to the binary.
-          told[#told + 1] = file .. ": require(" .. Json.quote(name) .. "): " .. mine.file .. " is in the tree, but " ..
-            "this binary carries a module of that name, which a snippet may not require; Host.check(" ..
-            Json.quote(mine.file) .. ") checks the tree's file"
-        elseif not may_require(loading, name) and tree_name and #loading.roots > 0 then
-          local stem = name:gsub("%.", "/")
-          told[#told + 1] = file .. ": require(" .. Json.quote(name) .. "): no module of that name: neither " .. stem ..
-            ".tl nor " .. stem .. "/init.tl is in " .. loads_of_trees(loading) .. "; write it first, or check the name"
-        elseif not may_require(loading, name) then
-          told[#told + 1] = file .. ": require(" .. Json.quote(name) .. "): a snippet here loads code only from " ..
-            loads_of(loading) .. " (cosmic agent --modules)"
-        elseif #loading.roots > 0 then
-          local near = Nearby.find(loading.roots, name)
-          if near ~= nil then pending[#pending + 1] = { near.file, near.text } end
-        end
-      end
-    end
-  end
-  return told
-end
-
---- A line for each `cosmic.*` module `code` requires whose file in one of `loading`'s trees (cosmic's own checkout)
---- differs from the copy this binary carries, which is the one a snippet is checked against and runs: a refusal that
---- reads the binary's copy says so, so an edit of the tree's file is not taken for one the snippet saw.
-local function shadowed(loading: Loading, code: string): {string}
-  local told: mut {string} = {}
-  if #loading.roots == 0 or not loading.cosmic then return told end
-  local required, _ = Pipeline.requires(SNIPPET, code)
-  for _, name in ipairs(required or {}) do
-    if name == "cosmic" or name:sub(1, 7) == "cosmic." then
-      local mine = Nearby.file(loading.roots, name)
-      -- The source the binary was built from, not the declarations the checker reads; a module it lacks has no copy.
-      local carried = StandardText.source(name)
-      if mine ~= nil and carried ~= nil and carried ~= mine.text then
-        told[#told + 1] = SNIPPET .. ": require(" .. Json.quote(name) .. ") reads this binary's copy of " .. name ..
-          ", not " .. mine.file .. ", which differs: a snippet runs the standard library the tool was built with; " ..
-          "Host.check(" .. Json.quote(mine.file) .. ") checks a file against the tree's copy"
-      end
-    end
-  end
-  return told
-end
-
---- Makes `loading`'s checker anew where a module of its trees it read has changed on disk, or where `code` requires
---- one it has not read: a module the checker found missing before may be there now.
-local function refresh(loading: Loading, code: string)
-  if #loading.roots == 0 then return end
-  local moved = Nearby.moved(loading.roots, loading.found)
-  if not moved then
-    local required, _ = Pipeline.requires(SNIPPET, code)
-    for _, name in ipairs(required or {}) do
-      if loading.found[name] == nil and Nearby.find(loading.roots, name) ~= nil then
-        moved = true
-      end
-    end
-  end
-  if moved then
-    for name in pairs(loading.found) do
-      loading.found[name] = nil
-    end
-    loading.kept = Pipeline.kept_alone(SNIPPET, loading.options)
-  end
-end
-
---- What checks the Teal text of a file the snippet names ([`Host.check`]): the checker's lines, none where it
---- passes, the lines of each module of the trees it requires among them. It reads what a snippet may load, as `cosmic
---- fix` checks a file of a tree, so an unused name is refused, where a snippet's is not; a `_test.tl` file is checked
---- as a test. It reads the trees anew each time, into a map of its own, so the snippets' checker still sees what
---- changed since it read them.
-local function checks_of(loading: Loading): Host.Checks
-  return function(path: string, text: string): {string}
-    local given = loading.options
-    local found: mut {string: Pipeline.Nearby} = {}
-    local near = Nearby.provider(loading.roots, found)
-    local carried = loading.carried
-    local trees = #loading.roots > 0
-    -- The trees that are cosmic's own to this tool (it was built from them): there, as `cosmic fix` reads it, a
-    -- `cosmic.*` module is read from the tree, so a file is checked against the stdlib it is beside, not the one built.
-    local own = Nearby.own(loading.roots, Store.meta("built_from"))
-    local strict: Pipeline.Options = { globals = given.globals, types = given.types, project = given.project,
-      lax = false, nearby = found, standard = function(module: string): Driver.Source?
-        -- Only the stdlib's names: the tree's other modules go through `near`, which records them as found.
-        local stdlib = module == "cosmic" or module:sub(1, 7) == "cosmic."
-        if #own > 0 and stdlib then
-          local mine = Nearby.file(own, module)
-          if mine ~= nil then return Driver.source(module, mine.file, mine.text, "tl") end
-        end
-        -- Any other module of the trees is the tree's file, as `cosmic fix` reads it, though the binary carries one of
-        -- its name (a tree module of the checkout the tool was built from), which `near` leaves to the binary.
-        -- An `mcp.*` module stays the server's, as a snippet runs it.
-        local server = module:find("^mcp%.") ~= nil
-        local mine = if trees and not stdlib and not server then Nearby.file(loading.roots, module) else nil end
-        if mine ~= nil then
-          found[module] = mine
-          return Driver.source(module, mine.file, mine.text, "tl")
-        end
-        return carried(module) or (if trees then near(module) else nil end)
-      end }
-    local made = Pipeline.checked_alone(path, text, strict, path:sub(-8) == "_test.tl")
-    if made.code ~= nil then return {} end
-    -- As `cosmic fix` reads a file of a tree, the findings its `-- checked:` markers hold are not findings.
-    return Markers.unheld(path, text, made.lines)
-  end
-end
-
---- The response line to the request `line` holds, checked by `kept` and run within `capture`, its calls sent on `channel`;
---- the MCP modules a snippet requires are made into `modules`, which `kept` reads.
-local function answer_to(loading: Loading, modules: Modules, capture: Capture, channel: Channel, line: string): Answer
+--- The response line to the request `line` holds, checked by `checker` and run within `capture`, its calls sent on
+--- `channel`; the MCP modules a snippet requires are made into `modules`, whose Teal the checker reads.
+local function answer_to(checker: worker.Checker, modules: Modules, capture: Capture, channel: Channel, line: string): Answer
   local request, why = Json.decode_object(line)
   if request == nil then
     return failed(Json.null, "the request is no JSON object: " .. tostring(why))
@@ -675,20 +432,14 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   -- Connected anew for each request: a snippet that connects Host itself changes only its own run.
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading))
-  local trouble = provide(modules, code)
+  end, checker.file)
+  local trouble = provide(modules, code, checker.name)
   if trouble ~= nil then return { id = id, refused = Json.array({ trouble }) } end
-  local refusals = unloadable(loading, code)
-  if #refusals > 0 then return { id = id, refused = Json.array(refusals) } end
-  refresh(loading, code)
-  local made, fixed = checked_fixed(loading.kept, code, loading.cosmic)
-  local lua = made.code
-  if lua == nil then
+  local made = checker.snippet(code)
+  local fixed = made.fixed
+  if made.lua == nil then
     local lines: mut {Json.Value} = {}
     for _, said in ipairs(made.lines) do
-      lines[#lines + 1] = said
-    end
-    for _, said in ipairs(shadowed(loading, code)) do
       lines[#lines + 1] = said
     end
     local refusal: mut {string: Json.Value} = { id = id, refused = Json.array(lines) }
@@ -704,14 +455,7 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
     end
     values[module] = copy
   end
-  local nearby: mut {string: standalone.Near} = {}
-  for name, near_lua in pairs(made.nearby or {}) do
-    local near = loading.found[name]
-    if near ~= nil then nearby[name] = { file = near.file, code = near_lua } end
-  end
-  local chunk, load_trouble = standalone.loaded_with(SNIPPET, lua, values, nearby, function(name: string): boolean
-    return may_require(loading, name)
-  end)
+  local chunk, load_trouble = checker.load(made, values)
   if chunk == nil then return failed(id, load_trouble) end
   local ran: mut {string: Json.Value} = {}
   -- The agent sends each request an integer id, which marks its output.
@@ -749,9 +493,23 @@ local function capture_on(output: integer, null: integer): Capture
   }
 end
 
-function worker.main(given?: {string}): integer
-  local options, why = Pipeline.alone()
-  if options == nil then
+function worker.main(given: {string}, make: function(options: worker.CheckerOptions): (worker.Checker?, string)): integer
+  -- The checker reads an MCP server's module where the binary has none of its name.
+  local modules: Modules = { teal = {}, values = {} }
+  local checker, why = make({
+    loads = given,
+    teal = modules.teal,
+    allow = function(name: string): boolean
+      return name == "cosmic.agent.host" or name:find("^mcp%.[%w_]+$") ~= nil
+    end,
+    prelude = PRELUDE,
+    words = {
+      own = { "Host", "the MCP servers' modules" },
+      flag = "cosmic agent --modules",
+      check = function(file: string): string return "Host.check(" .. Json.quote(file) .. ")" end,
+    },
+  })
+  if checker == nil then
     local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. why .. "\n")
     return 1
   end
@@ -770,41 +528,17 @@ function worker.main(given?: {string}): integer
   local _, _ = sys.dup2(null, 1)
   local _, _ = sys.dup2(null, 2)
   local capture = capture_on(output, null)
-  -- The checker reads an MCP server's module where the binary has none of its name.
-  local modules: Modules = { teal = {}, values = {} }
-  local standard = options.standard or Pipeline.carried()
-  local made = Driver.stubs(modules.teal)
-  local loads = given or Worker.MODULES
-  local roots: mut {string} = {}
-  local cosmic = false
-  for _, word in ipairs(loads) do
-    if word == "cosmic" then cosmic = true else roots[#roots + 1] = word end
-  end
-  local found: mut {string: Pipeline.Nearby} = {}
-  local near = Nearby.provider(roots, found)
-  -- The checker reads the standard library whatever a snippet may load: Host's declarations are made of it.
-  local carried = function(module: string): Driver.Source?
-    return made(module) or standard(module)
-  end
-  options.standard = function(module: string): Driver.Source?
-    return carried(module) or (if #roots > 0 then near(module) else nil end)
-  end
-  options.nearby = found
-  -- A snippet runs once and no one reads it after: an unused name is no reason to refuse it.
-  options.lax = true
-  local loading: Loading = { cosmic = cosmic, roots = roots, found = found, carried = carried, options = options,
-    kept = Pipeline.kept_alone(SNIPPET, options) }
   local channel: Channel = { input = input, out = out, pending = "", id = Json.null, next_call = 1, replies = {},
     reading = false, waiting = 0, changes = {} }
   Host.connect(transport_of(channel), function(change: Host.Change)
     channel.changes[#channel.changes + 1] = change
-  end, checks_of(loading))
+  end, checker.file)
   while true do
     local line = line_of(channel)
     if line == nil then break end
     -- A reply to a call whose snippet ended already (one a task of it left) is no request, and is let go.
     if not stale(line) then
-      local answer = answer_to(loading, modules, capture, channel, line)
+      local answer = answer_to(checker, modules, capture, channel, line)
       local text, encode_why = Json.encode(answer)
       if text == nil then
         local id = answer["id"]

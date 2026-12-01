@@ -99,6 +99,7 @@
 --- @public
 
 local Base = require("cmd.cosmic.agent.base")
+local type SnippetWorker = require("cmd.cosmic.agent.worker")
 local Flags = require("cosmic.flags")
 local Held = require("cmd.cosmic.agent.held")
 local Rpc = require("cmd.cosmic.agent.rpc")
@@ -111,6 +112,12 @@ local record Cli
   type Hold = Base.Hold
   type Io = Base.Io
   type Kit = Base.Kit
+  --- What the worker's snippet checker is made of, and what it gives ([`Kit`] `check`).
+  type CheckerOptions = SnippetWorker.CheckerOptions
+  type Checker = SnippetWorker.Checker
+  type Made = SnippetWorker.Made
+  type Call = SnippetWorker.Call
+  type Main = SnippetWorker.Main
 end
 
 local type Run = Base.Run

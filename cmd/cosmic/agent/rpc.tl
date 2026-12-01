@@ -20,6 +20,7 @@ local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Sqlite = require("cosmic.sqlite")
 local Verb = require("cosmic.cli.agent")
+local Worker = require("cosmic.agent.worker")
 
 local record Rpc
 end
@@ -525,7 +526,7 @@ function Rpc.worker(r: Run, got: Flags.Parsed): integer
     r.complain("worker: " .. why)
     return REFUSED
   end
-  return r.kit.worker(modules)
+  return require("cmd.cosmic.agent.worker").main(modules or Worker.MODULES, r.kit.check)
 end
 
 return Rpc
