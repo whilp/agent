@@ -30,14 +30,12 @@
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
 local Time = require("cosmic.time")
-local Line = require("cosmic.agent.web.line")
 local Events = require("cosmic.agent.web.events")
 local View = require("cosmic.agent.web.view")
 local Json = require("cosmic.json")
 local Children = require("cosmic.agent.web.children")
 local Release = require("cosmic.agent.web.release")
 local Page = require("cosmic.agent.web.page")
-local Nav = require("cosmic.agent.web.nav")
 local Auth = require("cosmic.agent.auth")
 local Net = require("cosmic.net")
 local Clock = require("cosmic.clock")
@@ -80,11 +78,6 @@ local record Serve
 
   --- The most events kept for a page that loads late.
   KEPT: integer
-  --- What the line's rows carry in place of a secret typed after /connect <service>: the page puts the secret
-  --- there as it posts, so a secret never goes in a URL (the line asks for its rows by GET) or in the page's rows.
-  SECRET: string
-  --- The most bytes of events kept.
-  KEPT_BYTES: integer
   --- The longest event the page is sent whole.
   MAX_EVENT: integer
   --- The most of a fresh page's first part of history ([`Stream.TAIL`]), as the next [`Serve.build`] sets it.
@@ -95,8 +88,6 @@ local record Serve
   OPEN_WAIT_NS: integer
   --- How long a signal waits for the turn in progress to end before the server stops.
   DRAIN_NS: integer
-  --- How long a child session the page starts has to name its session.
-  START_NS: integer
   --- How often the page's files are read for an edit, where they come from a directory.
   FILES_POLL_NS: integer
   --- Waits while `still()` is true, for at most `limit_ns`: true where it ended, false where the time ran out.
@@ -109,9 +100,6 @@ local record Serve
   build: function(options: Serve.Options): Serve.Built
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
   words: function(content?: Json.Value): string
-  --- The sessions Ctrl+2 to Ctrl+9 go to, in order: the ids of `rows` but the meta session's and the archived ones,
-  --- lowest first.
-  slots: function(meta: integer, rows: {View.Row}): {integer}
   --- What [`View.link_sessions`] reads of the projects and sessions.
   type Refs = View.Refs
 
@@ -130,14 +118,11 @@ local record Serve
 end
 
 Serve.KEPT = Lanes.KEPT
-Serve.SECRET = Line.SECRET
-Serve.KEPT_BYTES = Lanes.KEPT_BYTES
 Serve.MAX_EVENT = Lanes.MAX_EVENT
 Serve.TAIL = Stream.TAIL
 Serve.LINGER_NS = 500 * 1000 * 1000
 Serve.OPEN_WAIT_NS = 3 * 1000 * 1000 * 1000
 Serve.DRAIN_NS = 10 * 60 * 1000 * 1000 * 1000
-Serve.START_NS = Children.START_NS
 Serve.FILES_POLL_NS = 700 * 1000 * 1000
 
 --- How often a drain looks again for the turn's end.
@@ -221,8 +206,6 @@ function Serve.models(body: string): {Json.Value}?, string
 end
 
 Serve.link_sessions = View.link_sessions
-
-Serve.slots = Nav.slots
 
 Serve.words = View.words
 

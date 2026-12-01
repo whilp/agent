@@ -434,17 +434,7 @@ function View.stamp(html: string, at: integer): string
   return html:sub(1, close) .. tag .. html:sub(close + 1)
 end
 
---- `text` cut to at most `limit` bytes, at a character's edge.
-function View.cut(text: string, limit: integer): string
-  if #text <= limit then return text end
-  local at = limit
-  while at > 0 do
-    local byte = text:byte(at + 1)
-    if byte == nil or byte < 128 or byte >= 192 then break end
-    at = at - 1
-  end
-  return text:sub(1, at)
-end
+View.cut = String.cut
 
 function View.words(content?: Json.Value): string
   if content is string then return content end
