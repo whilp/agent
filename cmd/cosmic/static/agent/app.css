@@ -134,6 +134,8 @@ main#scroller, #past { --pad-top: 20px; flex: 1; overflow-y: auto; display: flex
 /* A log that came with the page shows once app.js has put it at its end, so no frame shows its top. */
 html:not(.ready) #log { display: none; }
 main#scroller > *, #log > *, #past > * { flex-shrink: 0; }
+/* What fetches the log's earlier parts (app.js): no height, no gap of its own. */
+#older { height: 0; margin-bottom: -32px; }
 #past:empty { display: none; }
 body:has(#past:not(:empty)) main#scroller, body:has(#past:not(:empty)) #jump { display: none !important; }
 #pastbar { position: sticky; top: -20px; background: var(--bg); padding: 10px 0; margin-top: -10px; z-index: 1;

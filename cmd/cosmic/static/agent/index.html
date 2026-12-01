@@ -43,6 +43,7 @@
 <div id="view" hx-swap="outerHTML" hx-select="#view" hx-disinherit="*">
 <section id="past"><!--past--></section>
 <main id="scroller" hx-ext="sse" sse-connect="/ui/events">
+<div id="older"></div>
 <div id="log" sse-swap="log" hx-swap="beforeend"></div>
 <div id="live" class="msg assistant md live" sse-swap="delta" hx-swap="beforeend"></div>
 <div id="resume"></div>

@@ -160,9 +160,16 @@ local library: Serve.Library = {
     if id <= 0 then return nil, "no session " .. tostring(id) end
     if id == 7 or id >= 100 then
       -- A live session's store: as many prompts as a playtest sends, each answered.
+      -- FAKE_MANY=<n>: n prompts, each answer with a run whose output is long (older.mjs: a long log comes a page at a time).
       local many: mut {Json.Value} = {}
-      for i = 1, 40 do
+      local count = math.tointeger(tonumber(Env.get("FAKE_MANY") or ""))
+      for i = 1, count or 40 do
         many[#many + 1] = { role = "user", content = "prompt " .. tostring(i) }
+        if count ~= nil then
+          local call = "r" .. tostring(i)
+          many[#many + 1] = { role = "assistant", content = { { type = "tool_use", id = call, name = "run", input = { code = "print(" .. tostring(i) .. ")" } } } }
+          many[#many + 1] = { role = "user", content = { { type = "tool_result", tool_use_id = call, content = text(("output " .. tostring(i) .. "\n"):rep(60)) } } }
+        end
         many[#many + 1] = { role = "assistant", content = text("answer " .. tostring(i)) }
       end
       return { model = "claude-sonnet-4-5", restarts = 0, ended = true, messages = many }, ""

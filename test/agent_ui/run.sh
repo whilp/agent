@@ -21,3 +21,12 @@ node test/agent_ui/playtest.mjs "$url" "${1:-}"
 url=$(grep -o 'http://[^ ]*' "$log" | tail -1)
 node test/agent_ui/mobile.mjs "$url" "${1:-}"
 node test/agent_ui/boot.mjs "$url"
+# A long log (FAKE_MANY prompts) on a server of its own: it comes a page at a time.
+port2=$((port + 1))
+log2=$(mktemp)
+FAKE_MANY=400 bin/cosmic test/agent_ui/serve.tl "$port2" 2>>"$log2" &
+pid2=$!
+for _ in $(seq 1 240); do grep -q "serve: open" "$log2" && break; sleep 0.5; done
+url2=$(grep -o 'http://[^ ]*' "$log2" | head -1)
+node test/agent_ui/older.mjs "$url2" "${1:-}" || { kill $pid2; rm -f "$log2"; exit 1; }
+kill $pid2; rm -f "$log2"

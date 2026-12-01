@@ -300,9 +300,8 @@ local function test_a_fresh_page_gets_the_saved_messages_then_the_events_after()
   end)
 end
 
---- A fresh page of a long session gets the log's end first (at most [`Serve.TAIL`]), then the earlier cells, newest
---- first, each to go above what the log has; so the page draws its end at once and never scrolls there.
-local function test_a_fresh_page_gets_the_end_of_the_log_first_then_what_came_before()
+--- A session of 300 prompts and answers, its id 4, each prompt about 200 bytes.
+local function long_library(): Serve.Library
   local messages: mut {Json.Value} = {}
   for i = 1, 300 do
     local asked: Json.Value = { role = "user", content = "prompt " .. tostring(i) .. " " .. ("x"):rep(200) }
@@ -310,14 +309,59 @@ local function test_a_fresh_page_gets_the_end_of_the_log_first_then_what_came_be
     messages[#messages + 1] = asked
     messages[#messages + 1] = answered
   end
-  local library: Serve.Library = {
+  return {
     list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set, models = LIBRARY.models,
     load = function(id: integer): Sessions.Loaded?, string
       if id ~= 4 then return nil, "no session " .. tostring(id) end
       return { model = "m", restarts = 0, ended = false, messages = messages }, ""
     end,
   }
-  local fx = fixture(library)
+end
+
+--- The earlier parts of a log, fetched as the page's #older asks for them, from `html` (the page or an event that
+--- has an #older) up: each fetch's HTML, newest first.
+local function fetch_older(client: Web.TestClient, html: string): {string}
+  local got: mut {string} = {}
+  local first = html:match('<div id="older"[^>]-hx%-get="([^"]+)"[^>]-hx%-trigger="load"')
+  assert(first ~= nil, "the first #older fetches as the page loads: " .. html:sub(1, 300))
+  local url: string? = first
+  while url ~= nil do
+    local path, query = url:gsub("&amp;", "&"):match("^([^?]+)%?(.*)$")
+    assert(path ~= nil and query ~= nil, url)
+    local painted, before = query:match("painted=([%d.]+)&before=(%d+)")
+    assert(painted ~= nil and before ~= nil, url)
+    local res = get(client, path, { query = { painted = painted, before = before }, headers = { ["x-agent-ui"] = "1", ["hx-request"] = "true" } })
+    assert(res.status == 200, res.body)
+    assert(res.body:find('<div id="log" hx-swap-oob="afterbegin">', 1, true) == 1, res.body:sub(1, 80))
+    assert(#res.body <= Serve.TAIL + 4096, tostring(#res.body))
+    got[#got + 1] = res.body
+    url = res.body:match('<div id="older" hx%-swap%-oob="true" hx%-get="([^"]+)" hx%-trigger="near"')
+    if url == nil then
+      assert(res.body:find('<div id="older" hx-swap-oob="true"></div>', 1, true) ~= nil, res.body:sub(-200))
+    end
+    assert(#got < 100, "the pages end")
+  end
+  return got
+end
+
+--- Each earlier page is older than the one before it, the oldest has the first prompt, and with `shown` (the end the
+--- page has) every answer comes once.
+local function check_pages(pages: {string}, shown: string)
+  local newest = math.tointeger(tonumber(shown:match(">answer (%d+)<"))) or 301
+  for _, data in ipairs(pages) do
+    local top = assert(math.tointeger(tonumber(data:match(">answer (%d+)<"))))
+    assert(top < newest, tostring(top) .. " " .. tostring(newest))
+    newest = top
+  end
+  assert(pages[#pages]!:find(">prompt 1 x", 1, true) ~= nil, pages[#pages]!:sub(1, 200))
+  local _, n = (shown .. table.concat(pages)):gsub(">answer %d+<", "")
+  assert(n == 300, tostring(n))
+end
+
+--- A fresh stream of a long session (a page come back, a switch to it) sends only the log's end (at most
+--- [`Serve.TAIL`]) and an #older that fetches what came before, a page at a time: never the whole log.
+local function test_a_fresh_stream_sends_the_end_of_the_log_and_the_page_fetches_the_rest()
+  local fx = fixture(long_library())
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     fx.built.feed('{"type":"session","id":4,"model":"m"}')
@@ -329,50 +373,59 @@ local function test_a_fresh_page_gets_the_end_of_the_log_first_then_what_came_be
       text = text .. chunk
     end
     assert(body:close())
-    -- Each SSE event's data, in the order sent, from the history on.
-    local datas: mut {string} = {}
-    for event in (text .. "\n\n"):gmatch("(.-)\n\n") do
-      local lines: mut {string} = {}
-      for line in event:gmatch("data: ([^\n]*)") do
-        lines[#lines + 1] = line
-      end
-      local data = table.concat(lines, "\n")
-      if data:find(">answer ", 1, true) ~= nil then datas[#datas + 1] = data end
-    end
-    assert(#datas >= 2, tostring(#datas))
-    local bottom = datas[1]!
-    assert(#bottom <= Serve.TAIL + 4096, tostring(#bottom))
-    assert(bottom:find(">answer 300<", 1, true) ~= nil and bottom:find(">answer 1<", 1, true) == nil, bottom:sub(1, 200))
-    assert(bottom:find("hx-swap-oob", 1, true) == nil, bottom:sub(1, 200))
-    -- The rest goes above, each part older than the one before it, and the oldest has the first message.
-    local newest = 300
-    for i, data in ipairs(datas) do
-      if i > 1 then
-        assert(data:find('<div id="log" hx-swap-oob="afterbegin">', 1, true) == 1, data:sub(1, 80))
-        local top = assert(math.tointeger(tonumber(data:match(">answer (%d+)<"))))
-        assert(top < newest, tostring(top) .. " " .. tostring(newest))
-        newest = top
-      end
-    end
-    local oldest = datas[#datas]!
-    assert(oldest:find(">prompt 1 x", 1, true) ~= nil, oldest:sub(1, 200))
-    -- Each message is sent once.
-    local _, n = text:gsub(">answer %d+<", "")
-    assert(n == 300, tostring(n))
+    assert(#text <= Serve.TAIL + 16384, tostring(#text))
+    assert(text:find(">answer 300<", 1, true) ~= nil and text:find(">prompt 1 x", 1, true) == nil, text:sub(1, 200))
+    assert(text:find('hx-swap-oob="afterbegin"', 1, true) == nil, "nothing is put above by the stream")
+    check_pages(fetch_older(client, text), text)
   end)
 end
 
 --- A long session's page is drawn with only the end of its log (at most [`Serve.TAIL`]): every deferred script waits for
---- the whole document, and a phone did not run the scripts of a 293 KB page. Its stream, opened with the page's mark,
---- puts the rest above, oldest last, and each message comes once.
-local function test_a_long_sessions_page_is_drawn_with_its_end_and_the_stream_puts_the_rest_above()
-  local messages: mut {Json.Value} = {}
-  for i = 1, 300 do
-    local asked: Json.Value = { role = "user", content = "prompt " .. tostring(i) .. " " .. ("x"):rep(200) }
-    local answered: Json.Value = { role = "assistant", content = { { type = "text", text = "answer " .. tostring(i) } } }
-    messages[#messages + 1] = asked
-    messages[#messages + 1] = answered
-  end
+--- the whole document, and a phone did not run the scripts of a 293 KB page. Its stream sends none of the log; its
+--- #older fetches the rest, a page at a time, and each message comes once.
+local function test_a_long_sessions_page_is_drawn_with_its_end_and_fetches_the_rest_a_page_at_a_time()
+  local fx = fixture(long_library())
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    fx.built.feed('{"type":"session","id":4,"model":"m"}')
+    local page = get(client, "/").body
+    local log = assert(page:match('<div id="log" sse%-swap="log" hx%-swap="beforeend">(.-)</main>'), page:sub(1, 400))
+    assert(#log <= Serve.TAIL + 4096, tostring(#log))
+    assert(log:find(">answer 300<", 1, true) ~= nil and log:find(">answer 1<", 1, true) == nil, log:sub(1, 200))
+    local mark = assert(page:match('sse%-connect="/ui/events%?painted=([^"]+)"'), page:sub(1, 400))
+    assert(mark:match("^%d+%.%d+%.%d+$") ~= nil, mark)
+    local body = assert(get(client, "/ui/events", { query = { painted = mark }, stream = true }).stream)
+    local text = ""
+    while text:find('id="meta"', 1, true) == nil do
+      local chunk, why = body:read()
+      assert(chunk is string, tostring(why) .. ": " .. text)
+      text = text .. chunk
+    end
+    assert(body:close())
+    assert(text:find(">answer ", 1, true) == nil, "the stream sends none of the log: " .. text:sub(1, 300))
+    check_pages(fetch_older(client, page), log)
+    -- A page drawn before the log started over (another cut) is told there is nothing before.
+    local stale = get(client, "/ui/older", { query = { painted = "4.9", before = "3" } }).body
+    assert(stale == '<div id="older" hx-swap-oob="true"></div>', stale)
+  end)
+end
+
+--- The bodies of shut code and output boxes are left out of a page as it is drawn (about four fifths of a long
+--- session's bytes); each comes from /ui/fold as the reader opens its box. A small one stays.
+local function test_shut_boxes_are_drawn_without_their_bodies_and_fetched_as_they_open()
+  local big = ("line of output\n"):rep(200)
+  local messages: {Json.Value} = {
+    { role = "user", content = "go" },
+    { role = "assistant", content = {
+      { type = "tool_use", id = "a1", name = "run", input = { code = "print(1)" } },
+      { type = "tool_use", id = "a2", name = "run", input = { code = "print(2)" } },
+    } },
+    { role = "user", content = {
+      { type = "tool_result", tool_use_id = "a1", content = big },
+      { type = "tool_result", tool_use_id = "a2", content = "small" },
+    } },
+    { role = "assistant", content = { { type = "text", text = "done" } } },
+  }
   local library: Serve.Library = {
     list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set, models = LIBRARY.models,
     load = function(id: integer): Sessions.Loaded?, string
@@ -386,24 +439,15 @@ local function test_a_long_sessions_page_is_drawn_with_its_end_and_the_stream_pu
     fx.built.feed('{"type":"session","id":4,"model":"m"}')
     local page = get(client, "/").body
     local log = assert(page:match('<div id="log" sse%-swap="log" hx%-swap="beforeend">(.-)</main>'), page:sub(1, 400))
-    assert(#log <= Serve.TAIL + 4096, tostring(#log))
-    assert(log:find(">answer 300<", 1, true) ~= nil and log:find(">answer 1<", 1, true) == nil, log:sub(1, 200))
-    local mark = assert(page:match('sse%-connect="/ui/events%?painted=([^"]+)"'), page:sub(1, 400))
-    assert(mark:match("^%d+%.%d+%.%d+%.%d+$") ~= nil, mark)
-    local body = assert(get(client, "/ui/events", { query = { painted = mark }, stream = true }).stream)
-    local text = ""
-    while text:find('id="meta"', 1, true) == nil do
-      local chunk, why = body:read()
-      assert(chunk is string, tostring(why) .. ": " .. text)
-      text = text .. chunk
-    end
-    assert(body:close())
-    assert(text:find('<div id="log" hx-swap-oob="afterbegin">', 1, true) ~= nil and text:find(">prompt 1 x", 1, true) ~= nil,
-      text:sub(1, 300))
-    assert(text:find(">answer 300<", 1, true) == nil, "the end is in the page already")
-    local _, in_page = log:gsub(">answer %d+<", "")
-    local _, in_stream = text:gsub(">answer %d+<", "")
-    assert(in_page + in_stream == 300, tostring(in_page) .. " + " .. tostring(in_stream))
+    assert(log:find("line of output", 1, true) == nil, "the big output is left out")
+    assert(log:find(">small<", 1, true) ~= nil, "the small output stays: " .. log)
+    local url = assert(log:match('<details class="output" data%-key="t%-a1:output" hx%-get="([^"]+)" hx%-trigger="toggle once"'), log)
+    local key = assert(url:match("key=(.+)$"))
+    local res = get(client, "/ui/fold", { query = { key = key }, headers = { ["x-agent-ui"] = "1", ["hx-request"] = "true" } })
+    assert(res.status == 200 and res.body:find('<pre class="out">line of output', 1, true) ~= nil, res.body:sub(1, 300))
+    local _, n = res.body:gsub("line of output", "")
+    assert(n == 200, tostring(n))
+    assert(get(client, "/ui/fold", { query = { key = "t-zz:output" } }).body == "")
   end)
 end
 

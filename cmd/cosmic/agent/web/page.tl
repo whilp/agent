@@ -36,6 +36,8 @@ local record Page
   record Painted
     log: string
     mark: string
+    --- The element above the log that fetches its earlier parts (in place of index.html's empty `#older`).
+    older: string
   end
   --- A choice of the reader's that a cookie keeps (/theme, /reveal, /clock, /times): the cookie's value for what was
   --- given (nil and why where it is none; "" lets the cookie go), and the detail of the event the page applies it on.
@@ -224,6 +226,7 @@ function Page.render(source: Assets.Source, name: string, content_type: string, 
     local drawn = painted ~= nil and data:find(log, 1, true) ~= nil and data:find('sse-connect="/ui/events"', 1, true) ~= nil
     if painted ~= nil and drawn then
       local _ = put(log, log:sub(1, -7) .. painted.log .. "</div>")
+      local _ = put('<div id="older"></div>', painted.older)
       local _ = put('sse-connect="/ui/events"', 'sse-connect="/ui/events?painted=' .. Html.raw_attr(Html.escape_attr(painted.mark)) .. '"')
     end
     if live ~= nil then

@@ -106,6 +106,28 @@ document.body.addEventListener("htmx:sseMessage", () => {
   if (above && !stuck) scroller.scrollTop = above.top + scroller.scrollHeight - above.height;
   above = null;
 });
+// A long log comes a page at a time: #older, above the log, fetches the page before what it has (the server puts it
+// above, with the next #older). The first fetches as the page loads; each after that when it nears the view, two
+// screens ahead, so a reader scrolling back seldom waits. The reader not at the end stays where they were.
+let near = null;
+function watchOlder() {
+  if (near) near.disconnect();
+  const el = $("older");
+  if (!el || !el.hasAttribute("hx-get")) return;
+  // Made afresh each time: a switch to another session (below) brings another #scroller.
+  near = new IntersectionObserver((seen) => {
+    for (const one of seen) if (one.isIntersecting && one.target.isConnected) htmx.trigger(one.target, "near");
+  }, { root: $("scroller"), rootMargin: "200% 0px 0px 0px" });
+  near.observe(el);
+}
+// htmx swaps a response at once, after htmx:beforeSwap: a microtask from there runs once the page is put above.
+document.body.addEventListener("htmx:beforeSwap", (ev) => {
+  if (!ev.detail.elt || ev.detail.elt.id !== "older" || stuck) return;
+  const was = { top: scroller.scrollTop, height: scroller.scrollHeight };
+  queueMicrotask(() => { if (!stuck) scroller.scrollTop = was.top + scroller.scrollHeight - was.height; });
+});
+document.body.addEventListener("htmx:load", (ev) => { if (ev.detail.elt && (ev.detail.elt.id === "older" || ev.detail.elt.id === "view")) watchOlder(); });
+watchOlder();
 
 // The on-screen keyboard: iOS keeps the layout viewport and shrinks only the visual one, and pans
 // the page up to show the focused field. The body follows the visual viewport's height and the
@@ -238,7 +260,12 @@ document.body.addEventListener("htmx:sseOpen", (ev) => {
   }
 });
 document.body.addEventListener("htmx:sseBeforeMessage", () => { inEvent = true; setTimeout(() => { inEvent = false; }); });
-document.body.addEventListener("htmx:oobErrorNoTarget", () => { if (inEvent && Date.now() - openAt > 3000) resync("missing"); });
+// While #older still has earlier parts to fetch, an update of one of them finds nothing: no matter, they come as they
+// are now.
+document.body.addEventListener("htmx:oobErrorNoTarget", () => {
+  const partial = $("older") && $("older").hasAttribute("hx-get");
+  if (inEvent && !partial && Date.now() - openAt > 3000) resync("missing");
+});
 document.body.addEventListener("htmx:sseError", () => { link.className = "down"; link.title = "reconnecting…"; link.textContent = "offline"; });
 // A phone that slept or lost its network often holds a dead event stream: when the page is back
 // or the network is, and the stream is not up a moment later, reload (the draft is kept).

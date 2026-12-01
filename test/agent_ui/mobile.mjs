@@ -262,8 +262,9 @@ async function portrait(name) {
   await shot("log");
 
   // A group row of snippets: its head is a tall tap target, and a tap opens it.
-  const row = p.locator("#log details.runs > summary").first();
-  if (await row.count()) {
+  // Held by its element: earlier pages of a long log may arrive above it (#older), and "the first" would then be another.
+  const row = await p.locator("#log details.runs > summary").first().elementHandle({ timeout: 1000 }).catch(() => null);
+  if (row) {
     await row.scrollIntoViewIfNeeded();
     check((await row.boundingBox()).height >= 44, "a group row is at least 44 px tall");
     await row.tap();
@@ -272,8 +273,8 @@ async function portrait(name) {
   }
 
   // Tool boxes: a tap on a fold opens it, and its target is tall enough.
-  const fold = p.locator(".tool details > summary:visible").first();
-  if (await fold.count()) {
+  const fold = await p.locator(".tool details > summary:visible").first().elementHandle({ timeout: 1000 }).catch(() => null);
+  if (fold) {
     await fold.scrollIntoViewIfNeeded();
     const h = (await fold.boundingBox()).height;
     check(h >= 44, `a fold's head is at least 44 px (${Math.round(h)})`);
