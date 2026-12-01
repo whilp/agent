@@ -15,7 +15,7 @@ local Url = require("cosmic.url")
 local Usage = require("cmd.cosmic.agent.web.usage")
 local View = require("cmd.cosmic.agent.web.view")
 local type Assets = require("cosmic.web.assets")
-local type Events = require("cmd.cosmic.agent.web.events")
+local Events = require("cmd.cosmic.agent.web.events")
 local type Types = require("cmd.cosmic.agent.web.types")
 
 local record Server
@@ -138,6 +138,9 @@ function Server.new(options: Types.Options, files: Assets.Source): Server
         if lane.facts.session == id then return true end
       end
       return false
+    end,
+    function(what: string, why: string)
+      Events.note(options.events, "error", "directory", nil, nil, { what = what, why = why })
     end)
   -- What the reader opened and shut, as it was kept: into View.opened, which draws boxes so.
   local open_order: mut {string} = {}

@@ -41,13 +41,27 @@ local record Directory
 end
 
 --- The directory over `src`: `first_id` is the server's first session (its meta session; 0 until it starts), and `live`
---- whether a session is live now.
-function Directory.new(src: Directory.Source, first_id: function(): integer, live: function(id: integer): boolean): Directory
+--- whether a session is live now. A read that fails is read as nothing (an empty list, no session), and told to
+--- `failed` where given: what was read, and why, once until a read of it succeeds or fails for another reason.
+function Directory.new(src: Directory.Source, first_id: function(): integer, live: function(id: integer): boolean,
+                       failed?: function(what: string, why: string)): Directory
+  -- The last failure told of each read, so a store that stays down is told once.
+  local told: mut {string: string} = {}
+  --- `value`, telling `failed` of `why` where it is nil.
+  local function checked<T>(what: string, value: T, why: string): T
+    if value ~= nil then
+      told[what] = nil
+    elseif why ~= "" and told[what] ~= why and failed ~= nil then
+      told[what] = why
+      failed(what, why)
+    end
+    return value
+  end
   -- The kept sessions, the settings set and the projects: the library keeps each for a moment, so the many reads of
   -- one request read the store once ([`cmd.cosmic.agent.web.library`]).
   local function listed(): {Sessions.Summary}
-    local list, _ = src.list()
-    return list or {}
+    local list, why = src.list()
+    return checked("the sessions", list, why) or {}
   end
   --- The reader's key bindings ([`cmd.cosmic.agent.web.keys`]): the AGENT_KEYS setting, nil where none.
   local function keys_value(): string?
@@ -56,8 +70,8 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     return value("AGENT_KEYS")
   end
   local function settings_set(): {string: boolean}
-    local set, _ = src.settings()
-    return set or {}
+    local set, why = src.settings()
+    return checked("the settings", set, why) or {}
   end
   --- Something changed the sessions outside the library (a session the server started, say): it reads them afresh.
   local function forget_list()
@@ -67,8 +81,8 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
   local function projects(): {Sessions.Project}
     local read = src.projects
     if read == nil then return {} end
-    local list, _ = read()
-    return list or {}
+    local list, why = read()
+    return checked("the projects", list, why) or {}
   end
 
   --- The kept summary of session `id`, however old; nil where none is kept.
@@ -79,8 +93,8 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     end
     local read = src.summary
     if read == nil then return nil end
-    local one, _ = read(id)
-    return one
+    local one, why = read(id)
+    return checked("a session", one, why)
   end
 
   --- The project session `id` is in: the first where none is known.
@@ -103,8 +117,8 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     -- A project's meta older than the sessions the list holds.
     local read = src.meta
     if found == 0 and read ~= nil then
-      local id, _ = read(p)
-      found = id or 0
+      local id, why = read(p)
+      found = checked("a meta session", id, why) or 0
     end
     return found
   end
@@ -134,8 +148,8 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     end
     local read = src.find_ref
     if read == nil then return nil end
-    local id, _ = read(lower)
-    return id
+    local id, why = read(lower)
+    return checked("a ref", id, why)
   end
 
   local refs: View.Refs = {
