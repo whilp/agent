@@ -14,6 +14,7 @@ local Meta = require("cmd.cosmic.agent.meta")
 local Name = require("cmd.cosmic.agent.name")
 local Number = require("cosmic.number")
 local Prompt = require("cosmic.agent.prompt")
+local Protocol = require("cosmic.agent.protocol")
 local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Sqlite = require("cosmic.sqlite")
@@ -319,10 +320,9 @@ function Session.with_session(r: Run, name: string, got: Flags.Parsed, go: funct
   return code
 end
 
---- Prints `event` as a line of JSON.
-function Session.emit(r: Run, event: Json.Value)
-  local text, why = Json.encode(event)
-  r.io.out(text or assert(Json.encode({ type = "error", error = tostring(why) })))
+--- Prints event `e` as its line ([`cosmic.agent.protocol`]).
+function Session.emit(r: Run, e: Protocol.Event)
+  r.io.out(Protocol.encode_event(e))
 end
 
 --- The end event, which leaves "error" out when the turn went well.

@@ -14,6 +14,7 @@ local Number = require("cosmic.number")
 local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
+local Protocol = require("cosmic.agent.protocol")
 local Sandbox = require("cosmic.sandbox")
 local Session = require("cmd.cosmic.agent.session")
 local Sessions = require("cosmic.agent.sessions")
@@ -110,7 +111,7 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       local made, made_why = Sessions.propose(db, own, "restart", nil, onto, "{}", asked, Clock.now_ns() // Clock.seconds(1))
       if made == nil then return nil, Failure.new("serve.restart: " .. made_why) end
       emit(r, { type = "propose", id = made, kind = "restart", target = 0, task = onto, reason = asked,
-        lines = Json.array({}), wider = Json.array({}) })
+        lines = {}, wider = {} })
       return { id = made, status = "pending" }
     end
     if name == "project.propose" or name == "project.send" then
@@ -132,7 +133,7 @@ local function children(r: Run, s: Agent.Session, root?: integer):
         local made, made_why = Sessions.propose(db, own, "project", nil, trimmed, "{}", asked, Clock.now_ns() // Clock.seconds(1))
         if made == nil then return nil, Failure.new("project.propose: " .. made_why) end
         emit(r, { type = "propose", id = made, kind = "project", target = 0, task = trimmed, reason = asked,
-          lines = Json.array({}), wider = Json.array({}) })
+          lines = {}, wider = {} })
         return { id = made, status = "pending" }
       end
       local given, text = args["id"], args["text"]
@@ -198,16 +199,8 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       end
       local made, made_why = Sessions.propose(db, own, if target ~= nil then "change" else "new" end, target, task, text, asked, now)
       if made == nil then return nil, Failure.new(name .. ": " .. made_why) end
-      local lines: mut {Json.Value} = {}
-      for _, line in ipairs(Config.describe(was, diff)) do
-        lines[#lines + 1] = line
-      end
-      local wider: mut {Json.Value} = {}
-      for _, line in ipairs(Config.widens(was, Config.merge(was, diff))) do
-        wider[#wider + 1] = line
-      end
       emit(r, { type = "propose", id = made, kind = if target ~= nil then "change" else "new" end, target = target or 0, task = task,
-        reason = asked, lines = Json.array(lines), wider = Json.array(wider) })
+        reason = asked, lines = Config.describe(was, diff), wider = Config.widens(was, Config.merge(was, diff)) })
       return { id = made, status = "pending" }
     end
     if name == "session.start" then
@@ -253,15 +246,13 @@ function Rpc.rpc(r: Run, got: Flags.Parsed): integer
   end
   local events = Show.json(r.io.out)
   return with_session(r, "rpc", got, function(s: Agent.Session): integer
-    local queue: mut {{string: Json.Value}} = {}
+    local queue: mut {Protocol.Command} = {}
     local steers: mut {string} = {}
     local stopping = false
-    local function command(line: string): {string: Json.Value}?
+    local function command(line: string): Protocol.Command?
       if line:match("^%s*$") then return nil end
-      local c, bad = Json.decode_object(line)
-      if c == nil then
-        emit(r, { type = "error", error = "not a JSON object: " .. tostring(bad) })
-      end
+      local c, bad = Protocol.decode_command(line)
+      if c == nil then emit(r, { type = "error", error = bad }) end
       return c
     end
     -- Commands that come while a turn runs: steer and abort act on it, the rest wait.
@@ -270,10 +261,10 @@ function Rpc.rpc(r: Run, got: Flags.Parsed): integer
         local line = r.io.typed()
         if line == nil then return stopping end
         local c = command(line)
-        local text = c and c["text"]
-        if c ~= nil and c["type"] == "steer" and text is string and c["images"] == nil then
+        local text = if c ~= nil then c.text else nil end
+        if c ~= nil and c.type == "steer" and text ~= nil and c.images == nil then
           steers[#steers + 1] = text
-        elseif c ~= nil and c["type"] == "abort" then
+        elseif c ~= nil and c.type == "abort" then
           stopping = true
         elseif c ~= nil then
           queue[#queue + 1] = c
@@ -302,10 +293,11 @@ function Rpc.rpc(r: Run, got: Flags.Parsed): integer
         c = command(line)
       end
       if c ~= nil then
-        local kind, text = c["type"], c["text"]
+        local kind: string = c.type
+        local text = c.text
         local go: Go? = nil
-        local pictures, bad_images = pictures_of(c["images"])
-        local said = if text is string then text else "" end
+        local pictures, bad_images = pictures_of(c.images)
+        local said = text or ""
         if pictures == nil then
           emit(r, { type = "error", error = bad_images })
           kind = "refused"
@@ -316,7 +308,7 @@ function Rpc.rpc(r: Run, got: Flags.Parsed): integer
         elseif kind == "resume" then
           go = resuming
         end
-        if kind == "model" and text is string then
+        if kind == "model" and text ~= nil then
           -- Between turns: the next one goes to the model named.
           local ok, why = switch(r, s, text)
           if ok then
@@ -324,7 +316,7 @@ function Rpc.rpc(r: Run, got: Flags.Parsed): integer
           else
             emit(r, { type = "error", error = why })
           end
-        elseif kind == "effort" and text is string then
+        elseif kind == "effort" and text ~= nil then
           -- Between turns: how hard the next one thinks.
           local wanted = text:match("^%s*(%a+)%s*$") or ""
           local known: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
@@ -364,7 +356,8 @@ function Rpc.rpc(r: Run, got: Flags.Parsed): integer
           end
           -- A steer that came too late for the turn is the next prompt.
           for i, t in ipairs(steers) do
-            table.insert(queue, i, { type = "prompt", text = t })
+            local again: Protocol.Command = { type = "prompt", text = t }
+            table.insert(queue, i, again)
           end
           for i = #steers, 1, -1 do
             table.remove(steers, i)
