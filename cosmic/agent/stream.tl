@@ -7,6 +7,7 @@
 ---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)
 
 local Json = require("cosmic.json")
+local Sse = require("cosmic.sse")
 
 local record Stream
   --- Reads the next bytes of the stream: nil and "" at its end, nil and
@@ -43,7 +44,6 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
   local partial: mut {integer: string} = {}
   local last = -1
   local started, stopped = false, false
-  local pending = ""
 
   --- Acts on one event's data: false and why where the stream says it failed.
   local function act(data: string): boolean, string
@@ -119,46 +119,8 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
     return true, ""
   end
 
-  --- Acts on each whole event in `pending`.
-  local function events(): boolean, string
-    while true do
-      local cut, after = pending:find("\n\n", 1, true)
-      if cut == nil then return true, "" end
-      local block = pending:sub(1, cut - 1)
-      pending = pending:sub(assert(after) + 1)
-      local data: mut {string} = {}
-      for line in (block .. "\n"):gmatch("([^\n]*)\n") do
-        local value = line:match("^data: ?(.*)$")
-        if value ~= nil then data[#data + 1] = value end
-      end
-      if #data > 0 then
-        local ok, why = act(table.concat(data, "\n"))
-        if not ok then return false, why end
-      end
-    end
-  end
-
-  while not stopped do
-    local chunk, why = read()
-    if chunk == nil then
-      if why ~= "" then return nil, why end
-      break
-    end
-    -- Line ends as one: a CR held back at the end may yet begin a CRLF.
-    pending = pending .. chunk
-    local held = pending:sub(-1) == "\r"
-    if held then pending = pending:sub(1, -2) end
-    pending = pending:gsub("\r\n", "\n"):gsub("\r", "\n")
-    if held then pending = pending .. "\r" end
-    local ok, events_why = events()
-    if not ok then return nil, events_why end
-  end
-  -- An event the stream ended without its blank line after.
-  if not stopped and pending:match("^%s*$") == nil then
-    -- One cut short says nothing more than that the stream was.
-    pending = pending:gsub("\r$", "") .. "\n\n"
-    local _, _ = events()
-  end
+  local ok, read_why = Sse.read(read, act, function(): boolean return stopped end)
+  if ok == nil then return nil, read_why end
   if not started then return nil, "the stream ended before its message began" end
   if not stopped then return nil, "the stream ended before its message did" end
   local content: mut {Json.Value} = {}
