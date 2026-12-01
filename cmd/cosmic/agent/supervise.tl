@@ -232,6 +232,17 @@ function Supervise.main(setup: Supervise.Setup): integer
       return 1
     end
     credentials = { user = user, group = group or user }
+  else
+    -- Already the user (a container run as it): serve's directories are made all the same, its own already.
+    for _, mine in ipairs(setup.own or {}) do
+      local up, up_why = Fs.mkdirs(Fs.dirname(mine), tonumber("755", 8))
+      local made, made_why = Fs.mkdirs(mine, tonumber("700", 8))
+      if up == nil or made == nil then
+        say("supervise: " .. mine .. ": " .. tostring(if up == nil then up_why else made_why end))
+        local _, _ = guard:close()
+        return 1
+      end
+    end
   end
   local ts_dir = setup.tailscaled
   local ts: Child.Handle? = if ts_dir ~= nil then start_tailscaled(ts_dir, setup.socket or TAILSCALED_SOCKET, say) else nil end
