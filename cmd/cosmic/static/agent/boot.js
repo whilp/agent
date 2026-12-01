@@ -3,8 +3,8 @@
 // comes up still says why. events.js batches and starts late; this sends each report as it happens.
 //   - a script, style or font that does not load (an "error" event on its element, seen in the capture phase)
 //   - an error thrown by a script, and a promise rejected with no handler
-//   - a page still not up 10 s after it loaded (no "ready" class, the link dot not "up"): what it got, and what not
-// Each goes to POST /events/batch (kind "error", or "boot" for the one line each page sends as it runs), which the
+//   - a page still not up 10 s after this script ran (no "ready" class, the link dot not "up"): which files it got
+// Each goes to POST /events/batch (kind "error", or "boot" for the lines each page sends as it starts and loads), which the
 // server keeps in events.db and writes to its log. A thrown error also shows on the page, in #notice.
 (() => {
   const page = Math.random().toString(36).slice(2, 12);
@@ -72,11 +72,15 @@
       scripts: [...document.scripts].map((s) => file(s.src).split("/").pop()).filter(Boolean).join(" ").slice(0, 300),
     };
   };
-  addEventListener("load", () => {
-    send("boot", "load", { ms: Date.now() - start, ...facts() });
-    setTimeout(() => {
-      const f = facts();
-      if (!f.ready || f.link !== "up") send("error", "boot.stuck", f);
-    }, 10000);
-  });
+  // It ran: the first sign of the page, sent before any other file is asked for.
+  send("boot", "start", { sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller), ua: navigator.userAgent.slice(0, 160) });
+  addEventListener("load", () => send("boot", "load", { ms: Date.now() - start, ...facts() }));
+  // Not up 10 s after this script ran, whether or not the page loaded (a file that never answers holds back every
+  // deferred script, and the load event): what the page got, and how far it is.
+  setTimeout(() => {
+    const f = facts();
+    if (f.ready && f.link === "up") return;
+    const got = performance.getEntriesByType("resource").map((e) => file(e.name).split("/").pop() + " " + Math.round(e.duration)).join(", ");
+    send("error", "boot.stuck", { ...f, state: document.readyState, got: got.slice(0, 400) });
+  }, 10000);
 })();

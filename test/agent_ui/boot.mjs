@@ -17,6 +17,7 @@ const browser = await chromium.launch();
 // Signed in once, to read what the server kept.
 const reader = await browser.newContext();
 await (await reader.newPage()).goto(login);
+const until = async (f) => { for (let i = 0; i < 25; i++) { if (await f()) return true; await new Promise((d) => setTimeout(d, 200)); } return false; };
 const recent = async (_p, name) => (await (await reader.request.get(origin + "/events/recent.json?n=200")).json()).events.filter((e) => e.name === name);
 
 // A page that comes up.
@@ -27,8 +28,7 @@ const recent = async (_p, name) => (await (await reader.request.get(origin + "/e
   await p.waitForFunction(() => document.getElementById("link").className === "up", null, { timeout: 8000 }).catch(() => {});
   check(await p.$eval("#link", (e) => e.className) === "up", "the page connects");
   check(await p.evaluate(() => document.scripts[0].src.includes("/boot.js?v=")), "boot.js is the page's first script, by its content");
-  await p.waitForTimeout(500);
-  check((await recent(p, "load")).some((e) => e.kind === "boot"), "the page sent its boot line");
+  check(await until(async () => (await recent(p, "start")).some((e) => e.kind === "boot")), "the page sent its boot line");
   await ctx.close();
 }
 
@@ -42,10 +42,10 @@ for (const [what, file, answer, said] of [
   await p.route("**/" + file + "?v=*", (r) => r.fulfill(answer));
   const before = (await recent(p, said)).length;
   await p.goto(login);
-  await p.waitForTimeout(800);
+  await until(async () => (await p.$eval("#notice", (e) => e.textContent)).includes("Page error"));
   const notice = await p.$eval("#notice", (e) => e.textContent);
   check(notice.includes("Page error") && notice.includes(file), `${what} shows on the page (${notice.slice(0, 80)})`);
-  check((await recent(p, said)).length > before, `${what} reaches the server at once`);
+  check(await until(async () => (await recent(p, said)).length > before), `${what} reaches the server at once`);
   await ctx.close();
 }
 
