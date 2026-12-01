@@ -4,7 +4,7 @@
 // file for good, so it comes from the cache at once, with no wait on the network, and is never stale. htmx, under
 // /_web/ at a path that names its version, the same. The page itself ("/") asks the network first, a moment, then
 // the cached copy. Events, commands, fragments and sessions always go to the network.
-const CACHE = "cosmic-agent-v7";
+const CACHE = "cosmic-agent-v8";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png",
   "/plex-sans-400.woff2", "/plex-sans-400i.woff2", "/plex-sans-600.woff2", "/plex-mono-400.woff2", "/plex-mono-600.woff2"];
 const NAMED = ["/boot.js", "/app.js", "/composer.js", "/line.js", "/cells.js", "/reveal.js", "/times.js", "/events.js", "/app.css"];
@@ -22,10 +22,14 @@ self.addEventListener("activate", (ev) => {
 // A file kept by its URL: from the cache, else the network (and kept). A new version of a named file lets the older go.
 function kept(req, url) {
   return caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-    if (res.ok) {
+    // The server says "immutable" only where the file's content is the hash the URL names. A page older than the
+    // files (a cached "/" from before a deploy) asks for hashes the server no longer has: it answers with today's
+    // file, which must not be kept under the old name, or that page would run it for good.
+    const named = NAMED.includes(url.pathname);
+    if (res.ok && (!named || /immutable/.test(res.headers.get("cache-control") || ""))) {
       const copy = res.clone();
       caches.open(CACHE).then(async (c) => {
-        if (NAMED.includes(url.pathname)) for (const old of await c.keys()) { const u = new URL(old.url); if (u.pathname === url.pathname && u.search !== url.search) c.delete(old); }
+        if (named) for (const old of await c.keys()) { const u = new URL(old.url); if (u.pathname === url.pathname && u.search !== url.search) c.delete(old); }
         c.put(req, copy);
       });
     }
