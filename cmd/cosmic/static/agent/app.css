@@ -560,6 +560,17 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   margin-right: 8px; vertical-align: 1px; }
 .srow.live.working .stitle::before { animation: pulse 1s ease-in-out infinite; }
 .srow.live.ended .stitle::before { background: var(--line); }
+/* The project's view: the meta session on top, then Working, Idle and Archived (shut), each with its count. */
+.sgroup .gcount { color: var(--dim); font-variant-numeric: tabular-nums; margin-left: 6px; }
+.sgroup .gname { color: var(--fg); font-weight: 600; }
+.sfold > summary { list-style: none; cursor: pointer; min-height: var(--tap, 32px); display: flex; align-items: center; padding: 4px 0 0; user-select: none; }
+.sfold:not([open]) > summary { border-bottom: 1px solid var(--line-muted); }
+#past > .plist { margin-top: -24px; }
+.sfold > summary::-webkit-details-marker { display: none; }
+.sfold > summary::before { content: "▸"; color: var(--dim); width: 1em; flex: none; }
+.sfold[open] > summary::before { content: "▾"; }
+.srow.meta .stitle b { color: var(--accent); }
+.srow.here { background: var(--pick); border-radius: var(--radius); padding-left: 8px; padding-right: 8px; }
 #pastbar .where { color: var(--fg); font: var(--t-ui) var(--sans); }
 #pastbar .flat { color: var(--accent-muted); }
 

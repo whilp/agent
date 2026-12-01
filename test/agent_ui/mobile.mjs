@@ -136,7 +136,7 @@ async function keyboardUp(p, dev, shot) {
 async function tapsNotEaten(p) {
   await send(p, "show me markdown");
   const shown = (el) => [...el.querySelectorAll("*")].filter((e) => e.checkVisibility()).length;
-  for (const sel of ["#log > .msg.user", "#log > .msg.md", "#log > details.msg.report > summary", "#log > details.runs > summary", "#log .frow", "#log a"]) {
+  for (const sel of ["#log > .msg.user", "#log > .msg.md", "#log > details.msg.report > summary", "#log > details.runs > summary", "#log .srow:not(.archived)", "#log a:not(.archived)"]) {
     const el = p.locator(sel).last();
     if (!(await el.count())) continue;
     await el.scrollIntoViewIfNeeded();
@@ -448,8 +448,42 @@ async function portrait(name) {
   await p.waitForFunction((n) => document.querySelectorAll("#log .msg.fn .flist").length > n, lists, { timeout: 5000 }).catch(async (e) => { await shot("dbg-sessions"); console.log("DBG", await p.inputValue("#text"), await p.locator("#slash").innerHTML(), await p.locator("#log .msg.user").count(), sent); throw e; });
   await p.waitForFunction(() => document.getElementById("text").value === "", null, { timeout: 2000 }).catch(() => {});
   check(await p.locator("#log .msg.user").count() === sent && await p.inputValue("#text") === "", "/sessions and Send prints the sessions into the log and is not sent as a prompt");
-  await tall(p, "#log .frow", "a session row in the log");
+  await tall(p, "#log .srow", "a session row in the log");
   await shot("fn-sessions");
+
+  // A project opens on its view: its sessions grouped, the meta session on top, rows a thumb can hit, nothing wider
+  // than the screen; the line stays, and a row goes to its session.
+  await p.goto(origin + "/p/1");
+  await p.waitForSelector("#past .plist .srow.meta");
+  const order = await p.evaluate(() => [...document.querySelectorAll("#past .plist .sgroup .gname")].map((e) => e.textContent));
+  check(order[0] === "Meta" && order.indexOf("Idle") > 0 && order.indexOf("Archived") > order.indexOf("Idle"), `the project's view groups Meta, then Idle, then Archived (${order.join(", ")})`);
+  check(await p.locator("#past .plist .srow").first().evaluate((e) => e.classList.contains("meta")), "the meta session is the first row");
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the project's view is no wider than the screen");
+  check(await p.locator("#text").isVisible(), "the line stays under the project's view");
+  await tall(p, "#past .srow", "a row of the project's view");
+  await shot("project-view");
+  await p.tap("#past details.sfold[data-group=archived] > summary");
+  await p.waitForSelector("#past details.sfold[open] .srow.archived");
+  await shot("project-view-archived");
+  await p.waitForTimeout(5600);
+  check(await p.locator("#past details.sfold[data-group=archived][open]").count() === 1, "the archived group stays open as the view draws itself again");
+  await p.tap("#past details.sfold[data-group=idle] > summary");
+  await p.waitForTimeout(400);
+  await p.reload();
+  await p.waitForSelector("#past .plist .srow.meta");
+  check(await p.locator("#past details.sfold[data-group=idle]:not([open])").count() === 1 && await p.locator("#past details.sfold[data-group=archived][open]").count() === 1,
+    "the groups stay as the reader left them on the next load (" + (await p.context().cookies()).filter((c) => c.name === "agent_folds").map((c) => c.value) + ")");
+  await p.tap("#past details.sfold[data-group=idle] > summary");
+  await p.tap("#past details.sfold[data-group=archived] > summary");
+  await p.waitForTimeout(400);
+  // (The meta row: an asleep one would wake, and the line's /go check below wants one asleep.)
+  const to = await p.locator("#past .srow.meta").first().getAttribute("href");
+  await p.locator("#past .srow.meta").first().tap();
+  await p.waitForURL((u) => u.pathname === to, { timeout: 5000 }).catch(() => {});
+  check(new URL(p.url()).pathname === to, `a row goes to its session (${to})`);
+  check(await p.evaluate(() => performance.getEntriesByType("navigation").length === 1 && !document.querySelector("#past .plist")), "in place, by htmx: the page did not load again");
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up");
 
   // "/go " lists the sessions in the line; their rows carry detail columns and wrap rather than cut off.
   await p.fill("#text", "/go ");
@@ -472,9 +506,10 @@ async function portrait(name) {
   const rh = (await p.locator("#past .srow").first().boundingBox()).height;
   check(rh >= 44, `a row is at least 44 px (${Math.round(rh)})`);
   await shot("sessions");
-  const pick = p.locator("#past .srow:not(.live)").first();
-  const want = (await pick.locator(".stitle").textContent()).replace(/^#\d+\s*/, "").trim();
-  await pick.tap();
+  // A row goes to its session; its detail is the kept page's Info, or /info/<id>.
+  const pick = p.locator("#past .srow.archived").first();
+  const want = (await pick.locator(".stitle").textContent()).replace(/^\S+\s*/, "").trim();
+  await p.goto(origin + "/info/" + await pick.getAttribute("data-id"));
   await p.waitForSelector("#past .sinfo");
   check(await p.locator(".sinfo dd").count() >= 3, "a session's detail lists its facts");
   await p.waitForFunction(() => !!document.querySelector(".sinfo h2"));

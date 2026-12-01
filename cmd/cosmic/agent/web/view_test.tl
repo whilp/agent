@@ -454,14 +454,47 @@ local ROW <const>: View.Row = { id = 7, title = "fix <it>", kind = "", state = "
   messages = 1, cost = 0.25, context = 1, first = "fix <it> now", parent = 3, can_continue = true, can_archive = true, here = false }
 
 local function test_the_session_list_is_escaped_and_says_its_facts()
-  local list = ListView.sessions({ ROW }, false)
+  local list = ListView.sessions({ ROW }, "web")
   assert(list:find("<b>#7</b> fix &lt;it&gt;", 1, true) ~= nil, list)
-  assert(list:find("m · 1 msg · $0.25 · 2026-11-28", 1, true) ~= nil and list:find(">Earlier<", 1, true) ~= nil, list)
-  local today = ListView.sessions({ ROW }, false, 1795910400 - 3600)
-  assert(today:find("5 h ago", 1, true) ~= nil and today:find(">Today<", 1, true) ~= nil, today)
-  assert(list:find('hx-get="/ui/info/7"', 1, true) ~= nil and list:find("show archived", 1, true) ~= nil, list)
-  assert(ListView.sessions({}, true):find("no sessions yet", 1, true) ~= nil)
-  assert(ListView.sessions({}, true):find("hide archived", 1, true) ~= nil)
+  assert(list:find("saved · 2026-11-28 · 1 ctx · $0.25 · m", 1, true) ~= nil and list:find(">Idle<", 1, true) ~= nil, list)
+  assert(list:find('<span class="where">web</span>', 1, true) ~= nil and list:find('href="/s/7"', 1, true) ~= nil, list)
+  local today = ListView.sessions({ ROW }, "web", 1795910400 - 3600)
+  assert(today:find("5 h ago", 1, true) ~= nil, today)
+  assert(ListView.sessions({}, "web"):find("no sessions yet", 1, true) ~= nil)
+end
+
+local function test_the_session_list_puts_the_meta_on_top_then_working_idle_and_archived()
+  local function row(id: integer, kind: string, state: string, last: integer, meta?: boolean): View.Row
+    return { id = id, title = "s" .. tostring(id), kind = kind, state = state, started = "", model = "", messages = 0, cost = 0,
+      context = 16934, first = "", can_continue = false, can_archive = false, here = false, ref = "web/" .. tostring(id),
+      last = last, meta = meta }
+  end
+  local now = 1795910400
+  local rows = { row(5, "archived", "", now - 50), row(2, "asleep", "", now - 300), row(4, "live", "working", now - 10),
+    row(1, "live", "idle", now - 5, true), row(3, "live", "idle", now - 100), row(6, "archived", "", now - 20) }
+  local html = ListView.grouped(rows, now)
+  local function at(text: string): integer return (assert(html:find(text, 1, true), text)) end
+  -- The meta first, whatever its state; then the groups in order, each newest first.
+  assert(at("<b>web/1</b>") < at(">Working<") and at(">Working<") < at("<b>web/4</b>"), html)
+  assert(at("<b>web/4</b>") < at(">Idle<") and at(">Idle<") < at("<b>web/3</b>") and at("<b>web/3</b>") < at("<b>web/2</b>"), html)
+  assert(at("<b>web/2</b>") < at(">Archived<") and at("<b>web/6</b>") < at("<b>web/5</b>"), html)
+  -- Counts, the archived group shut, and humanized facts.
+  assert(html:find('<span class="gname">Idle</span> <span class="gcount">2</span>', 1, true) ~= nil, html)
+  assert(html:find('<details class="sfold" data-group="idle" open><summary', 1, true) ~= nil, html)
+  assert(html:find('<details class="sfold" data-group="archived"><summary', 1, true) ~= nil, html)
+  -- Each head posts what a tap makes it; the reader's folds (the cookie) draw the groups.
+  assert(html:find("&quot;group&quot;:&quot;Idle&quot;", 1, true) ~= nil and html:find('hx-post="/ui/fold"', 1, true) ~= nil, html)
+  local folded = ListView.grouped(rows, now, nil, ListView.folds("idle:0,archived:1,x:1"))
+  assert(folded:find('data-group="idle"><summary', 1, true) ~= nil and folded:find('data-group="archived" open>', 1, true) ~= nil, folded)
+  assert(ListView.folds_cookie(ListView.folds("archived:1,idle:0,x:1")) == "idle:0.archived:1")
+  -- A row goes in place: htmx swaps in the session's #view and pushes its address.
+  assert(html:find('hx-target="#view" hx-select="#view" hx-swap="outerHTML" hx-push-url="true"', 1, true) ~= nil, html)
+  assert(html:find("meta · idle · just now · 17k ctx", 1, true) ~= nil and html:find("working · 10", 1, false) == nil, html)
+  assert(html:find("asleep · 5 min ago · 17k ctx", 1, true) ~= nil, html)
+  -- The project's view asks for itself again, and keeps the archived group as the reader left it.
+  local view = ListView.sessions(rows, "web", now)
+  assert(view:find('hx-get="/ui/sessions" hx-trigger="every 5s"', 1, true) ~= nil, view)
+  assert(view:find("4 sessions", 1, true) ~= nil, view)
 end
 
 local function test_a_sessions_detail_offers_what_may_be_done_with_it()

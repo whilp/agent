@@ -128,6 +128,26 @@ function Commands.routes(s: Server): {Web.Route}
       if call == nil then return ui_fail("not a command: " .. cmd) end
       return call({ req = req, cmd = cmd, given = given })
     end),
+    -- A tap on a group's head in a project's view: the group is kept open or shut (the agent_folds cookie, which
+    -- the view is drawn by), and the head comes back saying what the next tap does.
+    Web.post("/ui/fold", function(req: Web.Request): Web.Response
+      if not from_page(req) then return not_from_page("a fold") end
+      local form = ui_form(req)
+      if form == nil then return Web.text("not a form\n", { status = 400 }) end
+      local group, open = Url.query_first(form, "group") or "", Url.query_first(form, "open") == "1"
+      local head = ListView.fold_head(group, math.tointeger(tonumber(Url.query_first(form, "count") or "0")) or 0, open)
+      if head == "" then return ui_fail("not a group: " .. group) end
+      local folds: mut {string: boolean} = {}
+      for k, v in pairs(ListView.folds(Cookies.parse(req:header("cookie"))["agent_folds"])) do
+        folds[k] = v
+      end
+      folds[group:lower()] = open
+      local res = ui_html(head)
+      local ok, trouble = Cookies.set(res, "agent_folds", ListView.folds_cookie(folds),
+        { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = true })
+      if not ok then return ui_fail(tostring(trouble)) end
+      return res
+    end),
     -- A function's result, for the page to add to its log: `/sessions`, `/settings`, `/events`.
     Web.get("/ui/fn/:name", function(req: Web.Request): Web.Response
       local name = req.params["name"] or ""
@@ -135,7 +155,7 @@ function Commands.routes(s: Server): {Web.Route}
       if name == "sessions" then
         -- The page's project's sessions; /projects lists the others.
         local p = request_project(req)
-        local list = ListView.fn_sessions(session_rows(false, (lane_of(req) or root).facts.session, p), Clock.now_ns() // 1000000000, zone_of(req))
+        local list = ListView.fn_sessions(session_rows(true, (lane_of(req) or root).facts.session, p), Clock.now_ns() // 1000000000, zone_of(req))
         if #projects() > 1 then
           list = View.project_line(project_name(p)) .. list
         end

@@ -171,6 +171,10 @@ local record View
     --- Its ref, its project's key and its number ("web/2"): the page shows it in place of its unique id; nil where
     --- none is known.
     ref?: string
+    --- Whether it is its project's meta session, which the list puts on top.
+    meta?: boolean
+    --- When its last message was kept (Unix seconds); nil for none.
+    last?: integer
   end
 
   --- A project, as `/projects` lists it.
@@ -286,6 +290,8 @@ local record View
   --- How long ago a UTC time ("2026-11-28 18:00:00") was, from `now` (Unix time): "5 min ago", "3 h ago", "2 d ago",
   --- else its day; "" for "".
   ago: function(started: string, now: integer, zone?: Time.Zone): string
+  --- [`View.ago`] of a Unix time.
+  ago_at: function(at: integer, now: integer, zone?: Time.Zone): string
   --- The line above what came after the reader last read: `<div id="unread" class="unread">`.
   UNREAD: string
   --- A group of actions as its row says it: "Running 3 actions", "Ran 3 actions", "Ran 3 actions (1 failed)".
@@ -527,6 +533,10 @@ local started_at = View.started_at
 function View.ago(started: string, now: integer, zone?: Time.Zone): string
   local at = started_at(started)
   if at == nil then return started:sub(1, 10) end
+  return View.ago_at(at, now, zone)
+end
+
+function View.ago_at(at: integer, now: integer, zone?: Time.Zone): string
   -- Its day is the reader's, in `zone` (the page's, from its agent_tz cookie), UTC's where none is given.
   local day = Time.format_date(at * 1000000000, zone)
   local age = now - at

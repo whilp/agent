@@ -3,6 +3,7 @@
 --- from the server's state; serve adds them to its routes.
 
 local Clock = require("cosmic.clock")
+local Cookies = require("cosmic.web.cookies")
 local Htmx = require("cosmic.web.htmx")
 local Lane = require("cmd.cosmic.agent.web.lane")
 local Page = require("cmd.cosmic.agent.web.page")
@@ -49,12 +50,7 @@ end
 function Nav.to_project(s: Server, req: Web.Request, given: string, found_only?: boolean): Web.Response
   local wanted = given:match("^%s*(.-)%s*$") or ""
   if wanted == "" then return Request.fail("name a project: /projects lists them") end
-  local p = 0
-  for _, one in ipairs(s.directory.projects()) do
-    if p == 0 and (tostring(one.id) == wanted or one.name:lower() == wanted:lower()) then
-      p = one.id
-    end
-  end
+  local p = s.directory.find_project(wanted)
   if p == 0 then
     local make = s.options.library.new_project
     if found_only == true or make == nil then
@@ -73,10 +69,10 @@ function Nav.to_project(s: Server, req: Web.Request, given: string, found_only?:
     if found == nil then return Request.fail("this page starts no meta session") end
     local id, why = found(p)
     if id == nil then return Request.fail("the project's meta session: " .. why) end
-    meta = id
     s.directory.forget_list()
   end
-  return Request.go_to(s, req, s.directory.url_of(meta))
+  -- A project opens on its view: its sessions, grouped, the meta session on top.
+  return Request.go_to(s, req, "/p/" .. tostring(p))
 end
 
 --- A fork from a prompt: a new session that holds what came before the prompt, opened live. `given`
@@ -137,6 +133,11 @@ function Nav.rows(s: Server, archived_too: boolean, here: integer, p?: integer):
   end
   local seen: mut {integer: boolean} = {}
   local can_archive = s.options.library.archive ~= nil
+  -- The project's meta session goes on top of the list: the one its directory names, else those marked meta.
+  local meta = if p ~= nil then s.directory.meta_of(p) else 0 end
+  local function is_meta(id: integer, k?: Sessions.Summary): boolean
+    return id == meta or (meta == 0 and k ~= nil and k.meta == true) or (p == nil and id == s.root.facts.session)
+  end
   for _, lane in ipairs(s.lanes) do
     local id = lane.facts.session
     local k = by[id]
@@ -147,7 +148,8 @@ function Nav.rows(s: Server, archived_too: boolean, here: integer, p?: integer):
         cost = if k ~= nil then k.cost else 0 end, context = if k ~= nil then k.context else 0 end, first = if k ~= nil then k.first else "" end,
         parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here,
         number = if k ~= nil then k.number else nil end, ref = if k ~= nil then k.ref else nil end,
-        url = s.directory.url_of(id), unread = k ~= nil and (k.last or 0) > Lanes.read_of(s, id) }
+        url = s.directory.url_of(id), unread = k ~= nil and (k.last or 0) > Lanes.read_of(s, id),
+        meta = is_meta(id, k), last = if k ~= nil then k.last else nil end }
     end
   end
   for _, one in ipairs(list) do
@@ -156,7 +158,8 @@ function Nav.rows(s: Server, archived_too: boolean, here: integer, p?: integer):
       out[#out + 1] = { id = one.id, title = Palette.called(one.name, one.first), kind = kind, state = "", started = one.started, model = one.model,
         messages = one.messages, cost = one.cost, context = one.context, first = one.first, parent = one.parent,
         can_continue = s.options.wake ~= nil, can_archive = can_archive, here = false, url = s.directory.url_of(one.id),
-        unread = (one.last or 0) > Lanes.read_of(s, one.id), number = one.number, ref = one.ref }
+        unread = (one.last or 0) > Lanes.read_of(s, one.id), number = one.number, ref = one.ref,
+        meta = is_meta(one.id, one), last = one.last }
     end
   end
   return out
@@ -187,12 +190,15 @@ function Nav.routes(s: Server): {Web.Route}
   local function live(n: integer): Lane? return Server.live(s, n) end
   local function request_project(req: Web.Request): integer return Request.project(s, req) end
 
-  --- The page's project's sessions (with the archived ones where `?archived=1`): a fragment for htmx, else the whole page.
+  --- Project `p`'s view: its sessions grouped, archived ones too ([`ListView.sessions`]).
+  local function project_view(req: Web.Request, p: integer): string
+    return ListView.sessions(session_rows(true, 0, p), dir.project_name(p), Clock.now_ns() // 1000000000, zone_of(req),
+      ListView.folds(Cookies.parse(req:header("cookie"))["agent_folds"]))
+  end
+
+  --- The page's project's view: a fragment for htmx (what the view asks for again every few seconds), else the whole page.
   local function list_sessions(req: Web.Request): Web.Response
-    local query, _ = req:query()
-    local archived_too = query ~= nil and Url.query_first(query, "archived") == "1"
-    local html = ListView.sessions(session_rows(archived_too, (lane_of(req) or root).facts.session, request_project(req)), archived_too,
-      Clock.now_ns() // 1000000000, zone_of(req))
+    local html = project_view(req, request_project(req))
     if Htmx.partial(req) then return ui_html(html) end
     return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
   end
@@ -330,9 +336,24 @@ function Nav.routes(s: Server): {Web.Route}
       ran(req, "/go " .. given)
       return go_to(req, target)
     end),
-    -- A project's page: its meta session's, started where it has none yet. `id` is the project's id or its name.
+    -- A project's page: its view, its sessions grouped, over its meta session's page (started where it has none
+    -- yet, woken where asleep), so the line talks to the meta session. `id` is the project's id, key or name.
     Web.get("/p/:id", function(req: Web.Request): Web.Response
-      return to_project(req, req.params["id"] or "", true)
+      local given = req.params["id"] or ""
+      local whole = not Htmx.partial(req) or req:header("hx-target") == "view"
+      local p = dir.find_project(given)
+      if not whole or p == 0 or meta_of(p) == 0 then return to_project(req, given, true) end
+      local meta = meta_of(p)
+      local wake = s.options.wake
+      if meta ~= root.facts.session and live(meta) == nil and wake ~= nil then
+        local ok, why = wake(meta, root.facts.session)
+        if not ok then
+          return Web.text("the meta session of project " .. given .. " did not start again: " .. why .. "\n", { status = 503 })
+        end
+      end
+      local html = linked(project_view(req, p))
+      local n: integer? = if meta ~= root.facts.session and live(meta) ~= nil then meta else nil end
+      return page(files, "index.html", "text/html; charset=utf-8", html, n, prefs_of(req))
     end),
     -- A session's own URL: a live child's page, or a kept session's, the whole page with it shown, or for htmx the
     -- kept view alone.

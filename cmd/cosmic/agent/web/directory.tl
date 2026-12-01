@@ -3,6 +3,7 @@
 --- settings and projects. It reads them through the library ([`cmd.cosmic.agent.web.library`]), which keeps each read
 --- for a moment, so the many reads of one request read the store once.
 
+local Url = require("cosmic.url")
 local Lane = require("cmd.cosmic.agent.web.lane")
 local type Sessions = require("cosmic.agent.sessions")
 local type View = require("cmd.cosmic.agent.web.view")
@@ -37,6 +38,7 @@ local record Directory
   find_ref: function(given: string): integer?
   refs: View.Refs
   session_of_path: function(path?: string): integer?
+  find_project: function(given: string): integer
   known: function(id: integer): boolean
 end
 
@@ -165,8 +167,20 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     find = function(given: string): integer? return find_ref(given) end,
   }
 
-  --- The session a page's path names: `/` the server's first, `/s/<id>`, or `/s/<ref>` (`/s/web/2`); a full URL's
-  --- path too. Nil where it names none.
+  --- The project `given` names, by its id, its key or its name (in any case); 0 for none.
+  local function find_project(given: string): integer
+    local wanted = (given:match("^%s*(.-)%s*$") or ""):lower()
+    if wanted == "" then return 0 end
+    for _, one in ipairs(projects()) do
+      if tostring(one.id) == wanted or one.key == wanted or one.name:lower() == wanted then
+        return one.id
+      end
+    end
+    return 0
+  end
+
+  --- The session a page's path names: `/` the server's first, `/s/<id>`, `/s/<ref>` (`/s/web/2`), or a project's
+  --- `/p/<id|key|name>` its meta session; a full URL's path too. Nil where it names none.
   local function session_of_path(path?: string): integer?
     local at = (path or ""):gsub("^https?://[^/]+", ""):gsub("[?#].*$", "")
     if at == "/" or at == "" then
@@ -176,6 +190,13 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     if digits ~= nil then return id_of(digits) end
     local ref = at:match("^/s/([%w-]+/%d+)$")
     if ref ~= nil then return find_ref(ref) end
+    local project = at:match("^/p/([^/]+)$")
+    if project ~= nil then
+      local name, _ = Url.unescape(project)
+      local p = find_project(name or project)
+      local meta = if p > 0 then meta_of(p) else 0 end
+      return if meta > 0 then meta else nil end
+    end
     return nil
   end
 
@@ -198,6 +219,7 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     find_ref = find_ref,
     refs = refs,
     session_of_path = session_of_path,
+    find_project = find_project,
     known = known,
   }
 end

@@ -544,7 +544,7 @@ local function test_reads_and_opened_boxes_are_kept_and_each_page_has_an_id()
   Web.with_client(fixture(library).built.app, function(client: Web.TestClient)
     signed_in(client)
     local before = get(client, "/ui/sessions").body
-    assert(before:find("new · m", 1, true) ~= nil, before)
+    assert(before:find("asleep · new ·", 1, true) ~= nil, before)
     assert(ui_post(client, "/ui/read", { session = "4", at = "1795990740" }).status == 204)
     assert(get(client, "/ui/sessions").body:find("new ·", 1, true) == nil, "a read session does not")
     assert((held["ui_read"] or ""):find('"4":1795990740', 1, true) ~= nil, tostring(held["ui_read"]))

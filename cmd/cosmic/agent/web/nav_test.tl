@@ -333,17 +333,35 @@ local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
     assert(step("after", "/s/20") == "/s/21" and step("after", "/s/21") == "/s/23" and step("after", "/s/23") == "/s/20")
     assert(step("before", "/s/20") == "/s/23" and step("before", "/s/21") == "/s/20" and step("after", "/") == "/s/3")
     assert(step("before", "/s/3") == "/" and step("sideways", "/") == "404")
-    -- A project's page is its meta session's.
-    assert(get(client, "/p/2").headers["location"] == "/s/20")
-    assert(get(client, "/p/web").headers["location"] == "/s/20")
-    assert(get(client, "/p/1").headers["location"] == "/")
+    -- A project's page is its view, over its meta session's page: its sessions, the meta session on top.
+    local view = get(client, "/p/2")
+    assert(view.status == 200 and view.body:find('id="pastbar" data-list="1"', 1, true) ~= nil, view.body)
+    assert(view.body:find(' meta" href="/s/20"', 1, true) ~= nil, view.body)
+    assert(view.body:find('href="/s/3"', 1, true) == nil, view.body)
+    assert(get(client, "/p/web").body:find('href="/s/20"', 1, true) ~= nil)
+    local p1 = get(client, "/p/1").body
+    assert(p1:find(' meta" href="/"', 1, true) ~= nil, p1:match("<section id=\"past\">.-</section>"))
     assert(get(client, "/p/nope").status == 404 and #made == 0)
+    -- The view's page talks to the meta session: its address names it.
+    local on_p2 = { headers = { ["hx-request"] = "true", ["hx-current-url"] = "http://127.0.0.1:8765/p/2" } }
+    assert(get(client, "/ui/sessions", on_p2).body:find('href="/s/21"', 1, true) ~= nil)
     local page: {string: string} = { ["x-agent-ui"] = "1", ["origin"] = ORIGIN, ["hx-request"] = "true",
       ["hx-current-url"] = "http://127.0.0.1:8765/s/21" }
+    -- A tap on a group's head keeps it shut (a cookie) and answers with the head's next tap.
+    local fold = ui_post(client, "/ui/fold", { group = "Idle", count = "2", open = "0" }, page)
+    assert(fold.body:find("&quot;open&quot;:&quot;1&quot;", 1, true) ~= nil, fold.body)
+    assert((fold.headers["set-cookie"] or ""):find("agent_folds=idle:0", 1, true) ~= nil, tostring(fold.headers["set-cookie"]))
+    -- A second group joins the first in the cookie (whose value holds no comma).
+    local both = ui_post(client, "/ui/fold", { group = "Archived", count = "1", open = "1" }, page)
+    assert((both.headers["set-cookie"] or ""):find("agent_folds=idle:0.archived:1", 1, true) ~= nil, tostring(both.headers["set-cookie"]) .. both.body)
+    local shut = get(client, "/p/2").body
+    assert(shut:find('data-group="archived" open>', 1, true) ~= nil, shut)
+    assert(shut:find('data-group="idle"><summary', 1, true) ~= nil, shut)
+    assert(ui_post(client, "/ui/fold", { group = "Nope", open = "1" }, page).body:find("not a group", 1, true) ~= nil)
     local went = ui_post(client, "/ui/do", { cmd = "project", arg = "WEB" }, page)
-    assert(moved_to(went) == "/s/20" and #made == 0, went.body)
+    assert(moved_to(went) == "/p/2" and #made == 0, went.body)
     local fresh = ui_post(client, "/ui/do", { cmd = "project", arg = " docs " }, page)
-    assert(moved_to(fresh) == "/s/30" and made[1] == "docs" and founded[1] == 3, fresh.body)
+    assert(moved_to(fresh) == "/p/3" and made[1] == "docs" and founded[1] == 3, fresh.body)
     -- A new session of the page's project is a sibling of its meta session.
     local child = ui_post(client, "/ui/do", { cmd = "child", arg = "fix it" }, page)
     assert(moved_to(child) == "/s/40" and spawned[1] == "fix it@20", tostring(spawned[1]))

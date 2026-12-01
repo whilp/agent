@@ -31,8 +31,19 @@ local record ListView
   palette: function(items: {View.Item}, query: string): string
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
-  --- The session list.
-  sessions: function(rows: {View.Row}, archived_too: boolean, now?: integer, zone?: Time.Zone): string
+  --- A project's view: a bar naming `project`, over its sessions grouped.
+  sessions: function(rows: {View.Row}, project: string, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+  --- The sessions grouped: the meta session on top, then Working, Idle and Archived (shut).
+  --- `folds`: which groups the reader left open (true) or shut (false), by lower-case name, from the page's
+  --- agent_folds cookie ([`ListView.folds`]); a group not named is open, but Archived, which is shut.
+  grouped: function(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+  --- The groups' folds an agent_folds cookie holds ("working:1.archived:0").
+  folds: function(cookie?: string): {string: boolean}
+  --- A group's head, the summary of its details: its name, its count, and a post to /ui/fold of what a tap makes it
+  --- (`open` is what it is now); "" for a group the list has not.
+  fold_head: function(name: string, count: integer, open: boolean): string
+  --- `folds` as the agent_folds cookie holds them.
+  folds_cookie: function(folds: {string: boolean}): string
   --- `given` where it names a theme, else the main theme's name.
   theme: function(given?: string): string
   --- The palette's Theme rows, `current` marked.
@@ -265,53 +276,130 @@ end
 --- The button back from a kept session's view to the live one.
 local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Back to live</button>'
 
-local function row_meta(r: View.Row, now: integer, zone?: Time.Zone): string
+--- What a row of the session list says under its title: its state, how long ago it last moved, its context, cost
+--- and model.
+local function list_meta(r: View.Row, now: integer, zone?: Time.Zone): string
   local bits: mut {string} = {}
+  if r.meta == true then bits[#bits + 1] = "meta" end
   if r.kind == "live" then
     bits[#bits + 1] = r.state
   elseif r.kind == "asleep" then
     bits[#bits + 1] = "asleep"
-  elseif r.kind == "archived" then
-    bits[#bits + 1] = "archived"
+  elseif r.kind == "" and r.meta ~= true then
+    bits[#bits + 1] = "saved"
   end
   if r.unread == true then bits[#bits + 1] = "new" end
-  if r.model ~= "" then bits[#bits + 1] = model_name(r.model) end
-  bits[#bits + 1] = human.count(r.messages, "msg")
+  local last = r.last
+  if last ~= nil and last > 0 and now > 0 then
+    bits[#bits + 1] = View.ago_at(last, now, zone)
+  elseif r.started ~= "" then
+    bits[#bits + 1] = View.ago(r.started, now, zone)
+  end
+  if r.context > 0 then bits[#bits + 1] = human.number(r.context) .. " ctx" end
   if r.cost > 0 then bits[#bits + 1] = string.format("$%.2f", r.cost) end
-  if r.started ~= "" then bits[#bits + 1] = View.ago(r.started, now, zone) end
+  if r.model ~= "" then bits[#bits + 1] = model_name(r.model) end
   return table.concat(bits, " · ")
 end
 
---- The sessions as a list a thumb can read, under Live, Today and Earlier: each a row of its id and title (wrapped,
---- not cut) over a line of facts.
-function ListView.sessions(rows: {View.Row}, archived_too: boolean, now?: integer, zone?: Time.Zone): string
-  local at = now or 0
-  local out: mut {string} = {}
-  table.insert(out, '<div class="note" id="pastbar"><span class="where">Sessions</span> ' .. BACK .. "</div>")
-  table.insert(out, '<div class="slist">')
-  -- Today is the reader's, in `zone`.
-  local today = if at > 0 then Time.format_date(at * 1000000000, zone) else "-" end
-  local heading = ""
-  for _, r in ipairs(rows) do
-    local began = started_at(r.started)
-    local day = if began ~= nil then Time.format_date(began * 1000000000, zone) else "" end
-    local group = if r.kind == "live" then "Live" elseif day == today then "Today" else "Earlier" end
-    if group ~= heading then
-      heading = group
-      table.insert(out, '<div class="sgroup">' .. group .. "</div>")
-    end
-    local url = "/info/" .. tostring(r.id)
-    table.insert(out, '<a class="srow ' .. r.kind .. (if r.kind == "live" then " " .. r.state else "" end) .. '" href="' .. url ..
-        '" hx-get="/ui' .. url .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="' ..
-        url .. '"><span class="stitle"><b>' .. esc(View.ref_of(r)) .. "</b> " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) ..
-        '</span><span class="smeta">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
+--- The group of the session list a row goes under.
+local function group_of(r: View.Row): string
+  if r.meta == true then return "Meta" end
+  if r.kind == "archived" then return "Archived" end
+  if r.kind == "live" and (r.state == "working" or r.state == "starting") then return "Working" end
+  return "Idle"
+end
+
+--- When a row last moved, for the order within a group: its last message, else its start.
+local function moved(r: View.Row): integer
+  return r.last or started_at(r.started) or 0
+end
+
+--- The sessions grouped as a thumb reads them: the project's meta session on top, then Working, Idle and Archived
+--- (shut), each newest first; each row its ref and title (wrapped, not cut) over a line of facts, a link to it.
+function ListView.folds(cookie?: string): {string: boolean}
+  local out: mut {string: boolean} = {}
+  for name, open in (cookie or ""):sub(1, 200):gmatch("(%a+):([01])") do
+    out[name:lower()] = open == "1"
   end
-  if #rows == 0 then table.insert(out, '<div class="note">no sessions yet</div>') end
+  return out
+end
+
+--- The groups the list draws, in order.
+local GROUPS <const> = { "Meta", "Working", "Idle", "Archived" }
+
+function ListView.fold_head(name: string, count: integer, open: boolean): string
+  local known = false
+  for _, g in ipairs(GROUPS) do
+    if g == name then known = true end
+  end
+  if not known then return "" end
+  -- A tap folds or opens it there and then (the browser's own details), and tells the server, which keeps it in the
+  -- agent_folds cookie and answers with this head again, saying what the next tap will be.
+  local vals = Json.encode({ group = name, count = tostring(count), open = if open then "0" else "1" end }) or "{}"
+  return '<summary class="sgroup" hx-post="/ui/fold" hx-vals="' .. Html.raw_attr(Html.escape_attr(vals)) ..
+    '" hx-target="this" hx-swap="outerHTML"><span class="gname">' .. name .. "</span>" ..
+    (if name ~= "Meta" then ' <span class="gcount">' .. tostring(count) .. "</span>" else "" end) .. "</summary>"
+end
+
+function ListView.folds_cookie(folds: {string: boolean}): string
+  local out: mut {string} = {}
+  for _, g in ipairs(GROUPS) do
+    local open = folds[g:lower()]
+    if open ~= nil then out[#out + 1] = g:lower() .. ":" .. (if open then "1" else "0" end) end
+  end
+  -- A cookie's value holds no comma: "." between groups.
+  return table.concat(out, ".")
+end
+
+function ListView.grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+  local at = now or 0
+  local groups: mut {string: mut {View.Row}} = { Meta = {}, Working = {}, Idle = {}, Archived = {} }
+  for _, r in ipairs(rows) do
+    local g = groups[group_of(r)]!
+    g[#g + 1] = r
+  end
+  local out: mut {string} = { '<div class="flist slist">' }
+  for _, name in ipairs(GROUPS) do
+    local list = groups[name]!
+    table.sort(list, function(x: View.Row, y: View.Row): boolean
+      local a, b = moved(x), moved(y)
+      if a ~= b then return a > b end
+      return x.id > y.id
+    end)
+    if #list > 0 then
+      local key = name:lower()
+      local left = if folds ~= nil then folds[key] else nil end
+      local open = if left ~= nil then left else name ~= "Archived" end
+      table.insert(out, '<details class="sfold" data-group="' .. key .. '"' .. (if open then " open" else "" end) .. ">" ..
+          ListView.fold_head(name, #list, open))
+      for _, r in ipairs(list) do
+        local url = r.url or "/s/" .. tostring(r.id)
+        table.insert(out, '<a class="srow ' .. r.kind .. (if r.kind == "live" then " " .. r.state else "" end) ..
+            (if r.meta == true then " meta" else "" end) .. (if r.here then " here" else "" end) .. '" href="' .. url ..
+            -- htmx goes in place: the session's page's #view swaps in (its own event stream), and the address follows.
+            '" hx-get="' .. url .. '" hx-target="#view" hx-select="#view" hx-swap="outerHTML" hx-push-url="true"' ..
+            ' data-id="' .. tostring(r.id) .. '"><span class="stitle"><b>' .. esc(View.ref_of(r)) .. "</b> " ..
+            esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="smeta">' .. esc(list_meta(r, at, zone)) .. "</span></a>")
+      end
+      table.insert(out, "</details>")
+    end
+  end
+  if #rows == 0 then table.insert(out, '<div class="dim">no sessions yet</div>') end
   table.insert(out, "</div>")
-  table.insert(out, '<div class="note"><a class="flat" href="/list' .. (if archived_too then "" else "?archived=1" end) .. '" hx-get="/ui/sessions' ..
-      (if archived_too then "" else "?archived=1" end) .. '" hx-target="#past" hx-swap="innerHTML">' ..
-      (if archived_too then "hide archived" else "show archived" end) .. "</a></div>")
   return table.concat(out)
+end
+
+--- A project's own view, what its page opens on: a bar naming it, and its sessions grouped ([`ListView.grouped`]).
+function ListView.sessions(rows: {View.Row}, project: string, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+  local live = 0
+  for _, r in ipairs(rows) do
+    if r.kind ~= "archived" then live = live + 1 end
+  end
+  return '<div class="note" id="pastbar" data-list="1"><span class="where">' .. esc(project) .. '</span> <span class="dim">' ..
+    esc(String.counted(live, "session")) .. "</span></div>" ..
+    -- It asks for itself again every few seconds, so a session that starts or stops working moves group.
+    '<div class="plist" hx-get="/ui/sessions" hx-trigger="every 5s" hx-select=".plist" hx-swap="outerHTML" hx-disinherit="*">' ..
+    ListView.grouped(rows, now, zone, folds) .. "</div>"
 end
 
 --- One session's detail: everything about it, whole, and what can be done with it.
@@ -449,18 +537,9 @@ function ListView.connections(rows: {View.Connection}, said?: string): string
   return table.concat(out)
 end
 
---- The sessions as `/sessions` prints them into the log: one line each, the live first, a link to its page.
+--- The sessions as `/sessions` prints them into the log: grouped as the project's view shows them.
 function ListView.fn_sessions(rows: {View.Row}, now?: integer, zone?: Time.Zone): string
-  local at = now or 0
-  local out: mut {string} = { '<div class="flist">' }
-  for _, r in ipairs(rows) do
-    local url = r.url or "/s/" .. tostring(r.id)
-    table.insert(out, '<a class="frow ' .. r.kind .. '" href="' .. url .. '">' .. View.sid(r) .. '<span class="ft">' ..
-        esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="fm">' .. esc(row_meta(r, at, zone)) .. "</span></a>")
-  end
-  if #rows == 0 then table.insert(out, '<span class="dim">no sessions yet</span>') end
-  table.insert(out, "</div>")
-  return table.concat(out)
+  return ListView.grouped(rows, now, zone)
 end
 
 --- The projects as `/projects` prints them into the log: one line each, a link to its page.
