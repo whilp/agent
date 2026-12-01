@@ -222,7 +222,7 @@ function Stream.routes(s: Server): {Web.Route}
       if sub == nil then
         return Web.text(tostring(why), { status = 503, headers = { ["Retry-After"] = "5" } })
       end
-      return Sse.EventStream(req, sub, { retry_ms = 1000, initial = initial })
+      return Sse.EventStream(req, sub, { retry_ms = 500, initial = initial })
     end),
     Web.post("/ui/send", function(req: Web.Request): Web.Response
       if not Request.from_page(s, req) then return Request.not_from_page("a command") end
