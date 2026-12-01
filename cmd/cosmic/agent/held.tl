@@ -12,6 +12,7 @@ local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
 local Sandbox = require("cosmic.sandbox")
 local Signal = require("cosmic.signal")
+local TermRelay = require("cosmic.sandbox.term_relay")
 local sys = require("cosmic.sys")
 local Url = require("cosmic.url")
 
@@ -237,7 +238,7 @@ end
 --- session's own policy: its exit code, or nil where the session runs
 --- here (held already, or on macOS, which has no nest). A terminal among
 --- the standard streams is relayed through a pty of the child's own
---- (the kit's relay), which passes SIGINT and SIGTERM on; else this
+--- ([`cosmic.sandbox.term_relay`]), which passes SIGINT and SIGTERM on; else this
 --- passes them on itself. Where the session cannot be held it runs
 --- unheld for --sandbox off and an MCP server that runs unsandboxed
 --- (saying why for the server), and is refused otherwise.
@@ -275,7 +276,7 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
   local code = 1
   if sys.isatty(0) or sys.isatty(1) or sys.isatty(2) then
-    local result, trouble = r.kit.relay(command, options)
+    local result, trouble = TermRelay.run(command, options)
     unplumb(plumbing)
     if result == nil then
       r.complain("the session's sandbox: " .. trouble)

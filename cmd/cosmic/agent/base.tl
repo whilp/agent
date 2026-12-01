@@ -7,7 +7,6 @@ local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Budget = require("cosmic.agent.budget")
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Config = require("cosmic.agent.config")
 local Env = require("cosmic.env")
@@ -34,16 +33,13 @@ local Worker = require("cosmic.agent.worker")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
 
 local record Base
-  --- What the build gives the agent, which cosmic itself does not carry: the formatter, the checker and the
-  --- terminal relay.
+  --- What the verb takes from the build, which the subcommands may not import: the formatter and the checker.
   record Kit
     --- A run call's code laid out as `cosmic fix` lays out a Teal file, or nil where the formatter refuses it.
     format: function(code: string): string?
     --- The snippet checker `cosmic agent worker` checks the run tool's snippets with ([`build.check`]), made of its
     --- options: nil and why where it cannot be made.
     check: function(options: SnippetWorker.CheckerOptions): (SnippetWorker.Checker?, string)
-    --- Runs `argv` with `opts` on a pty of its own, relaying this terminal to it.
-    relay: function(argv: {string}, opts: Child.Options): Child.Result?, string
   end
 
   --- A hold of the signals over one turn.

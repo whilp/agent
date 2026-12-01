@@ -3,7 +3,7 @@
 --- the cosmic environment: they read, write and edit files, run programs
 --- where --commands lets them, and query what it has kept, held to a
 --- sandbox. `cosmic agent worker` is the process that runs the snippets
---- (the build's worker, given in [`Cli.Kit`]); the agent starts it. [`cosmic.agent`] runs the loop; this reads the
+--- ([`cmd.cosmic.agent.worker`], checking them with [`build.check`]); the agent starts it. [`cosmic.agent`] runs the loop; this reads the
 --- command line, opens the sessions database and writes what the model
 --- says.
 ---
@@ -94,9 +94,8 @@
 --- that failed or a database it could not open (chat and rpc go on past a
 --- failed turn, and say why on standard error or in its end event), 2 a command line it refuses or a session
 --- it cannot start (no credential, no such session). Complaints go to
---- standard error as `cosmic: agent: ...`. The build registers it as a bare verb, and gives it what only the
---- build carries ([`Cli.Kit`]): the formatter, the checker the worker runs, and the terminal relay.
---- @public
+--- standard error as `cosmic: agent: ...`. It is a bare verb, and it gives the subcommands what only the build
+--- carries: the formatter ([`build.fix`]) and the checker the worker runs ([`build.check`]).
 
 local Base = require("cmd.cosmic.agent.base")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
@@ -106,18 +105,14 @@ local Rpc = require("cmd.cosmic.agent.rpc")
 local ServeCli = require("cmd.cosmic.agent.serve")
 local Session = require("cmd.cosmic.agent.session")
 local Verb = require("cmd.cosmic.help.agent")
+local verb_spec = require("build.verb_spec")
 
---- The `cosmic agent` verb: the build's `run` calls [`Cli.run`] with its [`Cli.Kit`].
+--- The `cosmic agent` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record Cli
+  --- The verb's registration: see build/verb_spec.tl.
+  mut spec: verb_spec.Spec
   type Hold = Base.Hold
   type Io = Base.Io
-  type Kit = Base.Kit
-  --- What the worker's snippet checker is made of, and what it gives ([`Kit`] `check`).
-  type CheckerOptions = SnippetWorker.CheckerOptions
-  type Checker = SnippetWorker.Checker
-  type Made = SnippetWorker.Made
-  type Call = SnippetWorker.Call
-  type Main = SnippetWorker.Main
 end
 
 local type Run = Base.Run
@@ -143,13 +138,55 @@ local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   worker = worker,
 }
 
+--- A run call's code as `cosmic fix` lays out a Teal file, its strings of several lines written as long strings
+--- ([`build.fix.long_strings`]); nil where the formatter refuses it. The session lays out
+--- each snippet with it before keeping, showing and running it. The fix module is
+--- required at the first call, so a turn with no run call never loads it.
+local function laid_out(code: string): string?
+  local laid = require("build.fix").format_snippet(code, "run.tl").text
+  if laid == nil then return nil end
+  return (laid:gsub("\n+$", ""))
+end
+
+local KIT <const>: Base.Kit = {
+  format = laid_out,
+  -- Required here alone, since it brings the checker; the worker hands it what a snippet may load.
+  check = function(options: SnippetWorker.CheckerOptions): (SnippetWorker.Checker?, string)
+    local Check = require("build.check")
+    local words = options.words
+    local c, why = Check.new({ loads = options.loads, teal = options.teal, allow = options.allow, prelude = options.prelude,
+      words = { own = words.own, flag = words.flag, check = words.check } })
+    if c == nil then return nil, why end
+    local checker = c
+    -- The last snippet as the checker made it: its load reads the Lua of the tree's modules it holds.
+    local last: Check.Made? = nil
+    return {
+      name = Check.NAME,
+      snippet = function(code: string): SnippetWorker.Made
+        local made = Check.snippet(checker, code)
+        last = made
+        return { lua = made.lua, lines = made.lines, fixed = made.fixed }
+      end,
+      file = function(path: string, text: string): {string}
+        return Check.file(checker, path, text)
+      end,
+      load = function(made: SnippetWorker.Made, values: {string: {string: SnippetWorker.Call}}): SnippetWorker.Main?, string
+        local checked = last
+        if checked == nil or checked.lua ~= made.lua then
+          return nil, "the snippet was not the one last checked"
+        end
+        return Check.load(checker, checked, values)
+      end,
+    }, ""
+  end,
+}
+
 --- `cosmic agent <subcommand> ...`: runs it and returns the exit code:
 --- 0 ok, 1 a turn that failed or a database it could not open, 2 a
 --- command line it refuses or a session it cannot start.
 --- @param argv the command line, `agent` at slot 1
---- @param kit what the build gives it
 --- @param io where it reads and writes; the process's own when nil
-function Cli.run(argv: {string}, kit: Cli.Kit, io?: Cli.Io): integer
+function Cli.run(argv: {string}, io?: Cli.Io): integer
   local to = io or standard
   local complain = complainer("agent", to.err)
   local sub = argv[2]
@@ -170,7 +207,7 @@ function Cli.run(argv: {string}, kit: Cli.Kit, io?: Cli.Io): integer
     local value = to.env(name)
     if value ~= nil then environment[name] = value end
   end
-  local r: Run = { io = to, complain = complain, environment = environment, kit = kit }
+  local r: Run = { io = to, complain = complain, environment = environment, kit = KIT }
   if sub == "serve" then return serve(r, parsed, argv) end
   if SESSIONS[sub] == true and io == nil then
     local code = held(r, parsed, argv)
@@ -178,5 +215,18 @@ function Cli.run(argv: {string}, kit: Cli.Kit, io?: Cli.Io): integer
   end
   return assert(SUBCOMMANDS[sub])(r, parsed)
 end
+
+--- The `agent` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no
+--- tree, so it is never stale-checked.
+Cli.spec = {
+  name = "agent",
+  guide = "more quick tools",
+  tests = { "cmd.cosmic.agent_test", "build.agent_held_test", "cmd.cosmic.agent.web.serve_test" },
+  run = function(argv: {string}): integer return Cli.run(argv) end,
+  bare = true,
+  takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
+  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
+  passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
+}
 
 return Cli

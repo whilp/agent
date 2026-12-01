@@ -1,5 +1,5 @@
 --- A rewrite of a Teal source that makes a string of several lines read as its lines. Cosmic agent's run lays out each
---- snippet with it before [`build.fix.format`] ([`build/agent.tl`]). It makes three changes:
+--- snippet with it before [`build.fix.format`] ([`cmd.cosmic.agent`]). It makes three changes:
 --- 1. A quoted string that holds `\n` escapes becomes a long string (`[[ ]]`) with the line breaks written out, where
 ---    its value is the same as a long string and reads better as one:
 ---    - its only escapes are `\n`, `\\`, `\"` and `\'`, and its value holds no other control byte;
