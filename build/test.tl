@@ -115,7 +115,7 @@
 local Child = require("cosmic.child")
 local type Failure = require("cosmic.failure")
 local Signal = require("cosmic.signal")
-local Verb = require("cosmic.cli.test")
+local Verb = require("cmd.cosmic.help.test")
 local Clock = require("cosmic.clock")
 local Coverage = require("cosmic.coverage")
 local Env = require("cosmic.env")
@@ -1253,22 +1253,25 @@ end
 
 --- A module's hit lines as a row of `hits_by_test` holds them
 --- ([`row_line`]), kept in `spelled` by the table
---- [`worker.decode`] shares among the reports that held them.
+--- [`worker.decode`] shares among the reports that held them. Where the
+--- report wrote the lines as the row does (`runs`, [`worker.Report`]'s),
+--- the row is that text; else the lines are listed and sorted, and the
+--- row is remembered by its numbers for the settle to pack.
 local function spell(spelled: mut {{integer:boolean}:string}, path: string, -- declared: key_type
-                     per_line: {integer:boolean}, named: string, ordered?: {integer}): string
+                     per_line: {integer:boolean}, named: string, runs?: string): string
   local row = spelled[per_line]
   if row == nil then
-    local lines = ordered
-    if lines == nil then
+    if runs ~= nil then
+      row = path .. " " .. named .. "\t" .. runs .. "\n"
+    else
       local listed: mut {integer} = {}
       for line in pairs(per_line) do
         listed[#listed + 1] = line
       end
       table.sort(listed)
-      lines = listed
+      row = row_line(named, path, listed)
+      shared_verdicts.remember(row, path .. " " .. named, listed)
     end
-    row = row_line(named, path, lines)
-    shared_verdicts.remember(row, path .. " " .. named, lines)
     spelled[per_line] = row
   end
   return row
@@ -1293,16 +1296,16 @@ end
 --- folded once and spelled once, whatever the number of tests: the work
 --- of one test is its own few lines. `folded` and `spelled` remember
 --- which tables have been, and are one run's, since a table folded into
---- another run's `hits` is not in this one's. `test_ordered` holds the
---- lines of a module of `test_hits` in ascending order, as the report wrote
---- them ([`worker.Report`]'s), which its row is spelled of without sorting.
+--- another run's `hits` is not in this one's. `load_runs` and `test_runs`
+--- hold the lines of a module of each as the report wrote them
+--- ([`worker.Report`]'s), which its row is spelled of.
 function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
                         folded: mut {{integer:boolean}:boolean}, -- declared: key_type
                         spelled: {{integer:boolean}:string}, -- declared: key_type
                         load_hits: Coverage.Hits, test_hits: Coverage.Hits,
                         identities: {string:string}, load_placed?: Coverage.Hits,
                         test_placed?: Coverage.Hits, codes?: {string:string},
-                        test_ordered?: {string:{integer}}): string
+                        load_runs?: {string:string}, test_runs?: {string:string}): string
   local out: mut {string} = {}
   for index, taken in ipairs({ load_hits, test_hits }) do
     local placed = (if index == 1 then load_placed else test_placed end) or taken
@@ -1324,12 +1327,13 @@ function test.take_hits(hits: Coverage.Hits, unowned: Coverage.Hits,
         end
       end
       local code = if codes ~= nil then codes[path] else nil end
-      -- The reported lines come in order from the report where it wrote them so; placed ones are sorted.
-      local ordered = if index == 2 and test_ordered ~= nil then test_ordered[path] else nil end
+      -- The reported lines come with their text where the report wrote it so; placed ones are sorted.
+      local given = if index == 1 then load_runs else test_runs end
+      local runs = if given ~= nil then given[path] else nil end
       if lines ~= per_line and code ~= nil then
-        out[#out + 1] = spell(spelled, path, per_line, code, ordered)
+        out[#out + 1] = spell(spelled, path, per_line, code, runs)
       elseif lines == per_line then
-        out[#out + 1] = spell(spelled, path, lines, identities[path] or "-", ordered)
+        out[#out + 1] = spell(spelled, path, lines, identities[path] or "-", runs)
       else
         out[#out + 1] = spell(spelled, path, lines, identities[path] or "-")
       end
@@ -1736,7 +1740,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       local placing = test.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced)
       taken = { from = reported.load_hits, whole = placing.whole,
         row = test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, {},
-          rec.identities, placing.hits, nil, codes_of(rec)) }
+          rec.identities, placing.hits, nil, codes_of(rec), reported.load_runs) }
       -- A report with no hits of a load has a table of its own, which no other report shares.
       if next(reported.load_hits) ~= nil then
         if #rec.loads_taken >= loads_kept then table.remove(rec.loads_taken, 1) end
@@ -1745,7 +1749,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     end
     local tested = test.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced)
     rec.by_test[id] = taken.row .. test.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, {},
-      reported.test_hits, rec.identities, nil, tested.hits, codes_of(rec), reported.test_ordered)
+      reported.test_hits, rec.identities, nil, tested.hits, codes_of(rec), nil, reported.test_runs)
     -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
     -- nothing: no verdict of it is kept, so the next run runs it again (and says why, as this one does).
     if not (taken.whole and tested.whole) then
@@ -2092,12 +2096,17 @@ local function deadline_of(batch: Batch): integer
   return if flying ~= nil then assert(flying.deadline_ns) else batch.idle_deadline_ns end
 end
 
---- Reads what `batch`'s worker has written and acts on each whole record. False once the batch is over.
-local function follow(run: JobRun, batch: Batch): boolean
+--- Reads what `batch`'s worker has written, where `ready` (its reader polled readable, hung up or failed), and acts
+--- on each whole record. False once the batch is over.
+local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
   local chunks: mut {string} = { batch.buffer }
   local ended = false
-  while true do
+  -- A worker that wrote nothing is not read: a read of 1 MiB sizes its buffer by fstat first, each tick, for each
+  -- batch, which was most of the time the runner spent following them. One at its deadline is read all the same, so
+  -- a record written after the poll is not lost to the timeout.
+  if not ready and Clock.monotonic_ns() >= deadline_of(batch) then ready = true end
+  while ready do
     local data, _ = sys.read(batch.reader, 1 << 20)
     if data == nil then break end
     if data == "" then
@@ -2228,6 +2237,8 @@ local function serve(run: JobRun)
   local done: Child.Handle? = nil
   -- Why the wait failed, other than its time running out; "" for none.
   local trouble = ""
+  -- The events of each reader, in the order of `run.batches`; nil where none were polled.
+  local polled: {integer}? = nil
   if #handles > 0 then
     -- A worker of one test is served by `wait_any` alone, its end and its captured streams, which a wait of no
     -- length does not serve: so beside forking workers, whose records wake no such wait, it waits a millisecond
@@ -2237,7 +2248,13 @@ local function serve(run: JobRun)
     if why ~= nil and why.kind ~= "timeout" then trouble = why.message end
   else
     -- A forking worker's record wakes the wait.
-    local _, _ = sys.poll(readers, wanted, (left_ns + 999999) // 1000000)
+    local revents, _ = sys.poll(readers, wanted, (left_ns + 999999) // 1000000)
+    polled = revents
+  end
+  if #readers > 0 and polled == nil then
+    -- Which readers to read once the wait is over: a poll that fails leaves every one to be read.
+    local revents, _ = sys.poll(readers, wanted, 0)
+    polled = revents
   end
   local still: mut {Job} = {}
   for _, job in ipairs(run.running) do
@@ -2306,8 +2323,10 @@ local function serve(run: JobRun)
   end
   run.running = still
   local following: mut {Batch} = {}
-  for _, batch in ipairs(run.batches) do
-    if follow(run, batch) then following[#following + 1] = batch end
+  for i, batch in ipairs(run.batches) do
+    if follow(run, batch, polled == nil or polled[i] ~= 0) then
+      following[#following + 1] = batch
+    end
   end
   run.batches = following
 end
@@ -3419,7 +3438,7 @@ local function make_recording(ctx: Run)
     instruction_lines = {}, defined_lines = {}, placed = {}, unplaced = {},
     closures = {}, tree_names = {}, effective = {},
     stores = {}, built = {}, store_digests = {}, store_kept = {}, store_names = {},
-    store_bases = {}, store_owns = {}, store_mismatched = {}, sealed = {},
+    store_bases = {}, store_owns = {}, store_bare = {}, store_mismatched = {}, sealed = {},
     sealed_written = 0, sealed_bytes = 0, sealed_ns = 0,
     written = 0, written_bytes = 0, writing_ns = 0,
     rerun_prefix = (if sandbox_mode == "on" then (test_sandbox.switch .. "=1 ") elseif
@@ -4274,7 +4293,7 @@ local function run(argv: {string}): integer
   return report(ctx)
 end
 
---- The `test` verb as [`build/verb_list.tl`] lists it.
+--- The `test` verb as [`cmd/cosmic/verb_list.tl`] lists it.
 test.spec = {
   name = "test",
   guide = "none: the verb is for the tree's own checks and is described by `cosmic help test`; the quickstart is about reading data and writing programs, not running a tree's suite",

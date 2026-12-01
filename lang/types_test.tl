@@ -266,12 +266,28 @@ end
 local function test_only_the_fourteen_first_types_of_a_store_are_atoms()
   local w = world()
   local s = w.store
-  local _ = named(w, "Node")
-  local _ = s:array(s.string)
-  assert(#s.types > 14)
-  for i, t in ipairs(s.types) do
-    assert((t.atom == true) == (i <= 14), "type " .. tostring(i) .. " " .. shown(t))
+  local held = { named(w, "Node"), s:array(s.string) }
+  assert(s.count > 14)
+  for i = 1, s.count do
+    local t = s.types[i]
+    if t ~= nil then
+      assert((t.atom == true) == (i <= 14), "type " .. tostring(i) .. " " .. shown(t))
+    end
   end
+  assert(#held == 2)
+end
+
+local function test_a_store_lets_go_of_a_type_nothing_holds()
+  local w = world()
+  local s = w.store
+  local held = s:array(s.string)
+  local id = s:map(s.integer, s.boolean, true).id
+  collectgarbage("collect")
+  assert(s.types[id] == nil, "the map nothing holds is collected")
+  assert(s:array(s.string) == held, "a type something holds is found")
+  local again = s:map(s.integer, s.boolean, true)
+  assert(again.id > id, "a type made again takes a new id, not " .. tostring(again.id))
+  assert(s.types[again.id] == again)
 end
 
 -- interning ----------------------------------------------------------------------
@@ -1337,4 +1353,26 @@ local function test_the_parameter_names_of_a_field_are_kept_and_shown_but_are_no
   -- A narrowing return names the parameter as its declaration does.
   local is_text = s:fn({ params = { { type = s.any } }, rets = { { items = {}, narrows = { param = 1, to = s.string, asserts = false } } } })
   same(Types.display(is_text, nil, nil, { "v" }), "function(v: any): v is string")
+end
+
+local function test_a_layered_store_finds_the_base_types_and_keeps_its_own_from_the_base()
+  local base = Types.new()
+  local strings = base:array(base.string)
+  local decl = base:declare("record", "m", { "R" }, 0)
+  local r = base:named(decl)
+  local child = Types.layer(base)
+  -- A type the base made is the one the layered store makes, with the same id.
+  local again = child:array(child.string)
+  assert(again == strings)
+  assert(child:find("m", "R") == decl)
+  assert(child:named(decl) == r)
+  -- A type the layered store makes is its own: the base neither finds it nor takes it.
+  local numbers = child:array(child.number)
+  assert(numbers.owner == child.owner and numbers.id > strings.id)
+  assert(base:array(base.number) ~= numbers)
+  -- Two stores layered on one base do not share what each makes.
+  local other = Types.layer(base)
+  assert(other:array(other.number) ~= numbers)
+  -- A store layered on another is not layered on in turn.
+  Test.raises(function() local _ = Types.layer(child) end, "not layered on in turn")
 end

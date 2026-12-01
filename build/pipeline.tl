@@ -54,6 +54,7 @@ local String = require("cosmic.string")
 local SyntaxContracts = require("build.syntax_contracts")
 local TreeProgram = require("build.tree_program")
 local TemplateLower = require("build.template_lower")
+local Warm = require("build.warm")
 local standard_text = require("build.standard_text")
 local StandardMeant = require("build.standard_meant")
 local type Plans = require("build.plans")
@@ -68,6 +69,9 @@ local type Module = Plans.Module
 
 -- A build lowers each [`Template.text`] of a literal before it checks the module ([`build.template_lower`]).
 Driver.lowering({ lower = TemplateLower.lower, takers = TemplateLower.takers })
+
+-- Each build reads the globals of the declarations the binary carries, a parse kept for the process
+-- ([`build.source_parse`]'s `remembered`): a forking test worker parses them once, for each of its copies.
 
 local record Pipeline
   --- Whether [`Pipeline.build`] refused the tree for what it holds, rather than for a trouble reading it.
@@ -880,12 +884,27 @@ function Pipeline.took(m: Module, built: Pipeline.Built)
   built.build:retire(m.path)
 end
 
+local record Paced
+  mut limit?: number
+end
+local paced: Paced = {}
+
 --- Retires every module `built` holds but those `rest` names: what a copy of the process that compiles some of the
 --- tree's modules calls after each, having lowered modules it will never write.
 function Pipeline.forget(built: Pipeline.Built, rest: {string: boolean})
   built.build:retire_all(function(held: Driver.Outcome): boolean
     return rest[held.module] == true
   end)
+  -- The types of a module retired here are held weakly ([`Types.Store.types`]), and the generational collector reaches
+  -- them only in a major collection, which waits on the heap to double: a copy collects in full as
+  -- [`TreeProgram.stream`] does, once the heap grows half again past what was live.
+  local limit = paced.limit
+  if limit == nil then
+    paced.limit = TreeProgram.collected_limit()
+  elseif collectgarbage("count") > limit then
+    collectgarbage("collect")
+    paced.limit = TreeProgram.collected_limit()
+  end
 end
 
 function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints): Plans.Generated?, string
@@ -1289,5 +1308,22 @@ function Pipeline.lone(file: string, text: string, options: Pipeline.Options, te
   end
   return made.code, ""
 end
+
+-- A parse and a compile switch the collector to its generational mode, and the switch collects the whole heap
+-- ([`Pipeline.generate`], [`build.parse_derive`]'s `derive`): done once ahead of the fork, it is no switch in a copy
+-- (unless the copy's collector fell back to major collections), which would otherwise collect what the worker loaded
+-- at each. Done after the parse, so the parse is old at the fork: a copy's minor collections leave it, and its pages,
+-- alone.
+Warm.add(function()
+  local carried, _ = CheckerDeclarations.carried()
+  if carried ~= nil then
+    local globals = TreeProgram.globals(carried.prelude, carried.stdlib)
+    local _ = TreeProgram.library_modules(globals)
+    -- A build of no module lowers the globals once, as every build in a copy would ([`build.driver`]'s bases).
+    local index: Driver.Index = { sources = {}, by_module = {} }
+    local _ = TreeProgram.build(index, globals, false, nil, Pipeline.carried()):provides("")
+  end
+  collectgarbage("generational")
+end)
 
 return Pipeline

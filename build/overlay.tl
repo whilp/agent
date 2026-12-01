@@ -63,7 +63,7 @@ local record Overlay
   VARIABLE: string
   --- The environment variable that names the process a command other than `agent` runs in: only it loads the snapshot.
   PID: string
-  --- The root of cosmic's checkout at or above `dir`: the nearest that holds build/dispatch.tl; nil where none does.
+  --- The root of cosmic's checkout at or above `dir`: the nearest that holds cmd/cosmic/dispatch.tl; nil where none does.
   root_above: function(dir: string): string?
   --- The modules of the tree at `root` that differ from `carried`, which maps a module to its file and the SHA-256 of
   --- the text the binary has; and the modules they require that the binary has none of. In the order of their names.
@@ -78,7 +78,7 @@ local record Overlay
   --- Has `require` load the modules of the snapshot at `directory`, ahead of the binary's; a snapshot another binary
   --- made is left alone. False and why where it cannot: the snapshot is unreadable, or one of its modules is loaded already.
   install: function(directory: string): boolean, string
-  --- `cosmic --overlay <dir> [command ...]`, `argv` from `--overlay`: what [`build.dispatch`] runs for it.
+  --- `cosmic --overlay <dir> [command ...]`, `argv` from `--overlay`: what [`cmd.cosmic.dispatch`] runs for it.
   main: function(argv: {string}): integer
 end
 
@@ -88,7 +88,7 @@ Overlay.PID = "COSMIC_OVERLAY_PID"
 function Overlay.root_above(dir: string): string?
   local at = dir
   while true do
-    local status, _ = Fs.status(at .. "/build/dispatch.tl")
+    local status, _ = Fs.status(at .. "/cmd/cosmic/dispatch.tl")
     if status ~= nil and status.exists == true then return at end
     local up = Fs.dirname(at)
     if up == at or up == "" then return nil end

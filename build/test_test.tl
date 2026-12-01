@@ -111,17 +111,24 @@ local function test_a_modules_load_and_test_hits_are_two_lines_of_its_row()
   assert(test.take_hits({}, {}, {}, {}, { ["core/a.c"] = { [2] = true } }, {}, texts) == "core/a.c -\t2\n")
 end
 
---- A test's lines given in order are spelled as given, the row the same as of the lines sorted.
-local function test_a_tests_lines_given_in_order_spell_its_row()
+--- A test's lines as its report wrote them are spelled as written, the row the same as of the lines sorted.
+local function test_a_tests_lines_as_its_report_wrote_them_spell_its_row()
   local texts = { ["build.a"] = "0123abcd" }
-  local tested: {integer:boolean} = { [7] = true, [2] = true, [30] = true }
+  local report: worker.Report = { loaded = true, passed = true, message = "", elapsed_ns = 1, load_hits = {},
+    test_hits = { ["build.a"] = { [7] = true, [2] = true, [30] = true, [31] = true } }, modules = {} }
+  local back = assert(worker.decode(worker.encode(report)))
+  local tested = assert(back.test_hits["build.a"], "the report has lines of build.a")
+  local runs = assert(back.test_runs, "the report's lines come with their text")
   local sorted = test.take_hits({}, {}, {}, {}, {}, { ["build.a"] = tested }, texts)
-  local given = test.take_hits({}, {}, {}, {}, {}, { ["build.a"] = tested }, texts, nil, nil, nil,
-    { ["build.a"] = { 2, 7, 30 } })
-  assert(sorted == "build.a 0123abcd\t2,7,30\n" and given == sorted, given)
-  -- Lines placed elsewhere than reported, of a module no code names, are spelled sorted, whatever order is given.
+  local given = test.take_hits({}, {}, {}, {}, {}, { ["build.a"] = tested }, texts, nil, nil, nil, nil, runs)
+  assert(sorted == "build.a 0123abcd\t2,7,30+1\n" and given == sorted, given)
+  -- The text is taken as given: the row is the report's.
+  local taken = test.take_hits({}, {}, {}, {}, {}, { ["build.a"] = tested }, texts, nil, nil, nil, nil,
+    { ["build.a"] = "2,7,30+1" })
+  assert(taken == sorted, taken)
+  -- Lines placed elsewhere than reported, of a module no code names, are spelled sorted.
   local placed = test.take_hits({}, {}, {}, {}, {}, { ["build.a"] = tested }, texts, nil,
-    { ["build.a"] = { [5] = true, [1] = true } }, nil, { ["build.a"] = { 2, 7, 30 } })
+    { ["build.a"] = { [5] = true, [1] = true } }, nil, nil, runs)
   assert(placed == "build.a 0123abcd\t1,5\n", placed)
 end
 
@@ -735,7 +742,7 @@ end
 --- shares with the key's code (build.test_state), nor one to
 --- cosmic.removed, which a test is keyed by
 --- only where its closure holds it, nor one to
---- build.dispatch, or to what only it requires, since cosmic's main
+--- cmd.cosmic.dispatch, or to what only it requires, since cosmic's main
 --- starts a worker ahead of it (cmd/cosmic/main.tl), nor one to the
 --- projection's writer, whose edits reach a store only through the rows
 --- and orderings its address digests (build/closure_store_test.tl holds
@@ -834,7 +841,7 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
       "build.test_state" }) do
     assert(edited(name) == "", name .. " moved " .. edited(name))
   end
-  for _, name in ipairs({ "build.dispatch", "build.clock", "build.exit_status", "cosmic.cli",
+  for _, name in ipairs({ "cmd.cosmic.dispatch", "build.clock", "build.exit_status", "cmd.cosmic.cli",
       "cosmic.flags" }) do
     assert(edited(name) == "", name .. " moved " .. edited(name))
   end

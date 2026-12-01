@@ -25,7 +25,7 @@ local Settings = require("cosmic.agent.settings")
 local Sqlite = require("cosmic.sqlite")
 local Supervise = require("cmd.cosmic.agent.supervise")
 local sys = require("cosmic.sys")
-local Verb = require("cosmic.cli.agent")
+local Verb = require("cmd.cosmic.help.agent")
 
 local record ServeCli
 end

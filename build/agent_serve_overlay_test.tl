@@ -13,7 +13,7 @@ local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic", "system" }, env = { "PATH" }, loopback = { "127.0.0.1" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "cmd/cosmic/agent/web/line.tl", letters = "r" },
-    { path = "build/dispatch.tl", letters = "r" } } }
+    { path = "cmd/cosmic/dispatch.tl", letters = "r" } } }
 
 local PORT <const> = 39853
 local ORIGIN <const> = "http://127.0.0.1:" .. tostring(PORT)
@@ -41,10 +41,9 @@ local function test_restart_overlay_runs_the_checkouts_change_in_place(tmp: stri
   local line = assert(Fs.read("cmd/cosmic/agent/web/line.tl"))
   local edited, n = line:gsub("restart the server once the turns end\"", "restart the server once the turns end " .. mark .. "\"")
   assert(n == 1, "line.tl says how /restart restarts")
-  assert(Fs.mkdirs(tmp .. "/build"))
   assert(Fs.mkdirs(tmp .. "/cmd/cosmic/agent/web"))
   -- The file that marks a checkout, as the tool has it.
-  assert(Fs.write(tmp .. "/build/dispatch.tl", assert(Fs.read("build/dispatch.tl"))))
+  assert(Fs.write(tmp .. "/cmd/cosmic/dispatch.tl", assert(Fs.read("cmd/cosmic/dispatch.tl"))))
   local env = Test.environment()
   env["HOME"] = tmp
   env["ANTHROPIC_API_KEY"] = "sk-test"

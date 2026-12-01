@@ -211,7 +211,7 @@ local function test_a_chunk_module_is_keyed_with_what_dash_e_loads(tmp: string)
   assert(key_declaring(false) ~= chunk, "a standalone runner edit left a chunk module's key")
   assert(key_declaring(true) ~= both, "a standalone runner edit left a standalone module's key")
   local chunk_after, both_after = key_declaring(false), key_declaring(true)
-  assert(Fs.write(tmp .. "/build/dispatch.tl", "return {} -- dispatch, edited\n"))
+  assert(Fs.write(tmp .. "/cmd/cosmic/dispatch.tl", "return {} -- dispatch, edited\n"))
   assert(key_declaring(false) ~= chunk_after and key_declaring(true) ~= both_after)
 end
 
@@ -391,11 +391,11 @@ local function full_spec(hostdir: string): declared_key.Spec
   assert(Fs.write(hostdir .. "/host.txt", "h\n"))
   local effective: test_inputs.Effective = {
     files = { ["suite/t_test.tl"] = true, ["suite/lib.tl"] = true },
-    reads = { "suite/data/" }, host = { hostdir .. "/host.txt" },
+    reads = { "suite/data/" }, runs = { "suite/data/" }, host = { hostdir .. "/host.txt" },
     env = { DECLARED = true }, network = { ["127.0.0.1"] = true },
     tool = true, lua = true, nests = true, noexec = true,
     noexec_ready = true, noexec_trouble = "no reason", store = true, system = true,
-    cpu_features = true, store_text = true, pure = true,
+    cpu_features = true, store_text = true, pure = true, bare = true,
     caches = { "zig" }, cache_paths = { hostdir .. "/cache" }, parent = { "absent.txt" },
     unresolved = "no reason",
   }
@@ -505,9 +505,12 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
         "`closure_store`, and `pure` by `files` and `module_key` (build.test_key's `declared_of`)",
       pure = "which files and store the worker is given, each keyed as it is (`files`, " ..
         "`closure_store`, `module_key`)",
+      bare = "which store the worker is given, keyed by the digest of its bytes (`closure_store`)",
       cpu_features = declaration .. ", and the spec's `cpu`, the features themselves, which a " ..
         "module that declares it alone holds (build.test_key's `declared_of`)",
       env = declaration .. ", and `environment` by what the worker is given",
+      runs = declaration .. ": the paths of `reads` granted \"rx\", each keyed by its " ..
+        "contents as a read",
       network = declaration .. ": loopback addresses alone (`cosmic.test`), which an " ..
         "offline worker's own loopback answers",
       lua = declaration .. ", and what it adds to the closure (`lua_loads`) by `files` " ..
@@ -1137,6 +1140,49 @@ local function test_an_artifacts_launcher_moves_every_key(tmp: string)
   assert(first ~= native and second ~= first, "the launcher left a key without `tool`")
   assert(declared_key.launcher_identity(declared_key.digests(root), root .. "/nowhere") ==
       "missing")
+end
+
+--- A run seeded with how the run that started it keyed the launcher
+--- (`launcher_seed`) keys it so again reading none of it, at any path
+--- `lstat` says the same of, as a sandboxed worker reaches it; one
+--- rewritten since is read again, and a seed of any other shape is ignored.
+local function test_a_seeded_run_keys_the_launcher_reading_none_of_it(tmp: string)
+  tree(tmp)
+  local root = assert(Fs.absolute(tmp))
+  local path = root .. "/cosmic-portable"
+  local meta: {string:string} = { writer = "w", compiler = "c" }
+  program_at(path, "launcher and core one", meta, "bytecode one")
+  local parent = declared_key.digests(root)
+  assert(declared_key.launcher_seed(parent, path) == nil, "a seed of a launcher not yet keyed")
+  local one = declared_key.launcher_identity(parent, path)
+  local seed = assert(declared_key.launcher_seed(parent, path))
+  local child = declared_key.digests(root)
+  declared_key.seed_launcher(child, seed)
+  assert(declared_key.launcher_identity(child, path) == one, "the seed gave another identity")
+  assert(child.read == 0, "a seeded run read the launcher")
+  local linked = root .. "/linked-portable"
+  assert(Fs.symlink(path, linked))
+  assert(declared_key.launcher_identity(child, linked) == one and child.read == 0,
+    "a seeded run read the launcher at another path")
+  assert(child.used["launcher-v2\0" .. path] == true, "a seeded run kept no row of the launcher")
+  local copy = root .. "/copied-portable"
+  program_at(copy, "launcher and core one", meta, "bytecode one")
+  local elsewhere = declared_key.digests(root)
+  declared_key.seed_launcher(elsewhere, seed)
+  assert(declared_key.launcher_identity(elsewhere, copy) == one and elsewhere.read == 1,
+    "a seed was taken for another file of the same size")
+  for _, bad in ipairs({ "", "junk", seed .. " /a/path", (seed:gsub("^%d+", "x")), seed:sub(1, -2),
+      seed .. "0" }) do
+    local other = declared_key.digests(root)
+    declared_key.seed_launcher(other, bad)
+    assert(declared_key.launcher_identity(other, path) == one)
+    assert(other.read == 1, "a malformed seed was taken: " .. bad)
+  end
+  program_at(path, "launcher and a core of another size", meta, "bytecode one")
+  local rewritten = declared_key.digests(root)
+  declared_key.seed_launcher(rewritten, seed)
+  local two = declared_key.launcher_identity(rewritten, path)
+  assert(two ~= one and rewritten.read == 1, "a seed outlived a rewrite of its launcher")
 end
 
 --- A core that carries DWARF, as the checked core does, is keyed by its

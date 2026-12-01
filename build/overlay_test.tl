@@ -128,9 +128,9 @@ local function test_install_loads_a_module_that_spells_a_class_form(tmp: string)
   assert(package.preload[name] ~= nil, "require finds it")
 end
 
---- The checkout is found at the directory the command runs in or above it, by its build/dispatch.tl.
+--- The checkout is found at the directory the command runs in or above it, by its cmd/cosmic/dispatch.tl.
 local function test_the_root_is_the_nearest_checkout_above(tmp: string)
-  write(tmp, "build/dispatch.tl", "return {}\n")
+  write(tmp, "cmd/cosmic/dispatch.tl", "return {}\n")
   write(tmp, "cosmic/agent/x.tl", "return {}\n")
   assert(Overlay.root_above(tmp .. "/cosmic/agent") == tmp)
   assert(Overlay.root_above(tmp) == tmp)

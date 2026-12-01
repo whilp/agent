@@ -9,13 +9,13 @@
 --- refuses, 5 a file it cannot read, one that is not a profile, or a write that failed. Complaints go to standard
 --- error as `cosmic: profile: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
 
-local Verb = require("cosmic.cli.profile")
+local Verb = require("cmd.cosmic.help.profile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("build.bare")
 local verb_spec = require("build.verb_spec")
 
---- The `cosmic profile` verb: `run` is what [`build/dispatch.tl`] calls.
+--- The `cosmic profile` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   mut spec: verb_spec.Spec
@@ -699,7 +699,7 @@ function verb.run(argv: {string}, io?: verb.Io): integer
   return bare.written(complain, to.out(report))
 end
 
---- The `profile` verb as [`build/verb_list.tl`] lists it. It reads no tree, so it is never stale-checked.
+--- The `profile` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree, so it is never stale-checked.
 verb.spec = {
   name = "profile",
   guide = "more quick tools",

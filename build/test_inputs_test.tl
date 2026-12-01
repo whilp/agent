@@ -254,7 +254,7 @@ local function test_a_lua_closure_holds_what_e_loads_and_no_more()
   local m, by_path = tree(declaring({ lua = true }))
   for _, name in ipairs(test_inputs.lua_loads) do
     by_path[name] = module(name, name:gsub("%.", "/") .. ".tl",
-      if name == "build.dispatch" then { "build.importer", "build.exit_status" } else {} end)
+      if name == "cmd.cosmic.dispatch" then { "build.importer", "build.exit_status" } else {} end)
   end
   by_path["build.importer"] = module("build.importer", "build/importer.tl", {})
   local names = test_inputs.modules(m, by_path, staged)
@@ -268,7 +268,7 @@ local function test_a_lua_closure_holds_what_e_loads_and_no_more()
   assert(held["build.importer"] ~= true, "what dispatch requires lazily is out")
   assert(held["lib.helper"] == true and held["lib.deep"] == true, "the module's own closure is in")
   local effective = test_inputs.effective(m, by_path, staged)
-  assert(effective.lua == true and effective.files["build/dispatch.tl"] == true)
+  assert(effective.lua == true and effective.files["cmd/cosmic/dispatch.tl"] == true)
   assert(effective.files["build/importer.tl"] ~= true)
   -- Without it, none of them.
   local plain, plain_by_path = tree()
@@ -276,7 +276,7 @@ local function test_a_lua_closure_holds_what_e_loads_and_no_more()
     plain_by_path[name] = plain_by_path[name] or one
   end
   local without = table.concat(test_inputs.modules(plain, plain_by_path, staged), " ")
-  assert(not without:find("build.dispatch", 1, true), without)
+  assert(not without:find("cmd.cosmic.dispatch", 1, true), without)
 end
 
 --- A module that declares `lua` holds what the checker `-e` runs loads (`standalone_loads`), as one that requires
@@ -327,7 +327,7 @@ local function test_a_lua_closure_holds_what_the_checker_loads()
 end
 
 --- What `lua` adds to a closure is no reader of the compiler's identity
---- (`compiler_sought`): build.dispatch reaches it only through
+--- (`compiler_sought`): cmd.cosmic.dispatch reaches it only through
 --- build.run_stamp ([`run_stamp.own_tool`]), so an edit to the compiler
 --- runs a module that declares `lua` no more; a reader of its own
 --- closure, build.run_stamp, still keys it, whether it declares `lua` or not.
@@ -420,6 +420,28 @@ local function test_a_module_declaring_it_reads_all_text_makes_its_importers_not
   assert(pure_with("build.reads.declarations") == true)
   local plain, plain_by_path = tree()
   assert(test_inputs.effective(plain, plain_by_path, staged, nil, true).pure == true)
+end
+
+--- A test that is not pure is given its closure's store without the text-derived rows (`bare`) unless it declares
+--- `store` or `store_text`, or its closure reads all text; a run that is not sandboxed gives the full store.
+local function test_a_test_that_starts_the_program_is_given_its_store_without_text()
+  local function bare_of(declared: PolicyRules.Declared?, sandboxed: boolean, marker?: string): boolean
+    local m, by_path = tree(declared)
+    if marker ~= nil then
+      local reader = module("lib.reader", "lib/reader.tl", { marker })
+      by_path[reader.path] = reader
+      by_path[marker] = module(marker, "build/reads/x.tl", {})
+      assert(by_path["lib.helper"]).requires = { "lib.deep", "lib.declared", "lib.reader" }
+    end
+    return test_inputs.effective(m, by_path, staged, nil, sandboxed).bare == true
+  end
+  assert(bare_of(declaring({ tool = true }), true), "a tool test is given the text")
+  assert(bare_of(declaring({ lua = true }), true), "a lua test is given the text")
+  assert(not bare_of(nil, true), "a pure test is bare")
+  assert(not bare_of(declaring({ tool = true, store_text = true }), true), "store_text is withheld the text")
+  assert(not bare_of(declaring({ store = true }), true), "store is withheld the text")
+  assert(not bare_of(declaring({ tool = true }), false), "a run that is not sandboxed withholds the text")
+  assert(not bare_of(declaring({ tool = true }), true, "build.reads.all"), "a reader of all text is withheld it")
 end
 
 --- `store_text` is a part of a declaration's canonical text, so a test

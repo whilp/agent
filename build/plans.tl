@@ -98,6 +98,14 @@ local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?
       one.store_text = true
     elseif field == "caches" then
       one.caches[#one.caches + 1] = value -- checked: view_written
+    elseif field == "runs" then
+      -- A fresh list each row: a declaration's runs are few.
+      local list: mut {string} = {}
+      for _, path in ipairs(one.runs or {}) do
+        list[#list + 1] = path
+      end
+      list[#list + 1] = value
+      one.runs = list
     elseif field == "parent" then
       local list = one.parent or {}
       one.parent = list
@@ -143,7 +151,7 @@ end
 --- `decl_imports` rows of the binary's own database, where
 --- [`Store.source`] reads it. Nil and why when that database has no row
 --- of it: every database the program runs on carries each module's, a
---- sealed one too (build/test_key.tl's `sealed_fill`, [`Store.seal`]).
+--- sealed one too (build/test_key.tl's `base_fill` and `closure_fill`, [`Store.seal`]).
 local function embedded_edges(name: string): mut {string}?, string
   local databases = Store.databases()
   local own = databases[#databases]

@@ -19,7 +19,7 @@ local Session = require("cmd.cosmic.agent.session")
 local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Sqlite = require("cosmic.sqlite")
-local Verb = require("cosmic.cli.agent")
+local Verb = require("cmd.cosmic.help.agent")
 local Worker = require("cosmic.agent.worker")
 
 local record Rpc

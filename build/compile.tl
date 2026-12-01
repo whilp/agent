@@ -31,7 +31,7 @@
 --- after a refusal, or a write that failed, the directory of `-o` must not be used, for an earlier run's files may be in it.
 --- Complaints go to standard error as `cosmic: compile: ...`. Its `spec` (build/verb_spec.tl) is `bare`.
 
-local Verb = require("cosmic.cli.compile")
+local Verb = require("cmd.cosmic.help.compile")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local bare = require("build.bare")
@@ -41,7 +41,7 @@ local type Grammar = require("build.compile_grammar")
 local type Ast = require("lang.ast")
 local type Scopes = require("lang.scopes")
 
---- The `cosmic compile` verb: `run` is what [`build/dispatch.tl`] calls.
+--- The `cosmic compile` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   mut spec: verb_spec.Spec
@@ -398,7 +398,7 @@ function verb.run(argv: {string}, streams?: verb.Io): integer
   return bare.ok
 end
 
---- The `compile` verb as [`build/verb_list.tl`] lists it. Reads the files it
+--- The `compile` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads the files it
 --- is given and the binary's own modules, never the tree: never
 --- stale-checked.
 verb.spec = {

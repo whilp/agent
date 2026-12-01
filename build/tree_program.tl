@@ -103,6 +103,9 @@ local record TreeProgram
   --- collects in full when the heap grows half again past what was live.
   stream: function(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
     each: function(module: string)): {string}
+  --- The size of the Lua heap, in KB, past which a build that holds the types of many modules collects in full: half again
+  --- what is live now, and 64 MB more, so a small heap is not collected after every module.
+  collected_limit: function(): number
   --- `modules` in the order [`TreeProgram.stream`] takes them; `through`, the modules of the index they require, through
   --- others as well, among them.
   ordered: function(index: Driver.Index, modules: {string}, through?: boolean): {string}
@@ -259,11 +262,10 @@ function TreeProgram.ordered(index: Driver.Index, modules: {string}, through?: b
   return out
 end
 
---- The size of the Lua heap, in KB, past which [`TreeProgram.stream`] collects in full: half again what is live now, and
---- 64 MB more, so a small heap is not collected after every module.
-local function collected_limit(): number
+function TreeProgram.collected_limit(): number
   return collectgarbage("count") * 3 / 2 + 64 * 1024
 end
+local collected_limit = TreeProgram.collected_limit
 
 function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {string}, spliced: boolean,
                             each: function(module: string)): {string}
@@ -291,7 +293,7 @@ function TreeProgram.stream(build: Driver.Build, index: Driver.Index, modules: {
   local limit = collected_limit()
   -- A module required that is not among them is lowered on its own turn, and retired at once: a build lowers in one go
   -- every module it lacks that the next one requires, and holds their syntax together until the module is lowered (in
-  -- a copy that lacked them, build/agent_test.tl's took 490 MB, and the copy kept the pages to its end).
+  -- a copy that lacked them, cmd/cosmic/agent_test.tl's took 490 MB, and the copy kept the pages to its end).
   for _, module in ipairs(TreeProgram.ordered(index, modules, true)) do
     if pending[module] ~= true then
       build:lower({ module })

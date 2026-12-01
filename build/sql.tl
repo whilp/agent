@@ -37,7 +37,7 @@
 --- is built from the data alone, so no build directory is read.
 
 local build_paths = require("build.paths")
-local Verb = require("cosmic.cli.sql")
+local Verb = require("cmd.cosmic.help.sql")
 local Clock = require("cosmic.clock")
 local Csv = require("cosmic.csv")
 local Flags = require("cosmic.flags")
@@ -56,7 +56,7 @@ local _ = require("build.reads.all")
 
 local log = logger.log
 
---- The `cosmic sql` verb: `run` is what [`build/dispatch.tl`] calls;
+--- The `cosmic sql` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls;
 --- `source`, `open` and `query` are its steps, each testable on its
 --- own.
 local record sql
@@ -1189,10 +1189,10 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output,
   return 0
 end
 
---- The `sql` verb as [`build/verb_list.tl`] lists it. Never stale-checked,
+--- The `sql` verb as [`cmd/cosmic/verb_list.tl`] lists it. Never stale-checked,
 --- unlike `db`, not even after a refused command line: a staleness check
 --- stages the tree, and this verb reads the build directory's databases
---- and nothing of the tree (build/verbs_store_test.tl's
+--- and nothing of the tree (cmd/cosmic/verbs_store_test.tl's
 --- test_sql_never_stages_the_tree).
 sql.spec = {
   name = "sql",

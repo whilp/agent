@@ -105,7 +105,7 @@ local Held = require("cmd.cosmic.agent.held")
 local Rpc = require("cmd.cosmic.agent.rpc")
 local ServeCli = require("cmd.cosmic.agent.serve")
 local Session = require("cmd.cosmic.agent.session")
-local Verb = require("cosmic.cli.agent")
+local Verb = require("cmd.cosmic.help.agent")
 
 --- The `cosmic agent` verb: the build's `run` calls [`Cli.run`] with its [`Cli.Kit`].
 local record Cli

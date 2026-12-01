@@ -461,7 +461,7 @@ end
 --- Each verb's registration (build/verb_spec.tl) that its module leaves
 --- short:
 ---
---- - a module of `db` that assigns a `spec` but that build/verb_list.tl
+--- - a module of `db` that assigns a `spec` but that cmd/cosmic/verb_list.tl
 ---   does not require, so nothing dispatches to it;
 --- - a listed verb whose module has no spec assigned as a table literal
 ---   to `<x>.spec` or `<x>.<y>_spec` at the start of a line, which
@@ -479,15 +479,15 @@ end
 --- table exported afterward, fields computed) is refused as a listed verb
 --- with no spec here, not passed over. `help`, which dispatch assigns to a
 --- local and no list holds, is not read. A verb's `Cli` prose is held by
---- build/verbs_store_test.tl, and a bare verb's `passthrough` by
---- build/verb_list_test.tl.
+--- cmd/cosmic/verbs_store_test.tl, and a bare verb's `passthrough` by
+--- cmd/cosmic/verb_list_test.tl.
 ---
 --- With no `quickstart` (its file unread, which `fix` has reported), the
 --- guides are not held to it.
 function tree_docs.verbs(db: Build, quickstart: string?): {string}
   local out: mut {string} = {}
   local required, trouble = db:rows(
-    "SELECT requires FROM imports WHERE path = 'build.verb_list'")
+    "SELECT requires FROM imports WHERE path = 'cmd.cosmic.verb_list'")
   if required == nil then
     return { "reading the imports: " .. tostring(trouble) }
   end
@@ -526,7 +526,7 @@ function tree_docs.verbs(db: Build, quickstart: string?): {string}
   -- The spec each listed entry loads, `require("<module>").<field>`, so a
   -- listed verb whose spec cannot be read is not passed over.
   local expected: mut {string:{string}} = {}
-  for entry_module, field in (texts["build.verb_list"] or ""):gmatch(
+  for entry_module, field in (texts["cmd.cosmic.verb_list"] or ""):gmatch(
       "require%(\"([%w_.]+)\"%)%.([%w_]*spec)") do
     expected[entry_module] = expected[entry_module] or {}
     table.insert(expected[entry_module], field) -- checked: overload_none -- untyped: call
@@ -550,7 +550,7 @@ function tree_docs.verbs(db: Build, quickstart: string?): {string}
           local name = spec.strings.name or "?" -- checked: map_field
           if listed[row:text(1)] ~= true then
             out[#out + 1] = "`" .. name .. "` (" .. row:text(1) .. ") assigns a `spec` but " ..
-              "build/verb_list.tl does not list its module, so no verb dispatches to it -- " ..
+              "cmd/cosmic/verb_list.tl does not list its module, so no verb dispatches to it -- " ..
               "list it there"
           end
           local guide = spec.strings.guide -- checked: map_field
@@ -590,7 +590,7 @@ function tree_docs.verbs(db: Build, quickstart: string?): {string}
   for entry_module, fields in pairs(expected) do
     for _, field in ipairs(fields) do
       if (found_fields[entry_module] or {})[field] ~= true then
-        unread[#unread + 1] = "build/verb_list.tl loads `" .. entry_module .. "`'s `" .. field ..
+        unread[#unread + 1] = "cmd/cosmic/verb_list.tl loads `" .. entry_module .. "`'s `" .. field ..
           "`, but that module assigns no `<x>." .. field .. " = {` table literal at the start " ..
           "of a line, which is how a spec is read here"
       end
@@ -608,7 +608,7 @@ end
 --- module's own doc), and why each stays.
 local doc_exempt: mut {string: string} = {}
 
-doc_exempt["cosmic.cli.todos (module) todo"] = "`cosmic todos` lists the tree's " ..
+doc_exempt["cmd.cosmic.help.todos (module) todo"] = "`cosmic todos` lists the tree's " ..
   "`TODO:` comments: the marker is the verb's subject"
 
 --- The rules a public doc is held to: a name, the Lua pattern that
@@ -778,7 +778,7 @@ plural_exempt["build/vendor.tl:files"] = "runs on the bootstrap release " ..
   "(bin/vendor), which cannot require build.plural"
 plural_exempt["build/confine.tl:paths"] = "a count above the unveil limit, so never 1; " ..
   "every worker loads build.confine, and none loads build.plural"
-plural_exempt["build/fetch.tl:digests"] = "\"name different sha256 digests\": two differ, so never 1"
+plural_exempt["cmd/cosmic/fetch.tl:digests"] = "\"name different sha256 digests\": two differ, so never 1"
 plural_exempt["build/test.tl:seconds"] = "the limit is math.maxinteger // 1000, never 1"
 plural_exempt["build/test_key.tl:tables"] = "a label before its value (\"tables <digest>\"), not a count"
 plural_exempt["cosmic/net.tl:bytes"] = "SOCKET_NAME_MAX is the platform's sun_path size, never 1"

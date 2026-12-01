@@ -205,17 +205,14 @@ end
 --- its workers ([`build.test`]) as a spawn here refuses a root of its own
 --- (`enter`), naming `nests`, rather than falling back to confining
 --- nothing.
--- TODO: refuse a root of its own, naming `nests`, to a process a held
--- worker starts that unveils one itself -- a raw spawn in a program it
--- runs, which no stand-in wraps -- once core/process.h's spawn reads
--- this variable (C, and a boot): today such a spawn fails EPERM as the
--- kernel refuses its mounts, which a test that passes over a kernel
--- that cannot confine (test/coverage_children_test.tl's parent, say)
--- takes for one, and counts skipped. So too a `cosmic test` a held worker's process starts
--- with an environment that drops this variable: its probe of the
--- sandbox fails EPERM, and it runs its workers unsandboxed, saying only
--- that the host may be refusing a user namespace or holding it by a
--- ruleset ([`test_sandbox.refusal`]).
+-- The core's spawn (core/spawn.c) reads it too, and refuses a raw start
+-- in a root of its own the same way, where no stand-in wraps the start.
+-- TODO: tell a held process whose environment dropped this variable --
+-- a `cosmic test` a held worker's process starts with one, say -- from
+-- a host that refuses a user namespace. Nothing tells them apart now: its probe of the sandbox fails EPERM, and
+-- it runs its workers unsandboxed, saying only that the host may be
+-- refusing a user namespace or holding it by a ruleset
+-- ([`test_sandbox.refusal`]).
 confine.held_variable = "COSMIC_TEST_HELD"
 
 --- The module whose worker's Landlock ruleset holds this process
@@ -496,8 +493,9 @@ end
 --- reads: to read, `runtime_paths` (/proc and /dev/null among them),
 --- and with `with_system`, for a module that declares `system`,
 --- `system_paths` too, each where this host has it; the core and the
---- stamp that spares hashing it again (`itself`), and with
---- `with_program`, for a module that declares `tool`, the program
+--- stamp that spares hashing it again (`itself`) -- a host program, its
+--- own core, only with `runs_core`, for a worker that runs it again --
+--- and with `with_program`, for a module that declares `tool`, the program
 --- itself -- the artifact, which carries every module of the tool, so a
 --- worker whose test does not declare `tool` has no name to read it by
 --- (its relaunch hands it the artifact as a descriptor, which the core
@@ -512,7 +510,7 @@ end
 --- module reads.
 function confine.worker_unveil(cwd: string?, scratch: string,
                                with_system?: boolean, with_program?: boolean,
-                               projection?: string): raw_process.Unveil
+                               projection?: string, runs_core?: boolean): raw_process.Unveil
   local reads: mut {string} = {}
   local seen: mut {string:boolean} = {}
   local stat = asked.stat
@@ -531,18 +529,14 @@ function confine.worker_unveil(cwd: string?, scratch: string,
   for _, path in ipairs(runtime_paths) do
     add(path)
   end
-  -- The program is withheld only where it is not also what runs: a
-  -- host program (its core with the database appended, which the
-  -- kernel runs itself) is its own core, which every worker needs.
-  -- TODO: keep a worker whose test does not declare `tool` from reading
-  -- a host program's carried database by its name too. Its core is
-  -- that same file, which the worker must run, and Landlock checks an
-  -- exec when it opens the file, execveat's AT_EMPTY_PATH included; so
-  -- the fix takes the worker exec'd before its ruleset holds it, and
-  -- host startup taking an inherited descriptor on itself rather than
-  -- opening /proc/self/exe again (core/executable.c's
-  -- `cosmic_executable_fd`). Today such a worker, as in
-  -- build/sandboxed_verdicts_test.tl's tool project, reads the program.
+  -- The program is withheld but where it is also what runs and the
+  -- worker runs it again (`runs_core`): a host program (its core with
+  -- the database appended, which the kernel runs itself) is its own
+  -- core. A worker that does not run it again needs it only to start,
+  -- which cosmic.child's start grants it alone, and which its boot layer
+  -- drops ([`Child.start`]): its core has taken the database it carries
+  -- by descriptor by then (core/main.c), so after it the worker reads
+  -- the program neither at its name nor through /proc/self/exe.
   local program = confine.executable()
   local withheld = ""
   if with_program ~= true and program ~= nil then
@@ -550,7 +544,9 @@ function confine.worker_unveil(cwd: string?, scratch: string,
     local core = (if launched ~= nil then launched.argv[1] else nil end) or program
     local a, _ = asked.stat(program)
     local b, _ = asked.stat(core)
-    if a == nil or b == nil or a.dev ~= b.dev or a.ino ~= b.ino then withheld = program end
+    if a == nil or b == nil or a.dev ~= b.dev or a.ino ~= b.ino or runs_core ~= true then
+      withheld = program
+    end
   end
   for _, path in ipairs(confine.itself()) do
     if path ~= withheld then add(path) end
@@ -712,28 +708,54 @@ function confine.unsandboxed_reason(text: string): string
 end
 
 --- The errnos a confined spawn fails with where the kernel cannot
---- confine a process at all: no user namespaces, or none for this user.
---- Under [`must_confine`] none of them falls back: the spawn fails.
--- TODO: fall back only on a failure of the sandbox's own setup, and name
--- that step in [`must_confine`]'s failure (the user namespace, the root,
--- the network namespace), once [`process.spawn`] says which step failed
--- (the status pipe carrying it beside the errno): an EACCES or EINVAL
--- from exec, or an unreadable path declared, falls back unconfined too,
--- and the test runs uncached where it should fail.
--- TODO: treat the EROFS a process confined inside a sandbox fails with
--- where that sandbox's /proc is the host's (a container masking parts of
--- its /proc, without --security-opt systempaths=unconfined) -- its
--- uid_map write, on a /proc read-only whole -- as a sandbox the kernel
--- cannot give, falling back or, under [`must_confine`], refused, once
--- [`process.spawn`] says which step failed (the TODO above): today the
--- spawn fails with it outright, so a test that passes over a failed
--- spawn passes having run nothing, even in must mode. Where the kernel
--- gives a sandbox a /proc of its own, as a host does, it confines one
--- of its own.
+--- confine a process at all: no user namespaces, or none for this user,
+--- or a /proc that is read-only whole (a container masking parts of its
+--- /proc, where the uid_map write fails with EROFS).
 local unconfinable: {integer:boolean} = {
   [sys.ENOSYS] = true, [sys.EPERM] = true, [sys.EACCES] = true, [sys.EINVAL] = true,
   [sys.ENOSPC] = true,
 }
+
+--- Whether a spawn that failed with `errno` at `stage` ([`process.spawn`]'s
+--- fourth result) failed because the kernel cannot give the sandbox: in
+--- making its namespaces (one of [`unconfinable`]'s errnos) or its root (EPERM, ENOSYS).
+--- Under [`must_confine`] it is refused, not fallen back from. A failure of
+--- anything else -- the exec of the program, which finds it not executable
+--- or its interpreter missing, or a path declared that cannot be read or
+--- bound, which the root's steps find with an errno other than EPERM or
+--- ENOSYS -- is the start's own, and runs nothing unconfined in its place.
+---
+--- @param errno what the spawn failed with
+--- @param stage the step of the sandbox's setup that failed, or nil
+--- @return whether the kernel cannot give this sandbox
+local function cannot_confine(errno: integer, stage: string?): boolean
+  -- The root's steps also bind each declared path, which fails with
+  -- EACCES, EINVAL or ENOSPC for that path's own sake: only a refused
+  -- mount (EPERM) or a kernel without them (ENOSYS) is the kernel's.
+  if stage == "root" then return errno == sys.EPERM or errno == sys.ENOSYS end
+  -- A platform with no sandbox of this kind (macOS) answers ENOSYS before
+  -- any step is named: nothing was built to refuse.
+  if stage == nil then return errno == sys.ENOSYS end
+  if stage ~= "namespace" then return false end
+  -- EROFS has no name in [`cosmic.sys`].
+  return unconfinable[errno] == true or sys.errno_name(errno) == "EROFS"
+end
+
+--- What a spawn that failed at `stage` ([`process.spawn`]'s fourth
+--- result) says of it for [`must_confine`]'s failure: the step that the
+--- kernel refused, before the reason.
+---
+--- @param trouble the spawn's message
+--- @param stage the step of the sandbox's setup that failed, or nil
+--- @return the message, naming the step
+local function setup_trouble(trouble: string, stage: string?): string
+  if stage == "namespace" then
+    return "the sandbox's user, mount, pid or network namespace was refused: " .. trouble
+  elseif stage == "root" then
+    return "the sandbox's root could not be built: " .. trouble
+  end
+  return trouble
+end
 
 --- A list of strings as the core reads one, raw: its entries from 1 on,
 --- by rawget, to the first nil; nil when it holds anything else, which
@@ -881,18 +903,16 @@ local function unfit_for(program: string, reads: {string}, writes: {string}): Un
 end
 
 --- Whether exec could run `program`, as a spawn given a sandbox names
---- it -- a relative one from this process's working directory: a file
---- this process may execute (`access`, its X_OK). One that is not fails
---- at exec, sandbox or none.
--- TODO: take a relative program from the directory the child starts in,
--- as exec does for a spawn given no sandbox, once core/spawn.c's
--- spawn makes it absolute from there for a sandboxed one too: today it
--- does from this process's, so `Child.run({ "script" }, { cwd = dir })`
--- runs dir/script unconfined but, confined, this process's ./script.
-local function runnable(program: string): boolean
-  local st, _ = asked.stat(program)
+--- it -- a relative one from the directory the child starts in, `from`
+--- (this process's working directory where none is given): a file this
+--- process may execute (`access`, its X_OK). One that is not fails at
+--- exec, sandbox or none.
+local function runnable(program: string, from: string?): boolean
+  local named = program
+  if from ~= nil and program:sub(1, 1) ~= "/" then named = from .. "/" .. program end
+  local st, _ = asked.stat(named)
   if st == nil or st.kind ~= "file" then return false end
-  local may, _ = asked.access(program, sys.X_OK)
+  local may, _ = asked.access(named, sys.X_OK)
   return may
 end
 
@@ -1037,7 +1057,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
                            stderr: integer?, process_group: boolean,
                            fds?: {integer:integer}, sandbox?: raw_process.Sandbox,
                            credentials?: raw_process.Credentials, terminal?: boolean | string):
-      integer?, string, integer
+      integer?, string, integer, string?
     -- Declared as the real spawn is. For a process that started it returns
     -- its pid with nil in the reason and errno slots: they are filled only by
     -- a failure, and the real one leaves them out.
@@ -1047,7 +1067,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
       -- process no confinement holds: under [`must_confine`], none.
       if strict ~= nil and declared_by.confinement ~= nil then
         return nil, refuse(strict, path, "unveil and offline",
-          "started through a spawn taken while an earlier stand-in ran", sys.EINVAL), sys.EINVAL
+          "started through a spawn taken while an earlier stand-in ran", sys.EINVAL), sys.EINVAL, nil
       end
       return own_spawn(path, argv, environment, cwd, stdin, stdout, stderr, process_group,
         fds, sandbox, credentials, terminal)
@@ -1066,17 +1086,17 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     if holder ~= nil and ((plain ~= nil and plain.unveil ~= nil) or
         kind == "rooted" or kind == "isolating" or
         (sandbox == nil and declared_by.confinement ~= nil)) then
-      return nil, refuse_nesting(path, holder), sys.EPERM
+      return nil, refuse_nesting(path, holder), sys.EPERM, nil
     end
     local strict = if declared_by.confinement ~= nil then declared_by.strict else nil end
     if plain ~= nil and plain.unveil ~= nil and plain.offline == true then
-      local pid, trouble, errno = spawn(path, argv, environment, cwd, stdin, stdout, stderr,
-        process_group, fds, plain, credentials, terminal)
-      if pid == nil and unconfinable[errno] == true and strict ~= nil and runnable(path) then
-        return nil, refuse(strict, path, "its own sandbox's unveil and offline", trouble, errno),
-          errno
+      local pid, trouble, errno, stage = spawn(path, argv, environment, cwd, stdin, stdout,
+        stderr, process_group, fds, plain, credentials, terminal)
+      if pid == nil and cannot_confine(errno, stage) and strict ~= nil and runnable(path, cwd) then
+        return nil, refuse(strict, path, "its own sandbox's unveil and offline",
+          setup_trouble(trouble, stage), errno), errno, stage
       end
-      return pid, trouble, errno
+      return pid, trouble, errno, stage
     end
     -- A sandbox of its own that does not both unveil and take the
     -- network -- promises or grants alone -- leaves the process
@@ -1089,7 +1109,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     if (plain ~= nil or kind == "held" or kind == "isolating") and strict ~= nil then
       return nil, refuse(strict, path, "unveil and offline",
         "a sandbox of its own that does not unveil and take the network, which " ..
-          "must_confine does not add to", sys.EINVAL), sys.EINVAL
+          "must_confine does not add to", sys.EINVAL), sys.EINVAL, nil
     end
     -- One a library's work starts (`declaring`), where no confinement
     -- of the test's holds it: where this process runs in a sandbox, by
@@ -1133,7 +1153,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
       if start_in == nil then start_in = writes[1] or "/" end
       local unfit = unfit_for(path, reads, writes)
       if unfit ~= nil and declared_strict ~= nil then
-        return nil, refuse(declared_strict, path, "unveil", unfit.why, unfit.errno), unfit.errno
+        return nil, refuse(declared_strict, path, "unveil", unfit.why, unfit.errno), unfit.errno, nil
       end
       if unfit == nil then
         -- A program takes a directory it can make temporary files in for
@@ -1186,18 +1206,19 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
           renamed.COSMIC_PORTABLE_CACHE = leads -- checked: map_field
           given_environment = renamed
         end
-        local pid, trouble, errno = spawn(path, argv, given_environment, start_in, stdin, stdout,
-          stderr, process_group, fds, { unveil = { reads = reads, writes = writes },
+        local pid, trouble, errno, stage = spawn(path, argv, given_environment, start_in, stdin,
+          stdout, stderr, process_group, fds, { unveil = { reads = reads, writes = writes },
             offline = true }, credentials, terminal)
-        if pid ~= nil or unconfinable[errno] ~= true then
-          return pid, trouble, errno
+        if pid ~= nil or not cannot_confine(errno, stage) then
+          return pid, trouble, errno, stage
         end
         if declared_strict ~= nil then
           -- Nothing ran, and nothing runs in its place. A program exec
           -- could not have run unconfined either failed there, not in
           -- the sandbox: its failure is its own to report.
-          if not runnable(path) then return pid, trouble, errno end
-          return nil, refuse(declared_strict, path, "unveil and offline", trouble, errno), errno
+          if not runnable(path, start_in) then return pid, trouble, errno, stage end
+          return nil, refuse(declared_strict, path, "unveil and offline",
+            setup_trouble(trouble, stage), errno), errno, stage
         end
       end
       cwd = start_in
@@ -1205,7 +1226,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
     -- Declared by nothing, or where the kernel cannot confine it: as the
     -- test asked, a sandboxed worker's process with this one's sandbox
     -- and no more.
-    local pid, trouble, errno = spawn(path, argv, environment, cwd, stdin, stdout, stderr,
+    local pid, trouble, errno, stage = spawn(path, argv, environment, cwd, stdin, stdout, stderr,
       process_group, fds, sandbox, credentials, terminal)
     if pid == nil and errno == sys.ENOENT and sandbox == nil and in_sandbox() then
       -- Found nothing for what the worker's sandbox left out: the start
@@ -1223,7 +1244,7 @@ local function enter(own?: {string}, sandboxed?: boolean): Leave, {string}
         end
       end
     end
-    return pid, trouble, errno
+    return pid, trouble, errno, stage
   end
   entered[#entered + 1] = entry
   return function(): string?

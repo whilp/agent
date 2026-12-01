@@ -376,25 +376,45 @@ local function beneath(path: string, dir: string): string?
   return nil
 end
 
---- Whether a bind of another path of `reads` shows `path` already,
+--- Whether a bind of another path `given` shows `path` already,
 --- as its own bind would: each given where `at` places it, or at its
 --- own name, with `path` beneath the other on the host, beneath its
 --- place in the sandbox by the same rest, and resolving beneath where
 --- the other resolves by that rest too -- no link on the way between
 --- them, which the bind of the other would leave a link, to be followed
---- in the sandbox, where the bind of `path` resolves it.
-local function shown_by(path: string, reads: {string}, at: {string:string}): boolean
+--- in the sandbox, where the bind of `path` resolves it. Only the paths
+--- `path` lies beneath are looked up in `given`: "/", and each part of
+--- `path` before a "/" (the first of them "" for an absolute path).
+local function shown_by(path: string, given: {string:boolean}, at: {string:string}): boolean
   local placed = at[path] or path
-  for _, other in ipairs(reads) do
-    local rest = if other ~= path then beneath(path, other) else nil end
+  local function shows(other: string): boolean
+    if other == path or given[other] ~= true then return false end
+    local rest = beneath(path, other)
     if rest ~= nil and rest ~= "" and beneath(placed, at[other] or other) == rest then
       local real, other_real = confine.resolution(path), confine.resolution(other)
       if real ~= "" and other_real ~= "" and beneath(real, other_real) == rest then
         return true
       end
     end
+    return false
+  end
+  if shows("/") then return true end
+  local slash = path:find("/", 1, true)
+  while slash ~= nil do
+    if shows(path:sub(1, slash - 1)) then return true end
+    slash = path:find("/", slash + 1, true)
   end
   return false
+end
+
+--- Whether `core` is `program`'s own file, as a host program's core is:
+--- nil where either is not there to say.
+local function own_core(core: string, program: string?): boolean?
+  if program == nil then return nil end
+  local a, _ = sys.stat(core)
+  local b, _ = sys.stat(program)
+  if a == nil or b == nil then return nil end
+  return a.dev == b.dev and a.ino == b.ino
 end
 
 --- The name a sandboxed worker of the tree at `root` has this program
@@ -515,20 +535,33 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- The projection the run was made of, which is the build directory's
   -- cosmic.db but for a run that writes its own beside it (`projection`).
   local store = projection or layout.projection
-  local base = confine.worker_unveil(nil, scratch, false, effective.tool and not own_program, store)
+  -- A worker runs the program again where its module declares `tool`,
+  -- or `lua` or `nests`, whose worker runs its core on a sealed database
+  -- or, where the program is a host program and its own core, the
+  -- program whole ([`build.test_key`]'s `tool_use`); and one that cannot
+  -- be held from running it (`forbiddable`), whose key holds the program
+  -- as one that declares `tool`. Any other is held from running it, and
+  -- given no host program to read: its database is what its key does
+  -- not hold.
+  local runs_core = effective.tool or effective.lua == true or effective.nests == true or
+    not test_sandbox.forbiddable(test_sandbox.cache_writes(effective, environment), confine.itself())
+  local base = confine.worker_unveil(nil, scratch, false, effective.tool and not own_program, store, runs_core)
   local reads: mut {string} = {}
   local at: mut {string:string} = {}
   local seen: mut {string:boolean} = {}
   local runs: mut {string:boolean} = {}
   -- With `run` where the path is run, as it may be by a worker's test; a
   -- read of a path of the closure is not.
+  -- A path given again is given once, run where either says it is.
   local function give(path: string, inside?: string, run?: boolean)
-    if seen[path] == true then return end
+    if seen[path] == true and run ~= true then return end
     local there, _ = sys.stat(path)
     if there == nil then return end -- a read of it finds nothing, as it would
-    seen[path] = true
-    reads[#reads + 1] = path
-    if inside ~= nil then at[path] = inside end
+    if seen[path] ~= true then
+      seen[path] = true
+      reads[#reads + 1] = path
+      if inside ~= nil then at[path] = inside end
+    end
     -- A file no one may run is no file to grant `x` on: the start refuses
     -- a grant its user could not use by the file's mode.
     if run == true and (there.kind == "dir" or there.mode & 0x49 ~= 0) then
@@ -556,7 +589,9 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
     if executable ~= nil and effective.tool then runs[executable] = true end
     if launched ~= nil then
       local relaunched = assert(launched.argv[1], "Proc.relaunch's argv leads with the program it starts")
-      runs[relaunched] = true
+      -- A host program is its own core: one withheld (`runs_core`) is
+      -- not run either, which would keep it in the worker's boot layer.
+      if runs_core or own_core(relaunched, executable) == false then runs[relaunched] = true end
     end
   end
   for _, path in ipairs(base.reads) do
@@ -596,13 +631,15 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   for _, file in ipairs(files) do
     of_tree(file)
   end
-  -- What a module declares it reads of the tree it may run too, as it may
-  -- unsandboxed, whose files are all runnable.
-  -- TODO: run only the paths a test declares it runs, once [`Test.policy`]
-  -- takes a grant of `x` on a path of the tree: today such a grant takes
-  -- only "r", and a path a test starts must be run.
+  -- What a module declares it reads of the tree, run only where it
+  -- declares it runs it too (a grant of "rx"): a sandboxed worker runs no
+  -- other path of the tree.
+  local declared_runs: mut {string:boolean} = {}
+  for _, relative in ipairs(effective.runs or {}) do
+    declared_runs[relative] = true
+  end
   for _, relative in ipairs(effective.reads) do
-    of_tree(relative, true)
+    of_tree(relative, declared_runs[relative])
   end
   -- The tool is in the build directory's bin, `o/bin` as a module
   -- declares it, given as the directory it is in: where
@@ -719,8 +756,12 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
     if not held_by_cache then given_reads[#given_reads + 1] = path end
   end
   reads = {}
+  local given: mut {string:boolean} = {}
   for _, path in ipairs(given_reads) do
-    if runs[path] ~= true and shown_by(path, given_reads, at) then
+    given[path] = true
+  end
+  for _, path in ipairs(given_reads) do
+    if runs[path] ~= true and shown_by(path, given, at) then
       at[path] = nil
     else
       reads[#reads + 1] = path

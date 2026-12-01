@@ -20,7 +20,7 @@ local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Tutorial = require("cmd.cosmic.agent.web.tutorial")
-local Verb = require("cosmic.cli.agent")
+local Verb = require("cmd.cosmic.help.agent")
 local Worker = require("cosmic.agent.worker")
 
 local record Session

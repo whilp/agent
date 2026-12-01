@@ -1,0 +1,1163 @@
+--- `cosmic archive` (cmd/cosmic/archive.tl), run in this process with its
+--- input and output stood in for: list (text and `--json`, each
+--- format, standard input), extract (members, `-C`, `--force`, and the
+--- refusals of a path that escapes), create and its round trip. Its
+--- archives are built here with the modules' own writers. The exit
+--- statuses and the absence of a summary, which only a process of
+--- its own shows, are in cmd/cosmic/archive_tool_test.tl.
+
+local Compress = require("cosmic.compress")
+local Failure = require("cosmic.failure")
+local Fs = require("cosmic.fs")
+local Shape = require("cosmic.shape")
+local Stream = require("cosmic.stream")
+local Tar = require("cosmic.tar")
+local Test = require("cosmic.test")
+local Zip = require("cosmic.zip")
+local sys = require("cosmic.sys")
+local archive = require("cmd.cosmic.archive")
+local support = require("build.test_support_fixture")
+
+local record Ran
+  mut code: integer
+  mut out: string
+  mut err: string
+end
+
+--- One member of `list --json`'s array. `mtime` is a `number`, which
+--- keeps an integer and a float apart where `integer` would read 5.0 as 5.
+local record Row
+  path: string
+  type: string
+  size: integer
+  mode: string
+  mtime: number
+  linkpath: string?
+end
+local ROW <const> = Shape.record_of("Row")
+
+--- `list --json`'s array, checked against [`Row`].
+local function rows_of(text: string): {Row}
+  local rows, why: {Row}?, string = Shape.decode_into(text, Shape.list(ROW.spec))
+  assert(rows ~= nil, tostring(why) .. ": " .. text)
+  return rows
+end
+
+--- One run: `words` after `cosmic archive`, `stdin` standing in for
+--- standard input (bytes, or a Reader for input that is not to be held
+--- whole), and `out_ok` false for a standard output that fails.
+local function run(words: {string}, stdin?: string | Stream.Reader, out_ok?: boolean): Ran
+  local argv: mut {string} = { "archive" }
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
+  local ran: Ran = { code = -1, out = "", err = "" }
+  ran.code = archive.run(argv, {
+    out = function(text: string): boolean, string
+      if out_ok == false then return false, "no space left" end
+      ran.out = ran.out .. text
+      return true, ""
+    end,
+    err = function(line: string) ran.err = ran.err .. line .. "\n" end,
+    stdin = function(): Stream.Reader?, string
+      if stdin == nil then return nil, "no standard input in this test" end
+      if stdin is string then return Stream.from_string(stdin), "" end
+      return stdin as Stream.Reader, "" -- checked: cast_refused
+    end,
+  })
+  return ran
+end
+
+local record Member
+  path: string
+  body: string
+  link: string
+  dir: boolean
+end
+
+local function file_member(path: string, body: string): Member
+  return { path = path, body = body, link = "", dir = false }
+end
+
+local function dir_member(path: string): Member
+  return { path = path, body = "", link = "", dir = true }
+end
+
+local function link_member(path: string, target: string): Member
+  return { path = path, body = "", link = target, dir = false }
+end
+
+--- A tar at `path`, gzipped when `gzip`, holding `members`.
+local function make_tar(path: string, members: {Member}, gzip?: boolean): string
+  local sink = assert(Stream.create(path))
+  local w: Tar.Writer
+  if gzip == true then
+    w = Tar.writer(Stream.transform_writer(sink, (assert(Compress.encoder("gzip")))))
+  else
+    w = Tar.writer(sink)
+  end
+  for _, m in ipairs(members) do
+    if m.dir then
+      assert(w:add_dir(m.path))
+    elseif m.link ~= "" then
+      assert(w:add_symlink(m.path, m.link))
+    else
+      assert(w:add_file(m.path, m.body))
+    end
+  end
+  assert(w:close())
+  return path
+end
+
+local function make_zip(path: string, members: {Member}): string
+  local w = Zip.writer((assert(Stream.create(path))))
+  for _, m in ipairs(members) do
+    if m.dir then
+      assert(w:add_dir(m.path))
+    else
+      assert(w:add_file(m.path, m.body))
+    end
+  end
+  assert(w:close())
+  return path
+end
+
+local SAMPLE: {Member} = {
+  dir_member("proj"),
+  file_member("proj/a.txt", "alpha"),
+  file_member("proj/sub/b.txt", "bravo!"),
+  file_member("top.txt", "top"),
+}
+
+--- Each format's archive of `SAMPLE`, by a name that says nothing
+--- about it: the format is read from the bytes.
+local function each_format(tmp: string): {string:string}
+  return {
+    zip = make_zip(tmp .. "/one.bin", SAMPLE),
+    tar = make_tar(tmp .. "/two.bin", SAMPLE),
+    ["tar.gz"] = make_tar(tmp .. "/three.zip", SAMPLE, true),
+  }
+end
+
+local function test_list_prints_path_size_mode_and_type_for_each_format(tmp: string)
+  for format, path in pairs(each_format(tmp)) do
+    local ran = run({ "list", path })
+    assert(ran.code == 0 and ran.err == "", format .. ": " .. ran.err)
+    local rows: mut {{string}} = {}
+    for line in ran.out:gmatch("[^\n]+") do
+      local cells: mut {string} = {}
+      for cell in (line .. "\t"):gmatch("([^\t]*)\t") do
+        cells[#cells + 1] = cell
+      end
+      assert(#cells == 4, format .. ": " .. line)
+      rows[#rows + 1] = cells
+    end
+    assert(#rows == 4, format .. ": " .. ran.out)
+    local top = support.nth(rows, 1)
+    assert(support.nth(top, 1) == "proj" or support.nth(top, 1) == "proj/", format .. ": " .. support.nth(top, 1))
+    assert(top[4] == "dir", format)
+    local second = support.nth(rows, 2)
+    assert(second[1] == "proj/a.txt" and second[2] == "5" and second[4] == "file",
+      format .. ": " .. table.concat(second, "|"))
+    assert(support.nth(rows, 3)[1] == "proj/sub/b.txt" and support.nth(rows, 3)[2] == "6", format)
+    assert(support.nth(rows, 4)[1] == "top.txt" and support.nth(rows, 4)[2] == "3", format)
+    local year = support.nth(support.nth(rows, 4), 3)
+    assert(year:match("^%d%d%d%d$"), year)
+  end
+end
+
+local function test_list_json_is_an_array_of_objects_for_each_format(tmp: string)
+  for format, path in pairs(each_format(tmp)) do
+    local ran = run({ "list", "--json", path })
+    assert(ran.code == 0 and ran.err == "", format .. ": " .. ran.err)
+    local rows = rows_of(ran.out)
+    assert(#rows == 4, format .. ": " .. ran.out)
+    assert(rows[2].path == "proj/a.txt" and rows[2].size == 5 and rows[2].type == "file", format)
+    assert(rows[2].mode == "0644" and math.type(rows[2].mtime) == "integer", format)
+    assert(support.nth(rows, 1).type == "dir", format)
+  end
+end
+
+local function test_list_json_of_an_empty_archive_is_an_empty_array(tmp: string)
+  local path = make_zip(tmp .. "/empty.zip", {})
+  local ran = run({ "list", "--json", path })
+  assert(ran.code == 0, ran.err)
+  assert(ran.out == "[]\n", ran.out)
+  assert(run({ "list", path }).out == "")
+end
+
+local function test_list_shows_a_symlink_and_escapes_a_name(tmp: string)
+  local path = make_tar(tmp .. "/l.tar", { file_member("t.txt", "x"), link_member("ln", "t.txt"),
+    file_member("odd\tname\n", "y") })
+  local ran = run({ "list", path })
+  assert(ran.code == 0, ran.err)
+  assert(ran.out:find("ln -> t.txt\t0\t", 1, true), ran.out)
+  assert(ran.out:find("odd\\tname\\n\t1\t", 1, true), ran.out)
+  local json = rows_of(run({ "list", "--json", path }).out)
+  assert(support.nth(json, 2).linkpath == "t.txt" and support.nth(json, 2).type == "symlink")
+  assert(support.nth(json, 3).path == "odd\tname\n")
+end
+
+local function test_list_reads_standard_input(tmp: string)
+  local path = make_tar(tmp .. "/in.tar", SAMPLE, true)
+  local bytes = assert(Fs.read(path))
+  local ran = run({ "list", "-" }, bytes)
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  assert(ran.out:find("proj/a.txt\t5\t", 1, true), ran.out)
+  local json = run({ "list", "--json", "-" }, bytes)
+  assert(json.code == 0 and json.out:find('"proj/a.txt"', 1, true) ~= nil, json.out)
+end
+
+local function test_list_and_extract_read_a_tgz_and_a_zip_from_standard_input(tmp: string)
+  local formats: {string:string} = {
+    zip = make_zip(tmp .. "/s.zip", SAMPLE),
+    tgz = make_tar(tmp .. "/s.tgz", SAMPLE, true),
+    tar = make_tar(tmp .. "/s.tar", SAMPLE),
+  }
+  for format, path in pairs(formats) do
+    local bytes = assert(Fs.read(path))
+    local listed = run({ "list", "-" }, bytes)
+    assert(listed.code == 0 and listed.err == "", format .. ": " .. listed.err)
+    assert(listed.out:find("proj/sub/b.txt\t6\t", 1, true), format .. ": " .. listed.out)
+    local dest = tmp .. "/from-" .. format
+    local ran = run({ "extract", "-", "-C", dest }, bytes)
+    assert(ran.code == 0 and ran.err == "", format .. ": " .. ran.err)
+    assert(assert(Fs.read(dest .. "/proj/sub/b.txt")) == "bravo!", format)
+    assert(assert(Fs.read(dest .. "/top.txt")) == "top", format)
+  end
+end
+
+local function test_list_spools_no_temporary_file_for_a_tar_stream_but_does_for_a_zip(tmp: string)
+  local made = 0
+  local real_mkdtemp = Fs.mkdtemp
+  local patched = Fs as {string:any} -- checked: cast_refused
+  patched.mkdtemp = function(prefix: string): (string) | (nil, Failure)
+    made = made + 1
+    return real_mkdtemp(prefix)
+  end
+  local ok, err = pcall(function(): string
+    for _, gzip in ipairs({ false, true }) do
+      local bytes = assert(Fs.read(make_tar(tmp .. "/t.tar", SAMPLE, gzip)))
+      local ran = run({ "list", "-" }, bytes)
+      assert(ran.code == 0 and ran.out:find("top.txt", 1, true) ~= nil, ran.err)
+    end
+    assert(made == 0, "a tar stream was written to a temporary file")
+    local zip = assert(Fs.read(make_zip(tmp .. "/z.zip", SAMPLE)))
+    local ran = run({ "list", "-" }, zip)
+    assert(ran.code == 0 and ran.out:find("top.txt", 1, true) ~= nil, ran.err)
+    assert(made == 1, "a zip needs its file")
+    return ""
+  end)
+  patched.mkdtemp = real_mkdtemp
+  assert(ok, err)
+end
+
+--- A file of `mib` MiB that deflate cannot shrink, so the .tar.gz
+--- holds about as many bytes as it has.
+local function write_big_tgz(path: string, mib: integer): integer
+  local block: mut {string} = {}
+  local state = 12345 -- fixed seed: the same bytes on every run
+  for i = 1, 1 << 16 do
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+    block[i] = string.char((state >> 16) & 255)
+  end
+  local chunk = table.concat(block)
+  local rounds = mib * 16
+  local left = rounds
+  local sink = assert(Stream.create(path))
+  local w = Tar.writer(Stream.transform_writer(sink, (assert(Compress.encoder("gzip")))))
+  local body: Stream.Reader = { -- checked: literal_shape
+    read = function(_self: Stream.Reader, _max_bytes?: integer): (string | false) | (nil, Failure)
+      if left == 0 then return false end
+      left = left - 1
+      return chunk
+    end,
+    close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
+  }
+  assert(w:add_file("big.bin", body, { size = #chunk * rounds }))
+  assert(w:close())
+  return #chunk * rounds
+end
+
+local function test_list_of_a_large_piped_tar_gz_keeps_memory_bounded(tmp: string)
+  local total = write_big_tgz(tmp .. "/big.tar.gz", 24)
+  collectgarbage()
+  collectgarbage()
+  local base = collectgarbage("count")
+  -- Every read of standard input is preceded by a full collection and a
+  -- sample of live memory: a run that held the input whole would show
+  -- all of it at once.
+  local inner = assert(Stream.open(tmp .. "/big.tar.gz"))
+  local reads = 0
+  local peak = 0.0
+  local piped: Stream.Reader = { -- checked: literal_shape
+    read = function(_self: Stream.Reader, max_bytes?: integer): (string | false) | (nil, Failure)
+      collectgarbage()
+      peak = math.max(peak, collectgarbage("count"))
+      reads = reads + 1
+      return inner:read(max_bytes)
+    end,
+    close = function(_self: Stream.Reader): (true) | (nil, Failure) return inner:close() end,
+  }
+  local ran = run({ "list", "-" }, piped)
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  assert(ran.out:find("big.bin\t" .. tostring(total) .. "\t", 1, true), ran.out)
+  assert(reads >= 100, "standard input was read " .. tostring(reads) .. " times")
+  local grown = (peak - base) / 1024
+  assert(grown < 4, ("memory grew %.1f MiB listing %d MiB"):format(grown, total >> 20))
+end
+
+local function test_an_unknown_format_or_a_missing_file_is_refused(tmp: string)
+  local text = tmp .. "/notes.tar.gz"
+  assert(Fs.write(text, "just some words, whatever its name says\n"))
+  local ran = run({ "list", text })
+  assert(ran.code == 2 and ran.out == "", ran.out)
+  assert(ran.err:find("cosmic: archive: ", 1, true) == 1, ran.err)
+  assert(ran.err:find("not a recognized archive format", 1, true), ran.err)
+  local extracted = run({ "extract", text, "-C", tmp .. "/out" })
+  assert(extracted.code == 2 and not assert(Fs.status(tmp .. "/out/notes")).exists, extracted.err)
+  local missing = run({ "list", tmp .. "/nothing.zip" })
+  assert(missing.code == 2 and missing.err:find("nothing.zip", 1, true) ~= nil, missing.err)
+  local truncated = tmp .. "/cut.tar.gz"
+  local whole = assert(Fs.read(make_tar(tmp .. "/whole.tar.gz", SAMPLE, true)))
+  assert(Fs.write(truncated, whole:sub(1, #whole - 12)))
+  assert(run({ "list", truncated }).code == 2)
+end
+
+local function test_extract_unpacks_each_format_into_the_directory(tmp: string)
+  for format, path in pairs(each_format(tmp)) do
+    local dest = tmp .. "/out-" .. format
+    local ran = run({ "extract", path, "-C", dest })
+    assert(ran.code == 0 and ran.err == "", format .. ": " .. ran.err)
+    assert(assert(Fs.read(dest .. "/proj/a.txt")) == "alpha", format)
+    assert(assert(Fs.read(dest .. "/proj/sub/b.txt")) == "bravo!", format)
+    assert(assert(Fs.read(dest .. "/top.txt")) == "top", format)
+    assert(ran.out:find("proj/a.txt\n", 1, true) and ran.out:find("top.txt\n", 1, true), ran.out)
+  end
+end
+
+local function test_members_select_a_file_or_everything_under_a_directory(tmp: string)
+  local path = make_tar(tmp .. "/m.tar", SAMPLE)
+  local one = run({ "extract", path, "-C", tmp .. "/one", "top.txt" })
+  assert(one.code == 0, one.err)
+  assert(assert(Fs.read(tmp .. "/one/top.txt")) == "top")
+  assert(not assert(Fs.status(tmp .. "/one/proj")).exists)
+  local tree = run({ "extract", path, "-C", tmp .. "/two", "./proj/", "top.txt" })
+  assert(tree.code == 0, tree.err)
+  assert(assert(Fs.read(tmp .. "/two/proj/sub/b.txt")) == "bravo!")
+  assert(assert(Fs.read(tmp .. "/two/top.txt")) == "top")
+  -- A name is a whole path or a directory, not a prefix of a name.
+  local prefix = run({ "extract", path, "-C", tmp .. "/three", "pro" })
+  assert(prefix.code == 1 and prefix.err:find("no such member: pro", 1, true) ~= nil, prefix.err)
+  assert(not assert(Fs.status(tmp .. "/three/proj")).exists)
+end
+
+local function test_a_missing_member_writes_nothing_and_exits_1(tmp: string)
+  local path = make_zip(tmp .. "/z.zip", SAMPLE)
+  local ran = run({ "extract", path, "-C", tmp .. "/o", "top.txt", "nope.txt" })
+  assert(ran.code == 1 and ran.out == "", ran.out)
+  assert(ran.err:find(path .. ": no such member: nope.txt", 1, true), ran.err)
+  assert(not assert(Fs.status(tmp .. "/o/top.txt")).exists)
+end
+
+local function test_extract_reads_standard_input(tmp: string)
+  local bytes = assert(Fs.read(make_zip(tmp .. "/s.zip", SAMPLE)))
+  local ran = run({ "extract", "-", "-C", tmp .. "/o", "top.txt" }, bytes)
+  assert(ran.code == 0, ran.err)
+  assert(assert(Fs.read(tmp .. "/o/top.txt")) == "top")
+end
+
+local function test_a_missing_member_of_standard_input_names_it_so(tmp: string)
+  -- A missing member of standard input is named "standard input", not
+  -- "-": a zip there is spooled to a file first, a tar is streamed.
+  local zip = assert(Fs.read(make_zip(tmp .. "/s.zip", SAMPLE)))
+  local from_zip = run({ "extract", "-", "-C", tmp .. "/oz", "nope.txt" }, zip)
+  assert(from_zip.code == 1 and
+      from_zip.err:find("standard input: no such member: nope.txt", 1, true) ~= nil, from_zip.err)
+  assert(from_zip.err:find("-: no such member", 1, true) == nil, from_zip.err)
+  local tar = assert(Fs.read(make_tar(tmp .. "/s.tar", SAMPLE)))
+  local from_tar = run({ "extract", "-", "-C", tmp .. "/ot", "nope.txt" }, tar)
+  assert(from_tar.code == 1 and
+      from_tar.err:find("standard input: no such member: nope.txt", 1, true) ~= nil, from_tar.err)
+  assert(from_tar.err:find("-: no such member", 1, true) == nil, from_tar.err)
+end
+
+--- Nothing may land outside `dest`, whatever an archive says: `probe`
+--- is where an escape would put a file.
+local function refused(path: string, tmp: string, probe: string, why: string)
+  local dest = tmp .. "/dest"
+  local ran = run({ "extract", "--force", path, "-C", dest })
+  assert(ran.code == 2, why .. ": exited " .. tostring(ran.code) .. " " .. ran.err)
+  assert(ran.err:find("cosmic: archive: ", 1, true) == 1, ran.err)
+  assert(not assert(Fs.status(probe)).exists, why .. ": wrote " .. probe)
+end
+
+local function test_a_dot_dot_member_is_refused_in_tar_and_zip(tmp: string)
+  refused(make_tar(tmp .. "/a.tar", { file_member("../escape.txt", "x") }), tmp,
+    tmp .. "/escape.txt", "tar ..")
+  refused(make_tar(tmp .. "/b.tar", { file_member("sub/../../escape.txt", "x") }), tmp,
+    tmp .. "/escape.txt", "tar nested ..")
+  refused(make_zip(tmp .. "/c.zip", { file_member("../escape.txt", "x") }), tmp,
+    tmp .. "/escape.txt", "zip ..")
+end
+
+local function test_an_absolute_member_is_refused(tmp: string)
+  local target = tmp .. "/absolute.txt"
+  refused(make_tar(tmp .. "/a.tar.gz", { file_member(target, "x") }, true), tmp, target, "tar")
+  refused(make_zip(tmp .. "/b.zip", { file_member(target, "x") }), tmp, target, "zip")
+end
+
+local function test_a_symlink_out_of_the_target_is_refused(tmp: string)
+  refused(make_tar(tmp .. "/a.tar", { link_member("out", "../../elsewhere") }), tmp,
+    tmp .. "/dest/out", "a link out")
+  refused(make_tar(tmp .. "/b.tar", { link_member("abs", "/etc") }), tmp,
+    tmp .. "/dest/abs", "an absolute link")
+  -- A file written through a link the archive just made would escape.
+  refused(make_tar(tmp .. "/c.tar", { link_member("d", "."), file_member("d/../../up.txt", "x") }),
+    tmp, tmp .. "/up.txt", "through a link")
+  local through = tmp .. "/through"
+  assert(Fs.mkdirs(through))
+  local ran = run({ "extract", make_tar(tmp .. "/d.tar",
+    { link_member("l", "sub"), file_member("l/f.txt", "x") }), "-C", through })
+  assert(not assert(Fs.status(through .. "/sub/f.txt")).exists, ran.err)
+end
+
+local function test_extract_will_not_overwrite_without_force(tmp: string)
+  local path = make_tar(tmp .. "/o.tar", SAMPLE)
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest .. "/proj"))
+  assert(Fs.write(dest .. "/proj/a.txt", "mine"))
+  local ran = run({ "extract", path, "-C", dest })
+  assert(ran.code == 1 and ran.out == "", ran.out)
+  assert(ran.err:find("would overwrite 1 existing path", 1, true), ran.err)
+  assert(ran.err:find("proj/a.txt", 1, true) and ran.err:find("--force", 1, true), ran.err)
+  assert(assert(Fs.read(dest .. "/proj/a.txt")) == "mine")
+  assert(not assert(Fs.status(dest .. "/top.txt")).exists, "nothing is written on a refusal")
+  local forced = run({ "extract", "--force", path, "-C", dest })
+  assert(forced.code == 0, forced.err)
+  assert(assert(Fs.read(dest .. "/proj/a.txt")) == "alpha")
+  assert(assert(Fs.read(dest .. "/top.txt")) == "top")
+  -- Only what a selection would write is looked at.
+  local narrow = run({ "extract", path, "-C", dest, "proj/sub" })
+  assert(narrow.code == 1 and narrow.err:find("proj/sub/b.txt", 1, true) ~= nil, narrow.err)
+  assert(not narrow.err:find("top.txt", 1, true), narrow.err)
+end
+
+local function test_a_directory_that_exists_is_not_a_clash(tmp: string)
+  local path = make_tar(tmp .. "/d.tar", SAMPLE)
+  assert(Fs.mkdirs(tmp .. "/dest/proj/sub"))
+  local ran = run({ "extract", path, "-C", tmp .. "/dest", "proj/sub" })
+  assert(ran.code == 0, ran.err)
+  assert(assert(Fs.read(tmp .. "/dest/proj/sub/b.txt")) == "bravo!")
+end
+
+--- A tree to pack, under `tmp/src`.
+local function make_tree(tmp: string): string
+  local src = tmp .. "/src"
+  assert(Fs.mkdirs(src .. "/tree/sub"))
+  assert(Fs.mkdirs(src .. "/tree/empty"))
+  assert(Fs.write(src .. "/tree/z.txt", "zed"))
+  assert(Fs.write(src .. "/tree/a.txt", "aye"))
+  assert(Fs.write(src .. "/tree/sub/m.txt", "em"))
+  assert(Fs.write(src .. "/loose.txt", "loose"))
+  return src
+end
+
+--- `words` run in `dir`, which `archive` resolves paths against.
+local function in_dir(dir: string, words: {string}): Ran
+  local here = assert(Fs.absolute("."))
+  assert(sys.chdir(dir))
+  local ok, ran = pcall(run, words)
+  assert(sys.chdir(here))
+  assert(ok, ran)
+  return ran as Ran -- checked: cast_refused
+end
+
+local function names(path: string): {string}
+  local out: mut {string} = {}
+  for line in run({ "list", path }).out:gmatch("[^\n]+") do
+    out[#out + 1] = assert(line:match("^([^\t]*)"), line)
+  end
+  return out
+end
+
+local function test_create_a_zip_sorts_its_entries_and_round_trips(tmp: string)
+  local src = make_tree(tmp)
+  local ran = in_dir(src, { "create", tmp .. "/out.zip", "tree", "loose.txt" })
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  local expected = { "loose.txt", "tree", "tree/a.txt", "tree/empty", "tree/sub", "tree/sub/m.txt",
+    "tree/z.txt" }
+  assert(ran.out == table.concat(expected, "\n") .. "\n", ran.out)
+  local listed = names(tmp .. "/out.zip")
+  for index, name in ipairs(expected) do
+    assert(listed[index] == name or listed[index] == name .. "/", tostring(listed[index]) .. " ~= " .. name)
+  end
+  local back = run({ "extract", tmp .. "/out.zip", "-C", tmp .. "/back" })
+  assert(back.code == 0, back.err)
+  assert(assert(Fs.read(tmp .. "/back/tree/a.txt")) == "aye")
+  assert(assert(Fs.read(tmp .. "/back/tree/sub/m.txt")) == "em")
+  assert(assert(Fs.read(tmp .. "/back/loose.txt")) == "loose")
+  do
+    assert(assert(Fs.status(tmp .. "/back/tree/empty")).is_dir)
+  end
+end
+
+local function test_create_streams_a_large_file_into_a_zip_in_bounded_memory(tmp: string)
+  local src = tmp .. "/src"
+  assert(Fs.mkdirs(src))
+  local line = "streamed into the archive a chunk at a time\n"
+  local chunk = string.rep(line, 65536 // #line + 1)
+  local rounds = 320 -- about 20 MiB
+  local sink = assert(Stream.create(src .. "/big.txt"))
+  for _ = 1, rounds do
+    assert(sink:write(chunk))
+  end
+  assert(sink:close())
+  local total = #chunk * rounds
+  collectgarbage()
+  collectgarbage()
+  local base = collectgarbage("count")
+  -- Every read the run makes of a source file is preceded by a full
+  -- collection and a sample of live memory: a run that read the file
+  -- whole would hold all of it at once, and one that never opened it
+  -- as a Stream would make no read at all.
+  local real_open = Stream.open
+  local reads = 0
+  local peak = 0.0
+  local patched = Stream as {string:any} -- checked: cast_refused
+  patched.open = function(path: string): (Stream.Reader) | (nil, Failure)
+    local opened, why = real_open(path)
+    if opened == nil then return nil, why end
+    if path:sub(-7) ~= "big.txt" then return opened end
+    local inner: Stream.Reader = opened
+    local wrapped: Stream.Reader = { -- checked: literal_shape
+      read = function(_self: Stream.Reader, max_bytes?: integer): (string | false) | (nil, Failure)
+        collectgarbage()
+        peak = math.max(peak, collectgarbage("count"))
+        reads = reads + 1
+        return inner:read(max_bytes)
+      end,
+      close = function(_self: Stream.Reader): (true) | (nil, Failure) return inner:close() end,
+    }
+    return wrapped
+  end
+  local ok, ran = pcall(in_dir, src, { "create", tmp .. "/out.zip", "big.txt" })
+  patched.open = real_open
+  assert(ok, ran)
+  local made = ran as Ran -- checked: cast_refused
+  assert(made.code == 0 and made.err == "", made.err)
+  assert(reads >= rounds // 2, "the file was read " .. tostring(reads) .. " times")
+  -- Reading the file whole would hold all of it, and its deflated copy.
+  local grown = (peak - base) / 1024
+  assert(grown < 4, ("memory grew %.1f MiB packing %d MiB"):format(grown, total >> 20))
+  local r = assert(Zip.open(tmp .. "/out.zip"))
+  local entries = assert(r:entries())
+  assert(#entries == 1 and entries[1].size == total)
+  local body = assert(entries[1]:open())
+  local seen = 0
+  while true do
+    local got, why = body:read(1 << 16)
+    assert(got ~= nil, tostring(why))
+    if got == false then
+      break
+    end
+    seen = seen + #got
+  end
+  assert(seen == total)
+  assert(r:close())
+end
+
+--- Runs `create` of `out` from `src` with every [`Stream.open`] of a
+--- ".txt" file counted, and each read past the end given `extra` more
+--- bytes when it is not "" (a file that grows as it is read). Returns
+--- the run, the opens and the closes the archive made.
+local function create_counting(src: string, out: string, extra: string): Ran, integer, integer
+  local real_open = Stream.open
+  local opens = 0
+  local closes = 0
+  local patched = Stream as {string:any} -- checked: cast_refused
+  patched.open = function(path: string): (Stream.Reader) | (nil, Failure)
+    local opened, why = real_open(path)
+    if opened == nil then return nil, why end
+    if path:sub(-4) ~= ".txt" then return opened end
+    opens = opens + 1
+    local inner: Stream.Reader = opened
+    local grown = false
+    local wrapped: Stream.Reader = { -- checked: literal_shape
+      read = function(_self: Stream.Reader, max_bytes?: integer): (string | false) | (nil, Failure)
+        local got, trouble = inner:read(max_bytes)
+        if got == false and extra ~= "" and grown ~= true then
+          grown = true
+          return extra
+        end
+        if got == nil then return nil, trouble end
+        return got
+      end,
+      close = function(_self: Stream.Reader): (true) | (nil, Failure)
+        closes = closes + 1
+        return inner:close()
+      end,
+    }
+    return wrapped
+  end
+  local ok, ran = pcall(in_dir, src, { "create", out, "tree" })
+  patched.open = real_open
+  assert(ok, ran)
+  return ran as Ran, opens, closes -- checked: cast_refused
+end
+
+local function test_create_closes_every_file_it_opens(tmp: string)
+  local src = make_tree(tmp)
+  for _, name in ipairs({ "out.zip", "out.tar.gz" }) do
+    local ran, opens, closes = create_counting(src, tmp .. "/" .. name, "")
+    assert(ran.code == 0, ran.err)
+    assert(opens > 0 and opens == closes, name .. ": " .. tostring(opens) .. " opened, " ..
+        tostring(closes) .. " closed")
+  end
+end
+
+local function test_create_of_a_file_that_grew_fails_and_leaves_no_archive(tmp: string)
+  local src = make_tree(tmp)
+  for _, name in ipairs({ "grew.zip", "grew.tar.gz" }) do
+    local out = tmp .. "/" .. name
+    local ran, opens, closes = create_counting(src, out, "grown")
+    assert(ran.code == 2 and (ran.err:find("bytes, not", 1, true) or ran.err:find("bytes as it was read", 1, true)) ~= nil,
+      name .. ": " .. ran.err)
+    assert(opens > 0 and opens == closes, name)
+    assert(not assert(Fs.status(out)).exists, name .. ": a failed create left an archive behind")
+  end
+end
+
+local function test_create_a_gzip_tar_round_trips_with_a_symlink(tmp: string)
+  local src = make_tree(tmp)
+  assert(Fs.symlink("a.txt", src .. "/tree/link"))
+  for _, out in ipairs({ "out.tar.gz", "OUT.TGZ" }) do
+    local ran = in_dir(src, { "create", tmp .. "/" .. out, "./tree/", "loose.txt" })
+    assert(ran.code == 0 and ran.err == "", ran.err)
+    assert(ran.out:find("tree/link\n", 1, true), ran.out)
+    local dest = tmp .. "/back-" .. out
+    local back = run({ "extract", tmp .. "/" .. out, "-C", dest })
+    assert(back.code == 0, back.err)
+    assert(assert(Fs.read(dest .. "/tree/z.txt")) == "zed")
+    assert(assert(Fs.readlink(dest .. "/tree/link")) == "a.txt")
+    assert(assert(Fs.read(dest .. "/loose.txt")) == "loose")
+  end
+  assert(run({ "list", tmp .. "/out.tar.gz" }).out:find("tree/link -> a.txt\t", 1, true))
+end
+
+local function test_reproducible_packs_the_same_bytes_whatever_the_times(tmp: string)
+  local src = make_tree(tmp)
+  for _, out in ipairs({ "r.zip", "r.tar.gz" }) do
+    assert(in_dir(src, { "create", "--reproducible", tmp .. "/1-" .. out, "tree" }).code == 0)
+    assert(Fs.set_mtime(src .. "/tree/a.txt", 1234567890))
+    assert(in_dir(src, { "create", "--reproducible", tmp .. "/2-" .. out, "tree" }).code == 0)
+    assert(assert(Fs.read(tmp .. "/1-" .. out)) == assert(Fs.read(tmp .. "/2-" .. out)), out)
+    assert(Fs.set_mtime(src .. "/tree/a.txt", 1700000000))
+    assert(in_dir(src, { "create", tmp .. "/3-" .. out, "tree" }).code == 0)
+    assert(assert(Fs.read(tmp .. "/3-" .. out)) ~= assert(Fs.read(tmp .. "/1-" .. out)), out)
+  end
+end
+
+local function test_create_refuses_what_it_cannot_name(tmp: string)
+  local src = make_tree(tmp)
+  local unknown = in_dir(src, { "create", tmp .. "/x.data", "loose.txt" })
+  assert(unknown.code == 2 and unknown.err:find("end it in .tar.gz, .tgz, .tar.xz, .txz, .tar.bz2, .tbz2, .tbz, .tar.zst, .tzst, .tar or .zip", 1, true) ~= nil, unknown.err)
+end
+
+local function test_create_refuses_the_name_before_it_reads_the_paths(tmp: string)
+  local src = make_tree(tmp)
+  local ran = in_dir(src, { "create", tmp .. "/x.data", "nosuch" })
+  assert(ran.code == 2 and ran.err:find("cannot tell the format from the name", 1, true) ~= nil, ran.err)
+end
+
+local function test_create_writes_an_xz_tar(tmp: string)
+  local src = make_tree(tmp)
+  for _, name in ipairs({ "x.tar.xz", "x.txz" }) do
+    local ran = in_dir(src, { "create", tmp .. "/" .. name, "loose.txt" })
+    assert(ran.code == 0 and ran.err == "", ran.err)
+    assert(assert(Fs.read(tmp .. "/" .. name)):sub(1, 6) == "\253" .. "7zXZ\0")
+    local listed = run({ "list", tmp .. "/" .. name })
+    assert(listed.code == 0 and listed.out:find("loose.txt\t5\t", 1, true) ~= nil, listed.out .. listed.err)
+  end
+end
+
+local function test_create_writes_a_zstd_tar(tmp: string)
+  local src = make_tree(tmp)
+  local ran = in_dir(src, { "create", tmp .. "/x.tar.zst", "loose.txt" })
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  assert(assert(Fs.read(tmp .. "/x.tar.zst")):sub(1, 4) == "\40\181\47\253")
+  local listed = run({ "list", tmp .. "/x.tar.zst" })
+  assert(listed.code == 0 and listed.out:find("loose.txt\t5\t", 1, true) ~= nil, listed.out .. listed.err)
+end
+
+local function test_create_writes_a_bzip2_tar(tmp: string)
+  local src = make_tree(tmp)
+  local ran = in_dir(src, { "create", tmp .. "/x.tar.bz2", "loose.txt" })
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  assert(assert(Fs.read(tmp .. "/x.tar.bz2")):sub(1, 4) == "BZh9")
+  local listed = run({ "list", tmp .. "/x.tar.bz2" })
+  assert(listed.code == 0 and listed.out:find("loose.txt\t5\t", 1, true) ~= nil, listed.out .. listed.err)
+end
+
+local function test_create_writes_a_plain_tar(tmp: string)
+  local src = make_tree(tmp)
+  local ran = in_dir(src, { "create", tmp .. "/x.tar", "loose.txt" })
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  local listed = run({ "list", tmp .. "/x.tar" })
+  assert(listed.code == 0 and listed.out:find("loose.txt\t5\t", 1, true) ~= nil, listed.out .. listed.err)
+end
+
+local function test_create_refuses_paths_that_would_extract_outside(tmp: string)
+  local src = make_tree(tmp)
+  local up = in_dir(src, { "create", tmp .. "/u.zip", "../src/loose.txt" })
+  assert(up.code == 2 and up.err:find("extract outside", 1, true) ~= nil, up.err)
+  local absolute = in_dir(src, { "create", tmp .. "/a.zip", src .. "/loose.txt" })
+  assert(absolute.code == 2 and absolute.err:find("extract outside", 1, true) ~= nil, absolute.err)
+  assert(not assert(Fs.status(tmp .. "/u.zip")).exists and not assert(Fs.status(tmp .. "/a.zip")).exists)
+  local missing = in_dir(src, { "create", tmp .. "/m.zip", "nope" })
+  assert(missing.code == 1 and missing.err:find("nope", 1, true) ~= nil, missing.err)
+end
+
+--- A zip holds a symlink as a tar does: its target is the entry's body,
+--- and extraction makes the link again.
+local function test_create_a_zip_round_trips_with_a_symlink(tmp: string)
+  local src = make_tree(tmp)
+  assert(Fs.symlink("a.txt", src .. "/tree/link"))
+  local ran = in_dir(src, { "create", tmp .. "/out.zip", "tree" })
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  assert(ran.out:find("tree/link\n", 1, true), ran.out)
+  assert(run({ "list", tmp .. "/out.zip" }).out:find("tree/link -> a.txt\t", 1, true))
+  local dest = tmp .. "/back"
+  local back = run({ "extract", tmp .. "/out.zip", "-C", dest })
+  assert(back.code == 0, back.err)
+  assert(assert(Fs.readlink(dest .. "/tree/link")) == "a.txt")
+  assert(assert(Fs.read(dest .. "/tree/z.txt")) == "zed")
+end
+
+local function test_create_leaves_an_existing_output_out_of_itself(tmp: string)
+  local src = make_tree(tmp)
+  assert(in_dir(src, { "create", "again.zip", ".", "loose.txt" }).code == 0)
+  local second = in_dir(src, { "create", "again.zip", "." })
+  assert(second.code == 0, second.err)
+  assert(not second.out:find("again.zip", 1, true), second.out)
+end
+
+--- The output named as the only path leaves nothing to archive: refused
+--- before anything is written, so the file that was there survives.
+local function test_create_with_only_its_own_output_leaves_that_file_alone(tmp: string)
+  local src = make_tree(tmp)
+  assert(in_dir(src, { "create", "a.tar", "loose.txt" }).code == 0)
+  local before = assert(Fs.read(src .. "/a.tar"))
+  local ran = in_dir(src, { "create", "a.tar", "a.tar" })
+  assert(ran.code == 2, tostring(ran.code) .. " " .. ran.err)
+  assert(ran.err:find("a.tar: the archive being written is the only path given, and it is left out of itself; " ..
+      "name a file or directory to put in it", 1, true) ~= nil, ran.err)
+  assert(assert(Fs.read(src .. "/a.tar")) == before, "the existing archive was rewritten")
+  local both = in_dir(src, { "create", "a.tar", "a.tar", "loose.txt" })
+  assert(both.code == 0 and both.out == "loose.txt\n", both.out .. both.err)
+end
+
+local function test_a_failed_standard_output_exits_2(tmp: string)
+  local path = make_tar(tmp .. "/w.tar", SAMPLE)
+  local ran = run({ "list", path }, nil, false)
+  assert(ran.code == 2 and ran.err:find("standard output: no space left", 1, true) ~= nil, ran.err)
+end
+
+local function test_a_command_line_that_is_not_one_is_refused(tmp: string)
+  local path = make_tar(tmp .. "/c.tar", SAMPLE)
+  for _, words in ipairs({ -- checked: cast_refused
+      {}, { "bogus" }, { "list" }, { "list", path, "extra" }, { "extract" }, { "create" }, -- checked: literal_needs_type
+      { "create", tmp .. "/o.zip" }, { "list", "--no-such", path }, { "list", "-C", tmp, path },
+      { "extract", "--json", path }, { "list", "--force", path }, { "extract", "--reproducible", path },
+      { "list", "" }, { "extract", path, "" },
+  } as {{string}}) do
+    local ran = run(words)
+    assert(ran.code == 2 and ran.out == "", table.concat(words, " ") .. " exited " .. tostring(ran.code))
+    assert(ran.err:find("cosmic: archive: ", 1, true) == 1, ran.err)
+    -- The usage is the subcommand's own, or the verb's where none is named.
+    local sub = words[1]
+    local usage = if sub ~= nil and sub ~= "bogus" then "; usage: cosmic archive " .. sub .. " " else
+      "; usage: cosmic archive <create|extract|list> ...\n" end
+    assert(ran.err:find(usage, 1, true), ran.err)
+  end
+end
+
+--- A ustar header, alone, for an entry of `flag` (`"1"` a hard link)
+--- that [`Tar.Writer`] cannot write, followed by the end of the archive.
+local function raw_entry(path: string, flag: string, linkname: string): string
+  local function field(text: string, width: integer): string
+    return text .. string.rep("\0", width - #text)
+  end
+  local head = field(path, 100) .. field("0000644", 8) .. field("0000000", 8) ..
+    field("0000000", 8) .. field("00000000000", 12) .. field("00000000000", 12) ..
+    "        " .. flag .. field(linkname, 100) .. "ustar\0" .. "00"
+  head = head .. string.rep("\0", 512 - #head)
+  local sum = 0
+  for index = 1, #head do
+    sum = sum + assert(head:byte(index), "the header has a byte at " .. tostring(index))
+  end
+  local check = string.format("%06o\0 ", sum)
+  return head:sub(1, 148) .. check .. head:sub(157) .. string.rep("\0", 1024)
+end
+
+local function test_a_fifo_in_a_directory_is_refused_by_name(tmp: string)
+  local src = make_tree(tmp)
+  assert(sys.mkfifo(src .. "/tree/sub/pipe"))
+  for _, out in ipairs({ "f.zip", "f.tar.gz" }) do
+    local ran = in_dir(src, { "create", tmp .. "/" .. out, "tree" })
+    assert(ran.code == 2 and ran.out == "", ran.out)
+    assert(ran.err:find("tree/sub/pipe: neither a file, a directory nor a symlink", 1, true), ran.err)
+    assert(not assert(Fs.status(tmp .. "/" .. out)).exists, "nothing is written")
+  end
+  local named = in_dir(src, { "create", tmp .. "/n.zip", "tree/sub/pipe" })
+  assert(named.code == 2 and named.err:find("tree/sub/pipe", 1, true) ~= nil, named.err)
+end
+
+local function test_a_refusal_partway_leaves_the_entries_before_it(tmp: string)
+  local dest = tmp .. "/dest"
+  local link = make_tar(tmp .. "/a.tar", { file_member("first.txt", "1"),
+    link_member("out", "../../elsewhere"), file_member("last.txt", "2") })
+  local ran = run({ "extract", link, "-C", dest })
+  assert(ran.code == 2, ran.err)
+  assert(assert(Fs.read(dest .. "/first.txt")) == "1", "the entry before the refusal stays written")
+  assert(not assert(Fs.status(dest .. "/out")).exists and not assert(Fs.status(dest .. "/last.txt")).exists)
+  local dots = make_tar(tmp .. "/b.tar", { file_member("kept.txt", "1"),
+    file_member("../gone.txt", "2") })
+  assert(run({ "extract", dots, "-C", tmp .. "/dest2" }).code == 2)
+  assert(assert(Fs.read(tmp .. "/dest2/kept.txt")) == "1")
+  assert(not assert(Fs.status(tmp .. "/gone.txt")).exists)
+end
+
+local function test_a_hard_link_is_refused(tmp: string)
+  local path = tmp .. "/h.tar"
+  assert(Fs.write(path, raw_entry("hard", "1", "target")))
+  local ran = run({ "extract", path, "-C", tmp .. "/dest" })
+  assert(ran.code == 2 and ran.err:find("hardlink", 1, true) ~= nil, ran.err)
+  assert(not assert(Fs.status(tmp .. "/dest/hard")).exists)
+  assert(run({ "list", path }).out:find("hard -> target\t0\t0644\thardlink", 1, true))
+end
+
+local function test_force_never_writes_through_a_symlink_in_the_target(tmp: string)
+  local outside = tmp .. "/outside.txt"
+  assert(Fs.write(outside, "precious"))
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest))
+  assert(Fs.symlink(outside, dest .. "/file"))
+  assert(Fs.mkdirs(tmp .. "/outdir"))
+  assert(Fs.symlink(tmp .. "/outdir", dest .. "/dir"))
+  -- A file named for a link replaces the link, not what it leads to.
+  local replace = run({ "extract", "--force", make_tar(tmp .. "/a.tar",
+    { file_member("file", "new") }), "-C", dest })
+  assert(replace.code == 0, replace.err)
+  assert(assert(Fs.read(outside)) == "precious", "the file the link led to is untouched")
+  assert(assert(Fs.read(dest .. "/file")) == "new")
+  -- A path through a link that is already there is refused.
+  local through = run({ "extract", "--force", make_tar(tmp .. "/b.tar",
+    { file_member("dir/f.txt", "x") }), "-C", dest })
+  assert(through.code == 2, through.err)
+  assert(not assert(Fs.status(tmp .. "/outdir/f.txt")).exists)
+end
+
+local function test_symlink_chains_and_a_directory_then_a_link_are_refused(tmp: string)
+  -- a -> b, b -> ..: the second leaves the target.
+  local chain = run({ "extract", make_tar(tmp .. "/a.tar",
+    { link_member("a", "b"), link_member("b", "..") }), "-C", tmp .. "/one/dest" })
+  assert(chain.code == 2, chain.err)
+  assert(not assert(Fs.status(tmp .. "/one/dest/b")).exists)
+  -- b -> ., a -> b/..: a target through another link is refused.
+  local hop = run({ "extract", make_tar(tmp .. "/b.tar",
+    { link_member("b", "."), link_member("a", "b/..") }), "-C", tmp .. "/two/dest" })
+  assert(hop.code == 2, hop.err)
+  -- A directory, then a link of its name, then a file under it.
+  local dir_link = run({ "extract", make_tar(tmp .. "/c.tar",
+    { dir_member("d"), link_member("d", "."), file_member("d/f.txt", "x") }),
+    "-C", tmp .. "/three/dest" })
+  assert(dir_link.code == 2, dir_link.err)
+  assert(not assert(Fs.status(tmp .. "/three/dest/f.txt")).exists)
+end
+
+--- The names under `dir`, recursively, sorted: what a destination holds.
+local function tree_of(dir: string): {string}
+  local out: mut {string} = {}
+  local function walk(at: string, prefix: string)
+    local listed, _ = Fs.list(at)
+    if listed == nil then return end
+    for _, name in ipairs(listed) do
+      out[#out + 1] = prefix .. name
+      local st = sys.lstat(at .. "/" .. name)
+      if st ~= nil and st.kind == "dir" then walk(at .. "/" .. name, prefix .. name .. "/") end
+    end
+  end
+  walk(dir, "")
+  return out
+end
+
+--- Runs `body` with [`Fs.mkdtemp`] counted: how many temporary
+--- directories it made, which is how many copies of standard input.
+local function counting_mkdtemp(body: function()): integer
+  local made = 0
+  local real = Fs.mkdtemp
+  local patched = Fs as {string:any} -- checked: cast_refused
+  patched.mkdtemp = function(prefix: string): (string) | (nil, Failure)
+    made = made + 1
+    return real(prefix)
+  end
+  local ok, err = pcall(function(): string
+    body()
+    return ""
+  end)
+  patched.mkdtemp = real
+  assert(ok, err)
+  return made
+end
+
+local function test_extract_of_a_tar_stream_makes_no_temporary_copy(tmp: string)
+  for _, gzip in ipairs({ false, true }) do
+    local bytes = assert(Fs.read(make_tar(tmp .. "/t.tar", SAMPLE, gzip)))
+    local dest = tmp .. (if gzip then "/tgz" else "/tar" end)
+    local made = counting_mkdtemp(function()
+      local ran = run({ "extract", "-", "-C", dest }, bytes)
+      assert(ran.code == 0 and ran.err == "", ran.err)
+      assert(ran.out:find("proj/sub/b.txt", 1, true), ran.out)
+    end)
+    assert(made == 0, "a tar stream was written to a temporary file")
+    assert(assert(Fs.read(dest .. "/proj/sub/b.txt")) == "bravo!")
+    assert(#assert(Fs.list(tmp .. "/")) >= 1 and not assert(Fs.status(dest .. "/stdin")).exists)
+  end
+  local zip = assert(Fs.read(make_zip(tmp .. "/z.zip", SAMPLE)))
+  local made = counting_mkdtemp(function()
+    local ran = run({ "extract", "-", "-C", tmp .. "/zdest" }, zip)
+    assert(ran.code == 0, ran.err)
+  end)
+  assert(made == 1, "a zip still needs its file")
+end
+
+--- Extracting `bytes` from a file named `name` and from standard input,
+--- with `words` after, each into a destination `prepare` readies: the
+--- two runs, then what each run's directory holds after.
+local function both_ways(tmp: string, name: string, bytes: string, words: {string},
+                         prepare: function(string)): Ran, Ran, {string}, {string}
+  assert(Fs.mkdirs(tmp))
+  assert(Fs.write(tmp .. "/" .. name, bytes))
+  local results: mut {Ran} = {}
+  local trees: mut {{string}} = {}
+  for slot, from in ipairs({ "file", "stdin" }) do
+    local dest = tmp .. "/" .. from .. "/dest"
+    assert(Fs.mkdirs(tmp .. "/" .. from))
+    prepare(dest)
+    local argv: mut {string} = { "extract", if from == "file" then (tmp .. "/" .. name) else "-" end, "-C", dest }
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
+    results[slot] = run(argv, if from == "stdin" then bytes else nil end)
+    trees[slot] = tree_of(tmp .. "/" .. from)
+  end
+  return support.nth(results, 1), support.nth(results, 2), support.nth(trees, 1), support.nth(trees, 2)
+end
+
+--- `err` with the input file's path read as standard input's name, and
+--- a destination's path as DEST, so a file's run and a stream's compare.
+local function anonymous(err: string, tmp: string, name: string): string
+  return (err:gsub(tmp:gsub("%p", "%%%0") .. "/" .. name .. ": ", "standard input: "):gsub(
+    tmp:gsub("%p", "%%%0") .. "/[%w/]*dest", "DEST"))
+end
+
+local function test_a_member_that_fails_mid_stream_leaves_the_destination_untouched(tmp: string)
+  local hostile: {{string}} = {
+    { "unsafe" }, { "escape" }, { "thru" },
+  }
+  local archives: {string:{Member}} = {
+    unsafe = { file_member("first.txt", "1"), file_member("../evil.txt", "2"), file_member("last.txt", "3") },
+    escape = { file_member("first.txt", "1"), link_member("out", "../../x"), file_member("last.txt", "3") },
+    thru = { file_member("first.txt", "1"), link_member("l", "sub"), file_member("l/f.txt", "2") },
+  }
+  for _, pair in ipairs(hostile) do
+    local members = archives[support.nth(pair, 1)]
+    if members ~= nil then
+      local bytes = assert(Fs.read(make_tar(tmp .. "/" .. support.nth(pair, 1) .. ".tgz", members, true)))
+      -- No destination yet, and one that holds a file of its own.
+      for _, holds in ipairs({ false, true }) do
+        local case = tmp .. "/" .. support.nth(pair, 1) .. (if holds then "-holds" else "-new" end)
+        assert(Fs.mkdirs(case))
+        local dest = case .. "/deep/dest"
+        if holds then
+          assert(Fs.mkdirs(dest))
+          assert(Fs.write(dest .. "/mine.txt", "mine"))
+        end
+        local ran = run({ "extract", "-", "-C", dest }, bytes)
+        assert(ran.code == 2 and ran.out == "", support.nth(pair, 1) .. ": " .. tostring(ran.code) .. ran.err)
+        local seen = tree_of(case)
+        local want = if holds then "deep,deep/dest,deep/dest/mine.txt" else "" end
+        assert(table.concat(seen, ",") == want, support.nth(pair, 1) .. " left " .. table.concat(seen, ","))
+      end
+    end
+  end
+  -- A stream that ends early.
+  local whole = assert(Fs.read(make_tar(tmp .. "/whole.tgz", { file_member("a", "1"),
+    file_member("b", string.rep("x", 200000)) }, true)))
+  local ran = run({ "extract", "-", "-C", tmp .. "/cut/dest" }, whole:sub(1, #whole // 2))
+  assert(ran.code == 2 and ran.err:find("standard input: ", 1, true) ~= nil, ran.err)
+  assert(not assert(Fs.status(tmp .. "/cut")).exists, "a truncated stream wrote " .. table.concat(tree_of(tmp .. "/cut"), ","))
+  -- The same failure from a file leaves what was written before it.
+  local direct = run({ "extract", tmp .. "/unsafe.tgz", "-C", tmp .. "/direct" })
+  assert(direct.code == 2 and assert(Fs.read(tmp .. "/direct/first.txt")) == "1", direct.err)
+end
+
+local function test_a_stream_and_a_file_are_refused_alike(tmp: string)
+  local cases: {string:{Member}} = {
+    unsafe = { file_member("first.txt", "1"), file_member("../evil.txt", "2") },
+    escape = { file_member("first.txt", "1"), link_member("out", "../../x") },
+  }
+  for name, members in pairs(cases) do
+    local bytes = assert(Fs.read(make_tar(tmp .. "/" .. name .. ".tar", members)))
+    local file, stdin = both_ways(tmp .. "/" .. name .. ".d", name .. ".tar", bytes, {},
+      function(_dest: string) end)
+    assert(file.code == stdin.code and file.out == stdin.out, name)
+    assert(anonymous(file.err, tmp .. "/" .. name .. ".d", name .. ".tar") ==
+        anonymous(stdin.err, tmp .. "/" .. name .. ".d", name .. ".tar"), file.err .. stdin.err)
+  end
+end
+
+local function test_a_stream_overwrite_refusal_writes_nothing(tmp: string)
+  -- The clash is the last member: everything before it has been read
+  -- by then, and none of it may reach the destination.
+  local members: {Member} = { file_member("new1.txt", "1"), dir_member("sub"),
+    file_member("sub/new2.txt", "2"), file_member("mine.txt", "theirs") }
+  local bytes = assert(Fs.read(make_tar(tmp .. "/c.tgz", members, true)))
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest))
+  assert(Fs.write(dest .. "/mine.txt", "mine"))
+  local ran = run({ "extract", "-", "-C", dest }, bytes)
+  assert(ran.code == 1 and ran.out == "", ran.out)
+  assert(ran.err:find("would overwrite 1 existing path under", 1, true) and ran.err:find("(mine.txt)", 1, true), ran.err)
+  assert(table.concat(tree_of(tmp), ",") ==
+      "c.tgz,dest,dest/mine.txt", table.concat(tree_of(tmp), ","))
+  assert(assert(Fs.read(dest .. "/mine.txt")) == "mine")
+  local direct = run({ "extract", tmp .. "/c.tgz", "-C", dest })
+  assert(direct.code == 1 and direct.err:gsub("[^\n]*: would", "would") == ran.err:gsub("[^\n]*: would", "would"),
+    direct.err)
+  -- Forced, it moves in and replaces.
+  local forced = run({ "extract", "--force", "-", "-C", dest }, bytes)
+  assert(forced.code == 0, forced.err)
+  assert(assert(Fs.read(dest .. "/mine.txt")) == "theirs" and assert(Fs.read(dest .. "/sub/new2.txt")) == "2")
+  assert(table.concat(tree_of(tmp), ",") ==
+      "c.tgz,dest,dest/mine.txt,dest/new1.txt,dest/sub,dest/sub/new2.txt", table.concat(tree_of(tmp), ","))
+end
+
+local function test_a_stream_is_moved_into_a_destination_that_holds_files(tmp: string)
+  local bytes = assert(Fs.read(make_tar(tmp .. "/m.tar", SAMPLE, false)))
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest .. "/proj"))
+  assert(Fs.write(dest .. "/proj/keep.txt", "kept"))
+  assert(Fs.write(dest .. "/other.txt", "other"))
+  local ran = run({ "extract", "-", "-C", dest }, bytes)
+  assert(ran.code == 0, ran.err)
+  assert(assert(Fs.read(dest .. "/proj/keep.txt")) == "kept" and assert(Fs.read(dest .. "/other.txt")) == "other")
+  assert(assert(Fs.read(dest .. "/proj/a.txt")) == "alpha" and assert(Fs.read(dest .. "/proj/sub/b.txt")) == "bravo!")
+  assert(assert(Fs.read(dest .. "/top.txt")) == "top")
+  assert(table.concat(tree_of(tmp), ",") == "dest,dest/other.txt,dest/proj,dest/proj/a.txt," ..
+      "dest/proj/keep.txt,dest/proj/sub,dest/proj/sub/b.txt,dest/top.txt,m.tar", table.concat(tree_of(tmp), ","))
+  -- A link may lead through a directory only the destination holds.
+  local via = assert(Fs.read(make_tar(tmp .. "/v.tar", { link_member("via", "proj/keep.txt") })))
+  assert(run({ "extract", "-", "-C", dest }, via).code == 0)
+  assert(assert(Fs.readlink(dest .. "/via")) == "proj/keep.txt")
+  -- A path through a symlink the destination holds is refused, and
+  -- nothing else moves.
+  local out = tmp .. "/outdir"
+  assert(Fs.mkdirs(out))
+  assert(Fs.symlink(out, dest .. "/lnk"))
+  local hostile = assert(Fs.read(make_tar(tmp .. "/h.tar", { file_member("aaa.txt", "1"),
+    file_member("lnk/f.txt", "x") })))
+  local refused_run = run({ "extract", "--force", "-", "-C", dest }, hostile)
+  assert(refused_run.code == 2 and refused_run.err:find("through a symlink", 1, true) ~= nil, refused_run.err)
+  assert(not assert(Fs.status(dest .. "/aaa.txt")).exists and not assert(Fs.status(out .. "/f.txt")).exists)
+  assert(#tree_of(out) == 0)
+  local listed_names, _ = Fs.list(dest)
+  for _, name in ipairs(listed_names or {}) do
+    assert(not name:find("cosmic-extract", 1, true), name)
+  end
+end
+
+local function test_a_move_that_fails_partway_is_undone(tmp: string)
+  local bytes = assert(Fs.read(make_tar(tmp .. "/f.tar", { file_member("a.txt", "new a"),
+    file_member("b.txt", "new b"), file_member("c.txt", "new c") })))
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest))
+  for _, name in ipairs({ "a", "b", "c" }) do
+    assert(Fs.write(dest .. "/" .. name .. ".txt", "old " .. name))
+  end
+  local real = Fs.rename
+  local patched = Fs as {string:any} -- checked: cast_refused
+  local into = 0
+  patched.rename = function(from: string, to: string): (true) | (nil, Failure)
+    if to:find(dest .. "/", 1, true) == 1 and from:find("/tree/", 1, true) ~= nil then
+      into = into + 1
+      if into == 3 then return nil, Failure.new("injected failure", from) end
+    end
+    return real(from, to)
+  end
+  local ok, ran = pcall(run, { "extract", "--force", "-", "-C", dest }, bytes)
+  patched.rename = real
+  assert(ok, ran)
+  local result = ran as Ran -- checked: cast_refused
+  assert(result.code == 2 and result.err:find("injected failure", 1, true), result.err)
+  -- The complaint names the destination, not the staging directory the
+  -- rename moved from.
+  assert(result.err:find(dest .. "/", 1, true) and not result.err:find("cosmic-extract", 1, true), result.err)
+  for _, name in ipairs({ "a", "b", "c" }) do
+    assert(assert(Fs.read(dest .. "/" .. name .. ".txt")) == "old " .. name, name .. " not restored")
+  end
+  assert(table.concat(tree_of(tmp), ",") == "dest,dest/a.txt,dest/b.txt,dest/c.txt,f.tar",
+    table.concat(tree_of(tmp), ","))
+end
+
+--- A move that really fails (a directory the destination holds that
+--- cannot be written to), not one injected: what it replaced comes back
+--- and the complaint names the destination, not the staging directory.
+local function test_a_real_failure_in_the_move_restores_and_names_the_destination(tmp: string)
+  if sys.getuid() == 0 then
+    Test.skip("this process is root, which writes anywhere")
+    return
+  end
+  local bytes = assert(Fs.read(make_tar(tmp .. "/r.tar", { file_member("a.txt", "new a"),
+    dir_member("sub"), file_member("sub/x.txt", "new x"), file_member("z.txt", "new z") })))
+  local dest = tmp .. "/dest"
+  assert(Fs.mkdirs(dest .. "/sub"))
+  assert(Fs.write(dest .. "/a.txt", "old a"))
+  assert(Fs.write(dest .. "/z.txt", "old z"))
+  assert(Fs.chmod(dest .. "/sub", 0x16d))
+  local ran = run({ "extract", "--force", "-", "-C", dest }, bytes)
+  assert(Fs.chmod(dest .. "/sub", 0x1ed))
+  assert(ran.code == 2 and ran.err:find(dest .. "/sub/x.txt", 1, true) ~= nil, ran.err)
+  assert(not ran.err:find("cosmic-extract", 1, true), ran.err)
+  assert(assert(Fs.read(dest .. "/a.txt")) == "old a" and assert(Fs.read(dest .. "/z.txt")) == "old z")
+  assert(table.concat(tree_of(tmp), ",") == "dest,dest/a.txt,dest/sub,dest/z.txt,r.tar", table.concat(tree_of(tmp), ","))
+end
+
+local function test_extract_of_a_large_piped_tar_gz_keeps_memory_bounded(tmp: string)
+  local total = write_big_tgz(tmp .. "/big.tar.gz", 24)
+  collectgarbage()
+  collectgarbage()
+  local base = collectgarbage("count")
+  local inner = assert(Stream.open(tmp .. "/big.tar.gz"))
+  local reads = 0
+  local peak = 0.0
+  local dest = tmp .. "/dest"
+  local piped: Stream.Reader = { -- checked: literal_shape
+    read = function(_self: Stream.Reader, max_bytes?: integer): (string | false) | (nil, Failure)
+      collectgarbage()
+      peak = math.max(peak, collectgarbage("count"))
+      reads = reads + 1
+      return inner:read(max_bytes)
+    end,
+    close = function(_self: Stream.Reader): (true) | (nil, Failure) return inner:close() end,
+  }
+  local ran = run({ "extract", "-", "-C", dest }, piped)
+  assert(ran.code == 0 and ran.err == "", ran.err)
+  local st = assert(sys.stat(dest .. "/big.bin"))
+  assert(st.size == total, "extracted " .. tostring(st.size) .. " of " .. tostring(total))
+  assert(reads >= 100, "standard input was read " .. tostring(reads) .. " times")
+  local grown = (peak - base) / 1024
+  assert(grown < 4, ("memory grew %.1f MiB extracting %d MiB"):format(grown, total >> 20))
+  assert(table.concat(tree_of(tmp), ",") == "big.tar.gz,dest,dest/big.bin", table.concat(tree_of(tmp), ","))
+end

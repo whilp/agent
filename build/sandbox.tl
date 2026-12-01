@@ -9,7 +9,7 @@
 --- first word that is no option, or the one after a `--`, is the program,
 --- and every word after it is the program's argument, untouched
 --- ([`verb.program_slot`]). The words before it are what [`Flags.parse`] reads,
---- against the options [`cosmic.cli.sandbox`] names, so `--opt value` and
+--- against the options [`cmd.cosmic.help.sandbox`] names, so `--opt value` and
 --- `--opt=value` are both taken and help lists exactly what is read.
 ---
 --- THE POLICY is each flag's field of a [`Sandbox.Policy`], written as the
@@ -68,7 +68,7 @@
 
 local Array = require("cosmic.array")
 local Child = require("cosmic.child")
-local Verb = require("cosmic.cli.sandbox")
+local Verb = require("cmd.cosmic.help.sandbox")
 local Flags = require("cosmic.flags")
 local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -89,7 +89,7 @@ local standalone = require("build.standalone")
 local TermRelay = require("cosmic.sandbox.term_relay")
 local verb_spec = require("build.verb_spec")
 
---- The `cosmic sandbox` verb: `run` is what [`build/dispatch.tl`] calls.
+--- The `cosmic sandbox` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record verb
   --- The verb's registration: see build/verb_spec.tl.
   spec: verb_spec.Spec

@@ -282,7 +282,7 @@ end
 --- `searchpath`, `loadlib` and the search paths. A module that reads them can load a module by a name it computes, which
 --- the build does not see as an edge, so `require`, the one way the build follows, is the only way the rest load one.
 local packagers: {string: string} = {
-  ["build/dispatch.tl"] = "notes the modules loaded before `--overlay` replaces the process, which it cannot lay over",
+  ["cmd/cosmic/dispatch.tl"] = "notes the modules loaded before `--overlay` replaces the process, which it cannot lay over",
   ["build/overlay.tl"] = "lays a checkout's changed modules over the binary's through `package.preload`, for `--overlay`",
   ["build/link_resolve.tl"] = "refuses a step into `package.loaded` or `package.preload` when it resolves a name",
   ["build/removed_fix.tl"] = "reads the catalog from `package.loaded`",

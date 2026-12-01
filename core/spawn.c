@@ -1138,8 +1138,8 @@ static int drop_held_names (const struct spawn_options *o, struct spawn_root *r)
 /* What an unveiled child resolves in a root of its own is resolved here
  * first, while this process's filesystem is still the one its names
  * mean: each unveiled path with no link or `..` left in it, a shorter
- * before a longer so one inside another lands on top of it; the program
- * and the directory to run in made absolute from this one's; and an
+ * before a longer so one inside another lands on top of it; the directory
+ * to run in made absolute from this one's, and the program from that directory; and an
  * empty directory to build the root on. Made last, after everything
  * that can fail. Returns 0, or the errno it failed with, having freed
  * what it made (`r->root_dir` is then empty). `*path_given` and
@@ -1150,15 +1150,17 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
   int prepare_error = 0;
   char here[PATH_MAX];
   if (getcwd(here, sizeof here) == NULL) prepare_error = errno;
-  if (!prepare_error && path[0] != '/') {
-    int length = snprintf(r->path_abs, sizeof r->path_abs, "%s/%s", here, path);
-    if (length < 0 || (size_t)length >= sizeof r->path_abs) prepare_error = ENAMETOOLONG;
-    path = r->path_abs;
-  }
   if (!prepare_error && (cwd == NULL || cwd[0] != '/')) {
     int length = snprintf(r->cwd_abs, sizeof r->cwd_abs, "%s/%s", here, cwd == NULL ? "." : cwd);
     if (length < 0 || (size_t)length >= sizeof r->cwd_abs) prepare_error = ENAMETOOLONG;
     cwd = r->cwd_abs;
+  }
+  /* A relative program is the child's: it starts in `cwd`, so a name there is
+   * from `cwd`, not from where this process is. */
+  if (!prepare_error && path[0] != '/') {
+    int length = snprintf(r->path_abs, sizeof r->path_abs, "%s/%s", cwd, path);
+    if (length < 0 || (size_t)length >= sizeof r->path_abs) prepare_error = ENAMETOOLONG;
+    path = r->path_abs;
   }
   /* TODO: bind each path from the descriptor `grants_ruleset` (core/sandbox_rules.c) opened for
    * its grant (a mount of /proc/self/fd/<n>), not from its path
@@ -1250,6 +1252,23 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
   return prepare_error;
 }
 
+#if defined(__linux__)
+/* The name `spawn` gives a stage (core/sandbox.h's STAGE_*) of building a
+ * sandbox, as its fourth result. */
+static const char *stage_name (int stage) {
+  switch (stage) {
+    case STAGE_NAMESPACE: return "namespace";
+    case STAGE_PROC: return "proc";
+    case STAGE_ROOT: return "root";
+    case STAGE_IDMAP: return "idmap";
+    case STAGE_KIND: return "kind";
+    case STAGE_RELAY: return "relay";
+    case STAGE_TRUNCATION: return "truncation";
+    default: return "unknown";
+  }
+}
+#endif
+
 /* What `spawn` returns once the child has started or failed to: it
  * reads the errno the child wrote to `status_read` before its exec, if
  * it wrote one, closes `status_read` and removes the empty `root_dir`.
@@ -1294,14 +1313,21 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
     int number = received == sizeof child_error ? child_error : (read_error != 0 ? read_error : EIO);
 #if defined(__linux__)
     int stage = number >> STAGE_SHIFT;
+    number &= (1 << STAGE_SHIFT) - 1;
     if ((o->strict || stage == STAGE_RELAY || stage == STAGE_TRUNCATION) && stage != 0) {
       char message[PATH_MAX + 512];
-      staged_message(number >> STAGE_SHIFT, number & ((1 << STAGE_SHIFT) - 1),
-                     idmap_path[0] != '\0' ? idmap_path : NULL, message, sizeof message);
+      staged_message(stage, number, idmap_path[0] != '\0' ? idmap_path : NULL,
+                     message, sizeof message);
       lua_pushnil(L);
       lua_pushstring(L, message);
-      lua_pushinteger(L, number & ((1 << STAGE_SHIFT) - 1));
-      return 3;
+      lua_pushinteger(L, number);
+      lua_pushstring(L, stage_name(stage));
+      return 4;
+    }
+    if (stage != 0) {
+      cosmic_fail(L, number);
+      lua_pushstring(L, stage_name(stage));
+      return 4;
     }
 #endif
 #if defined(__APPLE__)
@@ -1413,6 +1439,22 @@ COSMIC_SYSCALL(spawn, 13) {
   if (o.unveiling || o.offline || o.credentials || o.granting) return cosmic_fail(L, ENOSYS);
 #else
   if (o.unveiling && !sandbox_room()) return cosmic_fail(L, errno);
+  /* A test worker a Landlock ruleset holds is started with
+   * COSMIC_TEST_HELD naming its module (build/confine.tl's
+   * `held_variable`), and every process it starts inherits the hold. The
+   * kernel refuses such a process every mount, so a root of its own fails
+   * there with EPERM, which a caller takes for a kernel that cannot
+   * confine and passes over. It is refused here instead, naming what lets
+   * the worker nest, with no setup step, so nothing falls back. */
+  const char *held_by = getenv("COSMIC_TEST_HELD");
+  if (o.unveiling && held_by != NULL && held_by[0] != '\0') {
+    lua_pushnil(L);
+    lua_pushfstring(L, "%s cannot start in a root of its own: %s's worker is held by a Landlock ruleset, "
+                       "under which the kernel refuses every mount; declare the grant "
+                       "{ calls = \"nest\" } in its Test.policy", path, held_by);
+    lua_pushinteger(L, EPERM);
+    return 3;
+  }
 #endif
   /* The child maps its own ids, or, giving root up, the user and group
    * it runs as; its namespace is mapped from outside then, with root's

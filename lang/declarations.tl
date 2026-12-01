@@ -243,7 +243,7 @@ local record Declarations
     scoped: Scopes.Scoped
     dialect: Ast.Dialect
     --- Whether it is an entry point: what it returns, a function or a record with a `main` function, is called with
-    --- the command line's words, `{string}` (build/dispatch.tl's `run`; a built program's main module must be a
+    --- the command line's words, `{string}` (cmd/cosmic/dispatch.tl's `run`; a built program's main module must be a
     --- function, core/main.c). Its returns are held to that ([`lang.check`]'s `entry_signature`).
     entry?: boolean
   end
@@ -284,6 +284,8 @@ local record Declarations
     --- The names of the type parameters of the generic functions it declares, by the id of each one's type, so an
     --- error shows a function with the names its author wrote ([`Types.kept_names`]).
     mut fn_names?: mut {integer: {string}}
+    --- The types `fn_names` names, held so that the store, which holds its types weakly, keeps each with its id.
+    mut fn_named?: mut {Type}
   end
 
   --- A check that waits for the declarations it reads: it returns whether it ran.
@@ -352,6 +354,10 @@ local record Declarations
 
   --- A program for a new store, or for `store`, that knows the language's own modules `library` names.
   new: function(store?: Store, library?: {string: boolean}): Program
+  --- A program that knows what `base` lowered, in a store layered on `base`'s ([`Types.layer`]): what it lowers after is
+  --- its own, and `base` is not written again. `base` lowers nothing more once a program is layered on it, and has no
+  --- check waiting.
+  layer: function(base: Program): Program
 
   --- Takes the modules `modules` out of the program as if they had never been declared: their declarations, aliases, the
   --- checks that wait for them and what the program derived from them, and the types of the store that name a declaration
@@ -1497,6 +1503,11 @@ local function name_parameters(ctx: Ctx, typeparams: {Ast.TypeParam}, made: Type
   local names: mut {string} = {}
   for i, p in ipairs(typeparams) do
     names[i] = p.name.name
+  end
+  if held[made.id] == nil then
+    local named = ctx.info.fn_named or {}
+    ctx.info.fn_named = named
+    named[#named + 1] = made
   end
   held[made.id] = Types.kept_names(held[made.id], names)
 end
@@ -3785,6 +3796,52 @@ function Declarations.new(store?: Store, library?: {string: boolean}): Program
   local s = store or Types.new()
   local program: Made = {
     store = s, judge = Relation.new(s), modules = {}, entries = {}, globals = {}, waiting = {}, requires = {}, external = {}, library = library or {}, values = {}, statics = {}, absent = {}, params = {}, provider = nil,
+  }
+  return program
+end
+
+function Declarations.layer(base: Program): Program
+  if #base.waiting > 0 then
+    error("declarations: a program with checks waiting is not layered on", 2)
+  end
+  local s = Types.layer(base.store)
+  -- Copies of the base's maps, which the layered program writes to: the base's stay as they were.
+  local modules: mut {string: Module} = {}
+  for k, v in pairs(base.modules) do
+    modules[k] = v
+  end
+  local entries: mut {string: Entry} = {}
+  for k, v in pairs(base.entries) do
+    entries[k] = v
+  end
+  local globals: mut {string: Entry} = {}
+  for k, v in pairs(base.globals) do
+    globals[k] = v
+  end
+  local requires: mut {Decl: Requires} = {}
+  for k, v in pairs(base.requires) do
+    requires[k] = v
+  end
+  local values: mut {string: {Type}} = {}
+  for k, v in pairs(base.values) do
+    values[k] = v
+  end
+  local statics: mut {Decl: {string: Types.Field}} = {}
+  for k, v in pairs(base.statics) do
+    statics[k] = v
+  end
+  local absent: mut {Decl: {string: boolean}} = {}
+  for k, v in pairs(base.absent) do
+    absent[k] = v
+  end
+  local params: mut {Decl: {string: {string}}} = {}
+  for k, v in pairs(base.params) do
+    params[k] = v
+  end
+  local program: Made = {
+    store = s, judge = Relation.new(s), modules = modules, entries = entries, globals = globals, waiting = {},
+    requires = requires, external = base.external, library = base.library, values = values, statics = statics,
+    absent = absent, params = params, provider = nil,
   }
   return program
 end

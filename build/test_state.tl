@@ -357,6 +357,9 @@ local record test_state
     --- ([`declared_key.launcher_identity`]), which every key holds; nil
     --- where a host program does.
     mut launcher?: string
+    --- How this run keyed `launcher` ([`declared_key.launcher_seed`]), which a worker that may run this program
+    --- is given as COSMIC_TEST_LAUNCHER, so a `cosmic test` it starts reads none of the program to key it again.
+    mut launcher_seed?: string
     unkeyed: mut {string:string}
     --- Whether each module's workers can be kept from running this
     --- program (`can_forbid`), by module path.
@@ -467,6 +470,8 @@ local record test_state
     --- The test module a pure store at an address is for ([`build.closure_store`]'s
     --- `write` takes it as `own`), by address; none for a store that is not pure.
     store_owns: mut {string:string}
+    --- The addresses of full stores written without their text ([`closure_store.write`]'s `bare`).
+    store_bare: mut {string:boolean}
     store_mismatched: mut {string:boolean}
     --- How many of them this run wrote, their bytes, and the time taken.
     mut written: integer

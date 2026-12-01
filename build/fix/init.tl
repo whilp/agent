@@ -48,7 +48,7 @@
 
 local build_paths = require("build.paths")
 local check_memo = require("build.check_memo")
-local Verb = require("cosmic.cli.fix")
+local Verb = require("cmd.cosmic.help.fix")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -626,7 +626,7 @@ end
 --- whole tree ([`fix.narrowed`]). What checks the tree as a whole -- the build, the tree checks, the links -- is not among
 --- them: such a run makes those checks over the whole tree anyway.
 local file_checks: {string} = { "build.syntax_node", "build.syntax_links", "build.syntax_analyzer", "build.flow", "build.c",
-  "build.fix.near", "build.fix.laid", "build.logger", "build.tree", "cosmic.flags", "cosmic.cli", "cosmic.template" }
+  "build.fix.near", "build.fix.laid", "build.logger", "build.tree", "cosmic.flags", "cmd.cosmic.help.fix", "cosmic.template" }
 
 --- `file_checks` but the C rules ([`build.c`]): what a module must be reached from, beside them, to check a file
 --- other than a C file. A change to one only the C rules reach holds every C file to them and lays out no other
@@ -2139,7 +2139,7 @@ end
 --- tree's own databases hold, so its links are that tree's run's.
 --- `root`, [`rebuild.here`] and [`docs.databases`] are the working
 --- directory, which a run started below the tree's root has already
---- moved to that root ([`build.tree_root`]).
+--- moved to that root ([`cmd.cosmic.tree_root`]).
 local function check_links(ctx: Fix)
   local c_files = assert(ctx.c_files)
   local ready = assert(ctx.ready)
@@ -2560,7 +2560,7 @@ function fix.format_snippet(source: string, name: string): Format.Result
   return Format.format(source, name)
 end
 
---- The `fix` verb as [`build/verb_list.tl`] lists it.
+--- The `fix` verb as [`cmd/cosmic/verb_list.tl`] lists it.
 fix.spec = {
   name = "fix",
   summarizes_failure = true,
