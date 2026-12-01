@@ -1,0 +1,5 @@
+{
+  "prompt": "Write a file greeting.txt that holds the word hello and a newline.",
+  "truth": "echo hello",
+  "check": "cat greeting.txt"
+}

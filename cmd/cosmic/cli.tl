@@ -37,7 +37,7 @@ local record Module
 end
 
 local GROUPS <const>: {{string}} = {
-  { "Running code", "run", "standalone", "chunk", "version", "sandbox", "agent" },
+  { "Running code", "run", "standalone", "chunk", "version", "sandbox", "agent", "eval" },
   { "Project", "test", "fix", "build", "db", "lsp" },
   { "Quick tools", "sql", "cache", "json", "hash", "codec", "archive", "fetch", "time", "rand", "qr", "profile", "acme", "tailscale", "mcp", "compile" },
   { "Lookup", "docs", "uses", "todos", "help" },
@@ -61,6 +61,7 @@ local module: Module = {
     run = require("cmd.cosmic.help.run"),
     standalone = require("cmd.cosmic.help.standalone"),
     chunk = require("cmd.cosmic.help.chunk"),
+    eval = require("cmd.cosmic.help.eval"),
     version = require("cmd.cosmic.help.version"),
     test = require("cmd.cosmic.help.test"),
     fix = require("cmd.cosmic.help.fix"),

@@ -5,6 +5,7 @@
 ---     local got = Lines.from_serve("/bin/cosmic", { "agent", "serve", "--port", "1", "--commands" })
 ---     assert(table.concat(got.root, " ") == "/bin/cosmic agent rpc --commands")
 ---     assert(table.concat(got.child, " ") == "/bin/cosmic agent rpc --commands --new")
+--- @public
 
 local Config = require("cosmic.agent.config")
 

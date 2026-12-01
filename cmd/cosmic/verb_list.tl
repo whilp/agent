@@ -70,6 +70,7 @@ verb_list.loads = {
   release = function(): verb_spec.Spec return require("build.release").spec end,
   sandbox = function(): verb_spec.Spec return require("build.sandbox").spec end,
   agent = function(): verb_spec.Spec return require("cmd.cosmic.agent").spec end,
+  eval = function(): verb_spec.Spec return require("cmd.cosmic.eval").spec end,
 }
 
 verb_list.commands = {
@@ -79,6 +80,7 @@ verb_list.commands = {
   version = function(): Flags.Command return require("cmd.cosmic.help.version") end,
   sandbox = function(): Flags.Command return require("cmd.cosmic.help.sandbox") end,
   agent = function(): Flags.Command return require("cmd.cosmic.help.agent") end,
+  eval = function(): Flags.Command return require("cmd.cosmic.help.eval") end,
   test = function(): Flags.Command return require("cmd.cosmic.help.test") end,
   fix = function(): Flags.Command return require("cmd.cosmic.help.fix") end,
   build = function(): Flags.Command return require("cmd.cosmic.help.build") end,

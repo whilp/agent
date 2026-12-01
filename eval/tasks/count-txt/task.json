@@ -1,0 +1,5 @@
+{
+  "prompt": "How many files whose names end in .txt are in this tree, in every directory? Write the number alone to answer.txt.",
+  "truth": "find . -name '*.txt' -type f | wc -l",
+  "check": "cat answer.txt"
+}

@@ -1,0 +1,3 @@
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_replay_1", "name": "run", "input": {"code": "local Fs = require(\"cosmic.fs\")\nlocal n: integer = \"hello\"\nassert(Fs.write(\"greeting.txt\", n .. \"\\n\"))"}}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_replay_2", "name": "run", "input": {"code": "local Fs = require(\"cosmic.fs\")\nassert(Fs.write(\"greeting.txt\", \"hello\\n\"))\nprint(\"wrote greeting.txt\")"}}]}}
+{"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": "greeting.txt holds hello."}]}}

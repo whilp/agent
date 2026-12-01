@@ -33,6 +33,9 @@ local no_dash <const>: {string:string} = {
   ["tailscale ping --socket"] = "the daemon's Unix socket",
   ["tailscale status --socket"] = "the daemon's Unix socket",
   ["tailscale whois --socket"] = "the daemon's Unix socket",
+  ["eval run --tool"] = "a binary the run starts, not a file it reads",
+  ["eval stand-in --replay"] = "a transcript the stand-in reads once it serves, which no pipe could give it again",
+  ["eval stand-in --port-file"] = "the run waits on that file for the port, and standard output is not read",
 }
 
 --- Each command whose usage names a file word with no `|-` beside it, as "<verb> [<subcommand>...]", with why.
