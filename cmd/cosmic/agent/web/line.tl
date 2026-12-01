@@ -46,6 +46,8 @@ local record Line
   items: function(input: Palette.Input, text: string): Line.Rows
   --- The functions there are now, the most used first.
   fns: function(input: Palette.Input): {Line.Fn}
+  --- The command each function's rows post, of every function whether it is offered now or not.
+  commands: function(): {string}
 end
 
 --- The palette rows of `input` (searched as `q`) for which `keep` is true.
@@ -90,67 +92,292 @@ Line.SERVICES = {
     setting = "ANTHROPIC_ADMIN_KEY" },
 }
 
-function Line.fns(input: Palette.Input): {Line.Fn}
-  local facts = input.facts
-  local out: mut {Line.Fn} = {}
-  local function add(name: string, about: string, common: boolean, takes: boolean)
-    out[#out + 1] = { name = name, about = about, common = common, takes = takes }
-  end
-  if facts.busy then add("stop", "stop the turn", true, false) end
-  if facts.unfinished then add("resume", "finish the interrupted turn", true, false) end
-  add("go", "session · go to another session", true, true)
-  add("model", "name · the model for the next turn", true, true)
-  add("effort", "level · how hard the next turn thinks", true, true)
-  if input.can_spawn and input.root > 0 then
-    add("new", "task · start a session", true, true)
-  end
-  add("sessions", "list this project's sessions", true, false)
-  if #(input.projects or {}) > 0 then
-    add("project", "name · go to a project, or make one", true, true)
-    add("projects", "list the projects", false, false)
-  end
-  add("connect", "service [token] · GitHub, OpenRouter, Anthropic", true, true)
-  add("context", "tokens · the session length to aim for", false, true)
-  add("branch-prefix", "prefix/ · branches the agent pushes", false, true)
-  add("theme", "name · the page's colors", false, true)
-  add("reveal", "on | off · show a reply word by word", false, true)
-  add("times", "on | off · show every message's time, not only on hover", false, true)
-  add("keys", "action keys · change a key binding (or reset)", false, true)
-  -- Not "clock": "/cl" Tab is "/clear".
-  add("hours", "12 | 24 | auto · the clock times are written in", false, true)
-  if input.can_spawn and input.root > 0 then
-    add("tutorial", "learn this page, one step at a time", true, false)
-  end
-  if input.working > 0 then
-    add("stop-children", "stop every other session's turn", false, false)
-  end
-  if input.can_sleep then add("sleep", "put this session to sleep", false, false) end
-  if input.can_restart == true then
-    add("restart", "restart the server once the turns end", false, false)
-  end
-  -- A live session's context empties in place: its number, name and config stay.
-  local shown_live = input.shown == input.root and input.root > 0
+--- Whether the session the page shows is live.
+local function is_live(input: Palette.Input): boolean
   for _, one in ipairs(input.live) do
-    if one.id == input.shown then shown_live = true end
+    if one.id == input.shown then return true end
   end
-  if shown_live and not facts.busy then
-    add("clear", "empty this session's context", false, false)
+  return false
+end
+
+--- Whether the page shows a session other than the root's.
+local function kept_page(input: Palette.Input): boolean
+  return input.shown ~= input.root and input.shown > 0
+end
+
+--- `items`, each saying what Tab puts in the line: the function `name` and the value `value` names, shell style.
+local function completed(name: string, items: {View.Item}, value: function(item: View.Item): string?): {View.Item}
+  for _, item in ipairs(items) do
+    local v = value(item)
+    if v ~= nil and v ~= "" then item.complete = "/" .. name .. " " .. v end
   end
-  if input.can_rename and input.shown > 0 then
-    add("rename", "name · rename this session", false, true)
+  return items
+end
+
+local function value_of(item: View.Item): string? return item.arg end
+
+--- A function of the line as the table holds it: its row's facts, when it is offered, and its rows once words follow
+--- its name.
+local record Entry
+  name: string
+  about: string
+  takes: boolean
+  --- Whether the empty "/" lists it; [`common_when`] decides where given.
+  common?: boolean
+  common_when?: function(input: Palette.Input): boolean
+  --- Whether it is offered now: always where nil.
+  shown?: function(input: Palette.Input): boolean
+  --- Its rows for the words after its name: none where nil.
+  values?: function(input: Palette.Input, words: string): Line.Rows
+  --- The command its rows post (POST /ui/do): its own name where nil; "" where its rows are links (a session, a
+  --- function's result for the log).
+  command?: string
+end
+
+--- Every function of the line, in the order the line lists them; each runs as the command of its name
+--- ([`cmd.cosmic.agent.web.calls`], or a reader's choice the page keeps).
+local ENTRIES <const>: {Entry} = {
+  { name = "stop", about = "stop the turn", takes = false, common = true,
+    shown = function(input: Palette.Input): boolean return input.facts.busy end,
+  },
+  { name = "resume", about = "finish the interrupted turn", takes = false, common = true,
+    shown = function(input: Palette.Input): boolean return input.facts.unfinished end,
+  },
+  { name = "go", about = "session · go to another session", takes = true, common = true,
+    command = "",
+    values = function(input: Palette.Input, words: string): Line.Rows
+      local items = rows_of(input, words, function(item: View.Item): boolean
+        return item.method == "get" and (item.group == "Live" or item.group == "Session")
+      end)
+      return { items = completed("go", items, function(item: View.Item): string?
+        return (item.url or ""):match("^/[%w/]-/(%d+)$")
+      end), query = words }
+    end,
+  },
+  { name = "model", about = "name · the model for the next turn", takes = true, common = true,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      return { items = completed("model", rows_of(input, "model " .. words, function(item: View.Item): boolean
+        return item.group == "Model"
+      end), value_of), query = words }
+    end,
+  },
+  { name = "effort", about = "level · how hard the next turn thinks", takes = true, common = true,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      return { items = completed("effort", rows_of(input, words, cmd_is("effort")), value_of), query = words }
+    end,
+  },
+  { name = "new", about = "task · start a session", takes = true, common = true,
+    command = "child",
+    shown = function(input: Palette.Input): boolean return input.can_spawn and input.root > 0 end,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      -- The new session's task is the words as typed: one row, which fits any words.
+      return { items = rows_of(input, words, cmd_is("child")), query = "" }
+    end,
+  },
+  { name = "sessions", about = "list this project's sessions", takes = false, common = true,
+    command = "",
+  },
+  { name = "project", about = "name · go to a project, or make one", takes = true, common = true,
+    shown = function(input: Palette.Input): boolean return #(input.projects or {}) > 0 end,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      -- The projects whose names fit, each a link; a name no project has, a row that makes it.
+      local typed = words:match("^%s*(.-)%s*$") or ""
+      local out: mut {View.Item} = {}
+      local exact = false
+      for _, one in ipairs(input.projects or {}) do
+        local fits = typed == "" or one.name:lower():find(typed:lower(), 1, true) ~= nil or tostring(one.id) == typed
+        if one.name:lower() == typed:lower() or tostring(one.id) == typed then exact = true end
+        if fits then
+          out[#out + 1] = { group = "Project", label = one.name, hint = if one.here then "here" else "" end,
+            words = "project " .. one.name, method = "get", url = "/p/" .. tostring(one.id), target = "#past", complete = "/project " .. one.name }
+        end
+      end
+      if typed ~= "" and not exact and input.can_project == true then
+        out[#out + 1] = { group = "Project", label = "New project: " .. typed, hint = "with its own meta session",
+          words = "project new", method = "post", cmd = "project", arg = typed }
+      end
+      return { items = out, query = "" }
+    end,
+  },
+  { name = "projects", about = "list the projects", takes = false,
+    command = "",
+    shown = function(input: Palette.Input): boolean return #(input.projects or {}) > 0 end,
+  },
+  { name = "connect", about = "service [token] · GitHub, OpenRouter, Anthropic", takes = true, common = true,
+    values = function(_input: Palette.Input, words: string): Line.Rows
+      local service, given = words:match("^(%S+)%s+(.-)%s*$")
+      if service == nil then service, given = (words:match("^%s*(%S*)%s*$") or ""), nil end
+      local out: mut {View.Item} = {}
+      for _, one in ipairs(Line.SERVICES) do
+        local fits = one.name:sub(1, #service) == service:lower()
+        if given == nil and fits then
+          -- The service alone: its state, and the way to connect it.
+          out[#out + 1] = { group = "Functions", fn = true, label = "/connect " .. one.name, hint = one.about, words = "connect " .. one.name,
+            method = "post", cmd = "connect", arg = one.name, complete = "/connect " .. one.name .. " " }
+        elseif given ~= nil and one.name == service:lower() then
+          -- A token typed after it: the row saves it. Its label never shows the token.
+          local off = given == "off"
+          out[#out + 1] = { group = "Functions", fn = true, label = "/connect " .. one.name .. (if off then " off" else "" end),
+            hint = if off then "forget it" elseif given == "" then one.about else "save this " .. one.secret .. " (not shown or sent to the model)" end,
+            words = "connect " .. one.name, method = "post", cmd = "connect",
+            arg = one.name .. " " .. (if off or given == "" then given else Line.SECRET end) }
+        end
+      end
+      if service == "" then
+        table.insert(out, 1, { group = "Functions", fn = true, label = "/connect", hint = "what is connected", words = "connect",
+          method = "post", cmd = "connect", arg = "" })
+      end
+      return { items = out, query = "" }
+    end,
+  },
+  { name = "context", about = "tokens · the session length to aim for", takes = true,
+    values = function(_input: Palette.Input, words: string): Line.Rows
+      local tokens = words:match("^%s*(.-)%s*$") or ""
+      return { items = { { group = "Functions", fn = true, label = "/context" .. (if tokens ~= "" then " " .. tokens else "" end),
+        hint = if tokens == "" then "show the target" else "aim for " .. tokens .. " tok" end, words = "context",
+        method = "post", cmd = "context", arg = tokens } }, query = "" }
+    end,
+  },
+  { name = "branch-prefix", about = "prefix/ · branches the agent pushes", takes = true,
+    values = function(_input: Palette.Input, words: string): Line.Rows
+      local prefix = words:match("^%s*(.-)%s*$") or ""
+      return { items = { { group = "Functions", fn = true, label = "/branch-prefix" ..
+          (if prefix ~= "" then " " .. prefix else "" end),
+        hint = if prefix == "" then "show the branch prefix" else "push branches under " .. prefix end,
+        words = "branch-prefix", method = "post", cmd = "branch-prefix", arg = prefix } }, query = "" }
+    end,
+  },
+  { name = "theme", about = "name · the page's colors", takes = true,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      return { items = completed("theme", rows_of(input, words, cmd_is("theme")), value_of), query = words }
+    end,
+  },
+  { name = "reveal", about = "on | off · show a reply word by word", takes = true,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      return { items = completed("reveal", rows_of(input, words, cmd_is("reveal")), value_of), query = words }
+    end,
+  },
+  { name = "times", about = "on | off · show every message's time, not only on hover", takes = true,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      return { items = completed("times", rows_of(input, words, cmd_is("times")), value_of), query = words }
+    end,
+  },
+  { name = "keys", about = "action keys · change a key binding (or reset)", takes = true,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      -- "/keys": each action and its keys; "/keys up C-k ArrowUp" binds those; "/keys up" with nothing after it,
+      -- or "/keys reset up", gives back the defaults; "/keys reset" all of them.
+      local kname, krest = words:match("^%s*(%S*)%s*(.-)%s*$")
+      local aname, args = kname or "", krest or ""
+      local merged = Keys.merged(input.keys)
+      local out: mut {View.Item} = {}
+      local action = Keys.find(aname)
+      if aname == "reset" then
+        local one = Keys.find(args)
+        out[1] = { group = "Functions", fn = true, label = "/keys reset" .. (if one ~= nil then " " .. one.name else "" end),
+          hint = if one ~= nil then "give " .. one.name .. " back " .. table.concat(one.keys, ", ") else "every key back to its default" end,
+          words = "keys reset", method = "post", cmd = "keys", arg = "reset" .. (if one ~= nil then " " .. one.name else "" end) }
+      elseif action ~= nil and words:match("^%s*%S+%s") ~= nil then
+        local bad: mut {string} = {}
+        for spec in args:gmatch("%S+") do
+          if not Keys.valid(spec) then bad[#bad + 1] = spec end
+        end
+        out[1] = { group = "Functions", fn = true, label = "/keys " .. action.name .. (if args ~= "" then " " .. args else "" end),
+          hint = if #bad > 0 then "not a key: " .. table.concat(bad, " ") .. " (C-, M-, A-, S- then a key)"
+            elseif args == "" then "give back " .. table.concat(action.keys, ", ") else action.about end,
+          disabled = #bad > 0, words = "keys " .. action.name, method = "post", cmd = "keys", arg = action.name .. " " .. args }
+      else
+        for _, a in ipairs(Keys.ACTIONS) do
+          if a.name:sub(1, #aname) == aname then
+            local keys = merged[a.name] or {}
+            out[#out + 1] = { group = "Functions", fn = true, label = "/keys " .. a.name,
+              hint = (if #keys > 0 then table.concat(keys, ", ") else "no key" end) .. " · " .. a.about,
+              words = "keys " .. a.name, method = "get", fill = "/keys " .. a.name .. " " }
+          end
+        end
+        if aname == "" or ("reset"):sub(1, #aname) == aname then
+          out[#out + 1] = { group = "Functions", fn = true, label = "/keys reset", hint = "every key back to its default",
+            words = "keys reset", method = "post", cmd = "keys", arg = "reset" }
+        end
+      end
+      return { items = out, query = "" }
+    end,
+  },
+  -- Not "clock": "/cl" Tab is "/clear".
+  { name = "hours", about = "12 | 24 | auto · the clock times are written in", takes = true,
+    command = "clock",
+    values = function(input: Palette.Input, words: string): Line.Rows
+      return { items = completed("hours", rows_of(input, words, cmd_is("clock")), value_of), query = words }
+    end,
+  },
+  { name = "tutorial", about = "learn this page, one step at a time", takes = false, common = true,
+    shown = function(input: Palette.Input): boolean return input.can_spawn and input.root > 0 end,
+  },
+  { name = "stop-children", about = "stop every other session's turn", takes = false,
+    shown = function(input: Palette.Input): boolean return input.working > 0 end,
+  },
+  { name = "sleep", about = "put this session to sleep", takes = false,
+    shown = function(input: Palette.Input): boolean return input.can_sleep end,
+  },
+  -- After it, a tool's path (the checkout's own build) restarts on that tool; "overlay" on the checkout's changes.
+  { name = "restart", about = "restart the server once the turns end", takes = false,
+    shown = function(input: Palette.Input): boolean return input.can_restart == true end,
+    values = function(_input: Palette.Input, words: string): Line.Rows
+      -- A tool's path after it (the checkout's own build): the row restarts on that tool, kept as a release; "overlay"
+      -- restarts in place on the checkout's changed files.
+      local tool = words:match("^%s*(.-)%s*$") or ""
+      local hint = if tool == "overlay" then "restart on the checkout's changed .tl files, with no rebuild"
+        else "restart on this tool once the turns end" end
+      return { items = { { group = "Functions", fn = true, label = "/restart " .. tool, hint = hint,
+        words = "restart", method = "post", cmd = "restart", arg = tool } }, query = "" }
+    end,
+  },
+  -- A live session's context empties in place: its number, name and config stay.
+  { name = "clear", about = "empty this session's context", takes = false,
+    shown = function(input: Palette.Input): boolean
+      return (input.shown == input.root and input.root > 0 or is_live(input)) and not input.facts.busy
+    end,
+  },
+  { name = "rename", about = "name · rename this session", takes = true,
+    shown = function(input: Palette.Input): boolean return input.can_rename and input.shown > 0 end,
+    values = function(input: Palette.Input, words: string): Line.Rows
+      return { items = rows_of(input, "rename " .. words, cmd_is("rename")), query = "" }
+    end,
+  },
+  -- A kept session's page: /continue is the way to talk to it, so it is common there.
+  { name = "continue", about = "make this session live again", takes = false,
+    shown = function(input: Palette.Input): boolean return kept_page(input) and input.can_wake end,
+    common_when = function(input: Palette.Input): boolean return not is_live(input) end,
+  },
+  { name = "archive", about = "hide this session from search (or bring it back)", takes = false,
+    shown = function(input: Palette.Input): boolean
+      return kept_page(input) and input.can_archive
+    end,
+  },
+  { name = "events", about = "timings, use, errors", takes = false,
+    command = "",
+    shown = function(input: Palette.Input): boolean return input.events == true end,
+  },
+}
+
+function Line.commands(): {string}
+  local out: mut {string} = {}
+  for _, e in ipairs(ENTRIES) do
+    local command = e.command or e.name
+    if command ~= "" then out[#out + 1] = command end
   end
-  if input.shown ~= input.root and input.shown > 0 then
-    -- A kept session's page: /continue is the way to talk to it, so it is common there.
-    local is_live = false
-    for _, one in ipairs(input.live) do
-      if one.id == input.shown then is_live = true end
+  return out
+end
+
+function Line.fns(input: Palette.Input): {Line.Fn}
+  local out: mut {Line.Fn} = {}
+  for _, e in ipairs(ENTRIES) do
+    local shown = e.shown
+    if shown == nil or shown(input) then
+      local when = e.common_when
+      out[#out + 1] = { name = e.name, about = e.about, takes = e.takes,
+        common = if when ~= nil then when(input) else e.common == true end }
     end
-    if input.can_wake then add("continue", "make this session live again", not is_live, false) end
-    if input.can_archive then
-      add("archive", "hide this session from search (or bring it back)", false, false)
-    end
   end
-  if input.events == true then add("events", "timings, use, errors", false, false) end
   return out
 end
 
@@ -201,143 +428,13 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
   end
   if fn == nil then return { items = {}, query = "" } end
   local words = rest or ""
-  local n = fn.name
-  if n == "restart" and (words:match("%S") ~= nil) then
-    -- A tool's path after it (the checkout's own build): the row restarts on that tool, kept as a release; "overlay"
-    -- restarts in place on the checkout's changed files.
-    local tool = words:match("^%s*(.-)%s*$") or ""
-    local hint = if tool == "overlay" then "restart on the checkout's changed .tl files, with no rebuild"
-      else "restart on this tool once the turns end" end
-    return { items = { { group = "Functions", fn = true, label = "/restart " .. tool, hint = hint,
-      words = "restart", method = "post", cmd = "restart", arg = tool } }, query = "" }
+  for _, e in ipairs(ENTRIES) do
+    local values = e.values
+    if e.name == fn.name and values ~= nil and (fn.takes or words:match("%S") ~= nil) then
+      return values(input, words)
+    end
   end
   if not fn.takes then return { items = { fn_row(input, fn) }, query = "" } end
-  -- Each value row says what Tab puts in the line: the function and the value it names, shell style.
-  local function completed(items: {View.Item}, value: function(item: View.Item): string?): {View.Item}
-    for _, item in ipairs(items) do
-      local v = value(item)
-      if v ~= nil and v ~= "" then item.complete = "/" .. n .. " " .. v end
-    end
-    return items
-  end
-  local function value_of(item: View.Item): string? return item.arg end
-  if n == "go" then
-    local items = rows_of(input, words, function(item: View.Item): boolean
-      return item.method == "get" and (item.group == "Live" or item.group == "Session")
-    end)
-    return { items = completed(items, function(item: View.Item): string?
-      return (item.url or ""):match("^/[%w/]-/(%d+)$")
-    end), query = words }
-  elseif n == "model" then
-    return { items = completed(rows_of(input, "model " .. words, function(item: View.Item): boolean
-      return item.group == "Model"
-    end), value_of), query = words }
-  elseif n == "effort" then
-    return { items = completed(rows_of(input, words, cmd_is("effort")), value_of), query = words }
-  elseif n == "theme" then
-    return { items = completed(rows_of(input, words, cmd_is("theme")), value_of), query = words }
-  elseif n == "reveal" then
-    return { items = completed(rows_of(input, words, cmd_is("reveal")), value_of), query = words }
-  elseif n == "times" then
-    return { items = completed(rows_of(input, words, cmd_is("times")), value_of), query = words }
-  elseif n == "hours" then
-    return { items = completed(rows_of(input, words, cmd_is("clock")), value_of), query = words }
-  elseif n == "new" then
-    -- The new session's task is the words as typed: one row, which fits any words.
-    return { items = rows_of(input, words, cmd_is("child")), query = "" }
-  elseif n == "project" then
-    -- The projects whose names fit, each a link; a name no project has, a row that makes it.
-    local typed = words:match("^%s*(.-)%s*$") or ""
-    local out: mut {View.Item} = {}
-    local exact = false
-    for _, one in ipairs(input.projects or {}) do
-      local fits = typed == "" or one.name:lower():find(typed:lower(), 1, true) ~= nil or tostring(one.id) == typed
-      if one.name:lower() == typed:lower() or tostring(one.id) == typed then exact = true end
-      if fits then
-        out[#out + 1] = { group = "Project", label = one.name, hint = if one.here then "here" else "" end,
-          words = "project " .. one.name, method = "get", url = "/p/" .. tostring(one.id), target = "#past", complete = "/project " .. one.name }
-      end
-    end
-    if typed ~= "" and not exact and input.can_project == true then
-      out[#out + 1] = { group = "Project", label = "New project: " .. typed, hint = "with its own meta session",
-        words = "project new", method = "post", cmd = "project", arg = typed }
-    end
-    return { items = out, query = "" }
-  elseif n == "rename" then
-    return { items = rows_of(input, "rename " .. words, cmd_is("rename")), query = "" }
-  elseif n == "connect" then
-    local service, given = words:match("^(%S+)%s+(.-)%s*$")
-    if service == nil then service, given = (words:match("^%s*(%S*)%s*$") or ""), nil end
-    local out: mut {View.Item} = {}
-    for _, one in ipairs(Line.SERVICES) do
-      local fits = one.name:sub(1, #service) == service:lower()
-      if given == nil and fits then
-        -- The service alone: its state, and the way to connect it.
-        out[#out + 1] = { group = "Functions", fn = true, label = "/connect " .. one.name, hint = one.about, words = "connect " .. one.name,
-          method = "post", cmd = "connect", arg = one.name, complete = "/connect " .. one.name .. " " }
-      elseif given ~= nil and one.name == service:lower() then
-        -- A token typed after it: the row saves it. Its label never shows the token.
-        local off = given == "off"
-        out[#out + 1] = { group = "Functions", fn = true, label = "/connect " .. one.name .. (if off then " off" else "" end),
-          hint = if off then "forget it" elseif given == "" then one.about else "save this " .. one.secret .. " (not shown or sent to the model)" end,
-          words = "connect " .. one.name, method = "post", cmd = "connect",
-          arg = one.name .. " " .. (if off or given == "" then given else Line.SECRET end) }
-      end
-    end
-    if service == "" then
-      table.insert(out, 1, { group = "Functions", fn = true, label = "/connect", hint = "what is connected", words = "connect",
-        method = "post", cmd = "connect", arg = "" })
-    end
-    return { items = out, query = "" }
-  elseif n == "branch-prefix" then
-    local prefix = words:match("^%s*(.-)%s*$") or ""
-    return { items = { { group = "Functions", fn = true, label = "/branch-prefix" ..
-        (if prefix ~= "" then " " .. prefix else "" end),
-      hint = if prefix == "" then "show the branch prefix" else "push branches under " .. prefix end,
-      words = "branch-prefix", method = "post", cmd = "branch-prefix", arg = prefix } }, query = "" }
-  elseif n == "keys" then
-    -- "/keys": each action and its keys; "/keys up C-k ArrowUp" binds those; "/keys up" with nothing after it,
-    -- or "/keys reset up", gives back the defaults; "/keys reset" all of them.
-    local kname, krest = words:match("^%s*(%S*)%s*(.-)%s*$")
-    local aname, args = kname or "", krest or ""
-    local merged = Keys.merged(input.keys)
-    local out: mut {View.Item} = {}
-    local action = Keys.find(aname)
-    if aname == "reset" then
-      local one = Keys.find(args)
-      out[1] = { group = "Functions", fn = true, label = "/keys reset" .. (if one ~= nil then " " .. one.name else "" end),
-        hint = if one ~= nil then "give " .. one.name .. " back " .. table.concat(one.keys, ", ") else "every key back to its default" end,
-        words = "keys reset", method = "post", cmd = "keys", arg = "reset" .. (if one ~= nil then " " .. one.name else "" end) }
-    elseif action ~= nil and words:match("^%s*%S+%s") ~= nil then
-      local bad: mut {string} = {}
-      for spec in args:gmatch("%S+") do
-        if not Keys.valid(spec) then bad[#bad + 1] = spec end
-      end
-      out[1] = { group = "Functions", fn = true, label = "/keys " .. action.name .. (if args ~= "" then " " .. args else "" end),
-        hint = if #bad > 0 then "not a key: " .. table.concat(bad, " ") .. " (C-, M-, A-, S- then a key)"
-          elseif args == "" then "give back " .. table.concat(action.keys, ", ") else action.about end,
-        disabled = #bad > 0, words = "keys " .. action.name, method = "post", cmd = "keys", arg = action.name .. " " .. args }
-    else
-      for _, a in ipairs(Keys.ACTIONS) do
-        if a.name:sub(1, #aname) == aname then
-          local keys = merged[a.name] or {}
-          out[#out + 1] = { group = "Functions", fn = true, label = "/keys " .. a.name,
-            hint = (if #keys > 0 then table.concat(keys, ", ") else "no key" end) .. " · " .. a.about,
-            words = "keys " .. a.name, method = "get", fill = "/keys " .. a.name .. " " }
-        end
-      end
-      if aname == "" or ("reset"):sub(1, #aname) == aname then
-        out[#out + 1] = { group = "Functions", fn = true, label = "/keys reset", hint = "every key back to its default",
-          words = "keys reset", method = "post", cmd = "keys", arg = "reset" }
-      end
-    end
-    return { items = out, query = "" }
-  elseif n == "context" then
-    local tokens = words:match("^%s*(.-)%s*$") or ""
-    return { items = { { group = "Functions", fn = true, label = "/context" .. (if tokens ~= "" then " " .. tokens else "" end),
-      hint = if tokens == "" then "show the target" else "aim for " .. tokens .. " tok" end, words = "context",
-      method = "post", cmd = "context", arg = tokens } }, query = "" }
-  end
   return { items = {}, query = "" }
 end
 

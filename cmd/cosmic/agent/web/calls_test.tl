@@ -2,6 +2,7 @@
 --- cookies, proposals, the balance, the OpenRouter sign-in and restart.
 
 local Json = require("cosmic.json")
+local Line = require("cmd.cosmic.agent.web.line")
 local Test = require("cosmic.test")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Serve = require("cmd.cosmic.agent.web.serve")
@@ -112,6 +113,18 @@ local function test_the_line_lists_functions_then_their_values()
     assert(said:find("[you ran /sessions]\\n[you ran /connect]\\n[you ran /effort high]\\nhi", 1, true) ~= nil, said)
     -- A line that names no function has no rows: the page sends it as a prompt.
     assert(get(client, "/ui/line", { query = { text = "etc/hosts is gone" } }).body == "")
+  end)
+end
+
+local function test_every_function_of_the_line_is_a_command_the_server_runs()
+  local fx = fixture()
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    for _, command in ipairs(Line.commands()) do
+      local body = ui_post(client, "/ui/do", { cmd = command, arg = "" }).body
+      assert(body:find("not a command", 1, true) == nil, command .. ": " .. body)
+    end
+    assert(ui_post(client, "/ui/do", { cmd = "no-such", arg = "" }).body:find("not a command", 1, true) ~= nil)
   end)
 end
 
