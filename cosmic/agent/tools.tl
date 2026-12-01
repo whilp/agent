@@ -137,9 +137,8 @@ local record Tools
     --- What a snippet's call of the agent is asked first (the agent's
     --- `before`, as a call by code): nil lets it run, a string is why
     --- not, raised in the snippet; a raise blocks it too. `name` is the
-    --- call's: history, store.get, store.put, git.add, git.commit, git.branch,
-    --- git.push, github.pr, git.fetch, git.pull, github.comment, github.comments, github.pr_state, mcp.servers,
-    --- mcp.tools or mcp.call, or the name of a tool code may call ([`Tools.for_code`])
+    --- call's (one the agent serves: `cosmic help agent` lists them, from history to mcp.call), or the name of a tool
+    --- code may call ([`Tools.for_code`])
     --- that the snippet called by [`Host.use`], a name the snippet chose
     --- only among those. `input` is
     --- the arguments it sent, `{}` where they are no object, unchecked:
@@ -633,13 +632,52 @@ local function served_github(context: Tools.Context, name: string, given: {strin
   return { number = pull.number, url = pull.url }
 end
 
+--- Each call a snippet may make of the agent ([`Host.call`]), in the order a refusal names them, with the part of the
+--- agent that serves it: "history", "store", "cosmic", "git", "github", "sessions" (serve's tree of sessions), "accounts"
+--- (the providers' accounts) or "mcp". `use` and `answer` are served apart, before these.
+local CALLS <const>: {{string}} = {
+  { "history", "history" }, { "store.put", "store" }, { "store.get", "store" }, { "cosmic", "cosmic" },
+  { "git.add", "git" }, { "git.commit", "git" }, { "git.branch", "git" }, { "git.merge", "git" }, { "git.rebase", "git" },
+  { "git.push", "github" }, { "github.pr", "github" }, { "git.fetch", "github" }, { "git.pull", "github" },
+  { "github.comment", "github" }, { "github.comments", "github" }, { "github.pr_state", "github" },
+  { "session.start", "sessions" }, { "session.send", "sessions" }, { "session.rename", "sessions" },
+  { "session.configure", "sessions" }, { "session.propose", "sessions" }, { "project.propose", "sessions" },
+  { "project.send", "sessions" }, { "serve.restart", "sessions" },
+  { "budget", "accounts" }, { "provider.get", "accounts" },
+  { "mcp.servers", "mcp" }, { "mcp.tools", "mcp" }, { "mcp.call", "mcp" },
+}
+
+--- The part of the agent that serves each call of [`CALLS`], by its name.
+local SERVED <const>: {string: string} = (function(): {string: string}
+  local parts: mut {string: string} = {}
+  for _, call in ipairs(CALLS) do
+    parts[call[1] or ""] = call[2] or ""
+  end
+  return parts
+end)()
+
+--- The refusal of a call the agent does not serve, naming every call it does, `also` after them.
+local function unserved(name: string, also: {string}): Failure
+  local names: mut {string} = {}
+  for _, call in ipairs(CALLS) do
+    names[#names + 1] = call[1] or ""
+  end
+  for _, more in ipairs(also) do
+    names[#names + 1] = more
+  end
+  local last = table.remove(names)
+  return Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) .. ": it serves " ..
+      table.concat(names, ", ") .. " and " .. tostring(last))
+end
+
 --- What serves the calls a snippet of `context` makes of the agent, as they come, with no guard: history (a
 --- read-only query of sessions.db), store, git's add, commit, branch and push, GitHub's pull requests, and the MCP servers.
 local function served_unguarded(context: Tools.Context): Worker.Serve
   return function(name: string, args: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
     local fields, _ = Json.to_object(args)
     local given: {string: Json.Value} = fields or {}
-    if name == "history" then
+    local part = SERVED[name]
+    if part == "history" then
       local query = given["query"]
       if not (query is string) then return nil, Failure.new("the call has no query") end
       local reader, open_why = reader_of(context, budget.left())
@@ -649,39 +687,25 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       if rows == nil then return nil, why end
       return rows
     end
-    if name == "store.put" or name == "store.get" then return stored(context, name, given) end
-    if name == "cosmic" then return ran_cosmic(context, given, budget) end
-    if name == "git.add" or name == "git.commit" or name == "git.branch" or name == "git.merge" or
-        name == "git.rebase" then
-      return served_git(context, name, given)
-    end
-    if name == "git.push" or name == "github.pr" or name == "git.fetch" or name == "git.pull" or
-        name == "github.comment" or name == "github.comments" or name == "github.pr_state" then
-      return served_github(context, name, given)
-    end
-    if name == "session.start" or name == "session.send" or name == "session.rename" or name == "session.configure" or
-        name == "session.propose" or name == "project.propose" or name == "project.send" or name == "serve.restart" then
+    if part == "store" then return stored(context, name, given) end
+    if part == "cosmic" then return ran_cosmic(context, given, budget) end
+    if part == "git" then return served_git(context, name, given) end
+    if part == "github" then return served_github(context, name, given) end
+    if part == "sessions" then
       local sessions = context.sessions
       if sessions == nil then
         return nil, Failure.new(name .. ": this session is of no tree of sessions: only serve's are")
       end
       return sessions(name, given)
     end
-    if name == "budget" or name == "provider.get" then
+    if part == "accounts" then
       local accounts = context.accounts
       if accounts == nil then
         return nil, Failure.new(name .. ": this agent reads no provider's account")
       end
       return accounts(name, given)
     end
-    if name ~= "mcp.servers" and name ~= "mcp.tools" and name ~= "mcp.call" then
-      return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
-          ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.merge, git.rebase, git.push, github.pr, " ..
-          "git.fetch, git.pull, github.comment, github.comments, github.pr_state, " ..
-          "session.start, session.send, session.rename, session.configure, session.propose, project.propose, project.send, " ..
-          "budget, provider.get, " ..
-          "mcp.servers, mcp.tools, mcp.call and use")
-    end
+    if part ~= "mcp" then return nil, unserved(name, { "use" }) end
     local set = context.mcp
     if name == "mcp.servers" then
       if set == nil then return Json.array({}) end
@@ -720,19 +744,6 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
   end
 end
 
---- The calls a snippet may make of the agent, each by the name its guard and amend know it by.
-local SERVED <const>: {string: boolean} = {
-  ["history"] = true, ["store.get"] = true, ["store.put"] = true, ["cosmic"] = true,
-  ["git.add"] = true, ["git.commit"] = true, ["git.branch"] = true, ["git.merge"] = true, ["git.rebase"] = true,
-  ["git.push"] = true, ["github.pr"] = true,
-  ["git.fetch"] = true, ["git.pull"] = true, ["github.comment"] = true, ["github.comments"] = true,
-  ["github.pr_state"] = true,
-  ["session.start"] = true, ["session.send"] = true, ["session.rename"] = true, ["session.configure"] = true,
-  ["session.propose"] = true, ["project.propose"] = true, ["project.send"] = true, ["serve.restart"] = true,
-  ["budget"] = true, ["provider.get"] = true,
-  ["mcp.servers"] = true, ["mcp.tools"] = true, ["mcp.call"] = true,
-}
-
 --- What `context`'s amend makes of the host call `name` with `given`, whose result is `result`: the value the
 --- snippet reads, or nil and why. An amend that raises, or returns no text, makes the call fail.
 local function amended(context: Tools.Context, name: string, given: Tools.Object, result: Tools.Result):
@@ -767,7 +778,7 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
   if not (named is string) then return nil, Failure.new("the call names no tool") end
   local t = Tools.find(context.tools or {}, named)
   -- A host call's name is the host call's: a hook told it could not tell the two apart.
-  if t ~= nil and Tools.for_code(t) and SERVED[named] == true then
+  if t ~= nil and Tools.for_code(t) and SERVED[named] ~= nil then
     return nil, Failure.new("the tool " .. named .. " has the name of a host call, so code cannot call it by Host.use")
   end
   if t == nil or not Tools.for_code(t) then
@@ -838,15 +849,7 @@ local function served(context: Tools.Context): Worker.Serve
       context.answered = text
       return true
     end
-    if SERVED[name] ~= true then
-      return nil, Failure.new("the agent serves no call " .. Json.quote(String.as_utf8(name)) ..
-          ": it serves history, store.put, store.get, cosmic, git.add, git.commit, git.branch, git.merge, git.rebase, git.push, github.pr, " ..
-          "git.fetch, git.pull, github.comment, github.comments, github.pr_state, " ..
-          "session.start, session.send, session.rename, session.configure, session.propose, project.propose, project.send, " ..
-          "budget, provider.get, " ..
-          "mcp.servers, mcp.tools, mcp.call, use " ..
-          "and answer")
-    end
+    if SERVED[name] == nil then return nil, unserved(name, { "use", "answer" }) end
     local fields, _ = Json.to_object(args)
     local given: {string: Json.Value} = fields or {}
     local guard = context.guard
