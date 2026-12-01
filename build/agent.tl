@@ -1,8 +1,8 @@
---- `cosmic agent` as the build registers it: [`cosmic.agent.cli`] with what only the build carries, the formatter
+--- `cosmic agent` as the build registers it: [`cmd.cosmic.agent`] with what only the build carries, the formatter
 --- ([`build.fix`]), the worker that checks and runs snippets ([`build.agent_worker`]) and the terminal relay
 --- ([`build.term_relay`]).
 
-local Cli = require("cosmic.agent.cli")
+local Cli = require("cmd.cosmic.agent")
 local TermRelay = require("build.term_relay")
 local verb_spec = require("build.verb_spec")
 
@@ -44,7 +44,7 @@ end
 verb.spec = {
   name = "agent",
   guide = "more quick tools",
-  tests = { "build.agent_test", "build.agent_held_test", "cosmic.agent.web.serve_test" },
+  tests = { "build.agent_test", "build.agent_held_test", "cmd.cosmic.agent.web.serve_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",

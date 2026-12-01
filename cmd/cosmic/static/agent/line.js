@@ -125,7 +125,7 @@ document.addEventListener("touchmove", (ev) => {
 }, { passive: true });
 for (const name of ["touchend", "touchcancel"]) document.addEventListener(name, () => clearTimeout(pressTimer), { passive: true });
 
-// "/" in the composer calls a function: the line grows up into the server's rows (cosmic/agent/web/line.tl), the
+// "/" in the composer calls a function: the line grows up into the server's rows (cmd/cosmic/agent/web/line.tl), the
 // functions whose names fit, then once a space follows a name, its argument values. Arrows (or Ctrl+N/P) move,
 // Tab or Enter on a function puts "/name " in the line, Enter on a value runs it, Esc closes (and gives back
 // what the line held before ⌘K or a chip put a call in it). A line that matches no row is sent as it is.

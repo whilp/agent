@@ -236,7 +236,7 @@ document.addEventListener("keydown", (ev) => {
   sel.addRange(range);
 });
 // Keys off the line: in the log when a cell is current (above), else any printable key types in the line.
-// Which key does what is the table /keys.js sets (cosmic/agent/web/keys.tl), with the reader's own keys from /keys.
+// Which key does what is the table /keys.js sets (cmd/cosmic/agent/web/keys.tl), with the reader's own keys from /keys.
 let KEYS = window.agentKeys || {};
 document.body.addEventListener("keys", (ev) => { if (ev.detail && typeof ev.detail === "object") KEYS = ev.detail; });
 // A key as the table writes it: modifiers, then the key's name ("C-p", "S-Space", "G", "/").

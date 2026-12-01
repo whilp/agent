@@ -85,20 +85,20 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   ["build/fix/init.tl"] = { GITHUB_ACTIONS = true, COSMIC_CEILINGS_BASE = true },
   -- `cosmic agent` reads its GitHub credential from its own env at start, never in a suite's worker; the tests hand
   -- cosmic.agent.github an env of their own, and the rest name the variables in docs and refusals.
-  ["cosmic/agent/cli/held.tl"] = { GITHUB_APP_KEY_FILE = true },
-  ["cosmic/agent/cli/serve.tl"] = { GITHUB_CLIENT_ID = true },
+  ["cmd/cosmic/agent/held.tl"] = { GITHUB_APP_KEY_FILE = true },
+  ["cmd/cosmic/agent/serve.tl"] = { GITHUB_CLIENT_ID = true },
   ["cosmic/agent/github.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true,
     GITHUB_CLIENT_ID = true },
   ["cosmic/agent/github_test.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   -- The settings name the GitHub ones as what a person may set, and the page shows them; neither reads the env.
   ["cosmic/agent/settings.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
-  ["cosmic/agent/web/view/lists.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
-  ["cosmic/agent/web/view_test.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
-  ["cosmic/agent/web/calls_test.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
+  ["cmd/cosmic/agent/web/view/lists.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
+  ["cmd/cosmic/agent/web/view_test.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
+  ["cmd/cosmic/agent/web/calls_test.tl"] = { GITHUB_TOKEN = true, GITHUB_CLIENT_ID = true },
   -- /connect github keeps a token as the setting GITHUB_TOKEN; serve never reads the env for it.
-  ["cosmic/agent/web/serve.tl"] = { GITHUB_TOKEN = true },
+  ["cmd/cosmic/agent/web/serve.tl"] = { GITHUB_TOKEN = true },
   -- /connect's services name the setting each keeps its secret in (Line.SERVICES); the line never reads the env.
-  ["cosmic/agent/web/line.tl"] = { GITHUB_TOKEN = true },
+  ["cmd/cosmic/agent/web/line.tl"] = { GITHUB_TOKEN = true },
   ["cosmic/agent/tools.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["cosmic/cli/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
   ["build/ceilings_base_test.tl"] = { COSMIC_CEILINGS_BASE = true, COSMIC_CI_BASE_SHA = true, COSMIC_CI_EVENT = true, GITHUB_EVENT_NAME = true,

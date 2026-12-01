@@ -1,6 +1,6 @@
 #!/bin/sh
 # Browser-only checks of the page (keys, focus, scroll, layout, the theme in a real browser). What the server
-# renders is tested by bin/cosmic test cosmic/agent/web/view_test.tl cosmic/agent/web/serve_test.tl; add that kind of check there.
+# renders is tested by bin/cosmic test cmd/cosmic/agent/web/view_test.tl cmd/cosmic/agent/web/serve_test.tl; add that kind of check there.
 # Starts the page over the fake rpc child on a free port, runs the playtest, and stops it.
 #   test/agent_ui/run.sh [screenshot dir]
 set -eu

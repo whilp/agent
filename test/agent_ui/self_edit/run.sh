@@ -6,7 +6,7 @@
 #   test/agent_ui/self_edit/run.sh [screenshot dir]
 # MODE=overlay asks instead for a restart onto the checkout's changes, with no rebuild (Host.restart{overlay=true}):
 # serve compiles the changed files and starts itself again in place on them.
-# It edits cosmic/agent/web/line.tl and puts back the copy it took at the start.
+# It edits cmd/cosmic/agent/web/line.tl and puts back the copy it took at the start.
 set -eu
 cd "$(dirname "$0")/../../.."
 root=$PWD
@@ -16,14 +16,14 @@ port=${PORT:-8197}
 api=${API_PORT:-9997}
 mark="(v$(date +%s))"
 mkdir -p "$work/run" "$work/releases" "$work/home"
-cp cosmic/agent/web/line.tl "$work/line.tl"
+cp cmd/cosmic/agent/web/line.tl "$work/line.tl"
 # The build directory is the user's, so the session's rebuild is the checkout's own.
 [ -d "$HOME/.cache" ] && ln -s "$HOME/.cache" "$work/home/.cache"
 cleanup() {
   [ -f "$work/run/serve.pid" ] && kill "$(cat "$work/run/serve.pid")" 2>/dev/null || true
   [ -n "${loop:-}" ] && kill "$loop" 2>/dev/null || true
   [ -n "${fake:-}" ] && kill "$fake" 2>/dev/null || true
-  cp "$work/line.tl" "$root/cosmic/agent/web/line.tl"
+  cp "$work/line.tl" "$root/cmd/cosmic/agent/web/line.tl"
   [ -n "${KEEP:-}" ] && echo "kept $work" || rm -rf "$work"
 }
 trap cleanup EXIT
@@ -34,14 +34,14 @@ mkdir -p "$work/releases/first" && cp "$out/bin/cosmic" "$work/releases/first/co
 ln -s "$work/releases/first/cosmic" "$work/releases/live"
 # The run call the stand-in model makes: what deploy/neo/CLAUDE.md tells the agent, after an edit. MARK is the change.
 cat > "$work/snippet.tl" <<'SNIP'
-local _ = Host.bash("sed -i -E 's/once the turns end( \\([a-z0-9]*\\))?\"/once the turns end MARK\"/' cosmic/agent/web/line.tl")
+local _ = Host.bash("sed -i -E 's/once the turns end( \\([a-z0-9]*\\))?\"/once the turns end MARK\"/' cmd/cosmic/agent/web/line.tl")
 local built = Host.bash("bin/cosmic help >/dev/null && bin/cosmic-bootstrap --standalone build/paths.tl \"$PWD\"")
 assert(built.ok, built.output)
 Host.restart("the /restart row says MARK", { tool = built.output:match("(/%S+)%s*$")! .. "/bin/cosmic" })
 SNIP
 if [ "${MODE:-}" = overlay ]; then
   cat > "$work/snippet.tl" <<'SNIP'
-local _ = Host.bash("sed -i -E 's/once the turns end( \\([a-z0-9]*\\))?\"/once the turns end MARK\"/' cosmic/agent/web/line.tl")
+local _ = Host.bash("sed -i -E 's/once the turns end( \\([a-z0-9]*\\))?\"/once the turns end MARK\"/' cmd/cosmic/agent/web/line.tl")
 Host.restart("the /restart row says MARK", { overlay = true })
 SNIP
 fi

@@ -15,7 +15,7 @@
 // The server writes the reader's choices on <html>: data-times "on" (/times on) shows every stamp, data-clock
 // "12" or "24" (/hours) writes the clock so, else the language's (lang) own way; else the hovered or current cell's time is
 // on its copy bar (app.js's "cellbar" event), and on a touch screen a tapped message shows its own.
-// To remove it: delete this file, its <script> in index.html, its FILES row in cosmic/agent/web/serve.tl, and the "Times"
+// To remove it: delete this file, its <script> in index.html, its FILES row in cmd/cosmic/agent/web/serve.tl, and the "Times"
 // block of app.css.
 (() => {
   const root = document.documentElement;
@@ -185,7 +185,7 @@
     barCell = cell;
     fill();
   });
-  // T (the key table's "times", cosmic/agent/web/keys.tl, which /keys changes), while browsing the log (a cell is
+  // T (the key table's "times", cmd/cosmic/agent/web/keys.tl, which /keys changes), while browsing the log (a cell is
   // current), shows or hides them all for this page.
   let keys = window.agentKeys || {};
   document.body.addEventListener("keys", (ev) => { if (ev.detail && typeof ev.detail === "object") keys = ev.detail; });
