@@ -43,6 +43,7 @@ tailscaled, as its own node.
       --masked-path NONE --read-only-path NONE --tmpfs /run -c 2 -m 3G \
       -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic -w /work/cosmic \
       -e HOME=/work/home -e USER=agent -e PATH=/bin:/usr/bin -e LANG=C.UTF-8 \
+      -e TS_DEBUG_MTU=1200 \
       busybox:musl /work/releases/live agent serve --supervise \
       --tailscaled /work/tailscale --releases /work/releases --restart-file /work/run/reload \
       --commands --sandbox off --socket /run/cosmic/cosmic.sock \
@@ -81,3 +82,11 @@ directories once, before the first unprivileged start (a tailscaled that
 once ran as root leaves its state and its log in $HOME/.cache/Tailscale
 root's). serve still runs `--sandbox off` itself; the agent's own sandboxed
 runs (tests, `cosmic sandbox`) work as the user.
+
+## Why TS_DEBUG_MTU=1200
+
+The container's link has an MTU of 1280, as does tailscaled's tun, so a
+full packet wrapped by WireGuard is too big for the link and is sent in
+fragments. Pings and small files are fine; the 300 KB page reached a phone
+at about 20 KB/s (2026-12-01) and seemed never to load. 1200 leaves room
+for WireGuard's 80 bytes.

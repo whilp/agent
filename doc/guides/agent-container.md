@@ -235,6 +235,7 @@ container run -d --name cosmic-agent --user 1001:1001 \
   --masked-path NONE --read-only-path NONE --tmpfs /run -c 2 -m 3G \
   -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic -w /work/cosmic \
   -e HOME=/work/home -e USER=agent -e PATH=/bin:/usr/bin -e LANG=C.UTF-8 \
+  -e TS_DEBUG_MTU=1200 \
   busybox:musl <the command of step 5>
 ```
 
@@ -242,7 +243,12 @@ container run -d --name cosmic-agent --user 1001:1001 \
 `--masked-path NONE --read-only-path NONE` leave `/proc` unmasked, so
 cosmic's sandbox can mount one of its own; `--tmpfs /run` is where
 tailscaled's and serve's sockets go. Everything under `/work` but the
-checkout must belong to uid 1001 (step 4).
+checkout must belong to uid 1001 (step 4). `TS_DEBUG_MTU=1200` keeps
+tailscaled's packets within the container's link: Apple's runtime gives it
+an MTU of 1280, which is also tailscaled's own, so each full packet,
+once WireGuard wraps it, is too big for the link and goes in fragments. A
+small request still works, but a page of a few hundred KB crawls to a
+phone on the tailnet (tens of KB a second) and looks as if it never loads.
 
 On the first start only, sign the container's node in and set up HTTPS:
 
