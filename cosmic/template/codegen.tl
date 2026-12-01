@@ -548,6 +548,50 @@ local function helper(g: Gen, ctx: types.Slot): string
     html .. ".raw_url(v))) end"
 end
 
+--- The names of the generated code that are not fields, apart from the required modules' aliases: what an inline
+--- template's function renames, so that none shadows a local where its call stands.
+local OWN <const>: {string: boolean} = {
+  parts = true, d = true, v = true, p = true, _one = true, _sure = true, _text = true, _rtext = true, _ftext = true,
+  _attr = true, _url = true, _lurl = true, _part = true, _json = true, _sel = true, _turl = true,
+}
+
+--- `src`, generated source, with each name in `names` (and `d` followed by digits) given the prefix `__tpl_`, where it
+--- stands as a name: not in a string literal (generated code writes only double-quoted ones) and not after a `.`
+--- (a field).
+local function hygienic(src: string, names: {string: boolean}): string
+  local out: mut {string} = {}
+  local i, n = 1, #src
+  while i <= n do
+    local c = src:sub(i, i)
+    if c == '"' then
+      local j = i + 1
+      while j <= n do
+        local q = src:sub(j, j)
+        if q == "\\" then
+          j = j + 2
+        elseif q == '"' then
+          break
+        else
+          j = j + 1
+        end
+      end
+      out[#out + 1] = src:sub(i, j)
+      i = j + 1
+    elseif c:match("[%a_]") ~= nil then
+      local word = src:match("^[%w_]+", i) or c
+      local before = if i > 1 then src:sub(i - 1, i - 1) else "" end
+      local own = names[word] == true or word:match("^d%d+$") ~= nil
+      out[#out + 1] = if own and before ~= "." then "__tpl_" .. word else word end
+      i = i + #word
+    else
+      local j = src:find('[%a_"]', i) or (n + 1)
+      out[#out + 1] = src:sub(i, j - 1)
+      i = j
+    end
+  end
+  return table.concat(out)
+end
+
 local record Codegen
 end
 
@@ -679,7 +723,14 @@ function Codegen.inline(template: types.Template): string
     end
   end
   head[#head + 1] = PIECES
-  return table.concat(head, " ") .. " " .. written
+  local names: mut {string: boolean} = {}
+  for name in pairs(OWN) do
+    names[name] = true
+  end
+  for _, alias in pairs(g.imports.alias_of) do
+    names[alias] = true
+  end
+  return hygienic(table.concat(head, " ") .. " " .. written, names)
 end
 
 return Codegen

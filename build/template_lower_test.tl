@@ -187,6 +187,14 @@ local function test_an_html_template_of_a_wrong_type_for_its_place_is_a_type_err
   assert(told:find("t.tl:4:", 1, true) ~= nil, told)
 end
 
+local function test_a_template_names_nothing_that_shadows_a_local_where_it_stands()
+  local made = checked(HTML_HEAD .. 'local function f(parts: {string}, d: string, v: integer, html: string): string\n' ..
+      '  local p = Template.html(\'<b title="{{.d}}" hx-get="/x/{{.v}}">{{range .parts}}{{.}}{{end}}{{if .html}}!{{end}}</b>\', ' ..
+      '{ d = d, v = v, parts = parts, html = html })\n  return Html.raw(p)\nend\nreturn f({ "a", "<" }, "t", 2, "h")\n')
+  local got = run(made)
+  assert(got == '<b title="t" hx-get="/x/2">a&lt;!</b>', tostring(got))
+end
+
 local function test_an_html_template_given_no_literal_is_refused()
   local made = checked(HTML_HEAD .. 'local src = "<b>{{.}}</b>"\nreturn Html.raw(Template.html(src, "x"))\n')
   assert(made.code == nil)
