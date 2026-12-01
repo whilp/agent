@@ -4,7 +4,9 @@
 # deploy/neo/serve-loop.sh; the page shows the change. A stand-in for the Anthropic API answers the prompt with that
 # snippet, so no key is needed. Prints each step's time since the prompt.
 #   test/agent_ui/self_edit/run.sh [screenshot dir]
-# It edits cosmic/agent/web/line.tl and puts it back at the end.
+# MODE=overlay asks instead for a restart onto the checkout's changes, with no rebuild (Host.restart{overlay=true}):
+# serve compiles the changed files and starts itself again in place on them.
+# It edits cosmic/agent/web/line.tl and puts back the copy it took at the start.
 set -eu
 cd "$(dirname "$0")/../../.."
 root=$PWD
@@ -14,13 +16,14 @@ port=${PORT:-8197}
 api=${API_PORT:-9997}
 mark="(v$(date +%s))"
 mkdir -p "$work/run" "$work/releases" "$work/home"
+cp cosmic/agent/web/line.tl "$work/line.tl"
 # The build directory is the user's, so the session's rebuild is the checkout's own.
 [ -d "$HOME/.cache" ] && ln -s "$HOME/.cache" "$work/home/.cache"
 cleanup() {
   [ -f "$work/run/serve.pid" ] && kill "$(cat "$work/run/serve.pid")" 2>/dev/null || true
   [ -n "${loop:-}" ] && kill "$loop" 2>/dev/null || true
   [ -n "${fake:-}" ] && kill "$fake" 2>/dev/null || true
-  git -C "$root" checkout -q cosmic/agent/web/line.tl
+  cp "$work/line.tl" "$root/cosmic/agent/web/line.tl"
   [ -n "${KEEP:-}" ] && echo "kept $work" || rm -rf "$work"
 }
 trap cleanup EXIT
@@ -36,6 +39,12 @@ local built = Host.bash("bin/cosmic help >/dev/null && bin/cosmic-bootstrap --st
 assert(built.ok, built.output)
 Host.restart("the /restart row says MARK", { tool = built.output:match("(/%S+)%s*$")! .. "/bin/cosmic" })
 SNIP
+if [ "${MODE:-}" = overlay ]; then
+  cat > "$work/snippet.tl" <<'SNIP'
+local _ = Host.bash("sed -i -E 's/once the turns end( \\([a-z0-9]*\\))?\"/once the turns end MARK\"/' cosmic/agent/web/line.tl")
+Host.restart("the /restart row says MARK", { overlay = true })
+SNIP
+fi
 sed -i "s/MARK/$mark/g" "$work/snippet.tl"
 SNIPPET=$work/snippet.tl node "$here/fake_anthropic.mjs" "$api" > "$work/fake.log" 2>&1 &
 fake=$!

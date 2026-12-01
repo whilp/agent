@@ -38,17 +38,23 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
   local function header(lane: Lane) Lanes.header(s, lane) end
   local function lane_for(req: Web.Request): Lane? return Lanes.lane_for(s, req) end
   local function ran(req: Web.Request, call: string) Lanes.ran(s, req, call) end
-  local function to_log(req: Web.Request, name: string, body: string): Web.Response return Lanes.to_log(s, req, name, body) end
+  local function to_log(req: Web.Request, name: string, body: string): Web.Response
+    return Lanes.to_log(s, req, name, body)
+  end
   local function to_project(req: Web.Request, given: string, found_only?: boolean): Web.Response
     return Nav.to_project(s, req, given, found_only)
   end
   local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
     return Stream.send(s, lane, kind, text, images)
   end
-  local function fork_from(req: Web.Request, given: string): Web.Response return Nav.fork_from(s, req, given) end
+  local function fork_from(req: Web.Request, given: string): Web.Response
+    return Nav.fork_from(s, req, given)
+  end
   local keys_value, meta_of, project_of, summary, url_of = dir.keys_value, dir.meta_of, dir.project_of, dir.summary, dir.url_of
   local ui_fail, ui_html = Request.fail, Request.html
-  local function go_to(req: Web.Request, url: string): Web.Response return Request.go_to(s, req, url) end
+  local function go_to(req: Web.Request, url: string): Web.Response
+    return Request.go_to(s, req, url)
+  end
   local function live(n: integer): Lane? return Server.live(s, n) end
   local function request_project(req: Web.Request): integer return Request.project(s, req) end
   --- /connect's services ([`Line.SERVICES`]), by name: the setting each keeps its secret in, and what it is called.
@@ -401,8 +407,8 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
       return ui_fail("this server has nothing to start it again (no --restart-file)")
     end
     local tool = c.given:match("^%s*(.-)%s*$") or ""
-    if tool ~= "" and tool:sub(1, 1) ~= "/" then
-      return ui_fail("/restart takes the absolute path of a tool, or nothing")
+    if tool ~= "" and tool ~= "overlay" and tool:sub(1, 1) ~= "/" then
+      return ui_fail("/restart takes the absolute path of a tool, overlay (the checkout's changes), or nothing")
     end
     ran(c.req, "/restart" .. (if tool ~= "" then " " .. tool else "" end))
     local note, why = restart(if tool ~= "" then tool else nil end)

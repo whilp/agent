@@ -93,9 +93,12 @@ local function children(r: Run, s: Agent.Session, root?: integer):
       local asked = if reason is string then reason else "" end
       -- A tool to restart on (the checkout's own, built): an absolute path to a file that is there now.
       local onto = ""
-      if tool is string and tool ~= "" then
+      if tool == "overlay" then
+        -- The checkout's changed .tl files over the tool that runs: serve checks they compile as it is approved.
+        onto = "overlay"
+      elseif tool is string and tool ~= "" then
         if tool:sub(1, 1) ~= "/" then
-          return nil, Failure.new("serve.restart: the tool is an absolute path")
+          return nil, Failure.new("serve.restart: the tool is an absolute path, or \"overlay\"")
         end
         local st, _ = Fs.status(tool)
         if st == nil or not st.exists then

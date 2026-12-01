@@ -40,6 +40,9 @@ local function test_restart_is_offered_only_where_the_server_can_be_started_agai
   -- A tool's path typed after it goes with the row: the server restarts on that tool.
   local onto = labels(Line.items(can, "restart /work/new/cosmic "))["/restart /work/new/cosmic"]
   assert(onto ~= nil and onto.cmd == "restart" and onto.arg == "/work/new/cosmic")
+  -- "overlay" restarts on the checkout's changed files, with no rebuild, and its hint says so.
+  local over = labels(Line.items(can, "restart overlay"))["/restart overlay"]
+  assert(over ~= nil and over.arg == "overlay" and (over.hint or ""):find("no rebuild", 1, true) ~= nil)
   assert(labels(Line.items(input(), "restart"))["/restart"] == nil)
 end
 

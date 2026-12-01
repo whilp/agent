@@ -9,6 +9,7 @@ local Codec = require("cosmic.codec")
 local Config = require("cosmic.agent.config")
 local Events = require("cosmic.agent.web.events")
 local Failure = require("cosmic.failure")
+local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
@@ -399,8 +400,49 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     if opened == nil then r.complain("serve: no events are kept: " .. why) end
     events = opened
   end
+  -- A restart onto the checkout's changes, with no rebuild (`cosmic --overlay`): the snapshots are kept beside
+  -- settings.db, and the server starts itself again on them, in place, keeping its pid.
+  local overlay_dir: string? = if kept_path ~= nil then Fs.dirname(kept_path) .. "/overlay" else nil end
+  local self_path, _ = Proc.executable()
+  local check_overlay: (function(): string?, string)? = nil
+  local reexec: (function(overlay: boolean): string)? = nil
+  if self_path ~= nil then
+    local tool = self_path
+    reexec = function(overlay: boolean): string
+      local again: mut {string} = { tool }
+      if overlay and overlay_dir ~= nil then
+        again[#again + 1] = "--overlay"
+        again[#again + 1] = overlay_dir
+      end
+      for _, word in ipairs(argv) do
+        again[#again + 1] = word
+      end
+      -- A snapshot this process was started on is not handed on: the new one names its own, or none.
+      local env = Env.all()
+      env["COSMIC_OVERLAY"] = ""
+      env["COSMIC_OVERLAY_PID"] = ""
+      return tostring(Proc.exec(again, { env = env }))
+    end
+    if overlay_dir ~= nil then
+      local into = overlay_dir
+      check_overlay = function(): string?, string
+        -- The check `cosmic --overlay <dir>` makes with no command: it compiles the changed files, and refuses an
+        -- error the change brings in, so the server stops only for a change that loads.
+        local ran, why = Child.run({ tool, "--overlay", into }, { timeout_ns = Clock.seconds(300), stdout = "capture",
+          stderr = "stdout" })
+        if ran == nil then return nil, "cosmic --overlay did not run: " .. tostring(why) end
+        local said = (ran.stdout or ""):gsub("%s+$", "")
+        if ran.code ~= 0 then return nil, "the checkout's changes do not load: " .. said end
+        if said:find("overlay: 0 changed", 1, true) ~= nil then
+          return nil, "the checkout has no .tl change from the tool that runs"
+        end
+        return (said:match("overlay: [^\n]*") or said), ""
+      end
+    end
+  end
   local base = r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
   return Page.main{
+    overlay = check_overlay, reexec = reexec,
     events = events,
     command = command, child = child, port = port, say = r.complain, library = library, origin = origin,
     socket = plan.socket, logins = plan.logins, tailnet = plan.tailnet, token = token, printed = printed, sid = sid,

@@ -71,9 +71,11 @@ local record Types
     --- Starts a new meta session for project `project` ([`Sessions.projects`]), which manages that project's
     --- sessions: its id, or nil and why. Nil where the page may start none.
     found?: function(project: integer): integer?, string
-    --- Asks the supervisor to start this server again (`--restart-file`), on `tool` where given ([`Types.Setup.releases`]):
-    --- the server lets its turns end, then exits, and the page reconnects. A note of what it did, or nil and why. Nil
-    --- where nothing would start it again.
+    --- Asks for this server to start again, on `tool` where given: a tool's absolute path, kept as a release
+    --- ([`Types.Setup.releases`]) for the supervisor (`--restart-file`) to start; or "overlay", the checkout's changed
+    --- `.tl` files over the running tool, which the server starts again on itself, in place ([`Types.Setup.reexec`]).
+    --- The server lets its turns end first, and the page reconnects. A note of what it did, or nil and why. Nil where
+    --- nothing would start it again.
     restart?: function(tool?: string): string?, string
     --- Starts session `id` again, one that is not live (a server that started again leaves its sessions asleep);
     --- `parent` is not used: true, or false and why. Nil where the page starts none.
@@ -190,6 +192,14 @@ local record Types
     --- Where a restart onto a new tool keeps it: `<releases>/<digest>/cosmic`, with the links `live` (what the
     --- supervisor starts) and `previous` (what it falls back to). Nil where a restart keeps the running tool.
     releases?: string
+    --- Compiles the checkout's changed `.tl` files over the running tool's modules (`cosmic --overlay`), as a check
+    --- before a restart onto them: a note of what changed, or nil and why it does not compile. Nil where the server
+    --- cannot start again on them.
+    overlay?: function(): string?, string
+    --- Replaces this process, once the server has stopped, with the same server started again: on the checkout's
+    --- changes ([`overlay`]) where `overlay`. It keeps the pid, so a supervisor sees no exit, and needs none. Returns
+    --- only where the exec failed: why. Nil where the server cannot start itself again.
+    reexec?: function(overlay: boolean): string
     --- Opens the login URL in a browser, where no page has come back [`Serve.OPEN_WAIT_NS`]
     --- after the server is up: so a restart under a page that is open opens no other.
     open?: function(url: string)

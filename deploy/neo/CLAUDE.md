@@ -29,6 +29,18 @@ What keeps you running is /work/serve-loop.sh. It runs
 Use the absolute paths below. Never signal the loop or pid 1: that stops
 the container.
 
+To see a change to a .tl file at once, ask the person to restart on the
+checkout's changes, as the last step of a turn:
+
+    Host.restart("why", { overlay = true })
+
+No rebuild and no release. Approved, serve compiles only the .tl files
+that differ from the tool that runs (`cosmic --overlay`, about 0.5 s),
+refuses a change that does not load, lets the turns end, and starts
+itself again in place on them (same pid). From the prompt to the change
+on the page takes about 2 s. The person can do the same with
+`/restart overlay`. The next plain restart drops the overlay.
+
 To run a change to a .tl file for good: rebuild the checkout's tool, then
 ask the person to restart on it, in one snippet, as the last step of a
 turn. Any verb rebuilds a stale tool (`help` does nothing else); a type

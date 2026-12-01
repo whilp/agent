@@ -203,9 +203,12 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
   local words = rest or ""
   local n = fn.name
   if n == "restart" and (words:match("%S") ~= nil) then
-    -- A tool's path after it (the checkout's own build): the row restarts on that tool, kept as a release.
+    -- A tool's path after it (the checkout's own build): the row restarts on that tool, kept as a release; "overlay"
+    -- restarts in place on the checkout's changed files.
     local tool = words:match("^%s*(.-)%s*$") or ""
-    return { items = { { group = "Functions", fn = true, label = "/restart " .. tool, hint = "restart on this tool once the turns end",
+    local hint = if tool == "overlay" then "restart on the checkout's changed .tl files, with no rebuild"
+      else "restart on this tool once the turns end" end
+    return { items = { { group = "Functions", fn = true, label = "/restart " .. tool, hint = hint,
       words = "restart", method = "post", cmd = "restart", arg = tool } }, query = "" }
   end
   if not fn.takes then return { items = { fn_row(input, fn) }, query = "" } end

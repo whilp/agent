@@ -224,6 +224,9 @@ function Serve.main(setup: Serve.Setup): integer
   local code = 0
   local signalled: integer? = nil
   local restarting = false
+  -- A restart this server makes itself, by an exec once it has stopped ([`Types.Setup.reexec`]): "overlay" onto the
+  -- checkout's changes, "same" on what it runs; nil for none (a supervisor's restart, by `--restart-file`).
+  local in_place: string? = nil
   -- Set at each stop: every task that would wait on `over` ends at it, since the server returns only
   -- once they all have, and `over` is set only by the child's end or after that return.
   local stopping = false
@@ -304,8 +307,23 @@ function Serve.main(setup: Serve.Setup): integer
     return true, ""
   end
 
-  --- Leaves the restart request for the watcher, on `tool` where given ([`Release.request`]).
+  --- Leaves the restart request for the watcher, on `tool` where given ([`Release.request`]); "overlay" checks the
+  --- checkout's changes compile, and asks for a restart in place onto them.
   local function request_restart(tool?: string): string?, string
+    if tool == "overlay" then
+      local check, reexec = setup.overlay, setup.reexec
+      if check == nil or reexec == nil then
+        return nil, "this server cannot start again on the checkout's changes"
+      end
+      local note, why = check()
+      if note == nil then return nil, why end
+      in_place = "overlay"
+      return note .. "; the server starts again on them once the turns end", ""
+    end
+    if setup.restart_file == nil and setup.reexec ~= nil and (tool == nil or tool == "") then
+      in_place = "same"
+      return "the server starts again once the turns end", ""
+    end
     return Release.request(setup.restart_file, setup.releases, tool)
   end
 
@@ -335,7 +353,7 @@ function Serve.main(setup: Serve.Setup): integer
       return true, ""
     end else nil end,
     reconfigure = if setup.child ~= nil then pool.reconfigure else nil end,
-    restart = if setup.restart_file ~= nil then request_restart else nil end,
+    restart = if setup.restart_file ~= nil or setup.reexec ~= nil then request_restart else nil end,
     decide = if setup.child ~= nil then pool.decide else nil end,
     token = token,
     port = port,
@@ -434,16 +452,24 @@ function Serve.main(setup: Serve.Setup): integer
         end)
       end
       local restart_file = setup.restart_file
-      if restart_file ~= nil then
-        -- The supervisor leaves the request until this server consumes it, even during a turn.
+      if restart_file ~= nil or setup.reexec ~= nil then
+        -- The supervisor leaves the request until this server consumes it, even during a turn; a restart in place is
+        -- asked for by `in_place`.
         tick(function()
           -- Each stop ends both watchers: the server returns only once every task has.
           while not over and not stopping do
-            local status, status_why = Fs.status(restart_file)
-            if status == nil then
-              say("serve: restart file: " .. tostring(status_why))
-            elseif status.exists then
-              say("serve: restart requested by " .. restart_file)
+            local asked = in_place ~= nil
+            if not asked and restart_file ~= nil then
+              local status, status_why = Fs.status(restart_file)
+              if status == nil then
+                say("serve: restart file: " .. tostring(status_why))
+              elseif status.exists then
+                asked = true
+              end
+            end
+            if asked then
+              say("serve: restart requested " .. (if in_place ~= nil then "in place (" .. tostring(in_place) .. ")"
+                else "by " .. tostring(restart_file) end))
               if (busy or built.busy()) and not over then
                 say("serve: waiting for the turns to end before restarting")
                 if not Serve.drain(function(): boolean
@@ -452,8 +478,10 @@ function Serve.main(setup: Serve.Setup): integer
                   say("serve: the turns did not end in time; stopping anyway")
                 end
               end
-              local _, remove_why = Fs.remove(restart_file)
-              if remove_why ~= nil then say("serve: restart file: " .. tostring(remove_why)) end
+              if in_place == nil and restart_file ~= nil then
+                local _, remove_why = Fs.remove(restart_file)
+                if remove_why ~= nil then say("serve: restart file: " .. tostring(remove_why)) end
+              end
               if not over then
                 restarting = true
                 stopping = true
@@ -520,6 +548,12 @@ function Serve.main(setup: Serve.Setup): integer
   end
   local signo = signalled
   if signo ~= nil then return 128 + signo end
+  local reexec = setup.reexec
+  if in_place ~= nil and reexec ~= nil then
+    local why = reexec(in_place == "overlay")
+    say("serve: could not start again: " .. why)
+    return 1
+  end
   return code
 end
 

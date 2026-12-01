@@ -27,3 +27,14 @@ local function test_the_facts_follow_the_events()
   local cleared = Facts.cleared(f)
   assert(cleared.session == 7 and cleared.effort == "high" and cleared.tokens == 0 and cleared.prompts == 0)
 end
+
+--- A restart's OK? line names what it restarts on: the checkout's changes, a new tool, or the same one.
+local function test_a_restart_says_what_it_restarts_on()
+  local function what(task: string): string
+    local short, _ = Facts.proposal_what(assert(Json.decode_object('{"kind":"restart","task":"' .. task .. '"}')))
+    return short
+  end
+  assert(what("overlay") == "restart the server on the checkout's changes")
+  assert(what("/work/new/cosmic") == "restart the server on a new tool")
+  assert(what("") == "restart the server")
+end

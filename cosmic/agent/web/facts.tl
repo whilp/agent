@@ -54,7 +54,8 @@ function Facts.proposal_what(object: {string: Json.Value}): string, string
   local kind = Json.string_of(object["kind"])
   if kind == "restart" then
     -- Its task is the path of the tool it restarts on, a long build path: the card shows it, the OK? line its reason.
-    local what = if task ~= "" then "restart the server on a new tool" else "restart the server" end
+    local what = if task == "overlay" then "restart the server on the checkout's changes"
+      elseif task ~= "" then "restart the server on a new tool" else "restart the server" end
     return what, what
   end
   local what = if kind == "change" then "change the config of #" .. tostring(target)

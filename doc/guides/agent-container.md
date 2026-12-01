@@ -314,11 +314,16 @@ of your own and a log folder that exists, and load it with
 Give the agent its own steps in `/work/cosmic/CLAUDE.md`: the paths
 above, how to reload, and never to signal the loop or pid 1, which stops
 the container. Keep that file out of git (add it to `.git/info/exclude`).
-There are three ways to change what runs, from fastest to slowest.
+There are four ways to change what runs, from fastest to slowest.
 
 - **The page.** The page is plain files in
   `cmd/cosmic/static/agent/`. serve reads them on every request, and an
   open page reloads within a second of an edit. No build, no reload.
+- **A `.tl` file, restarted in place.** `Host.restart("why", { overlay
+  = true })`, or `/restart overlay`, asks the person. Approved, serve
+  compiles the `.tl` files that differ from the tool that runs and
+  starts itself again on them, keeping its pid. About 2 seconds from
+  the prompt to the change on the page.
 - **A `.tl` file, with an overlay.** `dev-reload.sh` compiles only the
   `.tl` files that differ from the checkout's built tool, in about a
   second, and starts serve on that tool with them laid over its own

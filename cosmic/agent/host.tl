@@ -172,6 +172,9 @@ local record Host
   record RestartOptions
     --- The absolute path of a tool to start again on (a copy is kept as a release); nil for the one running.
     tool?: string
+    --- Start again on the checkout's changed `.tl` files laid over the tool that runs (`cosmic --overlay`), with no
+    --- rebuild: about a second where a rebuild takes several. Not with `tool`.
+    overlay?: boolean
   end
 
   --- How [`Host.bash`] runs a command.
@@ -1011,9 +1014,21 @@ end
 --- (`serve --releases`) and makes it the one that runs, with the old one to roll back to. Without it, the server
 --- starts again on the release it runs now.
 ---
+--- With `opts.overlay`, the server starts again on the checkout's changed `.tl` files laid over the tool that runs,
+--- with no rebuild (`cosmic --overlay`): approved, it compiles them, refuses a change that brings in an error, and
+--- starts itself again in place. It checks less than a build: run `bin/cosmic fix` and the tests before a commit.
+--- A change to the C core, a template or the build needs a rebuilt tool.
+---
 ---     local id = Host.restart("the page's new search", { tool = built })  -- built: the tool's absolute path
+---     local id = Host.restart("the /restart row's words", { overlay = true })
 function Host.restart(reason: string, opts?: Host.RestartOptions): integer
   local tool = if opts ~= nil then opts.tool or "" else "" end
+  if opts ~= nil and opts.overlay == true then
+    if tool ~= "" then
+      error("host: restart: overlay and tool are each a restart of their own", 2)
+    end
+    tool = "overlay"
+  end
   local got, why = Host.call("serve.restart", { reason = reason, tool = tool })
   local fields, _ = Json.to_object(got)
   local given = if fields ~= nil then fields["id"] else nil end
