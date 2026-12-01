@@ -238,6 +238,8 @@ local function serve_spec(): mut {string: Flags.Option}
   spec["--releases"] = { value = "dir", about = "with --restart-file: an approved restart onto a new tool copies it to <dir>/<digest>/cosmic and points <dir>/live at it (<dir>/previous at the old one)" }
   spec["--login"] = { value = "logins", about = "with --reach tailnet (default: the node's owner) or --socket: sign in these tailnet logins (comma-separated) by the Tailscale-User-Login header of tailscaled's Serve, with no token" }
   spec["--reach"] = { value = "how", about = "how the page is reached: local (the default; 127.0.0.1 with the token), proxy (behind --origin, https), or tailnet (serve files tailscaled's Serve for the node's name itself)" }
+  spec["--supervise"] = { about = "keep serve up, as a container's first process: start it from <releases>/live, start it again when it exits, and point live back at previous when a release fails" }
+  spec["--tailscaled"] = { value = "dir", about = "with --supervise: keep the container's own tailscaled (<dir>/bin/tailscaled, state in <dir>/state) up in userspace networking, for --reach tailnet" }
   spec["--url"] = { about = "print the sign-in URL of the server at --port, and exit" }
   spec["--new-token"] = { about = "with --url: make a new token and cookie, signing every page out when serve starts again" }
   spec["--assets"] = { value = "dir", about = "read the page's files from this directory (cmd/cosmic/static/agent in a checkout), so an edit shows in the browser at once, with no rebuild or restart" }

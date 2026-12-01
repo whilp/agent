@@ -23,6 +23,7 @@ local type Serve = require("cmd.cosmic.agent.web.serve")
 local Sessions = require("cosmic.agent.sessions")
 local Settings = require("cosmic.agent.settings")
 local Sqlite = require("cosmic.sqlite")
+local Supervise = require("cmd.cosmic.agent.supervise")
 local sys = require("cosmic.sys")
 local Verb = require("cosmic.cli.agent")
 
@@ -44,10 +45,12 @@ local github_user = Base.github_user
 --- to the sandbox the line names, as any rpc is.
 --- The options of `serve` alone, which its rpc child is not given.
 local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true, ["--restart-file"] = true, ["--releases"] = true,
-  ["--manager"] = true, ["--reach"] = true, ["--url"] = true, ["--new-token"] = true }
+  ["--manager"] = true, ["--reach"] = true, ["--url"] = true, ["--new-token"] = true, ["--supervise"] = true,
+  ["--tailscaled"] = true }
 
 --- Of [`SERVE_ONLY`], the options that take no value.
-local SERVE_BARE <const>: {string: boolean} = { ["--open"] = true, ["--manager"] = true, ["--url"] = true, ["--new-token"] = true }
+local SERVE_BARE <const>: {string: boolean} = { ["--open"] = true, ["--manager"] = true, ["--url"] = true, ["--new-token"] = true,
+  ["--supervise"] = true }
 
 --- A new secret: 24 random bytes as base64url.
 local function new_secret(): string
@@ -111,6 +114,26 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     origin = normal
   end
   if got.set["--url"] == true then return print_url(r, port, got.set["--new-token"] == true) end
+  if got.set["--supervise"] == true then
+    -- serve's own line, less --supervise; with a restart file, which a supervised serve exits by to be started again.
+    local args: mut {string} = {}
+    for _, word in ipairs(argv) do
+      if word ~= "--supervise" then args[#args + 1] = word end
+    end
+    if got.values["--restart-file"] == nil then
+      local kept, _ = settings_path(r)
+      local releases = got.values["--releases"]
+      local at = if releases ~= nil then releases else if kept ~= nil then Fs.dirname(kept) else nil end end
+      if at == nil then
+        r.complain("serve: --supervise needs --restart-file, or --releases to keep one in")
+        return REFUSED
+      end
+      args[#args + 1] = "--restart-file"
+      args[#args + 1] = at .. "/reload"
+    end
+    return Supervise.main({ args = args, releases = got.values["--releases"], tailscaled = got.values["--tailscaled"],
+      say = r.complain })
+  end
   if got.set["--new-token"] == true then
     r.complain("serve: --new-token goes with --url")
     return REFUSED
