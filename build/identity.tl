@@ -375,6 +375,25 @@ local function seed_paths(root: string): {string}?, string
   return paths, ""
 end
 
+--- The hash of a seed file's code text ([`build.code_text`]), kept in `code_hashes` by the hash of its bytes as hash_of
+--- keeps a module's: a stage lexed the seed's 57 files each time, some half a second.
+local function seed_code_hash(db: Database, bytes: string, path: string): string
+  local by = identity.lexed_by()
+  local key = "seed " .. Hash.hex_sha256(bytes)
+  if by ~= nil then
+    local rows, _ = db:rows("SELECT code_hash FROM code_hashes WHERE source_hash = ?1 AND by = ?2", { text(key), text(by) })
+    local row = if rows ~= nil then rows[1] else nil end
+    if row ~= nil then return row:text(1) end
+  end
+  local made = Hash.hex_sha256(require("build.code_text").of(bytes, path))
+  if by ~= nil then
+    -- A cache: a database opened to be read keeps none and loses nothing.
+    local _, _ = db:run("INSERT OR REPLACE INTO code_hashes (source_hash, by, code_hash) VALUES (?1, ?2, ?3)",
+      { text(key), text(by), text(made) })
+  end
+  return made
+end
+
 --- The tool's fingerprints, over `tool` (which holds no test: see
 --- [`is_tool`]): `boot` over every row, and `image` over what the C core
 --- is built from. That is `core/` but the Teal beside its C (no core is
@@ -423,7 +442,6 @@ function identity.record_fingerprint(db: Database, root: string): identity.Finge
   end
   -- Each seed file by its code text ([`build.code_text`]), not its bytes: an edit to a comment of one moves no
   -- fingerprint, so it does not boot the tool.
-  local code_text = require("build.code_text")
   local lines: mut {string} = { image }
   for _, path in ipairs(seed) do
     local rows, rows_trouble = db:rows("SELECT data FROM files WHERE path = ?1", { text(path) })
@@ -434,7 +452,7 @@ function identity.record_fingerprint(db: Database, root: string): identity.Finge
     if row == nil then
       lines[#lines + 1] = path .. " missing"
     else
-      lines[#lines + 1] = path .. " " .. Hash.hex_sha256(code_text.of(row:blob(1), path))
+      lines[#lines + 1] = path .. " " .. seed_code_hash(db, row:blob(1), path)
     end
   end
   image = Hash.hex_sha256(table.concat(lines, "\n"))
@@ -524,7 +542,10 @@ local function requires_in(db: Database): function(string): {string}?, string
   end
 end
 
-identity.lexed_by = function(): string? return Store.meta("boot_hash") end
+-- The lexer is the seed's (lang/lexer.tl is in build/seed.txt), which the image hash covers: a rebuild that changes
+-- only modules lexes alike, so its cached code hashes stand. The boot hash, which moves with every module of the tool,
+-- threw them all away at each rebuild, and each lexed the compiler's three hundred modules again.
+identity.lexed_by = function(): string? return Store.meta("image_hash") end
 
 --- The hash of the code of each of `names` the tree holds, by path: the hash of a module's code text
 --- ([`build.code_text`]), so that an edit to a comment or to layout moves no identity, and of a declaration's source.
