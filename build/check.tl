@@ -217,18 +217,12 @@ end
 --- changed. A rewritten snippet the checker passes runs, and one it still refuses is told with the errors the rewrites
 --- leave. A rewrite adds no line, so a line of what is left is the line of the snippet as written.
 local function checked_fixed(c: Check.State, code: string): Pipeline.Alone, {string}
-  local first = snippet_check(c, code)
-  local edits = first.edits
-  if first.code ~= nil or edits == nil or #edits == 0 then return first, {} end
-  local made = first
-  -- The text `made` is of.
-  local checked = code
-  local rewritten = Rewrite.rounds(code, function(text: string): {Rewrite.Edit}
-    if text ~= checked then made, checked = snippet_check(c, text), text end
-    return if made.code ~= nil then {} else made.edits or {} end
+  local rewritten = Rewrite.fixed(code, function(text: string): Pipeline.Alone
+    return snippet_check(c, text)
+  end, function(checked: Pipeline.Alone): {Rewrite.Edit}
+    return if checked.code ~= nil then {} else checked.edits or {} end
   end, ROUNDS)
-  if rewritten.text ~= checked then made = snippet_check(c, rewritten.text) end
-  return made, Rewrite.told(SNIPPET, rewritten.made)
+  return rewritten.checked, Rewrite.told(SNIPPET, rewritten.made)
 end
 
 function Check.may_require(c: Check.State, name: string): boolean
