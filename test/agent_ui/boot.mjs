@@ -2,6 +2,7 @@
 //   node test/agent_ui/boot.mjs <login URL>
 // - a page that comes up sends its "boot" line and connects;
 // - a script that throws, or does not load, shows "Page error" on the page and reaches /events/recent.json at once;
+// - a "?v=" URL whose hash the server no longer has (a page older than its files) is not kept by the service worker.
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url + "/../" + process.cwd() + "/");
 let pw;
@@ -45,6 +46,28 @@ for (const [what, file, answer, said] of [
   const notice = await p.$eval("#notice", (e) => e.textContent);
   check(notice.includes("Page error") && notice.includes(file), `${what} shows on the page (${notice.slice(0, 80)})`);
   check((await recent(p, said)).length > before, `${what} reaches the server at once`);
+  await ctx.close();
+}
+
+// A page older than its files asks for a hash the server no longer has: the answer is today's file, not kept.
+{
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  await p.goto(login);
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  await p.reload();
+  await p.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 5000 });
+  const kept = await p.evaluate(async () => {
+    await fetch("/line.js?v=0000000000000000");
+    const real = document.querySelector("script[src^='/line.js?v=']").getAttribute("src");
+    await fetch(real);
+    await new Promise((done) => setTimeout(done, 300));
+    const names = [];
+    for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) names.push(new URL(r.url).pathname + new URL(r.url).search);
+    return { stale: names.includes("/line.js?v=0000000000000000"), real: names.includes(real) };
+  });
+  check(!kept.stale, "the service worker does not keep a file under a hash it is not");
+  check(kept.real, "the service worker keeps a file under its own hash");
   await ctx.close();
 }
 
