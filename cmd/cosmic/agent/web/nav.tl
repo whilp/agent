@@ -134,6 +134,7 @@ function Nav.rows(s: Server, archived_too: boolean, here: integer, p?: integer):
   end
   local seen: mut {integer: boolean} = {}
   local can_archive = s.options.library.archive ~= nil
+  local pins = s.directory.pins()
   -- The project's meta session goes on top of the list: the one its directory names, else those marked meta.
   local meta = if p ~= nil then s.directory.meta_of(p) else 0 end
   local function is_meta(id: integer, k?: Sessions.Summary): boolean
@@ -150,7 +151,7 @@ function Nav.rows(s: Server, archived_too: boolean, here: integer, p?: integer):
         parent = if k ~= nil then k.parent else nil end, can_continue = false, can_archive = false, here = id == here,
         number = if k ~= nil then k.number else nil end, ref = if k ~= nil then k.ref else nil end,
         url = s.directory.url_of(id), unread = k ~= nil and (k.last or 0) > Lanes.read_of(s, id),
-        meta = is_meta(id, k), last = if k ~= nil then k.last else nil end }
+        meta = is_meta(id, k), last = if k ~= nil then k.last else nil end, pinned = is_meta(id, k) or pins[id] == true }
     end
   end
   for _, one in ipairs(list) do
@@ -160,7 +161,7 @@ function Nav.rows(s: Server, archived_too: boolean, here: integer, p?: integer):
         messages = one.messages, cost = one.cost, context = one.context, first = one.first, parent = one.parent,
         can_continue = s.options.wake ~= nil, can_archive = can_archive, here = false, url = s.directory.url_of(one.id),
         unread = (one.last or 0) > Lanes.read_of(s, one.id), number = one.number, ref = one.ref,
-        meta = is_meta(one.id, one), last = one.last }
+        meta = is_meta(one.id, one), last = one.last, pinned = is_meta(one.id, one) or pins[one.id] == true }
     end
   end
   return out

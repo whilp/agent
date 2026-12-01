@@ -583,7 +583,7 @@ local function test_a_session_is_named_by_itself_and_by_the_page()
     local again = get(client, "/ui/events", { stream = true })
     local root_body = assert(again.stream)
     local shown = ui_wrote(root_body, 2)
-    assert(shown:find('<span class="sid">7</span> <span class="sname">tidy up</span>', 1, true) ~= nil, shown)
+    assert(shown:find('<span class="sid">7</span> <span class="sname">meta</span>', 1, true) ~= nil, shown)
     assert(root_body:close())
   end)
 end

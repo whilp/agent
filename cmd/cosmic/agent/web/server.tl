@@ -130,7 +130,7 @@ function Server.new(options: Types.Options, files: Assets.Source): Server
   local lanes: mut {Lane} = { root }
   local lib = options.library
   local directory = Directory.new({ list = lib.list, summary = lib.summary, find_ref = lib.find_ref, meta = lib.meta,
-    forget = lib.forget, settings = lib.settings, value = lib.value, projects = lib.projects },
+    forget = lib.forget, settings = lib.settings, value = lib.value, projects = lib.projects, held = lib.held, hold = lib.hold },
     function(): integer return root.facts.session end,
     function(id: integer): boolean
       for _, lane in ipairs(lanes) do

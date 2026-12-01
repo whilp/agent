@@ -91,7 +91,9 @@ function Lanes.header_html(s: Server, lane: Lane): string
   if id <= 0 then return "" end
   local one = s.directory.summary(id)
   local p = s.directory.project_of(id)
-  return Html.raw(View.session_head(id, if one ~= nil then one.ref else nil end, lane.name, s.directory.project_name(p), p))
+  -- A project's meta session is always "meta", whatever it was named.
+  local name = if id == s.directory.meta_of(p) then "meta" else lane.name end
+  return Html.raw(View.session_head(id, if one ~= nil then one.ref else nil end, name, s.directory.project_name(p), p))
 end
 
 --- Shows a lane's header on its pages.

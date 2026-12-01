@@ -99,7 +99,7 @@ function Stream.kept_paint(s: Server, given: string): Page.Painted?, string
   -- The header as the session's own page has it: its project, its number, its name.
   local p = s.directory.project_of(id)
   local ref: string? = if one ~= nil then one.ref else nil end
-  local name = if one ~= nil and one.name ~= nil then one.name! else "" end
+  local name = if id == s.directory.meta_of(p) then "meta" elseif one ~= nil and one.name ~= nil then one.name! else "" end
   -- Its context as it would be sent again: what its last request held.
   local st = View.new()
   st.facts.context, st.facts.target = if one ~= nil then one.context else 0 end, s.root.facts.target

@@ -292,7 +292,6 @@ end
 --- and model.
 local function list_meta(r: View.Row, now: integer, zone?: Time.Zone): string
   local bits: mut {string} = {}
-  if r.meta == true then bits[#bits + 1] = "meta" end
   if r.kind == "live" then
     bits[#bits + 1] = r.state
   elseif r.kind == "asleep" then
@@ -313,9 +312,9 @@ local function list_meta(r: View.Row, now: integer, zone?: Time.Zone): string
   return table.concat(bits, " · ")
 end
 
---- The group of the session list a row goes under.
+--- The group of the session list a row goes under: "Pinned" for the rows on top, which have no head.
 local function group_of(r: View.Row): string
-  if r.meta == true then return "Meta" end
+  if r.pinned == true or r.meta == true then return "Pinned" end
   if r.kind == "archived" then return "Archived" end
   if r.kind == "live" and (r.state == "working" or r.state == "starting") then return "Working" end
   return "Idle"
@@ -337,7 +336,7 @@ function ListView.folds(cookie?: string): {string: boolean}
 end
 
 --- The groups the list draws, in order.
-local GROUPS <const> = { "Meta", "Working", "Idle", "Archived" }
+local GROUPS <const> = { "Working", "Idle", "Archived" }
 
 --- A group's head: see [`ListView.fold_head`]; none for a group the list does not draw.
 local function fold_head(name: string, count: integer, open: boolean): SafeHtml
@@ -372,15 +371,17 @@ end
 --- The session list grouped: see [`ListView.grouped`].
 local function grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
   local at = now or 0
-  local groups: mut {string: mut {View.Row}} = { Meta = {}, Working = {}, Idle = {}, Archived = {} }
+  local groups: mut {string: mut {View.Row}} = { Pinned = {}, Working = {}, Idle = {}, Archived = {} }
   for _, r in ipairs(rows) do
     local g = groups[group_of(r)]!
     g[#g + 1] = r
   end
   local out: mut {SafeHtml} = {}
-  for _, name in ipairs(GROUPS) do
+  for _, name in ipairs({ "Pinned", "Working", "Idle", "Archived" }) do
     local list = groups[name]!
     table.sort(list, function(x: View.Row, y: View.Row): boolean
+      -- The meta session first among the pinned.
+      if (x.meta == true) ~= (y.meta == true) then return x.meta == true end
       local a, b = moved(x), moved(y)
       if a ~= b then return a > b end
       return x.id > y.id
@@ -400,10 +401,16 @@ local function grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?
             url = r.url or "/s/" .. tostring(r.id), id = r.id,
             -- Its number alone: the list is of one project already ("2", not "web/2").
             ref = if r.number ~= nil then tostring(r.number) else (View.ref_of(r):match("/(%d+)$") or View.ref_of(r)) end,
-            title = if r.title ~= "" then r.title else "(no prompt)" end, facts = list_meta(r, at, zone) })
+            title = if r.meta == true then "meta" elseif r.title ~= "" then r.title else "(no prompt)" end,
+            facts = list_meta(r, at, zone) })
       end
-      out[#out + 1] = Markup.html('<details class="sfold" data-group="{{.key}}"{{if .open}} open{{end}}>{{.head}}{{.links}}</details>',
-        { key = key, open = open, head = fold_head(name, #list, open), links = concat(links) })
+      -- The pinned rows are the top of the list: no group, no head.
+      if name == "Pinned" then
+        out[#out + 1] = Markup.html('<div class="spinned">{{.}}</div>', concat(links))
+      else
+        out[#out + 1] = Markup.html('<details class="sfold" data-group="{{.key}}"{{if .open}} open{{end}}>{{.head}}{{.links}}</details>',
+          { key = key, open = open, head = fold_head(name, #list, open), links = concat(links) })
+      end
     end
   end
   return Markup.html('<div class="flist slist">{{.groups}}{{if .none}}<div class="dim">no sessions yet</div>{{end}}</div>',

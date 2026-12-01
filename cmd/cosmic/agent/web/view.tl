@@ -206,6 +206,8 @@ local record View
     ref?: string
     --- Whether it is its project's meta session, which the list puts on top.
     meta?: boolean
+    --- Whether it is pinned to the top of the list, ungrouped (the meta session always is).
+    pinned?: boolean
     --- When its last message was kept (Unix seconds); nil for none.
     last?: integer
   end

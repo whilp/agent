@@ -461,7 +461,8 @@ async function portrait(name) {
   await p.goto(origin + "/p/1");
   await p.waitForSelector("#past .plist .srow.meta");
   const order = await p.evaluate(() => [...document.querySelectorAll("#past .plist .sgroup .gname")].map((e) => e.textContent));
-  check(order[0] === "Meta" && order.indexOf("Idle") > 0 && order.indexOf("Archived") > order.indexOf("Idle"), `the project's view groups Meta, then Idle, then Archived (${order.join(", ")})`);
+  const first = await p.evaluate(() => document.querySelector("#past .plist .slist > :first-child")?.matches(".spinned") && !!document.querySelector("#past .plist .spinned > .srow.meta:first-child"));
+  check(first && !order.includes("Meta") && order.indexOf("Archived") > order.indexOf("Idle") && order.indexOf("Idle") >= 0, `the project's view has the pinned rows on top, meta first, then Idle, then Archived (${order.join(", ")})`);
   check(await p.locator("#past .plist .srow").first().evaluate((e) => e.classList.contains("meta")), "the meta session is the first row");
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the project's view is no wider than the screen");
   check(await p.locator("#text").isVisible(), "the line stays under the project's view");

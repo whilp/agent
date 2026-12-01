@@ -63,7 +63,15 @@ local made_projects: mut {string} = {}
 local decided: mut {integer: string} = {}
 local noted: mut {integer: string} = {}
 
+-- What the program keeps for itself (the pins), in memory.
+local held_values: mut {string: string} = {}
+
 local library: Serve.Library = {
+  held = function(name: string): string? return held_values[name] end,
+  hold = function(name: string, value?: string): boolean, string
+    if value == nil then held_values[name] = nil else held_values[name] = value end
+    return true, ""
+  end,
   list = function(): {Sessions.Summary}?, string
     if broken then return nil, "the sessions store is locked" end
     local out: mut {Sessions.Summary} = kept_sessions()

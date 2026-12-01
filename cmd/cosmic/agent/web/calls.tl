@@ -336,6 +336,24 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     end
     return Web.empty(204)
   end
+  -- Pins a session to the top of its project's list, or lets it go: `given` names it (its id or ref), else the
+  -- session the page shows. A project's meta session is pinned always. A list the page shows draws again.
+  calls["pin"] = function(c: Calls.Call): Web.Response
+    local n = id_of(c.given) or dir.find_ref(c.given)
+    if c.given == "" then
+      local lane = lane_for(c.req)
+      n = if lane ~= nil then lane.facts.session else nil end
+    end
+    if n == nil or n == 0 then return ui_fail("name a session to pin") end
+    if n == meta_of(project_of(n)) then
+      return ui_fail("a project's meta session is pinned always")
+    end
+    local ok, why = dir.pin(n, dir.pins()[n] ~= true)
+    if not ok then return ui_fail(why) end
+    local at = (c.req:header("hx-current-url") or ""):gsub("^https?://[^/]+", ""):gsub("[?#].*$", "")
+    if at:match("^/p/") ~= nil then return go_to(c.req, at) end
+    return Web.empty(204)
+  end
   calls["fork"] = function(c: Calls.Call): Web.Response
     return fork_from(c.req, c.given)
   end

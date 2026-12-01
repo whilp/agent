@@ -348,6 +348,11 @@ local ENTRIES <const>: {Entry} = {
     shown = function(input: Palette.Input): boolean return kept_page(input) and input.can_wake end,
     common_when = function(input: Palette.Input): boolean return not is_live(input) end,
   },
+  { name = "pin", about = "pin this session to the top of its list (or unpin it)", takes = false,
+    shown = function(input: Palette.Input): boolean
+      return input.shown > 0 and input.shown ~= input.root
+    end,
+  },
   { name = "archive", about = "hide this session from search (or bring it back)", takes = false,
     shown = function(input: Palette.Input): boolean
       return kept_page(input) and input.can_archive
@@ -391,6 +396,8 @@ local function named_row(input: Palette.Input, fn: Line.Fn): View.Item
     return { group = "Functions", fn = true, label = "/" .. name, hint = fn.about, words = name, method = "get", url = "/ui/fn/" .. name, target = "#log", swap = "beforeend" }
   elseif name == "events" then
     return { group = "Functions", fn = true, label = "/events", hint = fn.about, words = name, method = "get", url = "/ui/fn/events", target = "#log", swap = "beforeend" }
+  elseif name == "pin" then
+    return run_row(fn, name, tostring(input.shown))
   elseif name == "continue" or name == "archive" then
     -- The palette knows whether this session is archived: its row says which way the archive goes.
     local found = rows_of(input, "archived", cmd_is(name, "unarchive"))

@@ -521,7 +521,15 @@ local function test_the_session_list_puts_the_meta_on_top_then_working_idle_and_
   assert(ListView.folds_cookie(ListView.folds("archived:1,idle:0,x:1")) == "idle:0.archived:1")
   -- A row goes in place: htmx swaps in the session's #view and pushes its address.
   assert(html:find('hx-target="#view" hx-select="#view" hx-swap="outerHTML" hx-push-url="true"', 1, true) ~= nil, html)
-  assert(html:find("meta · idle · just now · 17k ctx", 1, true) ~= nil and html:find("working · 10", 1, false) == nil, html)
+  assert(html:find("<b>1</b> meta</span><span class=\"smeta\">idle · just now · 17k ctx", 1, true) ~= nil and html:find("working · 10", 1, false) == nil, html)
+  -- The pinned rows are the top of the list, the meta session first, with no group's head; there is no Meta group.
+  local three: View.Row = { id = 3, title = "s3", kind = "live", state = "idle", started = "", model = "", messages = 0, cost = 0,
+    context = 0, first = "", can_continue = false, can_archive = false, here = false, ref = "web/3", last = now - 100, pinned = true }
+  local pinned_rows = { row(1, "live", "idle", now - 5, true), three, row(2, "asleep", "", now - 300) }
+  local pinned = Html.raw(ListView.grouped(pinned_rows, now))
+  local top = assert(pinned:match('<div class="spinned">(.-)</div>'), pinned)
+  assert(top:find("<b>1</b> meta", 1, true) ~= nil and top:find("<b>3</b> s3", 1, true) ~= nil and top:find("<b>2</b>", 1, true) == nil, top)
+  assert(top:find("<b>1</b>", 1, true)! < top:find("<b>3</b>", 1, true)! and pinned:find(">Meta<", 1, true) == nil, pinned)
   assert(html:find("asleep · 5 min ago · 17k ctx", 1, true) ~= nil, html)
   -- The project's view asks for itself again, and keeps the archived group as the reader left it.
   local view = Html.raw(ListView.sessions(rows, "web", now))

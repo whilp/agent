@@ -24,6 +24,9 @@ local record Directory
     settings: function(): {string: boolean}?, string
     value?: function(name: string): string?
     projects?: function(): {Sessions.Project}?, string
+    --- A value the program keeps for itself ([`Serve.Library`]'s held and hold): the pins.
+    held?: function(name: string): string?
+    hold?: function(name: string, value?: string): boolean, string
   end
   listed: function(): {Sessions.Summary}
   keys_value: function(): string?
@@ -40,7 +43,14 @@ local record Directory
   session_of_path: function(path?: string): integer?
   find_project: function(given: string): integer
   known: function(id: integer): boolean
+  --- The sessions the reader pinned to the top of their lists, by id (each project's meta session is pinned always).
+  pins: function(): {integer: boolean}
+  --- Pins session `id` (`on`) or lets it go; true, or false and why.
+  pin: function(id: integer, on: boolean): boolean, string
 end
+
+--- Where the pins are kept: their ids, "." between them.
+local PINS <const> = "agent_pins"
 
 --- The directory over `src`: `first_id` is the server's first session (its meta session; 0 until it starts), and `live`
 --- whether a session is live now. A read that fails is read as nothing (an empty list, no session), and told to
@@ -204,7 +214,36 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     return live(id) or summary(id) ~= nil
   end
 
+  local function pins(): {integer: boolean}
+    local read = src.held
+    local out: mut {integer: boolean} = {}
+    if read == nil then return out end
+    for id in (read(PINS) or ""):gmatch("%d+") do
+      local n = math.tointeger(tonumber(id))
+      if n ~= nil then out[n] = true end
+    end
+    return out
+  end
+
+  local function pin(id: integer, on: boolean): boolean, string
+    local write = src.hold
+    if write == nil then return false, "pins are not kept here" end
+    local ids: mut {integer} = {}
+    for n in pairs(pins()) do
+      if n ~= id then ids[#ids + 1] = n end
+    end
+    if on then ids[#ids + 1] = id end
+    table.sort(ids)
+    local parts: mut {string} = {}
+    for _, n in ipairs(ids) do
+      parts[#parts + 1] = tostring(n)
+    end
+    return write(PINS, if #parts > 0 then table.concat(parts, ".") else nil end)
+  end
+
   return {
+    pins = pins,
+    pin = pin,
     listed = listed,
     keys_value = keys_value,
     settings_set = settings_set,

@@ -78,7 +78,7 @@ local function test_the_page_is_sent_its_events_as_html()
     local first = ui_wrote(body, 5)
     assert(first:find('event: log\ndata: <div id="log" hx-swap-oob="innerHTML"></div>', 1, true) ~= nil, first)
     -- The parts around the log as they are now: the session's.
-    assert(first:find('<span id="session" hx%-swap%-oob="true"[^>]*><span class="sep">/</span><span class="sid">7</span></span>') ~= nil, first)
+    assert(first:find('<span id="session" hx%-swap%-oob="true"[^>]*><span class="sep">/</span><span class="sid">7</span> <span class="sname">meta</span></span>') ~= nil, first)
     -- Each prompt carries the time it came, which the page writes.
     assert(first:find('<div class="msg user" data%-turn="1"><time class="ts" datetime="%d%d%d%d%-%d%d%-%d%dT[%d:]+Z"></time>&lt;i&gt;hi&lt;/i&gt;</div>') ~= nil, first)
     assert(first:find("<strong>ok</strong>", 1, true) ~= nil and first:find('id="t-t1"', 1, true) ~= nil, first)
