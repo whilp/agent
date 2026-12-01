@@ -258,6 +258,10 @@ function Nav.routes(s: Server): {Web.Route}
       end
       return Web.text("no such session\n", { status = 404 })
     end),
+    -- The composer bar's back button: to the project of the session the page shows, its own view.
+    Web.get("/ui/back", function(req: Web.Request): Web.Response
+      return go_to(req, "/p/" .. tostring(request_project(req)))
+    end),
     Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
       if given == "0" then return ui_html("") end

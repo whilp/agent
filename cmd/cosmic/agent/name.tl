@@ -6,7 +6,7 @@ local record Name
   --- question, and not the model speaking of itself ("I need more context").
   ok: function(said: string): boolean
   --- A name from `prompt`, a session's first prompt: its first words, without the page's own lines ("[you ran
-  --- ...]", "[begin]"); nil where it has none.
+  --- ...]", "[begin]" first, "[sent ...]" last); nil where it has none.
   from_prompt: function(prompt: string): string?
 end
 
@@ -35,6 +35,12 @@ function Name.from_prompt(prompt: string): string?
     local after = left:match("^%[[^\n]*%]\n(.*)$")
     if after == nil then break end
     left = after
+  end
+  -- And the last ones ("[sent Tue 2026-12-01 ...]", the reader's local time, which the page adds).
+  while true do
+    local before = left:match("^(.-)%s*\n%[[^\n]*%]%s*$")
+    if before == nil then break end
+    left = before
   end
   if left:match("^%[[^\n]*%]$") ~= nil then return nil end
   local words: mut {string} = {}

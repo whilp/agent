@@ -22,7 +22,7 @@ const errors = [];
 p.on("pageerror", (e) => { errors.push(e.message); if (process.env.DBG) console.log("PAGEERROR", e.message, String(e.stack).slice(0, 600)); });
 p.on("console", (m) => { if (m.type() === "error" && !m.text().includes("ERR_INTERNET_DISCONNECTED") && !m.text().startsWith("htmx:sendAbort") && !m.text().startsWith("htmx:afterRequest")) errors.push(m.text()); });
 await p.goto(login);
-await p.waitForSelector("#link.up", { timeout: 5000 });
+await p.waitForSelector("#link.up", { state: "attached", timeout: 5000 });
 check(true, "the events connect");
 
 // A page that opens a session draws the log's end first, then the earlier cells above it: no frame shows the log
@@ -140,7 +140,7 @@ const essay = async () => {
   const off = await essay();
   check(off.hidden === 0 && off.words === 0, "with /reveal off, blocks show whole, with no word spans");
   await p.reload();
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   check(await p.evaluate(() => document.documentElement.dataset.reveal) === "off" && await p.locator("#log .w").count() === 0, "a reload keeps /reveal off and shows the replies at once");
   await p.fill("#text", "/reveal on");
   await p.waitForSelector('#slash .item[data-complete="/reveal on"]');
@@ -181,7 +181,7 @@ const essay = async () => {
   await p.waitForFunction(() => document.documentElement.dataset.times === "on");
   check(await stamp.isVisible() && /agent_times=on/.test(await p.evaluate(() => document.cookie)), "/times on shows every stamp and keeps it in a cookie");
   await p.reload();
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await p.waitForSelector("#log > .msg.user time.ts");
   check(await p.locator("#log > .msg.user time.ts").last().isVisible(), "a reload keeps /times on and the stamps it replays");
   await p.fill("#text", "/times off");
@@ -195,7 +195,7 @@ const essay = async () => {
   await p.waitForFunction(() => document.documentElement.dataset.clock === "24");
   check(/^\d\d:\d\d · /.test(await stamp.textContent()), `/hours 24 writes 24-hour times (${await stamp.textContent()})`);
   await p.reload();
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   check(await p.evaluate(() => document.documentElement.dataset.clock) === "24", "a reload keeps /hours 24 (the server writes it)");
   await p.fill("#text", "/hours auto");
   await p.waitForSelector('#slash .item[data-complete="/hours auto"]');
@@ -233,7 +233,7 @@ check(await group.locator(".tool").count() === 2, "opening the group shows each 
   await p.waitForTimeout(100);
   check(!!(await named) || await p.evaluate(() => !!document.getElementById("page").dataset.page), "the page has an id from the server and names it");
   await p.reload();
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await p.waitForSelector("#log details.runs");
   const again = await p.evaluate((k) => [...document.querySelectorAll("#log details.runs")].find((d) => { const t = d.querySelector(".tool[id^='t-']"); return t && "g:" + t.id === k; })?.open, key);
   check(again === true, "a group opened by hand is open after a reload (the server keeps it)");
@@ -397,7 +397,7 @@ await p.waitForSelector("#slash .item.fn >> text=/continue");
 await p.keyboard.press("Enter");
 await p.waitForFunction(() => !document.getElementById("pastbar"), null, { timeout: 10000 });
 check(atSession(p, 5), "/continue in the line opens it live");
-await p.waitForSelector("#link.up", { timeout: 10000 });
+await p.waitForSelector("#link.up", { state: "attached", timeout: 10000 });
 await p.waitForFunction((n) => document.querySelectorAll("#log .msg").length >= n, earlier, { timeout: 5000 }).catch(() => {});
 check(await p.locator("#log .msg").count() >= earlier && earlier > 0, "a continued session shows its earlier messages");
 await p.goto(origin + "/");
@@ -405,10 +405,10 @@ const missing = await p.request.get(origin + "/s/99");
 check(missing.status() === 404, "a missing session is a 404");
 
 // A reload replays what was kept once, with no duplicates.
-await p.waitForSelector("#link.up");
+await p.waitForSelector("#link.up", { state: "attached" });
 const before = await users();
 await p.reload();
-await p.waitForSelector("#link.up");
+await p.waitForSelector("#link.up", { state: "attached" });
 await p.waitForTimeout(500);
 check(await users() === before, `a reload shows each message once (${before})`);
 
@@ -420,7 +420,7 @@ await p.waitForFunction(() => document.querySelector("#log .msg.user")?.parentEl
 await p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
 check(await once() === 1, "a sent prompt shows once");
 await p.reload();
-await p.waitForSelector("#link.up");
+await p.waitForSelector("#link.up", { state: "attached" });
 await p.waitForTimeout(500);
 check(await once() === 1, "and once after a reload");
 
@@ -518,7 +518,7 @@ await p.waitForFunction(() => document.getElementById("slash").hidden);
 check(await bg() === "rgb(255, 255, 255)", "a Theme row sets the theme");
 check(await p.getAttribute('meta[name="theme-color"]', "content") === "#ffffff", "the bar's color follows the theme");
 await p.reload();
-await p.waitForSelector("#link.up");
+await p.waitForSelector("#link.up", { state: "attached" });
 check(await bg() === "rgb(255, 255, 255)", "the theme stays across a reload");
 await shot(p, "7-desktop-light");
 check(await p.evaluate(() => document.documentElement.dataset.theme) === "github-light-colorblind", "the server paints the chosen theme from the first byte");
@@ -540,7 +540,7 @@ const m = await phone.newPage();
 m.on("pageerror", (e) => { errors.push(e.message); if (process.env.DBG) console.log("PAGEERROR(phone)", e.message, String(e.stack).slice(0, 600)); });
 m.on("console", (c) => { if (process.env.DBG && c.type() === "error") console.log("CONSOLE(phone)", c.text().slice(0, 300)); });
 await m.goto(origin + "/");
-await m.waitForSelector("#link.up");
+await m.waitForSelector("#link.up", { state: "attached" });
 await m.waitForTimeout(400);
 const overflow = await m.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 check(overflow <= 0, "no sideways scroll on a phone");
@@ -578,7 +578,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
     const live = await p.waitForFunction(() => !document.getElementById("pastbar"), null, { timeout: 10000 }).then(() => true, () => false);
     check(live, "words on a kept session's page make it live");
     if (live) {
-      await p.waitForSelector("#link.up", { timeout: 10000 }).catch(() => {});
+      await p.waitForSelector("#link.up", { state: "attached", timeout: 10000 }).catch(() => {});
       check(await p.inputValue("#text") === "carry on please", "the words stay in the line once it is live");
       await shot(p, "9-desktop-continued-draft");
       await p.keyboard.press("Enter");
@@ -593,7 +593,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
 // log as its target, and every 2 minutes replaced the whole log with the balance (the page "went blank").
 {
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await p.waitForTimeout(800);
   const before = await p.locator("#log > *").count();
   const balance = p.waitForResponse((r) => r.url().includes("/ui/balance"), { timeout: 8000 }).then(() => true, () => false);
@@ -608,7 +608,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
 // draft, Enter saves it with /connect, and a reload shows what /connect printed (kept), never the key.
 {
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   const KEY = "sk-ant-playtest-0123456789";
   const urls = [];
   const bodies = [];
@@ -631,7 +631,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
   check(!(await p.evaluate(() => document.getElementById("form").classList.contains("secret"))) && await p.inputValue("#text") === "", "the line is itself again");
   check(await p.locator("#log .connections").count() > 0, "what /connect printed is in the log");
   await p.reload();
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await p.waitForTimeout(800);
   check(await p.locator("#log .connections").count() > 0, "after a reload, what /connect printed is still in the log");
   check(!(await p.content()).includes(KEY), "and the key is nowhere on the page");
@@ -648,7 +648,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
 // the page loads again by itself, and the log is whole.
 {
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   const quiet = errors.length;
   await p.waitForTimeout(3200); // past the replay as the stream opens
   const before = await p.locator("#log > *").count();
@@ -661,7 +661,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
   await p.fill("#text", "run tools");
   await p.keyboard.press("Enter");
   check(await loaded, "a page that lost parts of its log loads again by itself");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await p.waitForSelector("#stop", { state: "detached", timeout: 10000 }).catch(() => {});
   await p.waitForTimeout(800);
   check(await p.locator("#log > *").count() > before && await p.locator("#log details.runs").count() > 0, "after it, the log is whole again");
@@ -684,10 +684,10 @@ if (process.env.SERVE_MATCH) {
   };
   const note = (text) => p.waitForFunction((t) => new RegExp(t, "i").test(document.getElementById("model-chip").textContent), text, { timeout: 8000 }).then(() => true, () => false);
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await run("/new fix the bug", "New session");
   await p.waitForURL(/\/s\/([\w-]+\/)?\d+$/, { timeout: 8000 });
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   const childUrl = p.url();
   await run("/model haiku", "Use model haiku");
   const first = await note("haiku");
@@ -700,7 +700,7 @@ if (process.env.SERVE_MATCH) {
     if (up) break;
     await p.waitForTimeout(500);
   }
-  await p.waitForSelector("#link.up", { timeout: 15000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 15000 }).catch(() => {});
   check(p.url() === childUrl, "the child's page stays open across the restart");
   errors.length = quiet; // the page saw the server go: those errors are the restart's
   await run("/model opus", "Use model opus");
@@ -710,27 +710,27 @@ if (process.env.SERVE_MATCH) {
   // Ctrl+2 goes to the lowest-numbered session but the meta session (#3, asleep, which wakes), Ctrl+1 back to the
   // meta session; a slot with no session leaves the page where it is.
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await p.keyboard.press("Control+2");
   const two = await p.waitForURL((u) => ["/s/home/3", "/s/3"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(two, "Ctrl+2 goes to the lowest-numbered other session");
-  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
   check(/^home\/\d+$/.test((await p.textContent("#session .sid")) || ""), "the header names the session by its ref, as home/3");
   // Ctrl+] and Ctrl+[ step to the project's session after and before, in Ctrl+1..9's order; Ctrl+O goes back.
   await p.keyboard.press("Control+]");
   const after = await p.waitForURL((u) => ["/s/home/4", "/s/4"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(after, "Ctrl+] goes to the project's next session");
-  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
   await p.keyboard.press("Control+[");
   const before = await p.waitForURL((u) => ["/s/home/3", "/s/3"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(before, "Ctrl+[ goes to the project's session before");
-  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
   await p.keyboard.press("Control+o");
   const back = await p.waitForURL((u) => ["/s/home/4", "/s/4"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(back, "Ctrl+O goes back to the page shown before");
-  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
   await p.goto(origin + "/s/3");
-  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
   // /clear empties the log of the session, which keeps its number.
   await p.fill("#text", "say something first");
   await p.press("#text", "Enter");
@@ -744,13 +744,13 @@ if (process.env.SERVE_MATCH) {
   const kept = (await p.textContent("#session .sid")) || "";
   check(atSession(p, 3) && /^home\/\d+$/.test(kept), "/clear keeps the session's ref (" + kept + ")");
   await p.reload();
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await p.waitForTimeout(300);
   check(await p.locator("#log .msg").count() === 0, "a page loaded after /clear shows none of the old messages");
   await p.keyboard.press("Control+1");
   const one = await p.waitForURL(origin + "/", { timeout: 8000 }).then(() => true, () => false);
   check(one, "Ctrl+1 goes back to the meta session");
-  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
   await p.waitForTimeout(300);
   const topBefore = await p.evaluate(() => { window.stayed = true; return document.getElementById("scroller").scrollTop; });
   await p.keyboard.press("Control+1");
@@ -765,10 +765,10 @@ if (process.env.SERVE_MATCH) {
   check(new URL(p.url()).pathname === "/", "⌘2 stays the browser's: the page does not go to a session");
   // /tutorial: a child of role tutorial, begun by a "[begin]" the log does not show.
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await run("/tutorial", "/tutorial");
   await p.waitForURL(/\/s\/([\w-]+\/)?\d+$/, { timeout: 8000 }).catch(() => {});
-  await p.waitForSelector("#link.up", { timeout: 8000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
   await p.waitForTimeout(800);
   // (The fake's sessions all hold the same history; what counts is that "[begin]" is not a message of yours.)
   const began = await p.waitForFunction(() => document.getElementById("log").textContent.includes("You said: [begin]"), null, { timeout: 8000 }).then(() => true, () => false);
@@ -780,7 +780,7 @@ if (process.env.SERVE_MATCH) {
 // Pictures: a paste, a file chosen (shrunk before it goes), a chip's remove button, and a message of a picture alone.
 {
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up", { timeout: 5000 });
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 5000 });
   await p.waitForFunction(() => !document.querySelector("#actions #stop"), null, { timeout: 15000 }).catch(() => {});
   const make = (w, h) => p.evaluate(async ([w, h]) => {
     const c = document.createElement("canvas");
@@ -841,7 +841,7 @@ if (process.env.SERVE_MATCH) {
 // and a child's report as one line.
 {
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up", { timeout: 5000 });
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 5000 });
   const idle = () => p.waitForFunction(() => !document.querySelector("#actions #stop"), null, { timeout: 15000 }).catch(() => {});
   await idle();
   for (const word of ["first question", "run tools", "third question"]) {
@@ -1023,7 +1023,7 @@ if (process.env.SERVE_MATCH) {
   };
   check(await ctrlJ(), "/keys down C-j ArrowDown: Ctrl+J goes down a cell");
   await p.reload();
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   check(await ctrlJ(), "the reader's keys stay after a reload");
   await runLine("/keys reset", "/keys reset");
   for (let i = 0; i < 20 && (await served()).includes("C-j"); i++) await p.waitForTimeout(100);
@@ -1190,7 +1190,7 @@ if (process.env.SERVE_MATCH) {
   await third.click({ button: "right" });
   await p.click("#menu button:has-text('Fork from here')");
   await p.waitForURL(/\/s\/([\w-]+\/)?\d+$/, { timeout: 8000 }).then(() => true, () => false).then((ok) => check(ok, "Fork from here opens the new session"));
-  await p.waitForSelector("#link.up", { timeout: 5000 }).catch(() => {});
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 5000 }).catch(() => {});
   check(await p.inputValue("#text") === "third question", "the fork's composer holds the prompt");
   await p.fill("#text", "");
   await p.goto(origin + "/");

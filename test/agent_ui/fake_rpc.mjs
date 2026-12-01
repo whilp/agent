@@ -139,7 +139,7 @@ async function run(text) {
   // As the real rpc's namer on Haiku does: a session with no name is named after its first turn that ends well.
   if (!mine.aborted && !named) {
     named = true;
-    const name = text.replace(/^\[[^\]]*\]\s*/, "").split(/\s+/).slice(0, 4).join(" ").toLowerCase();
+    const name = text.replace(/^\[[^\]]*\]\s*/, "").replace(/\s*\n\[[^\]]*\]\s*$/, "").split(/\s+/).slice(0, 4).join(" ").toLowerCase();
     if (name) { keep({ id: sessionId, name }); emit({ type: "name", id: sessionId, name }); }
   }
   const next = waiting.shift();

@@ -371,9 +371,9 @@ header#top, .field > :not(#slash) { flex: none; }
 .bar button { background: none; border: 0; color: var(--dim); font: var(--t-ui) var(--sans); padding: 4px 8px; min-width: 0; }
 .bar button:hover:not(:disabled) { color: var(--fg); }
 /* + and / are icons in light boxes, the same as Stop and Steer: one height, one corner, one hairline */
-#attach, #fn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+#back, #attach, #fn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
   border-radius: var(--radius-ctl); box-shadow: inset 0 0 0 1px var(--line); }
-#attach .ico, #fn .ico { width: 16px; height: 16px; }
+#back .ico, #attach .ico, #fn .ico { width: 16px; height: 16px; }
 :is(#model-chip, #kept-model-chip) { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; max-width: 60%; }
 :is(#model-chip, #kept-model-chip)[hidden] { display: none; }
 :is(#model-chip, #kept-model-chip) > span { overflow: hidden; text-overflow: ellipsis; }
@@ -392,6 +392,8 @@ body:has(#pastbar[data-model]) #live-chips, body:not(:has(#pastbar[data-model]))
 /* the footer's indicators: ctx, cache and budget, in percent; warm from the limit (orange), nothing where unknown */
 #stats { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 12px; padding: 4px 8px; color: var(--dim); font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #stats[hidden], #stats > [hidden] { display: none; }
+/* Back to the project's own view, from a session's page; not on that view itself. */
+body:has(#past:not(:empty)) #back { display: none; }
 /* No number to show (each indicator hidden by the server), or a kept session's page, whose context is not the live one's. */
 #stats:not(:has(> span:not([hidden]))) { display: none; }
 body:has(#pastbar[data-model]) :is(#st-ctx, #st-cache) { display: none; }
@@ -460,8 +462,8 @@ dialog::backdrop { background: var(--backdrop); }
   html.kb #form { padding-bottom: 0; }
   /* the bar's boxes: 44 px, the touch size; the icons 18 px */
   .bar { gap: 6px; padding: 0 6px 6px; }
-  .bar #attach, .bar #fn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border-radius: var(--radius-ctl); }
-  #attach .ico, #fn .ico { width: 18px; height: 18px; }
+  .bar #back, .bar #attach, .bar #fn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border-radius: var(--radius-ctl); }
+  #back .ico, #attach .ico, #fn .ico { width: 18px; height: 18px; }
   #actions #stop { width: 44px; min-width: 44px; }
   /* on a phone Steer is its arrow alone, a box like Stop, so the model keeps its name */
   #actions:has(#stop) #send { min-width: 44px; width: 44px; padding: 0; }
@@ -571,7 +573,14 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   background: var(--accent-muted-bg); border-color: var(--accent-muted-bg); color: var(--on-accent-muted); }
 
 @media (pointer: coarse), (hover: none), (max-width: 600px) {
-  header#top #meta, header#top > strong { display: none; }
+  /* The header names the session, nothing else; the connection's dot only when it is not up. The context ring is in
+     the composer bar, without the cache and budget figures. */
+  header#top #meta, header#top > strong, header#top #status, header#top #link.up { display: none; }
+  #stats > :is(#st-cache, #st-budget) { display: none; }
+  /* The context ring sits in the field's top right corner (the bar has no room on a narrow phone); the line's words
+     keep clear of it. */
+  #stats { position: absolute; top: 2px; right: 8px; padding: 0; min-width: var(--tap); min-height: var(--tap); justify-content: center; }
+  #form .field:has(#stats:not([hidden])) #text { padding-right: var(--tap); }
   header#top #session { display: inline; font-size: var(--t-body); }
   #link { font-size: var(--t-body); } /* the session's size, so the dot sits on its letters */
   /* the composer: a rounded field on the page's ground, the home indicator's inset under it */
@@ -584,6 +593,13 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
   #pastbar button.flat { min-width: var(--tap); min-height: var(--tap); }
   :is(#model-chip, #kept-model-chip) { min-width: var(--tap); }
+}
+/* The narrowest phones (320 px): Send is an arrow, so the back, +, / and model buttons still fit beside it. */
+@media (max-width: 360px) {
+  .bar { gap: 4px; }
+  #actions #send { min-width: var(--tap); width: var(--tap); padding: 0; position: relative; overflow: hidden; text-indent: -9999px; }
+  #actions #send::before { content: "↑"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    text-indent: 0; font: 600 var(--t-body) var(--sans); }
 }
 /* A phone on its side with the keyboard up has no height to spare for the header. */
 @media (orientation: landscape) and (max-height: 500px) {

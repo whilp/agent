@@ -8,7 +8,7 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext(kind === "iphone" ? { ...devices["iPhone 13"] } : { viewport: { width: 1100, height: 760 }, deviceScaleFactor: 1 });
 const p = await ctx.newPage();
 await p.goto(login);
-await p.waitForSelector("#link.up");
+await p.waitForSelector("#link.up", { state: "attached" });
 await p.waitForTimeout(2500);
 await p.evaluate(() => {
   const live = document.getElementById("live"), sc = document.getElementById("scroller");

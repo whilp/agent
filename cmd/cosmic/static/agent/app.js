@@ -216,15 +216,7 @@ document.addEventListener("click", (ev) => {
   const b = ev.target instanceof Element ? ev.target.closest("#form button[data-line]") : null;
   if (b) line(b.dataset.line);
 });
-// A phone's composer bar has no room for them: there the indicators sit at the header's right end.
-const phone = matchMedia("(pointer: coarse), (hover: none), (max-width: 600px)");
-function placeStats() {
-  const home = phone.matches ? $("top") : document.querySelector("#form .bar");
-  const before = phone.matches ? null : $("file");
-  if (stats.parentElement !== home || stats.nextElementSibling !== before) home.insertBefore(stats, before);
-}
-phone.addEventListener("change", placeStats);
-placeStats();
+// They sit in the composer bar, on a phone too (the context ring alone there): the header names the session only.
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
 const link = $("link");

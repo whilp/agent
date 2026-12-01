@@ -211,7 +211,7 @@ async function portrait(name) {
   const tag = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const shot = async (n) => { if (shots) await p.screenshot({ path: `${shots}/m-${tag}-${n}.png` }); };
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);
 
   await keyboardUp(p, dev, shot);
@@ -488,7 +488,7 @@ async function portrait(name) {
   await p.waitForSelector("#past .sinfo");
   check(true, "a kept session's Info link opens its detail");
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
 
   // The keyboard: the visual viewport shrinks; the composer must stay on screen, the header too.
   await p.tap("#text");
@@ -527,7 +527,7 @@ async function portrait(name) {
   check(await opened, "on return the event stream is opened afresh");
   // The stream is opened afresh, in place: no reload of the page, and the log comes back whole, once.
   await p.waitForSelector("#link:not(.up)", { timeout: 2000 }).catch(() => {});
-  await p.waitForSelector("#link.up", { timeout: 8000 });
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 });
   await p.waitForFunction((n) => document.querySelectorAll("#log .msg.user").length === n, seen, { timeout: 5000 }).catch(() => {});
   check(await p.evaluate(() => window.__same === true), `after a long absence the page is not loaded again (back in ${Date.now() - t0} ms)`);
   await p.waitForTimeout(300);
@@ -547,7 +547,7 @@ async function portrait(name) {
   await p.dispatchEvent("#text", "input");
   await ctx.setOffline(false);
   await p.evaluate(() => window.dispatchEvent(new Event("online")));
-  await p.waitForSelector("#link.up", { timeout: 20000 });
+  await p.waitForSelector("#link.up", { state: "attached", timeout: 20000 });
   await p.waitForTimeout(400);
   check(await users() === before, `back online, each message is there once (${before})`);
   check(await p.inputValue("#text") === "kept draft", "and a draft in the composer survives the reconnect");
@@ -590,7 +590,7 @@ async function landscape(name) {
   const p = await ctx.newPage();
   p.on("pageerror", (e) => { errors.push(name + ": " + e.message); if (process.env.DBG) console.log("PAGEERROR", e.message, e.stack); });
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);
   const tag = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   if (shots) await p.screenshot({ path: `${shots}/m-${tag}.png` });
@@ -608,7 +608,7 @@ async function landscape(name) {
   await ctx.addCookies(cookies);
   const p = await ctx.newPage();
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
   await tall(p, "#fn", "(narrow, no touch) the / button");
   await tall(p, "#send", "(narrow, no touch) Send");
   await ctx.close();
