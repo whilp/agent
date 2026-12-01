@@ -1229,12 +1229,14 @@ function Dispatch.main(argv: {string}): integer
   if word == "--overlay" then
     return require("build.overlay").main(argv)
   end
-  -- Only the agent's own processes load a snapshot. They pass its name on to the commands they run, which may be
-  -- this program building or testing, and those take the binary as it is. (The name is Overlay.VARIABLE's, read
+  -- A snapshot is loaded by the process `cosmic --overlay` started the command in, and by each of the agent's own
+  -- processes; it names the pid the command runs in (an exec keeps it). Any other process the command starts, this
+  -- program building or testing, takes the binary as it is. (The names are Overlay.VARIABLE's and Overlay.PID's, read
   -- here so that a run with none loads no overlay code.)
-  if word == "agent" then
-    local directory = require("cosmic.env").get("COSMIC_OVERLAY")
-    if directory ~= nil and directory ~= "" then
+  local directory = require("cosmic.env").get("COSMIC_OVERLAY")
+  if directory ~= nil and directory ~= "" and (word == "agent" or
+      require("cosmic.env").get("COSMIC_OVERLAY_PID") == tostring(require("cosmic.proc").pid())) then
+    do
       local ok, why = require("build.overlay").install(directory)
       if not ok then
         log:complain("overlay " .. directory .. ": " .. why)

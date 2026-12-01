@@ -110,7 +110,7 @@ local requirers: {string: Restriction} = {
       "literal name, `require(\"cosmic.fs\")`, or picks from a table of such requires",
   },
   ["cosmic.internal.compiled"] = {
-    files = { "build.lua_tail", "build.sandbox", "build.standalone", "build.test_worker", "build.fact_hook_test",
+    files = { "build.lua_tail", "build.overlay", "build.sandbox", "build.standalone", "build.test_worker", "build.fact_hook_test",
       "core.class_form_test", "lang.check_programs", "lang.codegen_test" },
     why = "only the modules that load the Lua the compiler wrote read the class forms of patch/lua/, whose `@v` " ..
       "answers a metatable whatever `__metatable` says: any other module loads text with `load`, which refuses them",

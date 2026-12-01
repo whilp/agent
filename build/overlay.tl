@@ -1,5 +1,5 @@
---- `cosmic --overlay <dir> agent ...`: runs the agent with the checkout's changed `.tl` files over the modules the binary
---- carries, with no rebuild of the tool.
+--- `cosmic --overlay <dir> [command ...]`: runs any command of the tool (`agent serve`, `fix`, `docs`, a verb under
+--- work) with the checkout's changed `.tl` files over the modules the binary carries, with no rebuild of the tool.
 ---
 --- A rebuild writes the whole projection and a whole binary, whatever changed. A change to the body of a module needs
 --- neither to run: this compiles only the files whose text differs from what the binary carries, writes their Lua to a
@@ -16,11 +16,16 @@
 --- A snapshot is for the binary that made it. Another one given its name, as a test of the tool that an agent runs
 --- inherits it, takes its own modules. So does a snippet worker held to a sandbox, which is not given the name.
 ---
+--- Which processes load it: the one the command runs in, always; and, for `agent`, each process of the agent's (a
+--- session's rpc child), which inherit its name. Any other command's children (a test worker, a build) take the
+--- binary as it is: they are named the snapshot with the pid it is for ([`Overlay.PID`]), and theirs differ.
+---
 --- A change this cannot load is refused: to a module that is loaded before the overlay is, or that the binary hands a
 --- raw value. A change to a template, the C core or the build is not seen at all. `cosmic fix` and `cosmic test` are
 --- what check a change before it is committed.
 
 local Compile = require("build.compile")
+local Compiled = require("cosmic.internal.compiled")
 local Env = require("cosmic.env")
 local exit_status = require("build.exit_status")
 local Fs = require("cosmic.fs")
@@ -56,6 +61,10 @@ local record Overlay
 
   --- The environment variable that names a snapshot to the processes it is for.
   VARIABLE: string
+  --- The environment variable that names the process a command other than `agent` runs in: only it loads the snapshot.
+  PID: string
+  --- The root of cosmic's checkout at or above `dir`: the nearest that holds build/dispatch.tl; nil where none does.
+  root_above: function(dir: string): string?
   --- The modules of the tree at `root` that differ from `carried`, which maps a module to its file and the SHA-256 of
   --- the text the binary has; and the modules they require that the binary has none of. In the order of their names.
   changed: function(root: string, carried: {string: {string}}, source: function(string): string?): {Changed}?, string
@@ -69,11 +78,23 @@ local record Overlay
   --- Has `require` load the modules of the snapshot at `directory`, ahead of the binary's; a snapshot another binary
   --- made is left alone. False and why where it cannot: the snapshot is unreadable, or one of its modules is loaded already.
   install: function(directory: string): boolean, string
-  --- `cosmic --overlay <dir> [agent ...]`, `argv` from `--overlay`: what [`build.dispatch`] runs for it.
+  --- `cosmic --overlay <dir> [command ...]`, `argv` from `--overlay`: what [`build.dispatch`] runs for it.
   main: function(argv: {string}): integer
 end
 
 Overlay.VARIABLE = "COSMIC_OVERLAY"
+Overlay.PID = "COSMIC_OVERLAY_PID"
+
+function Overlay.root_above(dir: string): string?
+  local at = dir
+  while true do
+    local status, _ = Fs.status(at .. "/build/dispatch.tl")
+    if status ~= nil and status.exists == true then return at end
+    local up = Fs.dirname(at)
+    if up == at or up == "" then return nil end
+    at = up
+  end
+end
 
 --- The modules the binary's searcher hands a raw value as it loads them (core/store.c's `raw_modules`): loaded any
 --- other way, they would not have it.
@@ -126,7 +147,9 @@ function Overlay.changed(root: string, carried: {string: {string}}, source: func
     {Overlay.Changed}?, string
   local out: mut {Overlay.Changed} = {}
   local names: mut {string} = {}
-  for name in pairs(carried) do names[#names + 1] = name end
+  for name in pairs(carried) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   for _, name in ipairs(names) do
     local held = assert(carried[name])
@@ -213,16 +236,22 @@ function Overlay.make(changed: {Overlay.Changed}, base: string, held: {string: b
   -- The old text is compiled only where there is something to hold against it.
   local old_errors: mut {string: {string: integer}} = {}
   local any_errors = false
-  for _, compiled in ipairs(made) do any_errors = any_errors or #compiled.type_errors > 0 end
+  for _, compiled in ipairs(made) do
+    any_errors = any_errors or #compiled.type_errors > 0
+  end
   if any_errors and #before > 0 then
     local old, old_why = Compile.checked(before)
     if old == nil then return nil, old_why end
-    for _, compiled in ipairs(old) do old_errors[compiled.path] = counted(compiled) end
+    for _, compiled in ipairs(old) do
+      old_errors[compiled.path] = counted(compiled)
+    end
   end
   local notes: mut {string} = {}
   for _, compiled in ipairs(made) do
     local known: mut {string: integer} = {}
-    for key, n in pairs(old_errors[compiled.path] or {}) do known[key] = n end
+    for key, n in pairs(old_errors[compiled.path] or {}) do
+      known[key] = n
+    end
     local trusted = complete(compiled)
     for _, e in ipairs(compiled.type_errors) do
       local key = e.code .. " " .. e.msg
@@ -292,7 +321,8 @@ function Overlay.install(directory: string): boolean, string
     end
     local lua, read_why = Fs.read(directory .. "/" .. name .. ".lua")
     if lua == nil then return false, tostring(read_why) end
-    local chunk, load_why = load(lua, "@" .. name, "t", Globals.table())
+    -- The compiler's loader: what it wrote may spell the class forms (`{ ... } @ C`), which `load` refuses.
+    local chunk, load_why = Compiled.load(lua, "@" .. name, Globals.table())
     if chunk == nil then return false, tostring(load_why) end
     loaders[name] = chunk
   end
@@ -302,11 +332,11 @@ function Overlay.install(directory: string): boolean, string
   return true, ""
 end
 
---- `cosmic --overlay <dir> [agent ...]`: compiles the modules of the checkout here that differ from this binary's into a
---- snapshot under `dir` ([`build.overlay`]), then replaces this process with this program running the `agent` line, told
---- to load them. The process keeps its id, so a supervisor's signal reaches the agent. With no command it compiles and
---- reports alone: the check a reload makes before it stops what runs. 0 when it did what was asked, 1 where it cannot,
---- 2 for a line it refuses, 4 where the change does not compile.
+--- `cosmic --overlay <dir> [command ...]`: compiles the modules of the checkout here (this directory or one above it)
+--- that differ from this binary's into a snapshot under `dir` ([`build.overlay`]), then replaces this process with this
+--- program running the command, told to load them. The process keeps its id, so a supervisor's signal reaches it. With
+--- no command it compiles and reports alone: the check a reload makes before it stops what runs. 0 when it did what was
+--- asked, 1 where it cannot, 2 for a line it refuses, 4 where the change does not compile.
 --- @param argv the command line, `--overlay` at slot 1
 function Overlay.main(argv: {string}): integer
   -- What is loaded now is loaded when the new process installs the overlay too: it cannot be replaced.
@@ -315,19 +345,19 @@ function Overlay.main(argv: {string}): integer
     if name is string then held[name] = true end
   end
   local base = argv[2]
-  if base == nil or base == "" or base:sub(1, 1) == "-" or (argv[3] ~= nil and argv[3] ~= "agent") then
-    log:complain("--overlay takes a directory, then nothing (to check the change) or an agent command line, " ..
+  if base == nil or base == "" or base:sub(1, 1) == "-" or argv[3] == "--overlay" then
+    log:complain("--overlay takes a directory, then nothing (to check the change) or a command line, " ..
         "`cosmic --overlay <dir> agent serve ...`")
     return 2
   end
-  local root, root_why = Fs.absolute(".")
-  if root == nil then
-    log:complain("--overlay: " .. tostring(root_why))
+  local here, here_why = Fs.absolute(".")
+  if here == nil then
+    log:complain("--overlay: " .. tostring(here_why))
     return 1
   end
-  local status, _ = Fs.status(root .. "/build/dispatch.tl")
-  if status == nil or status.exists ~= true then
-    log:complain("--overlay: run it at the root of cosmic's checkout; " .. root .. " is not one")
+  local root = Overlay.root_above(here)
+  if root == nil then
+    log:complain("--overlay: run it in cosmic's checkout; " .. here .. " is in none")
     return 2
   end
   local ready, ready_why = Fs.mkdirs(base)
@@ -369,8 +399,12 @@ function Overlay.main(argv: {string}): integer
   local environment = Env.all()
   -- Empty where nothing changed, so that one inherited names no snapshot.
   environment[Overlay.VARIABLE] = made.directory
+  -- The process keeps its id across the exec: a command other than `agent` loads the snapshot there alone.
+  environment[Overlay.PID] = tostring(Proc.pid())
   local again: mut {string} = { program }
-  for slot = 3, #argv do again[#again + 1] = argv[slot] end
+  for slot = 3, #argv do
+    again[#again + 1] = argv[slot]
+  end
   local failure = Proc.exec(again, { env = environment })
   log:complain("--overlay: cannot start the tool again: " .. tostring(failure))
   return 1

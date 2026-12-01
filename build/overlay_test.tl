@@ -115,3 +115,24 @@ local function test_install_refuses_a_snapshot_it_cannot_read(tmp: string)
   local ok, why = Overlay.install(tmp .. "/none")
   assert(not ok and why ~= "")
 end
+
+--- A snapshot's module that spells a class form (`@v`, as `v is C` compiles to) loads: it is
+--- loaded as the compiler's Lua, which `load` refuses.
+local function test_install_loads_a_module_that_spells_a_class_form(tmp: string)
+  local name = "app.overlay_class_probe"
+  local text = "local class Box\n  n: integer\nend\n\nlocal record Probe\n  type Box = Box\n  is_box: function(v: Box | string): boolean\nend\n\n" ..
+    "function Probe.is_box(v: Box | string): boolean\n  return v is Box\nend\n\nreturn Probe\n"
+  local made = assert(Overlay.make({ changed(name, text) }, tmp, {}))
+  local ok, why = Overlay.install(made.directory)
+  assert(ok, why)
+  assert(package.preload[name] ~= nil, "require finds it")
+end
+
+--- The checkout is found at the directory the command runs in or above it, by its build/dispatch.tl.
+local function test_the_root_is_the_nearest_checkout_above(tmp: string)
+  write(tmp, "build/dispatch.tl", "return {}\n")
+  write(tmp, "cosmic/agent/x.tl", "return {}\n")
+  assert(Overlay.root_above(tmp .. "/cosmic/agent") == tmp)
+  assert(Overlay.root_above(tmp) == tmp)
+  assert(Overlay.root_above("/") == nil)
+end
