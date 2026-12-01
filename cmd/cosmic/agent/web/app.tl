@@ -16,6 +16,7 @@ local Lane = require("cmd.cosmic.agent.web.lane")
 local Lanes = require("cmd.cosmic.agent.web.lanes")
 local Nav = require("cmd.cosmic.agent.web.nav")
 local Page = require("cmd.cosmic.agent.web.page")
+local Protocol = require("cosmic.agent.protocol")
 local Request = require("cmd.cosmic.agent.web.request")
 local Server = require("cmd.cosmic.agent.web.server")
 local Stream = require("cmd.cosmic.agent.web.stream")
@@ -36,10 +37,8 @@ local UNTIMED <const>: {string: boolean} = { ["/version"] = true, ["/events/batc
 
 --- An event whose line is too long for the page, as a small one that says so.
 local function stub(line: string): string
-  local object, _ = Json.decode_object(line)
-  local kind = if object ~= nil then object["type"] else nil end
-  local text, _ = Json.encode({ type = "large", of = if kind is string then kind else "event" end, bytes = #line })
-  return text or '{"type":"large"}'
+  local kind = Protocol.kind(line)
+  return Protocol.encode_event({ type = "large", of = if kind ~= "" then kind else "event" end, bytes = #line })
 end
 
 --- The app of `options`, and what serve feeds it and asks of it.
@@ -169,8 +168,7 @@ function App.build(options: Types.Options): Types.Built
     finish = function(why: string)
       if root.ended then return end
       root.ended = true
-      local text, _ = Json.encode({ type = "exit", why = why })
-      ui_feed(root, text or '{"type":"exit"}')
+      ui_feed(root, Protocol.encode_event({ type = "exit", why = why }))
     end,
     -- Every topic: one a live session, and one a page.
     watchers = function(): integer return hub:subscribers() end,
@@ -190,8 +188,7 @@ function App.build(options: Types.Options): Types.Built
         finish = function(why: string)
           if lane.ended then return end
           lane.ended = true
-          local text, _ = Json.encode({ type = "exit", why = why })
-          ui_feed(lane, text or '{"type":"exit"}')
+          ui_feed(lane, Protocol.encode_event({ type = "exit", why = why }))
           -- An ended child is asleep: it leaves the live ones, so its page starts it again.
           for i, one in ipairs(lanes) do
             if one == lane then

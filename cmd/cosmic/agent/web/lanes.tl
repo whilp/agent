@@ -13,6 +13,7 @@ local Lane = require("cmd.cosmic.agent.web.lane")
 local Log = require("cmd.cosmic.agent.web.log")
 local Line = require("cmd.cosmic.agent.web.line")
 local Markdown = require("cosmic.markdown")
+local Protocol = require("cosmic.agent.protocol")
 local Request = require("cmd.cosmic.agent.web.request")
 local Server = require("cmd.cosmic.agent.web.server")
 local Sse = require("cosmic.web.sse")
@@ -185,11 +186,12 @@ local function turn_times(s: Server, lane: Lane, was_busy: boolean, object: {str
     Events.note(store, "turn", "first_words", (now - lane.turn_at) / 1e6, lane.facts.session)
   end
   if was_busy and not lane.facts.busy and lane.turn_at > 0 then
-    local trouble = object["error"]
+    local e = Protocol.event_of(object)
+    local trouble = if e ~= nil then e.error else nil end
     Events.note(store, "turn", "total", (now - lane.turn_at) / 1e6, lane.facts.session, {
-      ok = object["ok"] == true, error = if trouble is string then View.cut(trouble, 200) else Json.null end,
+      ok = e ~= nil and e.ok == true, error = if trouble ~= nil then View.cut(trouble, 200) else Json.null end,
       child = lane ~= s.root })
-    if trouble is string and trouble ~= "" then
+    if trouble ~= nil and trouble ~= "" then
       Events.note(store, "error", "turn", nil, lane.facts.session, { error = View.cut(trouble, 200) })
     end
     lane.turn_at = 0
@@ -217,26 +219,25 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
   if lane.cut ~= cut then lane.cut_open = open end
   -- Each message the session tells of is saved before it is told (cosmic.agent's add).
   local kind = object["type"]
-  if kind == "message" or (kind == "large" and object["of"] == "message") then
+  local e = Protocol.event_of(object)
+  if kind == "message" or (e ~= nil and e.type == "large" and e.of == "message") then
     lane.saved = lane.saved + 1
   end
   turn_times(s, lane, was_busy, object)
-  if kind == "cleared" then
+  if e ~= nil and e.type == "cleared" then
     -- The context is empty again: the log starts over, on every page that shows it, and a page that loads late
     -- is given only what came after.
     lane.facts = Facts.cleared(lane.facts)
     lane.view, lane.log, lane.ran = View.new(lane.facts), Log.new(), {}
     lane.saved, lane.cut, lane.cut_open = 0, 0, 0
-    local into = object["into"]
     -- Not kept: a page that loads afresh is shown it first (the snapshot).
-    lane.intro = View.cleared(if into is number then math.tointeger(into) or 0 else 0 end)
+    lane.intro = View.cleared(e.into or 0)
     Lanes.publish(s, lane, { event = "log", keep = false, data = lane.intro })
     if lane.name ~= "" then Lanes.header(s, lane) end
-  elseif kind == "name" then
-    local given = object["name"]
-    lane.name = if given is string then given else "" end
+  elseif e ~= nil and e.type == "name" then
+    lane.name = e.name or ""
     Lanes.header(s, lane)
-  elseif kind == "session" and lane.facts.session > 0 then
+  elseif e ~= nil and e.type == "session" and lane.facts.session > 0 then
     if before == 0 then
       -- A session that starts again shows what it said before, ahead of its new turns.
       -- Not kept: a page that loads afresh reads it from the saved messages.

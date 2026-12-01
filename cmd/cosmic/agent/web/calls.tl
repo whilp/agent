@@ -6,6 +6,7 @@ local Htmx = require("cosmic.web.htmx")
 local Json = require("cosmic.json")
 local Keys = require("cmd.cosmic.agent.web.keys")
 local Lane = require("cmd.cosmic.agent.web.lane")
+local Protocol = require("cosmic.agent.protocol")
 local Tutorial = require("cosmic.agent.tutorial")
 local Web = require("cosmic.web")
 local Request = require("cmd.cosmic.agent.web.request")
@@ -44,7 +45,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
   local function to_project(req: Web.Request, given: string, found_only?: boolean): Web.Response
     return Nav.to_project(s, req, given, found_only)
   end
-  local function ui_send(lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
+  local function ui_send(lane: Lane, kind: Protocol.CommandKind, text?: string, images?: {Json.Value}): Web.Response
     return Stream.send(s, lane, kind, text, images)
   end
   local function fork_from(req: Web.Request, given: string): Web.Response

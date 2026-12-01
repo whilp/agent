@@ -10,6 +10,7 @@ local Lane = require("cmd.cosmic.agent.web.lane")
 local Lanes = require("cmd.cosmic.agent.web.lanes")
 local Log = require("cmd.cosmic.agent.web.log")
 local Page = require("cmd.cosmic.agent.web.page")
+local Protocol = require("cosmic.agent.protocol")
 local Request = require("cmd.cosmic.agent.web.request")
 local Server = require("cmd.cosmic.agent.web.server")
 local Sse = require("cosmic.web.sse")
@@ -46,16 +47,15 @@ function Stream.sent_line(ns: integer, zone?: Time.Zone, name?: string): string
 end
 
 --- Sends the page's command `kind` (a prompt, a steer, a resume, ...) with its text and pictures to a lane's session.
-function Stream.send(s: Server, lane: Lane, kind: string, text?: string, images?: {Json.Value}): Web.Response
+function Stream.send(s: Server, lane: Lane, kind: Protocol.CommandKind, text?: string, images?: {Json.Value}): Web.Response
   if s.store ~= nil then
     if kind == "prompt" then lane.sent_at = Clock.monotonic_ns() end
     Events.note(s.store, "cmd", kind, nil, lane.facts.session, { images = if images ~= nil and #images > 0 then #images else Json.null end })
   end
-  local line = if text == nil then Json.encode({ type = kind })
-    elseif images ~= nil and #images > 0 then Json.encode({ type = kind, text = text, images = Json.array(images) })
-    else Json.encode({ type = kind, text = text }) end
+  local line = Protocol.encode_command({ type = kind, text = text,
+    images = if images ~= nil and #images > 0 then images else nil end })
   if kind == "resume" and lane.facts.busy then return Request.fail("a turn is on") end
-  local ok, trouble = lane.send(assert(line))
+  local ok, trouble = lane.send(line)
   if not ok then return Request.fail("the session: " .. trouble) end
   -- The rpc tells no start of a resumed turn: the view hears of it here, so a failed turn's cell says Retrying.
   if kind == "resume" then Lanes.feed(s, lane, '{"type":"retry"}') end

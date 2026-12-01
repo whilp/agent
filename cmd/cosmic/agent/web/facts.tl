@@ -4,6 +4,7 @@
 --- and [`cmd.cosmic.agent.web.view`] draws them (the header, the composer bar, the OK? bar).
 
 local Json = require("cosmic.json")
+local Protocol = require("cosmic.agent.protocol")
 
 local record Facts
   --- A proposal not yet answered: its id, what it would do, and why the session asks.
@@ -48,10 +49,10 @@ function Facts.new(): Facts
 end
 
 --- What a proposal would do ("change the config of #4"), and that with its task where it has one (not a restart's tool).
-function Facts.proposal_what(object: {string: Json.Value}): string, string
-  local target = Json.integer_of(object["target"]) or 0
-  local task = Json.string_of(object["task"]) or ""
-  local kind = Json.string_of(object["kind"])
+function Facts.proposal_what(e: Protocol.Event): string, string
+  local target = e.target or 0
+  local task = e.task or ""
+  local kind = e.kind
   if kind == "restart" then
     -- Its task is the path of the tool it restarts on, a long build path: the card shows it, the OK? line its reason.
     local what = if task == "overlay" then "restart the server on the checkout's changes"
@@ -73,12 +74,13 @@ end
 --- What one rpc event (decoded) tells of the session.
 function Facts.apply(f: Facts, object: {string: Json.Value})
   local kind = Json.string_of(object["type"]) or ""
-  if kind == "session" then
-    local id = Json.integer_of(object["id"])
+  -- The session's own events, typed; nil for a turn's.
+  local e = Protocol.event_of(object)
+  if e ~= nil and e.type == "session" then
+    local id, model = e.id, e.model
     if id ~= nil then f.session = id end
-    local model = Json.string_of(object["model"])
     if model ~= nil then f.model = model end
-    f.unfinished = object["unfinished"] == true
+    f.unfinished = e.unfinished == true
   elseif kind == "message" then
     local message = Json.object_of(object["message"])
     if message == nil or Json.string_of(message["role"]) == "assistant" or not is_prompt(message) then
@@ -89,11 +91,11 @@ function Facts.apply(f: Facts, object: {string: Json.Value})
     f.prompts = f.prompts + 1
   elseif kind == "retry" then
     f.busy = true
-  elseif kind == "model" then
-    f.model = Json.string_of(object["model"]) or ""
+  elseif e ~= nil and e.type == "model" then
+    f.model = e.model or ""
     f.effort = ""
-  elseif kind == "effort" then
-    f.effort = Json.string_of(object["effort"]) or ""
+  elseif e ~= nil and e.type == "effort" then
+    f.effort = e.effort or ""
   elseif kind == "request" then
     local request = Json.object_of(object["request"]) or {}
     f.cost = f.cost + (Json.number_of(request["cost"]) or 0)
@@ -110,11 +112,11 @@ function Facts.apply(f: Facts, object: {string: Json.Value})
     f.unfinished = false
   elseif kind == "exit" then
     f.busy = false
-  elseif kind == "propose" then
-    local _, summary = Facts.proposal_what(object)
-    table.insert(f.asks, { id = Json.integer_of(object["id"]) or 0, what = summary, why = Json.string_of(object["reason"]) or "" })
-  elseif kind == "proposal" then
-    local id = Json.integer_of(object["id"]) or 0
+  elseif e ~= nil and e.type == "propose" then
+    local _, summary = Facts.proposal_what(e)
+    table.insert(f.asks, { id = e.id or 0, what = summary, why = e.reason or "" })
+  elseif e ~= nil and e.type == "proposal" then
+    local id = e.id or 0
     for i = #f.asks, 1, -1 do
       if f.asks[i]!.id == id then table.remove(f.asks, i) end
     end

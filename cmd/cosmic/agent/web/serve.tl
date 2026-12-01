@@ -32,6 +32,7 @@ local Time = require("cosmic.time")
 local Events = require("cmd.cosmic.agent.web.events")
 local View = require("cmd.cosmic.agent.web.view")
 local Json = require("cosmic.json")
+local Protocol = require("cosmic.agent.protocol")
 local Children = require("cmd.cosmic.agent.web.children")
 local Release = require("cmd.cosmic.agent.web.release")
 local Page = require("cmd.cosmic.agent.web.page")
@@ -209,7 +210,7 @@ function Serve.main(setup: Serve.Setup): integer
   --- The pump of the child's lines to `built`, until it ends; then the server goes too.
   local function pump(running: Children.Process, at: Net.Server, built: Serve.Built)
     local why, result, cut = running.pump(function(line: string)
-      if line:find('"end"', 1, true) ~= nil and Children.kind_of(line) == "end" then
+      if line:find('"end"', 1, true) ~= nil and Protocol.kind(line) == "end" then
         busy = false
       end
       Events.guarded(setup.events, "root line", nil, function()
@@ -255,7 +256,7 @@ function Serve.main(setup: Serve.Setup): integer
     local ok, trouble = running.send(line)
     if not ok then return false, trouble end
     -- Only a turn's start makes it busy: a command between turns (model, effort, clear) has no end to wait for.
-    local kind = Children.kind_of(line)
+    local kind = Protocol.kind(line)
     if kind == "prompt" or kind == "steer" or kind == "follow_up" or kind == "resume" then
       busy = true
     end

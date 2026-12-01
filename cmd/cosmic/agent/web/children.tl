@@ -6,7 +6,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Config = require("cosmic.agent.config")
 local Events = require("cmd.cosmic.agent.web.events")
-local Json = require("cosmic.json")
+local Protocol = require("cosmic.agent.protocol")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local type Sessions = require("cosmic.agent.sessions")
@@ -90,13 +90,6 @@ local DRAIN_STEP_NS <const> = 100 * 1000 * 1000
 --- The longest line a child's output may have.
 local MAX_LINE <const> = 4 * 1024 * 1024
 
---- The `type` of a JSON line, or "".
-function Children.kind_of(line: string): string
-  local object, _ = Json.decode_object(line)
-  local kind = if object ~= nil then object["type"] else nil end
-  return if kind is string then kind else "" end
-end
-
 --- Gives each line of `running`'s standard output to `each` until it ends, then waits for it: how it ended,
 --- in words for the page, its result, and why the read was cut ("" where it was not). A line past the most
 --- the read holds ends it with the rest unread, and a child left writing to a pipe nobody reads never ends:
@@ -160,7 +153,7 @@ function Children.new(d: Children.Deps): Children.Pool
   local sleepers: mut {integer: function()} = {}
   --- A child's report, to the root.
   local function report(text: string)
-    local ok, trouble = send_root(assert(Json.encode({ type = "prompt", text = text })))
+    local ok, trouble = send_root(Protocol.encode_command({ type = "prompt", text = text }))
     if not ok then say("serve: a child's report did not reach the root: " .. trouble) end
   end
 
@@ -257,7 +250,7 @@ function Children.new(d: Children.Deps): Children.Pool
       end
     end
     if task ~= "" then
-      local ok, trouble = send(assert(Json.encode({ type = "prompt", text = task })))
+      local ok, trouble = send(Protocol.encode_command({ type = "prompt", text = task }))
       if not ok then return nil, "its first prompt: " .. trouble end
     end
     return lane.session(), ""
@@ -300,10 +293,10 @@ function Children.new(d: Children.Deps): Children.Pool
     end
     local model, effort = diff.model, diff.effort
     if model ~= nil and model ~= was.model then
-      local _, _ = send(assert(Json.encode({ type = "model", text = model })))
+      local _, _ = send(Protocol.encode_command({ type = "model", text = model }))
     end
     if effort ~= nil and effort ~= was.effort then
-      local _, _ = send(assert(Json.encode({ type = "effort", text = effort })))
+      local _, _ = send(Protocol.encode_command({ type = "effort", text = effort }))
     end
     return lines, ""
   end
@@ -311,23 +304,21 @@ function Children.new(d: Children.Deps): Children.Pool
   --- What a `spawn` or `tell` event of a session of the tree asks: a child of the root started, or a prompt sent
   --- to the root or a child, which begins "[from #<ref>]" ("[from #web/2]") to name the session that sent it.
   local function asked(line: string)
-    local object, _ = Json.decode_object(line)
-    if object == nil then return end
-    local kind, given, sender = object["type"], object["id"], object["from"]
-    local said = if object["task"] ~= nil then object["task"] else object["text"] end
-    local id = if given is number then math.tointeger(given) else nil end
-    local from = if sender is number then math.tointeger(sender) else nil end
-    if id == nil or not (said is string) then return end
+    local e, _ = Protocol.decode_event(line)
+    if e == nil then return end
+    local kind, id, from = e.type, e.id, e.from
+    local said = if e.task ~= nil then e.task else e.text end
+    if id == nil or said == nil then return end
     local text = said
     -- The sender by its ref ("[from #web/2]"); "#" keeps the message's kind `from` (sessions.db's messages.kind).
-    local from_ref = object["from_ref"]
-    local sender_name = if from_ref is string and from_ref ~= "" then from_ref elseif from ~= nil then tostring(from) else "?" end
+    local from_ref = e.from_ref
+    local sender_name = if from_ref ~= nil and from_ref ~= "" then from_ref elseif from ~= nil then tostring(from) else "?" end
     if kind == "tell" and from ~= nil then text = "[from #" .. sender_name .. "] " .. said end
     local b = d.host()
     if b == nil then return end
     local parent = b.root()
     if kind == "tell" and id == parent then
-      local ok, trouble = send_root(assert(Json.encode({ type = "prompt", text = text })))
+      local ok, trouble = send_root(Protocol.encode_command({ type = "prompt", text = text }))
       if not ok then
         say("serve: a message from #" .. tostring(from or 0) .. " did not reach the root: " .. trouble)
       end
@@ -345,7 +336,7 @@ function Children.new(d: Children.Deps): Children.Pool
       if why ~= "" then report("[child #" .. tostring(id) .. "] did not start again: " .. why) end
       return
     end
-    local ok, trouble = send(assert(Json.encode({ type = "prompt", text = text })))
+    local ok, trouble = send(Protocol.encode_command({ type = "prompt", text = text }))
     if not ok then report("[child #" .. tostring(id) .. "] was not told: " .. trouble) end
   end
 
@@ -413,12 +404,12 @@ function Children.new(d: Children.Deps): Children.Pool
     local done, done_why = resolve(id, status, note)
     if not done then return false, done_why end
     -- The meta session that asked is told, and the card in its log answers: the root's, or another project's.
-    local line = Json.encode({ type = "proposal", id = id, status = status, note = note })
+    local line = Protocol.encode_event({ type = "proposal", id = id, status = status, note = note })
     local answer = "[proposal #" .. tostring(id) .. "] " .. status .. (if note ~= "" then ": " .. note else "" end)
     local asker = tells[one.session]
     if one.session ~= owner.root() and asker ~= nil then
-      if line ~= nil then owner.feed_of(one.session, line) end
-      local _, _ = asker(assert(Json.encode({ type = "prompt", text = answer })))
+      owner.feed_of(one.session, line)
+      local _, _ = asker(Protocol.encode_command({ type = "prompt", text = answer }))
     elseif one.session ~= owner.root() then
       -- Another project's meta session that went to sleep since it asked: it starts again with the answer as its first
       -- prompt, as a `tell` to it would, not the root's (whose log has no such card).
@@ -427,7 +418,7 @@ function Children.new(d: Children.Deps): Children.Pool
         say("serve: the answer to proposal #" .. tostring(id) .. " did not reach #" .. tostring(one.session) .. ": " .. why)
       end
     else
-      if line ~= nil then owner.feed(line) end
+      owner.feed(line)
       report(answer)
     end
     return true, ""
@@ -436,7 +427,7 @@ function Children.new(d: Children.Deps): Children.Pool
   --- Passes a `spawn` or `tell` line of any session of the tree to `asked`, in a task of its own.
   hand_on = function(line: string)
     if line:find('"spawn"', 1, true) == nil and line:find('"tell"', 1, true) == nil then return end
-    local kind = Children.kind_of(line)
+    local kind = Protocol.kind(line)
     if kind == "spawn" or kind == "tell" then
       Poll.spawn(function() Events.guarded(d.events, kind, nil, function() asked(line) end) end)
     end

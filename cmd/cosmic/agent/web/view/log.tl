@@ -6,6 +6,7 @@
 local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
+local Protocol = require("cosmic.agent.protocol")
 local Highlight = require("cmd.cosmic.agent.web.highlight")
 local Show = require("cosmic.agent.show")
 local String = require("cosmic.string")
@@ -39,8 +40,8 @@ local record LogView
   --- A kept session, read only; `html` holds each assistant message's rendered words, by its index; its bar shows `ref` ("web/2").
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
     ats?: {integer}, ref?: string): string
-  proposal: function(object: {string: Json.Value}): string
-  proposal_done: function(object: {string: Json.Value}): string
+  proposal: function(e: Protocol.Event): string
+  proposal_done: function(e: Protocol.Event): string
   --- The fragments for one line of the rpc child's events; `state` carries what spans events.
   render: function(state: View.State, line: string): {View.Out}
   --- As `render`, for a line already decoded.
@@ -558,12 +559,11 @@ local function aborted(error_text: string): boolean
   return lower:find("abort", 1, true) ~= nil or lower:find("interrupt", 1, true) ~= nil or lower:find("cancel", 1, true) ~= nil
 end
 
---- The words of a list of strings in `object[name]`, each in an `<li>`.
-local function list_items(object: {string: Json.Value}, name: string): string
+--- The words of `list`, each in an `<li>`.
+local function list_items(list?: {string}): string
   local out: mut {string} = {}
-  for _, one in ipairs(Json.array_of(object[name]) or {}) do
-    local text = Json.string_of(one)
-    if text ~= nil then out[#out + 1] = "<li>" .. esc(text) .. "</li>" end
+  for _, text in ipairs(list or {}) do
+    out[#out + 1] = "<li>" .. esc(text) .. "</li>"
   end
   return table.concat(out)
 end
@@ -571,18 +571,18 @@ end
 --- The card of a proposal (a `propose` event: the root asks to change a child's config, or to start a child with
 --- one): what it would change and why it asks. The line's OK? bar ([`LogView.ask`]) answers the newest one not yet
 --- answered. It is `#proposal-<id>`, which [`LogView.proposal_done`] swaps for the answer.
-function LogView.proposal(object: {string: Json.Value}): string
-  local id = Json.integer_of(object["id"]) or 0
-  local task = Json.string_of(object["task"]) or ""
-  local reason = Json.string_of(object["reason"]) or ""
-  local what, summary = Facts.proposal_what(object)
-  local wider = list_items(object, "wider")
+function LogView.proposal(e: Protocol.Event): string
+  local id = e.id or 0
+  local task = e.task or ""
+  local reason = e.reason or ""
+  local what, summary = Facts.proposal_what(e)
+  local wider = list_items(e.wider)
   return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal" data-proposal="' .. tostring(id) .. '" data-what="' ..
     Html.raw_attr(Html.escape_attr(summary)) .. '"' ..
     (if reason ~= "" then ' data-why="' .. Html.raw_attr(Html.escape_attr(reason)) .. '"' else "" end) .. '><div class="head"><span class="who">proposal #' ..
     tostring(id) .. '</span> <span class="what">' .. esc(what) .. "</span></div>" ..
     (if task ~= "" then '<div class="task">' .. esc(task) .. "</div>" else "" end) ..
-    '<ul class="lines">' .. list_items(object, "lines") .. "</ul>" ..
+    '<ul class="lines">' .. list_items(e.lines) .. "</ul>" ..
     (if wider ~= "" then '<div class="wider">wider than now:<ul>' .. wider .. "</ul></div>" else "" end) ..
     (if reason ~= "" then '<div class="reason">' .. esc(reason) .. "</div>" else "" end) .. "</div>"
 end
@@ -605,10 +605,10 @@ function LogView.ask(state: View.State): string
 end
 
 --- What replaces a proposal's card once the person answers it (a `proposal` event: its id, status and note).
-function LogView.proposal_done(object: {string: Json.Value}): string
-  local id = Json.integer_of(object["id"]) or 0
-  local status = Json.string_of(object["status"]) or ""
-  local answer = Json.string_of(object["note"]) or ""
+function LogView.proposal_done(e: Protocol.Event): string
+  local id = e.id or 0
+  local status = e.status or ""
+  local answer = e.note or ""
   return '<div id="proposal-' .. tostring(id) .. '" class="msg proposal done' .. (if status == "approved" then "" else " bad" end) ..
     '" hx-swap-oob="true"><span class="who">proposal #' .. tostring(id) .. '</span> <span class="state">' .. esc(status) ..
     "</span>" .. (if answer ~= "" then ' <span class="gist">' .. esc(answer) .. "</span>" else "" end) .. "</div>"
@@ -629,6 +629,8 @@ end
 function LogView.render_object(state: View.State, object: {string: Json.Value}): {View.Out}
   Facts.apply(state.facts, object)
   local kind = Json.string_of(object["type"]) or ""
+  -- The session's own events, typed; nil for a turn's.
+  local e = Protocol.event_of(object)
   if ROWS[kind] == true then
     state.fn_prev, state.fn_prev_shut, state.fn_group, state.fn_n = 0, "", 0, 0
   end
@@ -670,8 +672,8 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
   if kind == "message" or kind == "end" or kind == "exit" or kind == "error" then
     state.live, state.settled = "", 0
   end
-  if kind == "session" then
-    local id = Json.integer_of(object["id"])
+  if e ~= nil and e.type == "session" then
+    local id = e.id
     local offer = ""
     if state.facts.unfinished then
       offer = '<div id="resume" class="note" hx-swap-oob="true">This session\'s last turn did not finish. ' ..
@@ -748,12 +750,12 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
   elseif kind == "blocked" then
     state.open = 0
     return log(note("blocked: " .. (Json.string_of(object["name"]) or "") .. ": " .. (Json.string_of(object["reason"]) or "")))
-  elseif kind == "end" then
+  elseif e ~= nil and e.type == "end" then
     state.open = 0
     local html = clear_live() .. View.actions(state, true)
-    if object["ok"] ~= true then
+    if e.ok ~= true then
       -- A turn that did not end well offers to go on: the turn starts again from where it stopped.
-      local why = Json.string_of(object["error"]) or "the turn failed"
+      local why = e.error or "the turn failed"
       local ended = end_groups(state)
       local was = state.err
       if aborted(why) then
@@ -786,19 +788,19 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
     end
     state.replied = false
     return log(html)
-  elseif kind == "error" then
+  elseif e ~= nil and e.type == "error" then
     state.open = 0
-    return log(bad(Json.string_of(object["error"]) or "error"))
-  elseif kind == "large" then
-    return log(note("(an event of " .. String.counted(Json.integer_of(object["bytes"]) or 0, "byte") .. " was not sent)"))
-  elseif kind == "propose" then
+    return log(bad(e.error or "error"))
+  elseif e ~= nil and e.type == "large" then
+    return log(note("(an event of " .. String.counted(e.bytes or 0, "byte") .. " was not sent)"))
+  elseif e ~= nil and e.type == "propose" then
     state.open = 0
-    return log(LogView.proposal(object) .. LogView.ask(state))
-  elseif kind == "proposal" then
-    return log(LogView.proposal_done(object) .. LogView.ask(state))
-  elseif kind == "exit" then
+    return log(LogView.proposal(e) .. LogView.ask(state))
+  elseif e ~= nil and e.type == "proposal" then
+    return log(LogView.proposal_done(e) .. LogView.ask(state))
+  elseif e ~= nil and e.type == "exit" then
     state.open = 0
-    return log(bad("the session ended: " .. (Json.string_of(object["why"]) or "")) .. clear_live() .. View.actions(state, false))
+    return log(bad("the session ended: " .. (e.why or "")) .. clear_live() .. View.actions(state, false))
   end
   return {}
 end

@@ -31,7 +31,7 @@ end
 --- A restart's OK? line names what it restarts on: the checkout's changes, a new tool, or the same one.
 local function test_a_restart_says_what_it_restarts_on()
   local function what(task: string): string
-    local short, _ = Facts.proposal_what(assert(Json.decode_object('{"kind":"restart","task":"' .. task .. '"}')))
+    local short, _ = Facts.proposal_what({ type = "propose", kind = "restart", task = task })
     return short
   end
   assert(what("overlay") == "restart the server on the checkout's changes")
