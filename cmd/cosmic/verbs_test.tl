@@ -34,7 +34,7 @@ local function test_a_mistyped_verb_is_named(tmp: string)
   assert(result.code == 2, err)
   -- The whole of stderr: one line, prefixed once.
   assert(err == "cosmic: no such verb or file: tset; did you mean test?; see `cosmic help`\n", err)
-  -- A word near no verb is refused without a guess. `eval` and `version` are words too, the names of
+  -- A word near no verb is refused without a guess. `version` is a word too, the names of
   -- `-e` and `--version`, so they are guessed as any verb is.
   local far = cosmic(tmp, { "frobnicate" })
   assert(far.stderr == "cosmic: no such verb or file: frobnicate; see `cosmic help`\n", far.stderr)

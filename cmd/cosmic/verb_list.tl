@@ -1,7 +1,7 @@
 --- The verbs `cosmic` dispatches to a module of their own, each by how
 --- to load its `spec` (build/verb_spec.tl), loaded only when asked, so a
 --- command line loads the one verb it runs. The verbs that name a file
---- to run (`run`, `standalone`, `eval`, `version`) have none, and `help`
+--- to run (`run`, `standalone`, `chunk` (`-e`), `version`) have none, and `help`
 --- is cmd/cosmic/dispatch.tl's own. It also names the verbs that run at the
 --- root of their tree (`tree_paths`), so a verb not among them loads no
 --- [`cmd.cosmic.tree_root`].
@@ -75,7 +75,7 @@ verb_list.loads = {
 verb_list.commands = {
   run = function(): Flags.Command return require("cmd.cosmic.help.run") end,
   standalone = function(): Flags.Command return require("cmd.cosmic.help.standalone") end,
-  eval = function(): Flags.Command return require("cmd.cosmic.help.eval") end,
+  chunk = function(): Flags.Command return require("cmd.cosmic.help.chunk") end,
   version = function(): Flags.Command return require("cmd.cosmic.help.version") end,
   sandbox = function(): Flags.Command return require("cmd.cosmic.help.sandbox") end,
   agent = function(): Flags.Command return require("cmd.cosmic.help.agent") end,

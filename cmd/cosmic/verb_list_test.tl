@@ -21,7 +21,7 @@ Test.policy{
 --- The verbs that run code -- a file, a chunk, `--version` -- which no
 --- module of the list holds, and `help`, which cmd/cosmic/dispatch.tl holds
 --- itself: the verbs [`Cli.groups`] names that the list has not.
-local before <const> = { "run", "standalone", "eval", "version" }
+local before <const> = { "run", "standalone", "chunk", "version" }
 local after <const> = { "help" }
 
 local function test_every_listed_module_has_its_spec()

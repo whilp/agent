@@ -24,7 +24,7 @@ local record verb_cases
 end
 
 --- The verbs held to no pass, fail and refusal cases, each with its reason:
---- - `run`, `standalone` and `eval`, whose words after the file are the
+--- - `run`, `standalone` and `chunk` (`-e`), whose words after the file are the
 ---   program's own, so no option or argument is theirs to refuse, and
 ---   whose output is the program's;
 --- - `version`, whose one line is all it prints
@@ -36,7 +36,7 @@ end
 verb_cases.passthrough = {
   run = "the words after the file are its program's argv",
   standalone = "the words after the file are its program's argv",
-  eval = "the words after the chunk are its `...`",
+  chunk = "the words after the chunk are its `...`",
   version = "it prints one line and no summary",
 }
 for _, spec in ipairs(verb_list.specs()) do

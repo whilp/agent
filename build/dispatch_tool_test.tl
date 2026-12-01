@@ -104,10 +104,8 @@ local function ran(tmp: string, words: {string}): Child.Result
   return (assert(Child.run(started.argv, started.options)))
 end
 
---- `eval`, `version` and `run` are verbs as `cosmic help` lists them, each the same as its short form.
-local function test_eval_version_and_run_are_typed_by_their_names(tmp: string)
-  local e = ran(tmp, { "eval", 'print(...) return 3', "a" })
-  assert(e.code == 3 and e.stdout == "a\n", tostring(e.code) .. tostring(e.stdout) .. tostring(e.stderr))
+--- `version` and `run` are verbs as `cosmic help` lists them, each the same as its short form.
+local function test_version_and_run_are_typed_by_their_names(tmp: string)
   local named, short = ran(tmp, { "version" }), ran(tmp, { "--version" })
   assert(named.code == 0 and named.stdout == short.stdout and (named.stdout or ""):find("^cosmic %x+\n$") ~= nil,
     tostring(named.stdout) .. tostring(named.stderr))

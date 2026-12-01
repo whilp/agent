@@ -34,7 +34,7 @@ local log = logger.log
 --- The verbs spelled as options, by that spelling.
 local as_option: {string:string} = {
   ["--standalone"] = "standalone",
-  ["-e"] = "eval",
+  ["-e"] = "chunk",
   ["--version"] = "version",
 }
 
@@ -1270,14 +1270,14 @@ function Dispatch.main(argv: {string}): integer
   if word == "--profile" then
     return profiled(argv, Dispatch.main)
   end
-  -- `run`, `eval` and `version` name the pages `cosmic help run`, `help eval` and `help version`, so each word is
-  -- taken as its page's short form: `eval` as `-e`, `version` as `--version` and `run <file>` as `<file>`.
+  -- `run` and `version` name the pages `cosmic help run` and `help version`, so each word is taken as its page's
+  -- short form: `version` as `--version` and `run <file>` as `<file>`. `-e`'s page is `help chunk`.
   local second_word = argv[2]
-  if (word == "run" or word == "eval" or word == "-e") and (second_word == "--help" or second_word == "-h") then
-    return Dispatch.main({ "help", if word == "run" then "run" else "eval" end })
+  if (word == "run" or word == "-e") and (second_word == "--help" or second_word == "-h") then
+    return Dispatch.main({ "help", if word == "run" then "run" else "chunk" end })
   end
-  if word == "eval" or word == "version" then
-    local spelled: mut {string} = { if word == "eval" then "-e" else "--version" end }
+  if word == "version" then
+    local spelled: mut {string} = { "--version" }
     for slot = 2, #argv do
       spelled[#spelled + 1] = argv[slot]
     end
