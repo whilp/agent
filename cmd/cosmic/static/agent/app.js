@@ -115,16 +115,22 @@ const vv = window.visualViewport;
 let tallest = 0;
 function fit() {
   if (vv && box.value) grow(); // the line's cap follows the keyboard
-  if (vv) {
-    const root = document.documentElement.style;
+  // The body follows the visual viewport only while a field has the focus (the keyboard can be up). Otherwise it is
+  // the stylesheet's 100dvh: iOS (the home-screen app most) sends no resize as the keyboard goes, or reports a short
+  // viewport for a moment as the page opens, and a height kept from then left the composer far above the bottom.
+  const typing = !!document.activeElement && document.activeElement.matches("textarea, input");
+  const root = document.documentElement.style;
+  if (vv && typing) {
     document.body.style.height = Math.round(vv.height) + "px";
     root.setProperty("--vvh", Math.round(vv.height) + "px");
+  } else {
+    document.body.style.removeProperty("height");
+    root.removeProperty("--vvh");
   }
   if (scrollY) scrollTo(0, 0);
   document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
   // With the keyboard up there is no home indicator under the composer, so no inset under it. iOS may shrink
   // innerHeight with the keyboard too, so the test is against the tallest the viewport has been.
-  const typing = document.activeElement && document.activeElement.matches("textarea, input");
   if (vv) tallest = typing ? Math.max(tallest, Math.round(vv.height)) : Math.round(vv.height);
   document.documentElement.classList.toggle("kb", !!vv && Math.max(tallest, innerHeight) - vv.height > 120);
   if (stuck) scroller.scrollTop = scroller.scrollHeight;
@@ -134,6 +140,9 @@ function fit() {
 if (vv) vv.addEventListener("resize", fit);
 addEventListener("resize", fit);
 new ResizeObserver(fit).observe(form);
+// The keyboard going: fit once the focus has left, and again once its animation is done.
+document.addEventListener("focusout", () => { setTimeout(fit, 0); setTimeout(fit, 400); });
+document.addEventListener("focusin", () => setTimeout(fit, 0));
 
 // A swipe on what does not scroll (the header, the composer's bar, a short composer) must not drag
 // the whole page: iOS would rubber-band it, and the page would bob while the viewport settles.

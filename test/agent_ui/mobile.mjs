@@ -59,6 +59,8 @@ function iosKeyboard() {
   Object.defineProperty(fake, "height", { get: () => real.height - kb });
   real.addEventListener("resize", () => fake.dispatchEvent(new Event("resize")));
   window.__kb = (px) => { kb = px; fake.dispatchEvent(new Event("resize")); };
+  // iOS, the home-screen app most, may send no resize as the keyboard goes.
+  window.__kbQuiet = (px) => { kb = px; };
   Object.defineProperty(window, "visualViewport", { get: () => fake });
 }
 // Where the iOS keyboard's top is: the keys and the form-accessory bar over them (about 0.45 of an iPhone's height
@@ -119,6 +121,14 @@ async function keyboardUp(p, dev, shot) {
   await p.evaluate(() => window.__kb(0));
   await p.evaluate(() => document.getElementById("text").blur());
   await p.waitForTimeout(100);
+  // The keyboard goes with no resize: once the line lets go of its focus, the composer is back at the bottom.
+  await p.tap("#text");
+  await p.evaluate((px) => window.__kb(px), kbHeight(dev));
+  await p.waitForTimeout(100);
+  await p.evaluate(() => { window.__kbQuiet(0); document.getElementById("text").blur(); });
+  await p.waitForTimeout(500);
+  const low = await p.evaluate(() => ({ bottom: document.getElementById("form").getBoundingClientRect().bottom, vh: innerHeight }));
+  check(Math.abs(low.bottom - low.vh) <= 1, `the keyboard gone with no resize: the composer is at the bottom (${Math.round(low.bottom)} of ${low.vh})`);
 }
 
 // iOS takes a tap on something whose hover shows more (a :hover rule that turns an element on, a handler that adds one)
