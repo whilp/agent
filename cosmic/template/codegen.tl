@@ -635,22 +635,37 @@ function Codegen.generate(template: types.Template): string
     table.concat(body) .. "\n"
 end
 
---- Teal source for `template`, a template given to [`Template.text`] ([`Parse.inline`]): a function literal of one
---- parameter, dot, which the checker takes the type of from where it stands, returning the text. Its requires and
---- helpers are locals of its body, and line N of the template is line N of the source, as in [`Codegen.generate`].
---- @param template types.Template The tree of a `text` template with no header and no `{{define}}`
+--- Teal source for `template`, a template given to [`Template.text`] or [`cosmic.template.html`] ([`Parse.inline`]): a
+--- function literal of one parameter, dot, which the checker takes the type of from where it stands, returning the
+--- text. Its requires and helpers are locals of its body, and line N of the template is line N of the source, as in
+--- [`Codegen.generate`]. An `html` template's text is its markup, each slot escaped for its place; the function
+--- returns it as a string, which [`cosmic.template.html`]'s `fill` makes the `SafeHtml` (the return type cannot name a local of
+--- the body).
+--- @param template types.Template The tree of a template with no header and no `{{define}}`, its slots' places set
 --- @return string A function literal, `function(d): string ... end`
 function Codegen.inline(template: types.Template): string
-  local g: Gen = { pieces = {}, patched = {}, line = 1, started = false, mode = "text",
+  local g: Gen = { pieces = {}, patched = {}, line = 1, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,
     tested = false, dots = 0, root = { name = "d", used = false }, vars = {}, bound = {}, defines = {} }
+  if template.mode == "html" then
+    g.html = value_alias(g, "cosmic.html")
+  end
   emit(g, template.body, g.root)
   to_line(g, template.lines)
   put(g, "return table.concat(parts) end")
   local head: mut {string} = { "function(" .. (if g.root.used then "d" else "_" end) .. "): string" }
+  -- An html template names cosmic.html in its helpers and conditions; one with neither (no slot, no `if`) needs it not.
+  local body: mut {string} = {}
+  for i, piece in ipairs(g.pieces) do
+    body[#body + 1] = g.patched[i] or piece
+  end
+  local written = table.concat(body)
+  local bare = template.mode == "html" and next(g.helpers) == nil and not written:find(g.html .. ".", 1, true)
   for _, path in ipairs(g.imports.order) do
     local alias = assert(g.imports.alias_of[path], "alias_for names every path it orders")
-    head[#head + 1] = "local " .. alias .. " = require(\"" .. path .. "\")"
+    if not (bare and path == "cosmic.html") then
+      head[#head + 1] = "local " .. alias .. " = require(\"" .. path .. "\")"
+    end
   end
   if g.staged then
     head[#head + 1] = "local function _one<T>(v: T): T return v end"
@@ -664,11 +679,7 @@ function Codegen.inline(template: types.Template): string
     end
   end
   head[#head + 1] = PIECES
-  local body: mut {string} = {}
-  for i, piece in ipairs(g.pieces) do
-    body[#body + 1] = g.patched[i] or piece
-  end
-  return table.concat(head, " ") .. " " .. table.concat(body)
+  return table.concat(head, " ") .. " " .. written
 end
 
 return Codegen
