@@ -122,8 +122,10 @@ function Children.new(d: Children.Deps): Children.Pool
   --- The pump of a session's lines to its lane, until it ends; the server stays.
   local function child_pump(running: Child.Handle, lane: Children.Feed)
     local why, _, _ = Children.read_out(running, function(line: string)
-      lane.feed(line)
-      hand_on(line)
+      Events.guarded(d.events, "child line", lane.session(), function()
+        lane.feed(line)
+        hand_on(line)
+      end)
     end, function() tells[lane.session()] = nil end)
     Events.note(d.events, "rpc", "child_exit", nil, lane.session(), { why = why })
     lane.finish(why)
@@ -398,7 +400,9 @@ function Children.new(d: Children.Deps): Children.Pool
   hand_on = function(line: string)
     if line:find('"spawn"', 1, true) == nil and line:find('"tell"', 1, true) == nil then return end
     local kind = Children.kind_of(line)
-    if kind == "spawn" or kind == "tell" then Poll.spawn(function() asked(line) end) end
+    if kind == "spawn" or kind == "tell" then
+      Poll.spawn(function() Events.guarded(d.events, kind, nil, function() asked(line) end) end)
+    end
   end
 
   return {

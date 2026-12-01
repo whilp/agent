@@ -261,6 +261,17 @@ function Events.note(store: Events.Store?, kind: string, name: string, ms?: numb
     session = session, data = text })
 end
 
+--- Runs `fn`, and keeps what it raises as an `error` event named `name` (of `session` where given) in place of
+--- raising it on: a task of serve that raises would stop every other ([`Poll.run`] raises a task's error again), so
+--- each line serve reads and each task it starts for one runs so. Whether `fn` returned.
+function Events.guarded(store: Events.Store?, name: string, session: integer?, fn: function()): boolean
+  local ok, raised = pcall(fn)
+  if ok then return true end
+  local why = tostring(raised)
+  Events.note(store, "error", name, nil, session, { why = why })
+  return false
+end
+
 local function safe_page(given?: Json.Value): string
   local text = Json.string_of(given)
   if text == nil or text:match("^[%w_-]+$") == nil or #text > 32 then return "" end

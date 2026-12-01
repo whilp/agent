@@ -237,7 +237,7 @@ function Serve.main(setup: Serve.Setup): integer
   -- them, so a restart is not held up to the longest of their sleeps (2 s, the events').
   local tickers: mut {Poll.Task} = {}
   local function tick(fn: function())
-    local task = Poll.spawn(fn)
+    local task = Poll.spawn(function() Events.guarded(setup.events, "timer", nil, fn) end)
     tickers[#tickers + 1] = task
   end
   local function halt(at: Net.Server)
@@ -256,11 +256,13 @@ function Serve.main(setup: Serve.Setup): integer
   --- The pump of the child's lines to `built`, until it ends; then the server goes too.
   local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
     local why, result, cut = Children.read_out(running, function(line: string)
-      built.feed(line)
       if line:find('"end"', 1, true) ~= nil and Children.kind_of(line) == "end" then
         busy = false
       end
-      hand_on(line)
+      Events.guarded(setup.events, "root line", nil, function()
+        built.feed(line)
+        hand_on(line)
+      end)
     end)
     over = true
     Events.note(setup.events, if signalled ~= nil then "rpc" else "rpc_exit" end, "root", nil, nil,

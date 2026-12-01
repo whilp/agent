@@ -93,3 +93,15 @@ local function test_the_json_of_the_latest_events()
   local first = assert(Json.object_of(list[1]))
   assert(first["kind"] == "rpc" and Json.object_of(first["data"])!["root"] == true)
 end
+
+local function test_a_raise_in_a_guarded_task_is_kept_as_an_error_event()
+  local s = store()
+  local ran = false
+  assert(Events.guarded(s, "child line", 3, function() ran = true end) and ran)
+  assert(not Events.guarded(s, "child line", 3, function() error("bad line") end))
+  local e = assert(Events.recent(s, 1, "error")[1])
+  assert(e.name == "child line" and e.session == 3, e.name)
+  assert((e.data or ""):find("bad line", 1, true) ~= nil, e.data)
+  -- With no store it still does not raise.
+  assert(not Events.guarded(nil, "timer", nil, function() error("x") end))
+end
