@@ -529,8 +529,8 @@ local function assistant_items(object: {string: Json.Value}, message: {string: J
   if text ~= "" then
     local kept = Json.string_of(object["html"])
     local md = if kept ~= nil and kept ~= "" then Html.trust(kept) else Markdown.html(text) end
-    local said = Markup.html('<div class="msg assistant md">{{.}}</div>', Highlight.markdown(md))
-    items[#items + 1] = { html = drawn(View.stamp(Html.raw(said), at or 0)), run = false, id = "", box = "", failed = false,
+    local said = Markup.html('<div class="msg assistant md">{{.ts}}{{.md}}</div>', { ts = View.ts(at or 0), md = Highlight.markdown(md) })
+    items[#items + 1] = { html = said, run = false, id = "", box = "", failed = false,
       done = false, hint = "" }
   end
   local blocks = Json.array_of(message["content"])
@@ -757,16 +757,15 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
       -- What the user sent while the model worked rides after the results (a steer): shown here, where the model reads it.
       local steered = words(message["content"])
       if steered:match("%S") ~= nil then
-        local bubble = View.user(steered, pictures_of(message["content"], state.facts.session), state.shown)
-        bubble = bubble:gsub('<div class="msg user"', '<div class="msg user steer"', 1)
-        results[#results + 1] = drawn(View.stamp(bubble, state.now))
+        results[#results + 1] = drawn(View.user(steered, pictures_of(message["content"], state.facts.session), state.shown,
+          { steer = true, at = state.now }))
       end
       return log(concat(results))
     end
     state.open = 0
     state.replied = false
-    local said = View.stamp(View.turn(View.user(words(message["content"]), pictures_of(message["content"], state.facts.session), state.shown),
-      'data-turn="' .. tostring(state.facts.prompts) .. '"'), state.now)
+    local said = View.user(words(message["content"]), pictures_of(message["content"], state.facts.session), state.shown,
+      { turn = state.facts.prompts, at = state.now })
     -- That prompt named the calls before it: the next one names its own.
     for call in pairs(state.shown) do
       state.shown[call] = nil
@@ -903,9 +902,8 @@ local function history_items(id: integer, messages: {Json.Value}, kept_html: {Js
         if #boxes > 0 and at > 0 and text == "" and pics == "" then group.ended = at end
         if text ~= "" or pics ~= "" then
           flush()
-          local turn = View.turn(View.user(text, pics), 'data-session="' .. tostring(id) .. '" data-seq="' .. tostring(i) .. '"')
-          local stamped = drawn(View.stamp(turn, at))
-          rows[#rows + 1] = stamped
+          local said = drawn(View.user(text, pics, nil, { session = id, seq = i, at = at }))
+          rows[#rows + 1] = said
         end
       end
     end

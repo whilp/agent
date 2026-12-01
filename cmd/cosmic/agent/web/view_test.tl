@@ -632,7 +632,7 @@ local function test_a_prompt_leaves_out_the_calls_shown_as_rows()
 end
 
 local function test_a_turn_with_calls_before_it_marks_the_prompt()
-  local html = View.turn(View.user("[you ran /go 7]\nhello"), 'data-seq="3"')
+  local html = View.user("[you ran /go 7]\nhello", nil, nil, { seq = 3 })
   assert(html:find('<div class="msg user" data-seq="3">hello</div>', 1, true) ~= nil, html)
 end
 
@@ -696,7 +696,7 @@ local function test_history_stamps_each_message_with_its_kept_time()
   assert(html:find('data-seq="1"><time class="ts" datetime="2026-11-29T22:19:00Z"></time>hi', 1, true) ~= nil, html)
   assert(html:find('<div class="msg assistant md"><time class="ts" datetime="2026-11-29T22:20:00Z"></time>', 1, true) ~= nil, html)
   assert(select(2, html:gsub("<time ", "")) == 2, "a message with no time has no stamp")
-  local report = View.stamp(View.user("[child #9 · lint] finished its turn. Its last words:\n\nall good"), 1795990740)
+  local report = View.user("[child #9 · lint] finished its turn. Its last words:\n\nall good", nil, nil, { at = 1795990740 })
   assert(report:find("<summary><time ", 1, true) ~= nil, report)
 end
 

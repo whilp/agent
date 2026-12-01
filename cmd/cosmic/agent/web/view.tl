@@ -192,9 +192,18 @@ local record View
 
   --- A state for a live session that has shown nothing yet.
   new: function(facts?: Facts): View.State
-  --- `html` with a stamp for Unix time `at` (seconds) in its first message: an empty `<time class="ts">` the page
-  --- fills in and shows on hover, on the marked prompt, or always after /time. Left as it is for `at` 0 or no message.
-  stamp: function(html: string, at: integer): string
+  --- A stamp for Unix time `at` (seconds): an empty `<time class="ts">` the page fills in and shows on hover, on the
+  --- marked prompt, or always after /time. Nothing for `at` 0.
+  ts: function(at: integer): Html.SafeHtml
+  --- What marks a person's message where the log draws it: its stamp (`at`, Unix seconds), and on a prompt's own box
+  --- (not a peer's message or a report) the attributes the page reads, and whether it was a steer.
+  record Mark
+    at?: integer
+    turn?: integer
+    session?: integer
+    seq?: integer
+    steer?: boolean
+  end
   --- The settings dialog's forms, with `note` over them. The one named `at` (a key's name) is marked for the page
   --- to scroll to.
   --- A service as /connect shows it.
@@ -267,11 +276,10 @@ local record View
   project_line: function(name: string): string
   --- A person's message, escaped; a child session's report to the root ("[child #9 · task] finished its turn. Its
   --- last words:" and them, as serve sends it) is a card that folds: its first line, and its words as markdown.
-  user: function(text: string, pictures?: string, shown?: {string: boolean}): string
-  --- A child session's report as one line ("#9 count · done" and the gist of its words) that folds open to them.
-  report: function(head: string, rest: string): string
-  --- A person's prompt as `user` draws it, with `attrs` on its box; a peer's message or a report is left as it is.
-  turn: function(html: string, attrs: string): string
+  user: function(text: string, pictures?: string, shown?: {string: boolean}, mark?: View.Mark): string
+  --- A child session's report as one line ("#9 count · done" and the gist of its words) that folds open to them,
+  --- stamped at `at` (Unix seconds).
+  report: function(head: string, rest: string, at?: integer): string
   --- `text` escaped for HTML, as markup that may be joined to the page's.
   escape: function(text: string): string
   --- A row's name as the page shows it: its ref ("web/2"), else "#" and its unique id.
@@ -328,7 +336,6 @@ end
 function View.escape(text: string): string
   return Html.raw(Html.escape(text))
 end
-local esc = View.escape
 
 function View.ref_of(r: View.Row): string
   return r.ref or "#" .. tostring(r.id)
@@ -350,7 +357,13 @@ local function md_body(words: string): Html.SafeHtml
 end
 
 --- A person's message: see [`View.user`].
-local function user_html(text: string, pictures?: string, shown?: {string: boolean}): Html.SafeHtml
+local function user_html(text: string, pictures?: string, shown?: {string: boolean}, mark?: View.Mark): Html.SafeHtml
+  local m: View.Mark = mark or {}
+  local ts = View.ts(m.at or 0)
+  -- The prompt's own box: its stamp, and the attributes the page reads.
+  local box = { steer = m.steer == true, turn = if m.turn ~= nil then tostring(m.turn) else nil end,
+    session = if m.session ~= nil then tostring(m.session) else nil end,
+    seq = if m.seq ~= nil then tostring(m.seq) else nil end, ts = ts }
   -- The reader's local time, which serve adds last for the session ("[sent Sun 2026-11-29 16:17 PST, ...]"): the
   -- stamp shows it already.
   text = text:gsub("\n\n%[sent [^\n%]]*%]$", "")
@@ -369,15 +382,16 @@ local function user_html(text: string, pictures?: string, shown?: {string: boole
     return Markup.html('<details class="runs calls by-user"><summary><span class="gs user"><span class="st">›</span>\z
       <span class="name">{{.name}}</span></span></summary><div class="runbody">{{range .calls}}<p class="call ran">{{.}}</p>\z
       {{end}}</div></details>{{.rest}}',
-      { name = View.actions_name(#calls, true), calls = calls, rest = user_html(left, pictures) })
+      { name = View.actions_name(#calls, true), calls = calls, rest = user_html(left, pictures, nil, mark) })
   end
-  if left ~= text then return user_html(left, pictures) end
+  if left ~= text then return user_html(left, pictures, nil, mark) end
   -- The page's start of a role's session ("[begin]", as /tutorial sends it): the session looks empty until it answers.
   if text == "[begin]" then return Html.escape("") end
   if pictures ~= nil and pictures ~= "" then
     -- The pictures are View.pictures_of's markup.
-    return Markup.html('<div class="msg user">{{.pics}}{{with .text}}<div class="said">{{.}}</div>{{end}}</div>',
-      { pics = Html.trust(pictures), text = text })
+    return Markup.html('<div class="msg user{{if .box.steer}} steer{{end}}"{{with .box.turn}} data-turn="{{.}}"{{end}}\z
+      {{with .box.session}} data-session="{{.}}"{{end}}{{with .box.seq}} data-seq="{{.}}"{{end}}>{{.box.ts}}{{.pics}}{{with .text}}<div class="said">{{.}}</div>{{end}}</div>',
+      { box = box, pics = Html.trust(pictures), text = text })
   end
   -- A message from another session of the tree (Host.session_send): a shut row like a group of actions, "Message from
   -- #9"; its words show when it is opened.
@@ -385,26 +399,27 @@ local function user_html(text: string, pictures?: string, shown?: {string: boole
   if from ~= nil and said ~= nil then
     -- An older message names its sender by its unique id ("#9"); a newer one by its ref ("web/2").
     local sender = if from:find("/", 1, true) ~= nil then from else "#" .. from end
-    return Markup.html('<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span>\z
+    return Markup.html('<details class="runs msg peer"><summary>{{.ts}}<span class="gs peer"><span class="st">←</span>\z
       <span class="name">Message from {{.sender}}</span></span></summary>{{.body}}</details>',
-      { sender = sender, body = md_body(said) })
+      { ts = ts, sender = sender, body = md_body(said) })
   end
   local head, rest = text:match("^(%[child #%d+[^\n]*)\n\n(.*)$")
   if head == nil and text:match("^%[child #%d+") ~= nil and text:find("\n", 1, true) == nil then
     head, rest = text, ""
   end
   if head == nil or rest == nil then
-    return Markup.html('<div class="msg user">{{.}}</div>', text)
+    return Markup.html('<div class="msg user{{if .box.steer}} steer{{end}}"{{with .box.turn}} data-turn="{{.}}"{{end}}\z
+      {{with .box.session}} data-session="{{.}}"{{end}}{{with .box.seq}} data-seq="{{.}}"{{end}}>{{.box.ts}}{{.text}}</div>', { box = box, text = text })
   end
-  return Html.trust(View.report(head, rest))
+  return Html.trust(View.report(head, rest, m.at))
 end
 
-function View.user(text: string, pictures?: string, shown?: {string: boolean}): string
-  return Html.raw(user_html(text, pictures, shown))
+function View.user(text: string, pictures?: string, shown?: {string: boolean}, mark?: View.Mark): string
+  return Html.raw(user_html(text, pictures, shown, mark))
 end
 
 --- `head` is "[child #9 · count] finished its turn. Its last words:" (or "[child #9] ended its turn early: why").
-function View.report(head: string, rest: string): string
+function View.report(head: string, rest: string, at?: integer): string
   local id, name, what = head:match("^%[child #(%d+) · (.-)%] (.*)$")
   if id == nil then
     id, what = head:match("^%[child #(%d+)%] (.*)$")
@@ -420,38 +435,16 @@ function View.report(head: string, rest: string): string
   end
   state = state:gsub(" Its last words:$", "")
   -- A shut row like a group of actions: who, its task and how it ended; its words show when it is opened.
-  return Html.raw(Markup.html('<details class="runs msg report{{if .bad}} bad{{end}}"><summary><span class="gs {{.class}}">\z
+  return Html.raw(Markup.html('<details class="runs msg report{{if .bad}} bad{{end}}"><summary>{{.ts}}<span class="gs {{.class}}">\z
     <span class="st">{{.st}}</span><span class="name">Report from #{{.id}}</span>{{with .name}}<span class="task">{{.}}</span>\z
     {{end}}<span class="state">{{.state}}</span></span></summary>{{.body}}</details>',
-    { bad = not ok, class = if ok then "ok" else "bad" end, st = if ok then "✓" else "✗" end, id = id or "?", name = name or "",
+    { ts = View.ts(at or 0), bad = not ok, class = if ok then "ok" else "bad" end, st = if ok then "✓" else "✗" end, id = id or "?", name = name or "",
       state = state, body = if rest ~= "" then md_body(rest) else Html.escape("") end }))
 end
 
-function View.turn(html: string, attrs: string): string
-  -- The calls ran before a prompt come first ([`View.user`]): the prompt's own div takes the attributes.
-  local at = 1
-  if html:sub(1, 26) == '<details class="runs calls' then
-    at = html:find('<div class="msg user"', 1, true) or 1
-  end
-  if html:sub(at, at + 20) ~= '<div class="msg user"' then return html end
-  return html:sub(1, at - 1) .. '<div class="msg user" ' .. attrs .. html:sub(at + 21)
-end
-
-function View.stamp(html: string, at: integer): string
-  if at <= 0 then return html end
-  local from = html:find('<div class="msg ', 1, true)
-  -- A report or another session's message is a shut row ("runs msg"): its stamp goes in the row.
-  local report = html:find('<details class="msg ', 1, true) or html:find('<details class="runs msg ', 1, true)
-  local close: integer? = nil
-  if report ~= nil and (from == nil or report < from) then
-    local _, e = html:find("<summary>", report, true)
-    close = e
-  elseif from ~= nil then
-    close = html:find(">", from, true)
-  end
-  if close == nil then return html end
-  local tag = '<time class="ts" datetime="' .. Time.format_rfc3339(at * 1000000000) .. '"></time>'
-  return html:sub(1, close) .. tag .. html:sub(close + 1)
+function View.ts(at: integer): Html.SafeHtml
+  if at <= 0 then return Html.escape("") end
+  return Markup.html('<time class="ts" datetime="{{.}}"></time>', Time.format_rfc3339(at * 1000000000))
 end
 
 View.cut = String.cut
@@ -704,7 +697,8 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
   end
   local function sref_chip(id: integer, shown: string): string
     local href = if id == root then "/" elseif refs ~= nil and refs.url ~= nil then refs.url(id) else "/s/" .. tostring(id) end
-    return '<a class="sref" href="' .. href .. '" title="session ' .. esc(shown) .. '">' .. esc(shown) .. "</a>"
+    return Html.raw(Markup.html('<a class="sref" href="{{.href}}" title="session {{.shown}}">{{.shown}}</a>',
+      { href = href, shown = shown }))
   end
   local out: mut {string} = {}
   local skip = 0
@@ -745,14 +739,15 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
       return "\1" .. tostring(#held) .. "\1"
     end
     local held_text = t:gsub("([Pp]roposal) #(%d+)", function(word: string, digits: string): string
-      return hold('<a class="pref" href="#proposal-' .. digits .. '">' .. word .. " #" .. digits .. "</a>")
+      return hold(Html.raw(Markup.html('<a class="pref" href="#proposal-{{.digits}}">{{.word}} #{{.digits}}</a>',
+        { word = word, digits = digits })))
     end)
     if project ~= nil then
       held_text = held_text:gsub("([Pp]roject) (%d+)", function(word: string, digits: string): string
         local name = project(math.tointeger(tonumber(digits)) or 0)
         if name == nil or name == "" then return word .. " " .. digits end
-        return hold('<a class="pjref" href="/p/' .. digits .. '" title="' .. word .. " " .. digits .. '">' ..
-            esc(name) .. "</a>")
+        return hold(Html.raw(Markup.html('<a class="pjref" href="/p/{{.digits}}" title="{{.word}} {{.digits}}">{{.name}}</a>',
+          { word = word, digits = digits, name = name })))
       end)
     end
     local chipped = sessions(held_text)
@@ -775,8 +770,9 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
     if id ~= nil and known(id) then
       local shown = if ref ~= nil then ref(id) else nil end
       local url = if refs ~= nil then refs.url else nil end
-      tag = '<a class="sref" href="' .. (if id == root then "/" elseif url ~= nil then url(id) else "/s/" .. tostring(id) end) .. '" title="session ' ..
-        esc(shown or "#" .. tostring(id)) .. '">'
+      tag = Html.raw(Markup.html('<a class="sref" href="{{.href}}" title="session {{.shown}}">',
+        { href = if id == root then "/" elseif url ~= nil then url(id) else "/s/" .. tostring(id) end,
+          shown = shown or "#" .. tostring(id) }))
     end
     in_sid = tag:find('^<span class="sid') ~= nil
     local ending, name = tag:match("^<(/?)([%w]+)")
