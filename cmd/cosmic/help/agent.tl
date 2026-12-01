@@ -242,6 +242,7 @@ local function serve_spec(): mut {string: Flags.Option}
   spec["--tailscaled"] = { value = "dir", about = "with --supervise: keep the container's own tailscaled (<dir>/bin/tailscaled, state in <dir>/state) up in userspace networking, for --reach tailnet" }
   spec["--user"] = { value = "uid:gid", about = "with --supervise, run as root (a container's first process): unmask /proc for the sandbox, then run serve as this user, with no capabilities" }
   spec["--url"] = { about = "print the sign-in URL of the server at --port, and exit" }
+  spec["--lines"] = { about = "print, as JSON, the command lines serve would start the meta session ({meta}) and each other session ({child}) with, and exit" }
   spec["--new-token"] = { about = "with --url: make a new token and cookie, signing every page out when serve starts again" }
   spec["--assets"] = { value = "dir", about = "read the page's files from this directory (cmd/cosmic/static/agent in a checkout), so an edit shows in the browser at once, with no rebuild or restart" }
   spec["--bind"] = { value = "address", about = "the address the port is bound at (default 127.0.0.1; 0.0.0.0 in a container whose port the host publishes)" }

@@ -15,8 +15,9 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Github = require("cosmic.github")
 local GithubDevice = require("cosmic.github_device")
+local Json = require("cosmic.json")
 local Library = require("cmd.cosmic.agent.web.library")
-local Meta = require("cmd.cosmic.agent.meta")
+local Lines = require("cmd.cosmic.agent.lines")
 local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local type Serve = require("cmd.cosmic.agent.web.serve")
@@ -42,15 +43,7 @@ local github_user = Base.github_user
 
 --- `serve`: the page of one rpc session ([`cmd.cosmic.agent.web.serve`]). The session is
 --- the `rpc` of this command line without `--port`, run as a child, so it is held
---- to the sandbox the line names, as any rpc is.
---- The options of `serve` alone, which its rpc child is not given.
-local SERVE_ONLY <const>: {string: boolean} = { ["--port"] = true, ["--origin"] = true, ["--socket"] = true, ["--login"] = true, ["--open"] = true, ["--bind"] = true, ["--assets"] = true, ["--restart-file"] = true, ["--releases"] = true,
-  ["--manager"] = true, ["--reach"] = true, ["--url"] = true, ["--new-token"] = true, ["--supervise"] = true,
-  ["--tailscaled"] = true, ["--user"] = true }
-
---- Of [`SERVE_ONLY`], the options that take no value.
-local SERVE_BARE <const>: {string: boolean} = { ["--open"] = true, ["--manager"] = true, ["--url"] = true, ["--new-token"] = true,
-  ["--supervise"] = true }
+--- to the sandbox the line names, as any rpc is ([`cmd.cosmic.agent.lines`]).
 
 --- A new secret: 24 random bytes as base64url.
 local function new_secret(): string
@@ -97,6 +90,33 @@ end
 --- network, no programs, no code of its own to load, no more paths or targets than the working directory.
 local MANAGER: Config.Settings = { sandbox = "read", network = false, commands = false, modules = "none", connect = {}, grants = {} }
 
+--- The lines serve starts its sessions with ([`cmd.cosmic.agent.lines`]): the meta session's (the one the working
+--- directory has, else a new one) and the line each other session starts from. Nil and why where there are none.
+local function lines_of(r: Run, got: Flags.Parsed, argv: {string}): {string}?, {string}?, string
+  local program, missing = Proc.executable()
+  if program == nil then return nil, nil, "this program: " .. tostring(missing) end
+  local made = Lines.from_serve(program, argv)
+  local command, child = made.root, made.child
+  -- A session manager's root is held tight: it reads (the sandbox read, no network, no programs, no code of its own
+  -- but Host's) and manages the other sessions; the children keep the flags above, which the user gave.
+  if got.set["--manager"] == true then
+    local tight: mut {string} = {}
+    for _, word in ipairs(Config.apply(command, MANAGER)) do
+      tight[#tight + 1] = word
+    end
+    command = tight
+  end
+  -- The first session is the directory's meta session ([`cmd.cosmic.agent.meta`]): the one its role marks, else the
+  -- newest (the root of a serve before sessions were siblings), else a new one, which its role marks.
+  local here_db, here_why = store(r)
+  if here_db == nil then return nil, nil, here_why end
+  local meta, meta_why = Sessions.meta(here_db, cwd(r))
+  if meta == nil and meta_why == "" then meta, meta_why = Sessions.latest(here_db, cwd(r)) end
+  local _, _ = here_db:close()
+  if meta == nil and meta_why ~= "" then return nil, nil, meta_why end
+  return Lines.meta(command, meta), child, ""
+end
+
 function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   if #got.words > 0 then
     r.complain("serve: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "serve" }))
@@ -114,6 +134,16 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
     origin = normal
   end
   if got.set["--url"] == true then return print_url(r, port, got.set["--new-token"] == true) end
+  if got.set["--lines"] == true then
+    -- The lines alone, as JSON, for a program that starts sessions as serve would (`cosmic eval`).
+    local meta_line, child_line, why = lines_of(r, got, argv)
+    if meta_line == nil or child_line == nil then
+      r.complain("serve: --lines: " .. why)
+      return REFUSED
+    end
+    r.io.out(assert(Json.encode({ meta = meta_line, child = child_line })))
+    return 0
+  end
   if got.set["--supervise"] == true then
     -- serve's own line, less --supervise; with a restart file, which a supervised serve exits by to be started again.
     local args: mut {string} = {}
@@ -168,83 +198,11 @@ function ServeCli.serve(r: Run, got: Flags.Parsed, argv: {string}): integer
   end
   if plan.note ~= "" then r.complain(plan.note) end
   origin = plan.origin
-  local program, missing = Proc.executable()
-  if program == nil then
-    r.complain("serve: this program: " .. tostring(missing))
+  local command, child, lines_why = lines_of(r, got, argv)
+  if command == nil or child == nil then
+    r.complain("serve: " .. lines_why)
     return REFUSED
   end
-  local command: mut {string} = { program, "agent", "rpc" }
-  local i = 3
-  while i <= #argv do
-    local word = argv[i] or ""
-    i = i + 1
-    local name = word:match("^(%-%-[%w-]+)=") or word
-    if name == word and SERVE_ONLY[word] == true then
-      if SERVE_BARE[word] ~= true then i = i + 1 end
-    elseif SERVE_ONLY[name] ~= true then
-      command[#command + 1] = word
-    end
-  end
-  -- A child session's command: the root's, less what names the session it goes on with; serve adds --parent.
-  local child: mut {string} = {}
-  local j = 1
-  while j <= #command do
-    local word = command[j] or ""
-    j = j + 1
-    local name = word:match("^(%-%-[%w-]+)=") or word
-    if name == word and (word == "--session" or word == "--parent") then
-      j = j + 1
-    elseif name ~= "--session" and name ~= "--parent" and name ~= "--continue" and name ~= "--fork" and name ~= "--new" then
-      child[#child + 1] = word
-    end
-  end
-  child[#child + 1] = "--new"
-  -- A session manager's root is held tight: it reads (the sandbox read, no network, no programs, no code of its own
-  -- but Host's) and manages the other sessions; the children keep the flags above, which the user gave.
-  if got.set["--manager"] == true then
-    local tight: mut {string} = {}
-    for _, word in ipairs(Config.apply(command, MANAGER)) do
-      tight[#tight + 1] = word
-    end
-    command = tight
-  end
-  -- The first session is the directory's meta session ([`cmd.cosmic.agent.meta`]): the one its role marks, else the
-  -- newest (the root of a serve before sessions were siblings), else a new one, which its role marks.
-  local here_db, here_why = store(r)
-  if here_db == nil then
-    r.complain("serve: " .. here_why)
-    return REFUSED
-  end
-  local meta, meta_why = Sessions.meta(here_db, cwd(r))
-  if meta == nil and meta_why == "" then meta, meta_why = Sessions.latest(here_db, cwd(r)) end
-  local _, _ = here_db:close()
-  if meta == nil and meta_why ~= "" then
-    r.complain("serve: " .. meta_why)
-    return REFUSED
-  end
-  local first: mut {string} = {}
-  local k = 1
-  while k <= #command do
-    local word = command[k] or ""
-    k = k + 1
-    local name = word:match("^(%-%-[%w-]+)=") or word
-    if name == word and (word == "--session" or word == "--role") then
-      k = k + 1
-    elseif name ~= "--session" and name ~= "--continue" and name ~= "--fork" and name ~= "--new" and name ~= "--role" then
-      first[#first + 1] = word
-    end
-  end
-  if meta ~= nil then
-    first[#first + 1] = "--session"
-    first[#first + 1] = tostring(meta)
-  else
-    first[#first + 1] = "--new"
-  end
-  first[#first + 1] = "--role"
-  first[#first + 1] = Meta.NAME
-  command = first
-  -- The meta session's snippets start, message and configure the other sessions, its siblings.
-  command[#command + 1] = "--children"
   local here = cwd(r)
   local Page = require("cmd.cosmic.agent.web.serve")
   -- A GitHub sign-in that waits for its code to be entered: the device code stays here, never on the page.

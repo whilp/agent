@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Config = require("cosmic.agent.config")
 local Events = require("cmd.cosmic.agent.web.events")
+local Lines = require("cmd.cosmic.agent.lines")
 local Protocol = require("cosmic.agent.protocol")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -189,35 +190,13 @@ function Children.new(d: Children.Deps): Children.Pool
       config = kept
     end
     if with ~= nil then config = Config.merge(config, with) end
-    local words: mut {string} = {}
-    for _, word in ipairs(child_command) do
-      if id == nil or word ~= "--new" then words[#words + 1] = word end
-    end
-    local argv: mut {string} = {}
-    for _, word in ipairs(Config.apply(words, config)) do
-      argv[#argv + 1] = word
-    end
-    if id ~= nil then
-      argv[#argv + 1] = "--session"
-      argv[#argv + 1] = tostring(id)
-    end
-    if config.role == META_ROLE then
-      -- A project's meta session: it starts, tells and configures its project's sessions.
-      argv[#argv + 1] = "--children"
-      if id == nil and project ~= nil then
-        argv[#argv + 1] = "--project"
-        argv[#argv + 1] = tostring(project)
-      end
-    else
-      -- A sibling of its project's meta session: it may start sessions, tell them things, and name itself, and asks
-      -- the meta session for a config.
-      local under = if id ~= nil then built.meta_of(id) else parent end
+    -- A sibling of its project's meta session asks that one for a config; a meta session has none above it.
+    local under: integer? = nil
+    if config.role ~= META_ROLE then
+      under = if id ~= nil then built.meta_of(id) else parent end
       if under == 0 then under = built.root() end
-      if under ~= 0 then
-        argv[#argv + 1] = "--root"
-        argv[#argv + 1] = tostring(under)
-      end
     end
+    local argv = Lines.start(child_command, { id = id, config = config, project = project, under = under })
     local running, why = Children.process(argv)
     if running == nil then return nil, why end
     -- An ended process is let go of at the next start, so the list holds the live ones.
