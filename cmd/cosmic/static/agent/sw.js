@@ -7,7 +7,7 @@
 const CACHE = "cosmic-agent-v7";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png",
   "/plex-sans-400.woff2", "/plex-sans-400i.woff2", "/plex-sans-600.woff2", "/plex-mono-400.woff2", "/plex-mono-600.woff2"];
-const NAMED = ["/app.js", "/composer.js", "/line.js", "/cells.js", "/reveal.js", "/times.js", "/events.js", "/app.css"];
+const NAMED = ["/boot.js", "/app.js", "/composer.js", "/line.js", "/cells.js", "/reveal.js", "/times.js", "/events.js", "/app.css"];
 
 self.addEventListener("install", (ev) => {
   ev.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

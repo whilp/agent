@@ -127,7 +127,7 @@ CREATE INDEX events_kind ON events (kind, name, ts);
 ]]
 
 --- The kinds that are trouble: the summary lists the latest of them.
-local PROBLEMS <const>: {string: boolean} = { error = true, reject = true, csp = true, rpc_exit = true }
+local PROBLEMS <const>: {string: boolean} = { error = true, reject = true, csp = true, rpc_exit = true, boot = true }
 
 --- Milliseconds since the Unix epoch, now.
 function Events.now_ms(): integer

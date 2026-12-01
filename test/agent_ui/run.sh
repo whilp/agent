@@ -20,3 +20,4 @@ node test/agent_ui/playtest.mjs "$url" "${1:-}"
 # the playtest may have restarted the server, which prints a new login URL
 url=$(grep -o 'http://[^ ]*' "$log" | tail -1)
 node test/agent_ui/mobile.mjs "$url" "${1:-}"
+node test/agent_ui/boot.mjs "$url"

@@ -258,17 +258,7 @@
     }).observe(notice, { childList: true });
   }
 
-  // Errors of the page itself.
-  addEventListener("error", (ev) => {
-    if (!(ev instanceof ErrorEvent)) return;
-    track("error", "js", null, { msg: String(ev.message).slice(0, 200), at: (ev.filename || "").split("/").pop() + ":" + ev.lineno });
-  });
-  addEventListener("unhandledrejection", (ev) => {
-    track("reject", "promise", null, { msg: String(ev.reason && ev.reason.message || ev.reason).slice(0, 200) });
-  });
-  document.addEventListener("securitypolicyviolation", (ev) => {
-    track("csp", ev.violatedDirective, null, { blocked: String(ev.blockedURI).slice(0, 120) });
-  });
+  // Errors of the page itself: boot.js reports them, at once.
 
   const ver = (sel, attr) => { const el = document.querySelector(sel); const m = el && /[?&]v=([0-9a-f]+)/.exec(el.getAttribute(attr)); return m ? m[1] : undefined; };
   // The visit: what kind of screen, and how soon the page painted and was ready.
