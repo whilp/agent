@@ -732,7 +732,7 @@ local function test_the_ok_bar_is_the_newest_proposal_waiting()
   local state = View.new()
   local first = LogView.render(state, '{"type":"propose","id":3,"kind":"session","task":"say hi","reason":"to try it"}')[1]!.data
   assert(first:find('<div id="ask" hx-swap-oob="true" data-proposal="3"><span class="okq">OK?</span><span class="asktext"><span class="what">start a session: say hi</span><span class="why">to try it</span></span>', 1, true) ~= nil, first)
-  assert(first:find([[hx-vals='{"cmd":"approve","arg":"3"}'>Run</button>]], 1, true) ~= nil, first)
+  assert(first:find([[hx-vals="{&quot;arg&quot;:&quot;3&quot;,&quot;cmd&quot;:&quot;approve&quot;}">Run</button>]], 1, true) ~= nil, first)
   local second = LogView.render(state, '{"type":"propose","id":4,"kind":"restart"}')[1]!.data
   assert(second:find('data-proposal="4"', 1, true) ~= nil, second)
   -- A restart onto a tool says so, and leaves the tool's long path to the card.

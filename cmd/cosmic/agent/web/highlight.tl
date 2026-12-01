@@ -6,15 +6,18 @@
 --- Teal and Lua are read by the checker's own lexer ([`lang.lexer`]), so the colors follow the
 --- language exactly; a diff by its line marks; JSON and shell by a few patterns. Any other text is
 --- only escaped.
+---
+--- Its functions return [`cosmic.html`] `SafeHtml`: the markup is made here, every piece of text escaped as it is cut
+--- into tokens, so this module is where it is trusted ([`Html.trust`]), once at each function's end.
 
 local Html = require("cosmic.html")
 local Lexer = require("lang.lexer")
 
 local record Highlight
-  code: function(lang: string, text: string): string
-  markdown: function(html: string): string
-  diff_line: function(line: string, lang?: string): string
-  diff_rows: function(lines: {string}, lang?: string): string
+  code: function(lang: string, text: string): Html.SafeHtml
+  markdown: function(html: Html.SafeHtml): Html.SafeHtml
+  diff_line: function(line: string, lang?: string): Html.SafeHtml
+  diff_rows: function(lines: {string}, lang?: string): Html.SafeHtml
   lang_of: function(path: string): string?
 end
 
@@ -79,7 +82,7 @@ local LANG_OF_LINE: mut {string: function(string): string} = { teal = teal }
 --- `<span class="mk">` gutter, then its text and a newline (so the rows copy as the lines). Given a language, the text
 --- after the mark is colored as that language, line by line (so a string or comment that spans lines is colored only
 --- on its first). A line with no mark (a header such as `diff --git`) is a row with no gutter.
-function Highlight.diff_line(line: string, lang?: string): string
+local function diff_line(line: string, lang?: string): string
   local first = line:sub(1, 1)
   if line:sub(1, 2) == "@@" then return '<span class="row hunk">' .. esc(line) .. "\n</span>" end
   local class = if first == "+" then "row add" elseif first == "-" then "row del" else "row" end
@@ -94,12 +97,20 @@ end
 
 --- Rows of a diff (see [`Highlight.diff_line`]) in one block as wide as its widest row, so every row's color
 --- spans the whole block and a long line scrolls rather than wraps.
-function Highlight.diff_rows(lines: {string}, lang?: string): string
+local function diff_rows(lines: {string}, lang?: string): string
   local out: mut {string} = {}
   for _, line in ipairs(lines) do
-    out[#out + 1] = Highlight.diff_line(line, lang)
+    out[#out + 1] = diff_line(line, lang)
   end
   return '<span class="rows">' .. table.concat(out) .. "</span>"
+end
+
+function Highlight.diff_line(line: string, lang?: string): Html.SafeHtml
+  return Html.trust(diff_line(line, lang))
+end
+
+function Highlight.diff_rows(lines: {string}, lang?: string): Html.SafeHtml
+  return Html.trust(diff_rows(lines, lang))
 end
 
 local function diff(text: string): string
@@ -108,7 +119,7 @@ local function diff(text: string): string
     lines[#lines + 1] = line
   end
   if lines[#lines] == "" then lines[#lines] = nil end
-  return Highlight.diff_rows(lines)
+  return diff_rows(lines)
 end
 
 --- JSON: keys, strings, numbers and the three words, by patterns, with all else escaped.
@@ -279,10 +290,14 @@ for name, by in pairs(LANGS) do
 end
 
 --- `text` in language `lang` as highlighted HTML; a language not known is only escaped.
-function Highlight.code(lang: string, text: string): string
+local function code(lang: string, text: string): string
   local by = LANGS[lang:lower()]
   if by == nil then return esc(text) end
   return by(text)
+end
+
+function Highlight.code(lang: string, text: string): Html.SafeHtml
+  return Html.trust(code(lang, text))
 end
 
 LANG_OF_LINE["json"] = json
@@ -310,13 +325,13 @@ end
 
 --- The HTML of a message (as [`cosmic.markdown`] makes it) with each fenced block of a known
 --- language highlighted. A block's text is taken back from its escaped form, so it is the same text.
-function Highlight.markdown(html: string): string
-  return (html:gsub('<code class="language%-([%w_%+%-]+)">(.-)</code>', function(lang: string, inner: string): string
+function Highlight.markdown(html: Html.SafeHtml): Html.SafeHtml
+  return Html.trust((Html.raw(html):gsub('<code class="language%-([%w_%+%-]+)">(.-)</code>', function(lang: string, inner: string): string
     if LANGS[lang:lower()] == nil then
       return '<code class="language-' .. lang .. '">' .. inner .. "</code>"
     end
-    return '<code class="language-' .. lang .. ' hl">' .. Highlight.code(lang, unescape(inner)) .. "</code>"
-  end))
+    return '<code class="language-' .. lang .. ' hl">' .. code(lang, unescape(inner)) .. "</code>"
+  end)))
 end
 
 return Highlight

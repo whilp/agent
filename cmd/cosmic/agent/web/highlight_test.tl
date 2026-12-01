@@ -1,6 +1,17 @@
 --- Syntax highlighting for the page of `cosmic agent serve` ([`cmd.cosmic.agent.web.highlight`]).
 
-local Highlight = require("cmd.cosmic.agent.web.highlight")
+local Html = require("cosmic.html")
+local Markup = require("cmd.cosmic.agent.web.highlight")
+
+--- The module's functions, each giving the markup's text.
+local Highlight = {
+  code = function(lang: string, text: string): string return Html.raw(Markup.code(lang, text)) end,
+  diff_line = function(line: string, lang?: string): string
+    return Html.raw(Markup.diff_line(line, lang))
+  end,
+  markdown = function(html: string): string return Html.raw(Markup.markdown(Html.trust(html))) end,
+  lang_of = Markup.lang_of,
+}
 
 local function test_teal_is_colored_by_the_lexer_and_escaped()
   local html = Highlight.code("teal", 'local s = "<a>" -- a note\nprint(#s, true, Host.read(1.5))')

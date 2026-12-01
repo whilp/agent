@@ -377,7 +377,7 @@ function View.user(text: string, pictures?: string, shown?: {string: boolean}): 
     -- An older message names its sender by its unique id ("#9"); a newer one by its ref ("web/2").
     local sender = if from:find("/", 1, true) ~= nil then from else "#" .. from end
     return '<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span><span class="name">Message from ' ..
-      esc(sender) .. '</span></span></summary><div class="runbody md">' .. Highlight.markdown(Html.raw(Markdown.html(said))) .. "</div></details>"
+      esc(sender) .. '</span></span></summary><div class="runbody md">' .. Html.raw(Highlight.markdown(Markdown.html(said))) .. "</div></details>"
   end
   local head, rest = text:match("^(%[child #%d+[^\n]*)\n\n(.*)$")
   if head == nil and text:match("^%[child #%d+") ~= nil and text:find("\n", 1, true) == nil then
@@ -408,7 +408,7 @@ function View.report(head: string, rest: string): string
     '</span><span class="name">Report from #' .. (id or "?") .. "</span>" ..
     (if name ~= nil and name ~= "" then '<span class="task">' .. esc(name) .. "</span>" else "" end) ..
     '<span class="state">' .. esc(state) .. "</span></span>"
-  local body = if rest ~= "" then '<div class="runbody md">' .. Highlight.markdown(Html.raw(Markdown.html(rest))) .. "</div>" else "" end
+  local body = if rest ~= "" then '<div class="runbody md">' .. Html.raw(Highlight.markdown(Markdown.html(rest))) .. "</div>" else "" end
   return '<details class="runs msg report' .. (if ok then "" else " bad" end) .. '"><summary>' .. summary .. "</summary>" ..
     body .. "</details>"
 end
