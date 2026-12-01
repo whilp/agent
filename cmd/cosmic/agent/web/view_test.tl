@@ -244,7 +244,7 @@ local function test_the_totals_add_up()
   local state = View.new()
   LogView.render(state, '{"type":"request","request":{"model":"m","input_tokens":10,"output_tokens":5,"cost":0.5}}')
   local second = LogView.render(state, '{"type":"request","request":{"input_tokens":1,"output_tokens":0,"cost":0.25}}')
-  local head = '<span id="meta" hx-swap-oob="true" data-effort="" data-model="m" data-name="m" title="16 tokens"><span>16 tok</span><span>$0.7500</span></span>'
+  local head = '<span id="meta" hx-swap-oob="true" data-effort="" data-model="m" data-name="m" title="16 tokens"><span>16 tok</span></span>'
   assert(second[1]!.data:sub(1, #head) == head, second[1]!.data)
 end
 
@@ -522,14 +522,14 @@ local function test_the_header_shows_big_counts_short_and_exact_on_hover()
   local state = View.new()
   state.facts.tokens, state.facts.cost = 16934, 0.5
   local meta = View.meta(state)
-  assert(meta:find('title="16,934 tokens"><span>17 ktok</span><span>$0.5000</span><', 1, true) ~= nil, meta)
+  assert(meta:find('title="16,934 tokens"><span>17 ktok</span><', 1, true) ~= nil, meta)
 end
 
 local function test_the_header_and_the_buttons_follow_the_state()
   local state = View.new()
   assert(View.meta(state):find('data-name=""', 1, true) ~= nil, View.meta(state))
   state.facts.model, state.facts.tokens, state.facts.cost = "m<", 1, 0.5
-  assert(View.meta(state):find('data-model="m&lt;"', 1, true) ~= nil and View.meta(state):find("<span>1 tok</span><span>$0.5000</span>", 1, true) ~= nil, View.meta(state))
+  assert(View.meta(state):find('data-model="m&lt;"', 1, true) ~= nil and View.meta(state):find("<span>1 tok</span></span>", 1, true) ~= nil, View.meta(state))
   local idle = View.actions(state, true)
   assert(idle:find('aria-label="Send"', 1, true) ~= nil and idle:find('id="stop"', 1, true) == nil, idle)
   state.facts.busy = true

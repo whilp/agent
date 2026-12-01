@@ -216,7 +216,19 @@ document.addEventListener("click", (ev) => {
   const b = ev.target instanceof Element ? ev.target.closest("#form button[data-line]") : null;
   if (b) line(b.dataset.line);
 });
-// They sit in the composer bar, on a phone too (the context ring alone there): the header names the session only.
+// The context meter (#st-ctx, the server's) is drawn as Send's round border: its share goes to --ctx on the form, and
+// past the target the ring is red (ctx-warn). #stats itself is hidden.
+function ctxRing() {
+  const ring = $("ring"), meter = $("st-ctx");
+  const pct = ring && meter && !meter.hidden ? parseFloat(ring.getAttribute("stroke-dasharray")) || 0 : 0;
+  form.style.setProperty("--ctx", String(Math.max(0, Math.min(100, pct))));
+  form.classList.toggle("ctx-warn", !!meter && meter.classList.contains("warn"));
+  const send = $("send");
+  if (send && meter && meter.title) send.title = (send.getAttribute("aria-label") || "Send") + " (Enter) · " + meter.title;
+}
+new MutationObserver(ctxRing).observe(stats, { childList: true, subtree: true, attributes: true });
+new MutationObserver(ctxRing).observe(form, { childList: true, subtree: true, attributeFilter: ["id"] });
+ctxRing();
 
 // The connection: a dot in the header, and a reload when the server lost the events we had.
 const link = $("link");

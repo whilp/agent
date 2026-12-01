@@ -249,7 +249,8 @@ async function portrait(name) {
   check(bar.chipText !== "", `the bar names the model ("${bar.chipText}")`);
   await tall(p, "#attach", "the picture button");
   await tall(p, "#model-chip", "the model chip");
-  check(lv.btnBorder === 0 && lv.sendBorder === 0, "the composer buttons have no box");
+  check(lv.btnBorder === 0, "the composer buttons have no box");
+  check(lv.sendBorder > 0 && await p.evaluate(() => getComputedStyle(document.getElementById("send")).borderRadius === "50%"), "Send is round, its border the context ring");
   check(Math.abs(lv.formBottom - lv.vh) <= 1 && lv.vh - lv.fieldBottom <= 8, `the composer sits at the bottom edge, its field ${Math.round(lv.vh - lv.fieldBottom)} px above it`);
 
   // A long turn with wide code: nothing makes the page wider; the block scrolls inside itself.
@@ -370,8 +371,9 @@ async function portrait(name) {
   // The chip names the model plainly; the effort chip lists the efforts and shows the choice;
   // the footer indicators shows once a request has counted it.
   check(!/claude-/.test(await p.textContent("#model-chip")), `the model chip names the model plainly ("${(await p.textContent("#model-chip")).trim()}")`);
-  check(await p.locator("#stats").isVisible(), "the footer indicators shows after a turn");
-  await tall(p, "#stats", "the footer indicators");
+  // The context shows as Send's round border once a request has counted it; no cache or cost figures.
+  const ctxPct = await p.evaluate(() => parseFloat(document.getElementById("form").style.getPropertyValue("--ctx")) || 0);
+  check(ctxPct > 0 && !(await p.locator("#stats").isVisible()), `Send's border shows the context after a turn (${ctxPct}%), and no other figures`);
   await p.tap("#effort-chip");
   await p.waitForSelector("#slash:not([hidden]) .item >> text=Effort: high");
   await p.locator("#slash .item", { hasText: "Effort: high" }).tap();
@@ -483,7 +485,7 @@ async function portrait(name) {
   check(new URL(p.url()).pathname === to, `a row goes to its session (${to})`);
   check(await p.evaluate(() => performance.getEntriesByType("navigation").length === 1 && !document.querySelector("#past .plist")), "in place, by htmx: the page did not load again");
   await p.goto(origin + "/");
-  await p.waitForSelector("#link.up");
+  await p.waitForSelector("#link.up", { state: "attached" });
 
   // "/go " lists the sessions in the line; their rows carry detail columns and wrap rather than cut off.
   await p.fill("#text", "/go ");

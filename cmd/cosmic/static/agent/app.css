@@ -587,11 +587,6 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   /* The header names the session, nothing else; the connection's dot only when it is not up. The context ring is in
      the composer bar, without the cache and budget figures. */
   header#top #meta, header#top > strong, header#top #status, header#top #link.up { display: none; }
-  #stats > :is(#st-cache, #st-budget) { display: none; }
-  /* The context ring sits in the field's top right corner (the bar has no room on a narrow phone); the line's words
-     keep clear of it. */
-  #stats { position: absolute; top: 2px; right: 8px; padding: 0; min-width: var(--tap); min-height: var(--tap); justify-content: center; }
-  #form .field:has(#stats:not([hidden])) #text { padding-right: var(--tap); }
   header#top #session { display: inline; font-size: var(--t-body); }
   #link { font-size: var(--t-body); } /* the session's size, so the dot sits on its letters */
   /* the composer: a rounded field on the page's ground, the home indicator's inset under it */
@@ -604,13 +599,6 @@ header#top #meta { font-variant-numeric: tabular-nums; }
   .tool > details:not([open]) > summary { padding-right: 6px; }
   #pastbar button.flat { min-width: var(--tap); min-height: var(--tap); }
   :is(#model-chip, #kept-model-chip) { min-width: var(--tap); }
-}
-/* The narrowest phones (320 px): Send is an arrow, so the back, +, / and model buttons still fit beside it. */
-@media (max-width: 360px) {
-  .bar { gap: 4px; }
-  #actions #send { min-width: var(--tap); width: var(--tap); padding: 0; position: relative; overflow: hidden; text-indent: -9999px; }
-  #actions #send::before { content: "↑"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    text-indent: 0; font: 600 var(--t-body) var(--sans); }
 }
 /* A phone on its side with the keyboard up has no height to spare for the header. */
 @media (orientation: landscape) and (max-height: 500px) {
@@ -733,3 +721,21 @@ body.nocursor, body.nocursor * { cursor: none !important; }
 .devcode { user-select: all; -webkit-user-select: all; font-weight: 600; letter-spacing: 0.05em; }
 /* Picking with the keyboard up on a phone: the log gives its padding to the rows too. */
 html.kb body:has(#form.picking) main#scroller { padding-top: 0; padding-bottom: 0; }
+
+/* Send and Steer: a round glyph whose border is the context ring, filled clockwise from the top to the share of the
+   context target used (--ctx, 0 to 100, which app.js reads from the meter); red past the target. The word is for a
+   reader by sound. No cache or cost figures (Will, 2026-12-01): #stats stays hidden. */
+#stats { display: none !important; }
+#actions #send { --ring: var(--accent-muted); --send-bg: var(--bg-subtle); width: 30px; min-width: 30px; height: 30px; padding: 0;
+  border-radius: 50%; border: 2px solid transparent; box-shadow: none; color: var(--fg);
+  background: linear-gradient(var(--send-bg), var(--send-bg)) padding-box,
+    conic-gradient(var(--ring) calc(var(--ctx, 0) * 1%), var(--line) 0) border-box; }
+#actions #send .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#actions #send .ico { width: 16px; height: 16px; color: inherit; }
+.field.typed #actions #send, .field:has(.chip) #actions #send { --send-bg: var(--accent-muted-bg); color: var(--on-accent-muted); }
+#actions:has(#stop) #actions #send, #actions:has(#stop) #send { --send-bg: var(--bg-subtle); color: var(--fg); }
+#form.ctx-warn #actions #send { --ring: var(--bad); }
+@media (pointer: coarse), (hover: none), (max-width: 600px) {
+  #actions #send { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border-width: 3px; }
+  #actions #send .ico { width: 18px; height: 18px; }
+}
