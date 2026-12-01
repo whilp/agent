@@ -13,6 +13,7 @@
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
+local Markup = require("cosmic.template.html")
 local Models = require("cosmic.agent.models")
 local Json = require("cosmic.json")
 local Markdown = require("cosmic.markdown")
@@ -333,14 +334,23 @@ function View.ref_of(r: View.Row): string
   return r.ref or "#" .. tostring(r.id)
 end
 
-function View.sid(r: View.Row): string
-  if r.ref ~= nil then
-    return '<span class="sid ref" data-id="' .. tostring(r.id) .. '">' .. esc(r.ref) .. "</span>"
-  end
-  return '<span class="sid">' .. tostring(r.id) .. "</span>"
+--- A session's name in a `.sid` span: its ref, else its unique id.
+local function sid_html(id: integer, ref?: string): Html.SafeHtml
+  return Markup.html('{{with .ref}}<span class="sid ref" data-id="{{$.id}}">{{.}}</span>{{else}}<span class="sid">{{.id}}</span>{{end}}',
+    { id = id, ref = ref })
 end
 
-function View.user(text: string, pictures?: string, shown?: {string: boolean}): string
+function View.sid(r: View.Row): string
+  return Html.raw(sid_html(r.id, r.ref))
+end
+
+--- A message's words as markdown, its fenced blocks highlighted, in a fold's body.
+local function md_body(words: string): Html.SafeHtml
+  return Markup.html('<div class="runbody md">{{.}}</div>', Highlight.markdown(Markdown.html(words)))
+end
+
+--- A person's message: see [`View.user`].
+local function user_html(text: string, pictures?: string, shown?: {string: boolean}): Html.SafeHtml
   -- The reader's local time, which serve adds last for the session ("[sent Sun 2026-11-29 16:17 PST, ...]"): the
   -- stamp shows it already.
   text = text:gsub("\n\n%[sent [^\n%]]*%]$", "")
@@ -356,19 +366,18 @@ function View.user(text: string, pictures?: string, shown?: {string: boolean}): 
   end
   -- The same shut row as the agent's snippets, "Ran 2 actions"; that you ran them shows in its look (the row of your prompts' color).
   if #calls > 0 then
-    local lines: mut {string} = {}
-    for i, call in ipairs(calls) do
-      lines[i] = '<p class="call ran">' .. esc(call) .. "</p>"
-    end
-    return '<details class="runs calls by-user"><summary><span class="gs user"><span class="st">›</span><span class="name">' ..
-      esc(View.actions_name(#calls, true)) .. '</span></span></summary><div class="runbody">' .. table.concat(lines) ..
-      "</div></details>" .. View.user(left, pictures)
+    return Markup.html('<details class="runs calls by-user"><summary><span class="gs user"><span class="st">›</span>\z
+      <span class="name">{{.name}}</span></span></summary><div class="runbody">{{range .calls}}<p class="call ran">{{.}}</p>\z
+      {{end}}</div></details>{{.rest}}',
+      { name = View.actions_name(#calls, true), calls = calls, rest = user_html(left, pictures) })
   end
-  if left ~= text then return View.user(left, pictures) end
+  if left ~= text then return user_html(left, pictures) end
   -- The page's start of a role's session ("[begin]", as /tutorial sends it): the session looks empty until it answers.
-  if text == "[begin]" then return "" end
+  if text == "[begin]" then return Html.escape("") end
   if pictures ~= nil and pictures ~= "" then
-    return '<div class="msg user">' .. pictures .. (if text ~= "" then '<div class="said">' .. esc(text) .. "</div>" else "" end) .. "</div>"
+    -- The pictures are View.pictures_of's markup.
+    return Markup.html('<div class="msg user">{{.pics}}{{with .text}}<div class="said">{{.}}</div>{{end}}</div>',
+      { pics = Html.trust(pictures), text = text })
   end
   -- A message from another session of the tree (Host.session_send): a shut row like a group of actions, "Message from
   -- #9"; its words show when it is opened.
@@ -376,15 +385,22 @@ function View.user(text: string, pictures?: string, shown?: {string: boolean}): 
   if from ~= nil and said ~= nil then
     -- An older message names its sender by its unique id ("#9"); a newer one by its ref ("web/2").
     local sender = if from:find("/", 1, true) ~= nil then from else "#" .. from end
-    return '<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span><span class="name">Message from ' ..
-      esc(sender) .. '</span></span></summary><div class="runbody md">' .. Html.raw(Highlight.markdown(Markdown.html(said))) .. "</div></details>"
+    return Markup.html('<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span>\z
+      <span class="name">Message from {{.sender}}</span></span></summary>{{.body}}</details>',
+      { sender = sender, body = md_body(said) })
   end
   local head, rest = text:match("^(%[child #%d+[^\n]*)\n\n(.*)$")
   if head == nil and text:match("^%[child #%d+") ~= nil and text:find("\n", 1, true) == nil then
     head, rest = text, ""
   end
-  if head == nil or rest == nil then return '<div class="msg user">' .. esc(text) .. "</div>" end
-  return View.report(head, rest)
+  if head == nil or rest == nil then
+    return Markup.html('<div class="msg user">{{.}}</div>', text)
+  end
+  return Html.trust(View.report(head, rest))
+end
+
+function View.user(text: string, pictures?: string, shown?: {string: boolean}): string
+  return Html.raw(user_html(text, pictures, shown))
 end
 
 --- `head` is "[child #9 · count] finished its turn. Its last words:" (or "[child #9] ended its turn early: why").
@@ -404,13 +420,11 @@ function View.report(head: string, rest: string): string
   end
   state = state:gsub(" Its last words:$", "")
   -- A shut row like a group of actions: who, its task and how it ended; its words show when it is opened.
-  local summary = '<span class="gs ' .. (if ok then "ok" else "bad" end) .. '"><span class="st">' .. (if ok then "✓" else "✗" end) ..
-    '</span><span class="name">Report from #' .. (id or "?") .. "</span>" ..
-    (if name ~= nil and name ~= "" then '<span class="task">' .. esc(name) .. "</span>" else "" end) ..
-    '<span class="state">' .. esc(state) .. "</span></span>"
-  local body = if rest ~= "" then '<div class="runbody md">' .. Html.raw(Highlight.markdown(Markdown.html(rest))) .. "</div>" else "" end
-  return '<details class="runs msg report' .. (if ok then "" else " bad" end) .. '"><summary>' .. summary .. "</summary>" ..
-    body .. "</details>"
+  return Html.raw(Markup.html('<details class="runs msg report{{if .bad}} bad{{end}}"><summary><span class="gs {{.class}}">\z
+    <span class="st">{{.st}}</span><span class="name">Report from #{{.id}}</span>{{with .name}}<span class="task">{{.}}</span>\z
+    {{end}}<span class="state">{{.state}}</span></span></summary>{{.body}}</details>',
+    { bad = not ok, class = if ok then "ok" else "bad" end, st = if ok then "✓" else "✗" end, id = id or "?", name = name or "",
+      state = state, body = if rest ~= "" then md_body(rest) else Html.escape("") end }))
 end
 
 function View.turn(html: string, attrs: string): string
@@ -472,12 +486,13 @@ function View.pictures_of(content?: Json.Value, session?: integer): string
       if sha == nil and data ~= nil then sha = Hash.hex_sha256((Codec.unbase64(data)) or data) end
       if sha ~= nil and sha:match("^%x+$") ~= nil then
         local url = "/ui/img/" .. sha .. (if session ~= nil and session > 0 then "?s=" .. tostring(session) else "" end)
-        out[#out + 1] = '<a class="pic" href="' .. url .. '" target="_blank"><img src="' .. url .. '" alt="a picture" loading="lazy"></a>'
+        out[#out + 1] = url
       end
     end
   end
   if #out == 0 then return "" end
-  return '<div class="pics">' .. table.concat(out) .. "</div>"
+  return Html.raw(Markup.html('<div class="pics">{{range .}}<a class="pic" href="{{.}}" target="_blank"><img src="{{.}}" \z
+    alt="a picture" loading="lazy"></a>{{end}}</div>', out))
 end
 
 function View.safe_id(id: string): string
@@ -485,11 +500,11 @@ function View.safe_id(id: string): string
 end
 
 function View.note(text: string): string
-  return '<div class="note">' .. esc(text) .. "</div>"
+  return Html.raw(Markup.html('<div class="note">{{.}}</div>', text))
 end
 
 function View.bad(text: string): string
-  return '<div class="msg bad">' .. esc(text) .. "</div>"
+  return Html.raw(Markup.html('<div class="msg bad">{{.}}</div>', text))
 end
 
 function View.model_name(id: string): string
@@ -559,25 +574,30 @@ function View.chips(model: string, effort: string, kept: boolean): string
   local name = if model ~= "" then model_name(model) else "" end
   local level = if effort ~= "" then effort else "auto" end
   local filled = EFFORT_BARS[level] or 0
-  local bars: mut {string} = {}
+  local record Bar
+    x: string
+    y: integer
+    h: integer
+    on: boolean
+  end
+  local bars: mut {Bar} = {}
   for i, x in ipairs({ "2.5", "5.9", "9.3", "12.7" }) do
-    local y = tostring(13 - 3 * i)
-    bars[i] = '<rect x="' .. x .. '" y="' .. y .. '" width="2" height="' .. tostring(4 + 3 * (i - 1)) .. '" rx=".8"' ..
-      (if i <= filled then ' class="on"' else "" end) .. "/>"
+    bars[i] = { x = x, y = 13 - 3 * i, h = 4 + 3 * (i - 1), on = i <= filled }
   end
   local model_title = if kept then (if model ~= "" then model .. " · " else "" end) .. "/continue first to change it"
     elseif model ~= "" then model .. " (change the model)" else "Change the model" end
   local effort_title = if kept then "effort " .. level .. " · /continue first to change it"
     else "effort " .. level .. " (change how hard the next turn thinks)" end
-  local wrap = if kept then "kept-chips" else "live-chips" end
-  local prefix = if kept then "kept-" else "" end
-  return '<span id="' .. wrap .. '" class="set" hx-swap-oob="true">' ..
-    '<button id="' .. prefix .. 'model-chip" type="button" class="model-chip" data-line="' .. (if kept then "/continue" else "/model " end) ..
-    '" title="' .. esc(model_title) .. '"' .. (if name == "" then " hidden" else "" end) .. "><span>" .. esc(name) .. "</span></button>" ..
-    '<button id="' .. prefix .. 'effort-chip" type="button" class="effort-chip' .. (if effort == "" then " unset" else "" end) ..
-    '" data-line="' .. (if kept then "/continue" else "/effort " end) .. '" data-level="' .. esc(level) .. '" title="' .. esc(effort_title) ..
-    '" aria-label="' .. esc(effort_title) .. '"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true">' .. table.concat(bars) ..
-    "</svg></button></span>"
+  return Html.raw(Markup.html('<span id="{{.wrap}}" class="set" hx-swap-oob="true"><button id="{{.prefix}}model-chip" \z
+    type="button" class="model-chip" data-line="{{.model_line}}" title="{{.model_title}}"{{if .unnamed}} hidden{{end}}>\z
+    <span>{{.name}}</span></button><button id="{{.prefix}}effort-chip" type="button" class="effort-chip{{if .unset}} unset{{end}}" \z
+    data-line="{{.effort_line}}" data-level="{{.level}}" title="{{.effort_title}}" aria-label="{{.effort_title}}">\z
+    <svg class="ico" viewBox="0 0 16 16" aria-hidden="true">{{range .bars}}<rect x="{{.x}}" y="{{.y}}" width="2" height="{{.h}}" \z
+    rx=".8"{{if .on}} class="on"{{end}}/>{{end}}</svg></button></span>',
+    { wrap = if kept then "kept-chips" else "live-chips" end, prefix = if kept then "kept-" else "" end,
+      model_line = if kept then "/continue" else "/model " end, model_title = model_title, unnamed = name == "", name = name,
+      unset = effort == "", effort_line = if kept then "/continue" else "/effort " end, level = level,
+      effort_title = effort_title, bars = bars }))
 end
 
 --- The composer bar's context and cache indicators for the live session, swapped in out of band, in whole percent:
@@ -586,71 +606,66 @@ end
 function View.meter(state: View.State): string
   local target = if state.facts.target > 0 then state.facts.target else 250000 end
   local pct = if state.facts.context > 0 then math.floor(100 * state.facts.context / target + 0.5) else -1 end
-  local ctx_title = "context: " .. human.exact(state.facts.context) .. " " .. human.noun(state.facts.context, "token") .. "; the target is " .. human.exact(target) .. " (setting CONTEXT_TARGET)"
-  local ctx = '<span id="st-ctx" hx-swap-oob="true" title="' .. esc(ctx_title) .. '"' ..
-    (if pct < 0 then " hidden" elseif pct >= 100 then ' class="warn"' else "" end) ..
-    '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" opacity=".3"/>' ..
-    '<circle id="ring" cx="8" cy="8" r="5.5" transform="rotate(-90 8 8)" pathLength="100" stroke-dasharray="' ..
-    tostring(math.min(100, math.max(pct, 0))) .. ' 100"/></svg><span>' .. (if pct >= 0 then tostring(pct) .. "%" else "" end) .. "</span></span>"
   local hit = if state.facts.inputs > 0 then math.floor(state.facts.cached * 100 / state.facts.inputs + 0.5) else -1 end
-  local cache = '<span id="st-cache" hx-swap-oob="true" title="cache: share of input tokens read from the cache"' ..
-    (if hit < 0 then " hidden" else "" end) .. '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true">' ..
-    '<path d="M3 8a5 5 0 0 1 8.6-3.4M13 8a5 5 0 0 1-8.6 3.4M12 2.2v2.8H9.2M4 13.8V11h2.8"/></svg><span>' ..
-    (if hit >= 0 then tostring(hit) .. "%" else "" end) .. "</span></span>"
-  return ctx .. cache
+  -- app.js reads the ring's stroke-dasharray into the Send button's ring (--ctx).
+  return Html.raw(Markup.html('<span id="st-ctx" hx-swap-oob="true" title="{{.ctx_title}}"\z
+    {{if .no_ctx}} hidden{{else if .over}} class="warn"{{end}}><svg class="ico" viewBox="0 0 16 16" aria-hidden="true">\z
+    <circle cx="8" cy="8" r="5.5" opacity=".3"/><circle id="ring" cx="8" cy="8" r="5.5" transform="rotate(-90 8 8)" \z
+    pathLength="100" stroke-dasharray="{{.dash}} 100"/></svg><span>{{with .ctx}}{{.}}%{{end}}</span></span>\z
+    <span id="st-cache" hx-swap-oob="true" title="cache: share of input tokens read from the cache"{{if .no_hit}} hidden{{end}}>\z
+    <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 0 1 8.6-3.4M13 8a5 5 0 0 1-8.6 3.4M12 2.2v2.8H9.2M4 \z
+    13.8V11h2.8"/></svg><span>{{with .hit}}{{.}}%{{end}}</span></span>',
+    { ctx_title = "context: " .. human.exact(state.facts.context) .. " " .. human.noun(state.facts.context, "token") ..
+        "; the target is " .. human.exact(target) .. " (setting CONTEXT_TARGET)",
+      no_ctx = pct < 0, over = pct >= 100, dash = math.tointeger(math.min(100, math.max(pct, 0))) or 0,
+      ctx = if pct >= 0 then math.tointeger(pct) else nil end, no_hit = hit < 0, hit = if hit >= 0 then math.tointeger(hit) else nil end }))
 end
 
 --- The composer bar's budget indicator, swapped in out of band: the share of the budget spent (`percent`, nil where
 --- it is not known, which hides it; marked from 80%), and what is left in its title.
 function View.budget(percent?: integer, left?: string): string
-  return '<span id="st-budget" hx-swap-oob="true" title="' .. esc("budget: " .. (left or "")) .. '"' ..
-    (if percent == nil then " hidden" elseif percent >= 80 then ' class="warn"' else "" end) ..
-    '><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v6.4M9.8 6.4c-.4-.7-1.1-1-1.8-1-1 0-1.8.5-1.8 1.3 0 1.9 3.6.9 3.6 2.8 0 .8-.8 1.4-1.8 1.4-.8 0-1.5-.4-1.9-1"/></svg><span>' ..
-    (if percent ~= nil then tostring(percent) .. "%" else "" end) .. "</span></span>"
+  return Html.raw(Markup.html('<span id="st-budget" hx-swap-oob="true" title="budget: {{.left}}"\z
+    {{if .unknown}} hidden{{else if .high}} class="warn"{{end}}><svg class="ico" viewBox="0 0 16 16" aria-hidden="true">\z
+    <circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v6.4M9.8 6.4c-.4-.7-1.1-1-1.8-1-1 0-1.8.5-1.8 1.3 0 1.9 3.6.9 3.6 2.8 0 .8-.8 \z
+    1.4-1.8 1.4-.8 0-1.5-.4-1.9-1"/></svg><span>{{with .percent}}{{.}}%{{end}}</span></span>',
+    { left = left or "", unknown = percent == nil, high = percent ~= nil and percent >= 80, percent = percent }))
 end
 
 --- A picture waiting in the composer: its thumbnail (the server holds it, by `sha`), the field that sends it with
 --- the message, and a button that takes it out.
 function View.picture_chip(sha: string): string
-  local id = esc(sha)
-  return '<span class="chip"><img src="/ui/img/' .. id .. '" alt="a picture"><input type="hidden" name="image" value="' .. id ..
-    '"><button type="button" class="unpic" aria-label="Remove the picture">✕</button></span>'
+  return Html.raw(Markup.html('<span class="chip"><img src="/ui/img/{{.}}" alt="a picture"><input type="hidden" name="image" \z
+    value="{{.}}"><button type="button" class="unpic" aria-label="Remove the picture">✕</button></span>', sha))
 end
 
 function View.meta(state: View.State): string
-  local parts: mut {string} = {}
-  if state.facts.tokens > 0 then
-    -- Its tokens; not its cost, which the page no longer shows (Will, 2026-12-01).
-    parts[#parts + 1] = human.tokens(state.facts.tokens)
-  end
-  -- No separator: each fact is its own span, and the header's gap spaces them as it spaces the rest.
-  local spans: mut {string} = {}
-  for i, part in ipairs(parts) do
-    spans[i] = "<span>" .. esc(part) .. "</span>"
-  end
-  -- The model and effort as data, for a script that asks (the composer bar's buttons are View.chips).
-  return '<span id="meta" hx-swap-oob="true" data-effort="' .. Html.raw_attr(Html.escape_attr(state.facts.effort)) ..
-    '" data-model="' .. Html.raw_attr(Html.escape_attr(state.facts.model)) .. '" data-name="' .. Html.raw_attr(Html.escape_attr(model_name(state.facts.model))) ..
-    '"' .. (if state.facts.tokens > 0 then ' title="' .. human.exact(state.facts.tokens) .. " " .. human.noun(state.facts.tokens, "token") .. '"' else "" end) .. '>' .. table.concat(spans) .. "</span>" ..
+  local tokens = state.facts.tokens
+  -- Its tokens; not its cost, which the page no longer shows (Will, 2026-12-01). Each fact is its own span, and the
+  -- header's gap spaces them. The model and effort as data, for a script that asks (the composer bar's buttons are
+  -- View.chips).
+  return Html.raw(Markup.html('<span id="meta" hx-swap-oob="true" data-effort="{{.effort}}" data-model="{{.model}}" \z
+    data-name="{{.name}}"{{with .title}} title="{{.}}"{{end}}>{{with .tokens}}<span>{{.}}</span>{{end}}</span>',
+    { effort = state.facts.effort, model = state.facts.model, name = model_name(state.facts.model),
+      title = if tokens > 0 then human.exact(tokens) .. " " .. human.noun(tokens, "token") else nil end,
+      tokens = if tokens > 0 then human.tokens(tokens) else nil end })) ..
     View.chips(state.facts.model, state.facts.effort, false) .. View.meter(state)
 end
 
 --- The send and stop buttons and the status line, by whether a turn is on; `live` is false once
 --- the session has ended, and then nothing is sent.
 function View.actions(state: View.State, live: boolean): string
-  local label = if state.facts.busy then "Steer" else "Send" end
+  local busy = state.facts.busy
+  local label = if busy then "Steer" else "Send" end
   -- A glyph, its word for a reader of the page by sound: Send an arrow up, Steer an arrow that turns into the running
   -- turn. The button's round border is the context ring (app.css, app.js).
-  local glyph = if state.facts.busy then '<path d="M4 3v4.5a2.5 2.5 0 0 0 2.5 2.5H12M9.5 7.5 12 10l-2.5 2.5"/>'
-    else '<path d="M8 13V3.5M4 7.5 8 3.5l4 4"/>' end
-  local shown = '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true">' .. glyph .. '</svg><span class="word">' .. label .. "</span>"
-  local disabled = if live then "" else " disabled" end
-  local stop = if state.facts.busy and live then '<button id="stop" type="button" hx-post="/ui/stop" hx-swap="none" aria-label="Stop" title="Stop the turn"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect class="solid" x="3.5" y="3.5" width="9" height="9" rx="1.6"/></svg></button>' else "" end
-  local status = if state.facts.busy then "working" else "" end
-  return '<div id="actions" class="row" hx-swap-oob="true">' .. stop ..
-    '<button id="send" type="submit" aria-label="' .. label .. '" title="' .. label .. ' (Enter)"' .. disabled .. ">" ..
-    shown .. "</button></div>" ..
-    '<span id="status" hx-swap-oob="true"' .. (if state.facts.busy then ' class="busy"' else "" end) .. ">" .. status .. "</span>"
+  return Html.raw(Markup.html('<div id="actions" class="row" hx-swap-oob="true">{{if .stop}}<button id="stop" type="button" \z
+    hx-post="/ui/stop" hx-swap="none" aria-label="Stop" title="Stop the turn"><svg class="ico" viewBox="0 0 16 16" \z
+    aria-hidden="true"><rect class="solid" x="3.5" y="3.5" width="9" height="9" rx="1.6"/></svg></button>{{end}}\z
+    <button id="send" type="submit" aria-label="{{.label}}" title="{{.label}} (Enter)"{{if .off}} disabled{{end}}>\z
+    <svg class="ico" viewBox="0 0 16 16" aria-hidden="true">{{if .busy}}<path d="M4 3v4.5a2.5 2.5 0 0 0 2.5 2.5H12M9.5 7.5 12 10l-2.5 \z
+    2.5"/>{{else}}<path d="M8 13V3.5M4 7.5 8 3.5l4 4"/>{{end}}</svg><span class="word">{{.label}}</span></button></div>\z
+    <span id="status" hx-swap-oob="true"{{if .busy}} class="busy"{{end}}>{{if .busy}}working{{end}}</span>',
+    { stop = busy and live, label = label, off = not live, busy = busy }))
 end
 
 --- A group of actions (snippets the agent ran, functions you ran) as its row says it: "Running an action" or
@@ -775,50 +790,48 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
 end
 
 function View.session_head(id: integer, ref?: string, name: string, project: string): string
-  local sid = if ref ~= nil then '<span class="sid ref" data-id="' .. tostring(id) .. '">' .. esc(ref) .. "</span>"
-    else '<span class="sid">' .. tostring(id) .. "</span>" end
-  local about = if project ~= "" then ' title="project ' .. esc(project) .. '"' else "" end
-  local text = if name ~= "" then " " .. esc(name) else "" end
-  return '<span id="session" hx-swap-oob="true"' .. about .. ' data-id="' .. tostring(id) .. '">' .. sid .. text .. "</span>"
+  return Html.raw(Markup.html('<span id="session" hx-swap-oob="true"{{with .project}} title="project {{.}}"{{end}} \z
+    data-id="{{.id}}">{{.sid}}{{with .name}} {{.}}{{end}}</span>',
+    { project = project, id = id, sid = sid_html(id, ref), name = name }))
 end
 
 function View.too_long(bytes: integer): string
-  return '<div class="note">(a part of ' .. tostring(bytes // 1024) .. " KiB was too long to show)</div>"
+  return Html.raw(Markup.html('<div class="note">(a part of {{.}} KiB was too long to show)</div>', bytes // 1024))
 end
 
 function View.cleared(into: integer): string
-  local where = if into > 0 then " Its earlier messages are in #" .. tostring(into) .. "." else "" end
-  return '<div id="log" hx-swap-oob="innerHTML"><div class="note">Context cleared.' .. where .. "</div></div>"
+  return Html.raw(Markup.html('<div id="log" hx-swap-oob="innerHTML"><div class="note">Context cleared.\z
+    {{if .into}} Its earlier messages are in #{{.into}}.{{end}}</div></div>', { into = if into > 0 then into else nil end }))
 end
 
 function View.page_mark(id: string): string
-  return '<span id="page" hidden data-page="' .. esc(id) .. '" hx-swap-oob="true"></span>'
+  return Html.raw(Markup.html('<span id="page" hidden data-page="{{.}}" hx-swap-oob="true"></span>', id))
 end
 
 function View.read_mark(at: integer): string
-  return '<span id="read" hidden hx-swap-oob="true" data-at="' .. tostring(at) .. '"></span>'
+  return Html.raw(Markup.html('<span id="read" hidden hx-swap-oob="true" data-at="{{.}}"></span>', at))
 end
 
 function View.opened_mark(keys: string): string
-  return '<span id="opened" hidden hx-swap-oob="true" data-keys="' .. Html.raw_attr(Html.escape_attr(keys)) .. '"></span>'
+  return Html.raw(Markup.html('<span id="opened" hidden hx-swap-oob="true" data-keys="{{.}}"></span>', keys))
 end
 
 function View.project_line(name: string): string
-  return '<div class="dim">' .. esc(name) .. " · /projects for the others</div>"
+  return Html.raw(Markup.html('<div class="dim">{{.}} · /projects for the others</div>', name))
 end
 
 function View.notice(text: string): string
-  return '<div class="note bad" role="alert">' .. esc(text) .. "</div>"
+  return Html.raw(Markup.html('<div class="note bad" role="alert">{{.}}</div>', text))
 end
 
 --- A command as text shows it: mono, escaped.
 function View.cmd(text: string): string
-  return "<code>" .. esc(text) .. "</code>"
+  return Html.raw(Markup.html("<code>{{.}}</code>", text))
 end
 
 --- A link that opens in a new tab, for what a function prints.
 function View.out_link(url: string, text: string): string
-  return '<a href="' .. Html.raw_attr(Html.escape_attr(url)) .. '" target="_blank" rel="noopener">' .. esc(text) .. "</a>"
+  return Html.raw(Markup.html('<a href="{{.url}}" target="_blank" rel="noopener">{{.text}}</a>', { url = url, text = text }))
 end
 
 return View
