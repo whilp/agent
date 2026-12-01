@@ -32,6 +32,8 @@ local record Types
   record Options
     --- The secret of the URL that `serve` prints: its holder may log in.
     token: string
+    --- The most of a fresh page's first part of history ([`Stream.TAIL`] where nil).
+    tail?: integer
     --- Passes one JSON line to the rpc child's standard input: true, or
     --- false and why not (the child has ended).
     send: function(line: string): boolean, string
@@ -153,6 +155,8 @@ local record Types
 
   --- What [`Serve.main`] takes.
   record Setup
+    --- As [`Types.Options`] `tail`.
+    tail?: integer
     --- `cosmic agent rpc ...`, run as the child that holds the session.
     command: {string}
     --- `cosmic agent rpc ... --new`, run for each session but the meta session, with `--root <meta id>` after it.

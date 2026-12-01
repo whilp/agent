@@ -25,7 +25,7 @@ local id_of = Lane.id_of
 
 local record Stream
   --- The most of a fresh page's first part of history: the bottom of the log, sent first so the page draws it at once.
-  mut TAIL: integer
+  TAIL: integer
 end
 
 Stream.TAIL = 32 * 1024
@@ -137,7 +137,7 @@ local function snapshot(s: Server, lane: Lane): {Sse.Event}
     end
   else
     -- From the end: each event takes parts while they fit its limit (at least one part).
-    local last, limit, bottom = #parts, Stream.TAIL, true
+    local last, limit, bottom = #parts, s.options.tail or Stream.TAIL, true
     while last >= 1 do
       local first, size = last, #parts[last]!
       while first > 1 and size + #parts[first - 1]! <= limit do

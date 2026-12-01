@@ -78,8 +78,8 @@ local record Serve
   KEPT: integer
   --- The longest event the page is sent whole.
   MAX_EVENT: integer
-  --- The most of a fresh page's first part of history ([`Stream.TAIL`]), as the next [`Serve.build`] sets it.
-  mut TAIL: integer
+  --- The most of a fresh page's first part of history ([`Stream.TAIL`]).
+  TAIL: integer
   --- How long the server stays up after the session ends, so the page reads why.
   LINGER_NS: integer
   --- How long a server that is up waits for a page to come back before it opens one.
@@ -164,7 +164,6 @@ Serve.link_sessions = View.link_sessions
 Serve.words = View.words
 
 function Serve.build(options: Serve.Options): Serve.Built
-  Stream.TAIL = Serve.TAIL
   return App.build(options)
 end
 
@@ -320,6 +319,7 @@ function Serve.main(setup: Serve.Setup): integer
     sid = setup.sid,
     assets = if setup.assets ~= nil then Serve.assets(setup.assets) else nil end,
     events = setup.events,
+    tail = setup.tail,
     started = function(): boolean return child ~= nil end,
     changed = function()
       local ok, why = begin()

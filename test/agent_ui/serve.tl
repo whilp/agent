@@ -213,11 +213,10 @@ local library: Serve.Library = {
 local events_path = Env.get("FAKE_EVENTS")
 local events = assert(Events.open(if events_path ~= nil and events_path ~= "" then events_path else nil end))
 
--- A small first part of a fresh page's history, so the page here gets its end first and the rest above, in parts.
-Serve.TAIL = 4 * 1024
-
 Proc.exit(Serve.main{
   events = events,
+  -- A small first part of a fresh page's history, so the page here gets its end first and the rest above, in parts.
+  tail = 4 * 1024,
   command = { "/usr/bin/env", "node", "test/agent_ui/fake_rpc.mjs" },
   child = { "/usr/bin/env", "node", "test/agent_ui/fake_rpc.mjs", "--new" },
   port = port,
