@@ -114,17 +114,34 @@ function App.build(options: Types.Options): Types.Built
 
   local middleware: mut {Web.Middleware} = { Headers.middleware{ csp = Csp.htmx_default(), referrer_policy = "no-referrer" } }
   if store ~= nil then
-    -- Each request's route, status and time; the page's own polling, its batches and its files are left out.
+    -- Each request's route, status and time; the page's own polling is left out, and its batches unless refused.
+    -- A file of the page (a path with a dot) is named by its path, with the version it asked for (?v=), so a page
+    -- that does not come up shows which of its files it fetched.
     local kept_store = store
     middleware[#middleware + 1] = function(inner: Web.Handler): Web.Handler
       return function(req: Web.Request): Web.Response
-        if UNTIMED[req.path] == true or req.path:find(".", 1, true) ~= nil then
+        if req.path == "/version" then
           return inner(req)
         end
         local t0 = Clock.monotonic_ns()
         local res = inner(req)
-        local name = req.method .. " " .. Events.route(req.path)
-        Events.note(kept_store, "req", name, (Clock.monotonic_ns() - t0) / 1e6, nil, { status = res.status })
+        if UNTIMED[req.path] == true and res.status < 300 then
+          return res
+        end
+        local data: mut {string: Json.Value} = { status = res.status }
+        local name: string
+        if req.path:find(".", 1, true) ~= nil then
+          name = req.method .. " " .. req.path:sub(1, 80)
+          local query, _ = req:query()
+          local v = if query ~= nil then Url.query_first(query, "v") else nil end
+          if v ~= nil then data["v"] = v:sub(1, 16) end
+        else
+          name = req.method .. " " .. Events.route(req.path)
+        end
+        if res.status >= 400 then
+          data["origin"] = (req:header("origin") or ""):sub(1, 80)
+        end
+        Events.note(kept_store, "req", name, (Clock.monotonic_ns() - t0) / 1e6, nil, data)
         if res.status >= 500 then
           Events.note(kept_store, "error", "http " .. tostring(res.status), nil, nil, { route = name })
         end

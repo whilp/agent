@@ -388,7 +388,13 @@ local function test_the_page_sends_its_events_and_the_server_times_its_requests_
     local json = get(client, "/events/recent.json", { query = { n = "50" } })
     assert(json.status == 200)
     local body = json.body
-    assert(body:find('"POST /events/batch"', 1, true) == nil, "a batch is not timed")
+    -- A batch taken is not timed; a refused one is, with the Origin it came from.
+    assert(select(2, body:gsub('"POST /events/batch"', "")) == 2, "a refused batch is timed, a taken one not: " .. body)
+    assert(body:find('"origin":"https://elsewhere.example"', 1, true) ~= nil, body)
+    -- A file of the page is named by its path, with the version it asked for.
+    assert(get(client, "/app.js", { query = { v = "0123456789abcdef" } }).status == 200)
+    local files = get(client, "/events/recent.json", { query = { n = "50" } }).body
+    assert(files:find('"name":"GET /app.js"', 1, true) ~= nil and files:find('"v":"0123456789abcdef"', 1, true) ~= nil, files)
     assert(body:find('"POST /ui/stop"', 1, true) ~= nil and body:find('"GET /events/view"', 1, true) ~= nil, body)
   end)
 end
