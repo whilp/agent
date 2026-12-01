@@ -84,10 +84,15 @@ Page.FILES = {
 
 --- The directory of the page's files in a checkout.
 local DIRECTORY <const> = "cmd/cosmic/static/agent"
+--- Where the tool carries them: cosmic's static files are `cmd/cosmic/static/`, so these are under "agent/".
+local CARRIED <const> = "agent/"
 
-function Page.assets(dir?: string): Assets.Source
+--- The page's files: `dir` where given, else what the tool carries (`held`, the tool's embedded files where not
+--- given, for a test), else the checkout's directory against the working directory.
+function Page.assets(dir?: string, held?: Assets.Source): Assets.Source
   if dir ~= nil then return Assets.directory(dir) end
-  local carried = Assets.embedded()
+  -- The tool carries cmd/cosmic/static/agent/ as cosmic's static files, under "agent/".
+  local carried = Assets.under(held or Assets.embedded(), CARRIED)
   local found, _ = carried:get("index.html")
   if found ~= nil then return carried end
   return Assets.directory(DIRECTORY)

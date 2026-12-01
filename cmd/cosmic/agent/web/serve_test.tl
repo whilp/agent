@@ -212,6 +212,18 @@ local function test_the_page_names_its_scripts_by_their_content()
   end)
 end
 
+--- A built tool serves the page it carries (cmd/cosmic/static/agent, held under "agent/"), not whatever a
+--- cmd/cosmic/static/agent beside the working directory holds.
+local function test_the_tool_serves_the_page_it_carries()
+  local held = Assets.memory({ ["agent/index.html"] = "carried page", ["agent/boot.js"] = "boot", ["other/index.html"] = "no" })
+  local files = Serve.assets(nil, held)
+  local page, why = files:get("index.html")
+  assert(page ~= nil and page.data == "carried page", why)
+  assert(not files:dynamic(), "the page came from a directory, not the tool")
+  local boot, _ = files:get("boot.js")
+  assert(boot ~= nil and boot.data == "boot")
+end
+
 local function test_an_origin_is_a_scheme_a_host_and_a_port()
   assert(Serve.origin("https://Pi.Example.ts.net") == "https://pi.example.ts.net")
   assert(Serve.origin("https://pi.example.ts.net/") == "https://pi.example.ts.net")
