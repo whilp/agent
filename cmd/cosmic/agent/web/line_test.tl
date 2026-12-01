@@ -1,5 +1,6 @@
 --- The line's "/" calls ([`cmd.cosmic.agent.web.line`]).
 
+local Html = require("cosmic.html")
 local Line = require("cmd.cosmic.agent.web.line")
 local type Palette = require("cmd.cosmic.agent.web.palette")
 local View = require("cmd.cosmic.agent.web.view")
@@ -122,7 +123,7 @@ local function test_a_line_that_names_no_function_has_no_rows()
 end
 
 local function test_the_view_draws_a_fill_row_with_no_request()
-  local html = ListView.palette(Line.items(input(), "").items, "")
+  local html = Html.raw(ListView.palette(Line.items(input(), "").items, ""))
   assert(html:find('data-fill="/go "', 1, true) ~= nil)
   local go = html:match('<button[^>]-data%-fill="/go "[^>]*>')
   assert(go ~= nil and go:find("hx-", 1, true) == nil)

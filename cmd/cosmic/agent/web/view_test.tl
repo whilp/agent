@@ -1,5 +1,6 @@
 --- The HTML of the page of `cosmic agent serve` ([`cmd.cosmic.agent.web.view`]).
 
+local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Time = require("cosmic.time")
 local View = require("cmd.cosmic.agent.web.view")
@@ -7,7 +8,7 @@ local ListView = require("cmd.cosmic.agent.web.view.lists")
 local LogView = require("cmd.cosmic.agent.web.view.log")
 
 local function test_text_is_escaped_and_cut_at_a_characters_edge()
-  assert(View.escape("<a href='x'>&</a>") == "&lt;a href=&#39;x&#39;&gt;&amp;&lt;/a&gt;", View.escape("<a href='x'>&</a>"))
+  assert(Html.raw(View.escape("<a href='x'>&</a>")) == "&lt;a href=&#39;x&#39;&gt;&amp;&lt;/a&gt;", Html.raw(View.escape("<a href='x'>&</a>")))
   assert(View.cut("abc", 5) == "abc")
   assert(View.cut("abcdef", 3) == "abc")
   -- "é" is two bytes: a cut in its middle leaves it out whole.
@@ -255,7 +256,7 @@ local function test_the_cache_hit_rate_is_the_share_of_input_read_from_the_cache
   assert(first:find("<span>0%</span>", 1, true) ~= nil, first)
   local second = LogView.render(state, '{"type":"request","request":{"input_tokens":10,"cache_read":290,"output_tokens":5}}')
   assert(second[1]!.data:find("<span>73%</span>", 1, true) ~= nil, second[1]!.data)
-  assert(View.meta(View.new()):find('<span id="st-cache" hx-swap-oob="true" title="cache: share of input tokens read from the cache" hidden>', 1, true) ~= nil)
+  assert(Html.raw(View.meta(View.new())):find('<span id="st-cache" hx-swap-oob="true" title="cache: share of input tokens read from the cache" hidden>', 1, true) ~= nil)
 end
 
 --- The composer bar's buttons and indicators are the server's: the model by name, the effort's bars, the context
@@ -263,18 +264,18 @@ end
 local function test_the_composer_bar_is_drawn_by_the_server()
   local state = View.new()
   state.facts.model, state.facts.effort, state.facts.context, state.facts.target = "anthropic/claude-sonnet-4.5", "medium", 300000, 250000
-  local meta = View.meta(state)
+  local meta = Html.raw(View.meta(state))
   assert(meta:find('<span id="live-chips" class="set" hx-swap-oob="true"><button id="model-chip" type="button" class="model-chip" data-line="/model "', 1, true) ~= nil, meta)
   assert(meta:find('data-level="medium"', 1, true) ~= nil and select(2, meta:gsub('class="on"', "")) == 2, meta)
   assert(meta:find('<span id="st-ctx" hx-swap-oob="true" title="context: 300,000 tokens; the target is 250,000 (setting CONTEXT_TARGET)" class="warn">', 1, true) ~= nil, meta)
   assert(meta:find('stroke-dasharray="100 100"', 1, true) ~= nil and meta:find("<span>120%</span>", 1, true) ~= nil, meta)
-  local unset = View.chips("", "", false)
+  local unset = Html.raw(View.chips("", "", false))
   assert(unset:find("hidden><span></span></button>", 1, true) ~= nil and unset:find('class="effort-chip unset"', 1, true) ~= nil, unset)
-  local kept = View.chips("m", "", true)
+  local kept = Html.raw(View.chips("m", "", true))
   assert(kept:find('<span id="kept-chips"', 1, true) ~= nil and kept:find('id="kept-model-chip"', 1, true) ~= nil, kept)
   assert(kept:find('data-line="/continue"', 1, true) ~= nil and kept:find("/model ", 1, true) == nil, kept)
-  assert(View.budget(85, "$3 left"):find('title="budget: $3 left" class="warn">', 1, true) ~= nil)
-  assert(View.budget(nil, nil):find(' hidden>', 1, true) ~= nil)
+  assert(Html.raw(View.budget(85, "$3 left")):find('title="budget: $3 left" class="warn">', 1, true) ~= nil)
+  assert(Html.raw(View.budget(nil, nil)):find(' hidden>', 1, true) ~= nil)
 end
 
 local function test_a_model_is_named_as_people_say_it()
@@ -371,14 +372,14 @@ local function test_the_palette_matches_every_word_and_escapes()
     { group = "Session", label = "#2 <b>", words = "open", method = "get", url = "/s/2", target = "#past", push = "/s/2" },
     { group = "Model", label = "Model: x", method = "post", cmd = "model", arg = "x", disabled = true },
   }
-  local all = ListView.palette(items, "")
+  local all = Html.raw(ListView.palette(items, ""))
   assert(all:find('<div class="group" role="presentation">Model</div>', 1, true) ~= nil, all)
   assert(all:find("#2 &lt;b&gt;", 1, true) ~= nil and all:find('hx-push-url="/s/2"', 1, true) ~= nil, all)
   assert(all:find("hx-vals=\"{&quot;arg&quot;:&quot;opus&quot;,&quot;cmd&quot;:&quot;model&quot;}\"", 1, true) ~= nil, all)
   assert(all:find('role="option" disabled ', 1, true) ~= nil, all)
-  local one = ListView.palette(items, "OPEN 2")
+  local one = Html.raw(ListView.palette(items, "OPEN 2"))
   assert(one:find("opus", 1, true) == nil and one:find("#<b>2</b>", 1, true) ~= nil, one)
-  assert(ListView.palette(items, "zzz"):find("nothing matches", 1, true) ~= nil)
+  assert(Html.raw(ListView.palette(items, "zzz")):find("nothing matches", 1, true) ~= nil)
 end
 
 local function test_the_palette_search_is_fuzzy_and_puts_the_best_first()
@@ -389,15 +390,15 @@ local function test_the_palette_search_is_fuzzy_and_puts_the_best_first()
     { group = "New", label = "New child: stg", method = "post", cmd = "child", arg = "stg" },
   }
   -- "flky" is not in any label, but its letters come in order in "flaky"; matched letters are bold.
-  local fuzzy = ListView.palette(items, "flky")
+  local fuzzy = Html.raw(ListView.palette(items, "flky"))
   assert(fuzzy:find("#2 Fix the <b>fl</b>a<b>ky</b> retry test", 1, true) ~= nil, fuzzy)
   -- "stg" fits Settings loosely; the New group stays last though its row has the words exactly.
-  local stg = ListView.palette(items, "stg")
+  local stg = Html.raw(ListView.palette(items, "stg"))
   assert(stg:find("Settings", 1, true)! < stg:find("New child", 1, true)!, stg)
   -- The letters must come close together: "mt" is not spread across "Model: opus ... test".
-  assert(ListView.palette(items, "zq"):find("nothing matches", 1, true) ~= nil)
+  assert(Html.raw(ListView.palette(items, "zq")):find("nothing matches", 1, true) ~= nil)
   -- A word's start beats its middle: "se" puts Settings (and Session) before the rest.
-  local se = ListView.palette(items, "set")
+  local se = Html.raw(ListView.palette(items, "set"))
   assert(se:find('<div class="group" role="presentation">Settings</div>', 1, true) == se:find('<div class="group"', 1, true), se)
 end
 
@@ -412,7 +413,7 @@ local function test_a_first_word_naming_a_group_scopes_the_palette()
   assert(split.group == "Session" and split.words == "fix")
   assert(ListView.scope(items, "se x").group == "", "se is the start of two groups")
   assert(ListView.scope(items, "set: ").group == "Settings")
-  local scoped = ListView.palette(items, "session ")
+  local scoped = Html.raw(ListView.palette(items, "session "))
   assert(scoped:find('<div class="scope" data-scope="Session">Session', 1, true) ~= nil, scoped)
   assert(scoped:find("#2 fix", 1, true) ~= nil and scoped:find("opus", 1, true) == nil, scoped)
 end
@@ -420,33 +421,33 @@ end
 --- A child's report to the root is a shut row like a group of actions: who, its task and how it ended, never its
 --- words; open, its words are markdown. Any other message is text.
 local function test_a_childs_report_is_a_card_that_folds()
-  local card = View.user("[child #9 · count] finished its turn. Its last words:\n\n## Sum\n\nThere are **3** <b>.")
+  local card = Html.raw(View.user("[child #9 · count] finished its turn. Its last words:\n\n## Sum\n\nThere are **3** <b>."))
   assert(card:find('<details class="runs msg report"><summary><span class="gs ok"><span class="st">✓</span><span class="name">Report from #9</span>' ..
       '<span class="task">count</span><span class="state">done</span></span></summary>', 1, true) == 1, card)
   assert(card:find("open", 1, true) == nil, card)
   assert(card:find("<strong>3</strong>", 1, true) ~= nil and card:find("<b>", 1, true) == nil, card)
-  local bad = View.user("[child #9] ended its turn early: HTTP 500. It said nothing.")
+  local bad = Html.raw(View.user("[child #9] ended its turn early: HTTP 500. It said nothing."))
   assert(bad:find('class="runs msg report bad"', 1, true) ~= nil and bad:find('md"', 1, true) == nil, bad)
   assert(bad:find('<span class="name">Report from #9</span><span class="state">stopped: HTTP 500.</span></span></summary>', 1, true) ~= nil, bad)
-  local odd = View.user("[child #9] did not start: no key")
+  local odd = Html.raw(View.user("[child #9] did not start: no key"))
   assert(odd:find('<span class="state">did not start: no key</span>', 1, true) ~= nil, odd)
-  assert(View.user("[child me] <i>") == '<div class="msg user">[child me] &lt;i&gt;</div>', View.user("[child me] <i>"))
+  assert(Html.raw(View.user("[child me] <i>")) == '<div class="msg user">[child me] &lt;i&gt;</div>', Html.raw(View.user("[child me] <i>")))
 end
 
 --- A message from another session of the tree is not the person's: a shut row names who sent it; open, its words are markdown.
 local function test_a_message_from_another_session_names_it()
-  local peer = View.user("[from #9] half **done** <b>")
+  local peer = Html.raw(View.user("[from #9] half **done** <b>"))
   assert(peer:find('<details class="runs msg peer"><summary><span class="gs peer"><span class="st">←</span><span class="name">Message from #9</span></span></summary>', 1, true) == 1, peer)
   assert(peer:find("<strong>done</strong>", 1, true) ~= nil and peer:find("<b>", 1, true) == nil, peer)
-  assert(View.user("[from me] x"):find('class="msg user"', 1, true) ~= nil)
+  assert(Html.raw(View.user("[from me] x")):find('class="msg user"', 1, true) ~= nil)
 end
 
 local function test_a_theme_is_one_the_page_has_and_the_palette_offers_them()
   assert(ListView.theme("github-light-colorblind") == "github-light-colorblind")
   assert(ListView.theme('x" onload="') == "github-dark-colorblind" and ListView.theme(nil) == "github-dark-colorblind")
-  local rows = ListView.palette(ListView.theme_items("system"), "theme light")
+  local rows = Html.raw(ListView.palette(ListView.theme_items("system"), "theme light"))
   assert(rows:find("<b>Light</b> Colorblind", 1, true) ~= nil and rows:find("&quot;arg&quot;:&quot;github-light-colorblind&quot;", 1, true) ~= nil, rows)
-  local all = ListView.palette(ListView.theme_items("system"), "")
+  local all = Html.raw(ListView.palette(ListView.theme_items("system"), ""))
   assert(all:find('Same as the system</span> <small>current</small>', 1, true) ~= nil, all)
 end
 
@@ -454,13 +455,13 @@ local ROW <const>: View.Row = { id = 7, title = "fix <it>", kind = "", state = "
   messages = 1, cost = 0.25, context = 1, first = "fix <it> now", parent = 3, can_continue = true, can_archive = true, here = false }
 
 local function test_the_session_list_is_escaped_and_says_its_facts()
-  local list = ListView.sessions({ ROW }, "web")
+  local list = Html.raw(ListView.sessions({ ROW }, "web"))
   assert(list:find("<b>#7</b> fix &lt;it&gt;", 1, true) ~= nil, list)
   assert(list:find("saved · 2026-11-28 · 1 ctx · $0.25 · m", 1, true) ~= nil and list:find(">Idle<", 1, true) ~= nil, list)
   assert(list:find('<span class="where">web</span>', 1, true) ~= nil and list:find('href="/s/7"', 1, true) ~= nil, list)
-  local today = ListView.sessions({ ROW }, "web", 1795910400 - 3600)
+  local today = Html.raw(ListView.sessions({ ROW }, "web", 1795910400 - 3600))
   assert(today:find("5 h ago", 1, true) ~= nil, today)
-  assert(ListView.sessions({}, "web"):find("no sessions yet", 1, true) ~= nil)
+  assert(Html.raw(ListView.sessions({}, "web")):find("no sessions yet", 1, true) ~= nil)
 end
 
 local function test_the_session_list_puts_the_meta_on_top_then_working_idle_and_archived()
@@ -472,7 +473,7 @@ local function test_the_session_list_puts_the_meta_on_top_then_working_idle_and_
   local now = 1795910400
   local rows = { row(5, "archived", "", now - 50), row(2, "asleep", "", now - 300), row(4, "live", "working", now - 10),
     row(1, "live", "idle", now - 5, true), row(3, "live", "idle", now - 100), row(6, "archived", "", now - 20) }
-  local html = ListView.grouped(rows, now)
+  local html = Html.raw(ListView.grouped(rows, now))
   local function at(text: string): integer return (assert(html:find(text, 1, true), text)) end
   -- The meta first, whatever its state; then the groups in order, each newest first.
   assert(at("<b>web/1</b>") < at(">Working<") and at(">Working<") < at("<b>web/4</b>"), html)
@@ -484,7 +485,7 @@ local function test_the_session_list_puts_the_meta_on_top_then_working_idle_and_
   assert(html:find('<details class="sfold" data-group="archived"><summary', 1, true) ~= nil, html)
   -- Each head posts what a tap makes it; the reader's folds (the cookie) draw the groups.
   assert(html:find("&quot;group&quot;:&quot;Idle&quot;", 1, true) ~= nil and html:find('hx-post="/ui/fold"', 1, true) ~= nil, html)
-  local folded = ListView.grouped(rows, now, nil, ListView.folds("idle:0,archived:1,x:1"))
+  local folded = Html.raw(ListView.grouped(rows, now, nil, ListView.folds("idle:0,archived:1,x:1")))
   assert(folded:find('data-group="idle"><summary', 1, true) ~= nil and folded:find('data-group="archived" open>', 1, true) ~= nil, folded)
   assert(ListView.folds_cookie(ListView.folds("archived:1,idle:0,x:1")) == "idle:0.archived:1")
   -- A row goes in place: htmx swaps in the session's #view and pushes its address.
@@ -492,27 +493,27 @@ local function test_the_session_list_puts_the_meta_on_top_then_working_idle_and_
   assert(html:find("meta · idle · just now · 17k ctx", 1, true) ~= nil and html:find("working · 10", 1, false) == nil, html)
   assert(html:find("asleep · 5 min ago · 17k ctx", 1, true) ~= nil, html)
   -- The project's view asks for itself again, and keeps the archived group as the reader left it.
-  local view = ListView.sessions(rows, "web", now)
+  local view = Html.raw(ListView.sessions(rows, "web", now))
   assert(view:find('hx-get="/ui/sessions" hx-trigger="every 5s"', 1, true) ~= nil, view)
   assert(view:find("4 sessions", 1, true) ~= nil, view)
 end
 
 local function test_a_sessions_detail_offers_what_may_be_done_with_it()
-  local kept = ListView.info(ROW)
+  local kept = Html.raw(ListView.info(ROW))
   assert(kept:find("<dt>under</dt><dd>#3</dd>", 1, true) ~= nil and kept:find("<dt>context</dt><dd title=\"1 token\">1 token</dd>", 1, true) ~= nil, kept)
   assert(kept:find("Read it", 1, true) ~= nil and kept:find("Continue", 1, true) ~= nil and kept:find(">Archive<", 1, true) ~= nil, kept)
   assert(kept:find("fix &lt;it&gt; now", 1, true) ~= nil and kept:find("<it>", 1, true) == nil, kept)
   local live: View.Row = { id = 7, title = "x", kind = "live", state = "idle", started = "", model = "", messages = 0, cost = 0,
     context = 0, first = "", can_continue = false, can_archive = false, here = true }
-  local shown = ListView.info(live)
+  local shown = Html.raw(ListView.info(live))
   assert(shown:find("Back to it", 1, true) ~= nil and shown:find("Continue", 1, true) == nil, shown)
   assert(shown:find("live · idle", 1, true) ~= nil and shown:find("<dt>cost</dt>", 1, true) == nil, shown)
 end
 
 local function test_connections_say_what_is_connected_and_never_a_value()
-  local html = ListView.connections({ { name = "GitHub", state = "signed in as <w>", connected = true },
+  local html = Html.raw(ListView.connections({ { name = "GitHub", state = "signed in as <w>", connected = true },
     { name = "Anthropic", state = "not connected", connected = false, action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") } },
-    "saved <x>")
+    "saved <x>"))
   assert(html:find('<p class="on"><strong>GitHub</strong>: signed in as &lt;w&gt;', 1, true) ~= nil, html)
   assert(html:find('<p class="off"><strong>Anthropic</strong>: not connected. <a href="https://console.anthropic.com/settings/keys" target="_blank"', 1, true) ~= nil, html)
   assert(html:find("saved &lt;x&gt;", 1, true) ~= nil, html)
@@ -521,32 +522,32 @@ end
 local function test_the_header_shows_big_counts_short_and_exact_on_hover()
   local state = View.new()
   state.facts.tokens, state.facts.cost = 16934, 0.5
-  local meta = View.meta(state)
+  local meta = Html.raw(View.meta(state))
   assert(meta:find('title="16,934 tokens"><span>17 ktok</span><', 1, true) ~= nil, meta)
 end
 
 local function test_the_header_and_the_buttons_follow_the_state()
   local state = View.new()
-  assert(View.meta(state):find('data-name=""', 1, true) ~= nil, View.meta(state))
+  assert(Html.raw(View.meta(state)):find('data-name=""', 1, true) ~= nil, Html.raw(View.meta(state)))
   state.facts.model, state.facts.tokens, state.facts.cost = "m<", 1, 0.5
-  assert(View.meta(state):find('data-model="m&lt;"', 1, true) ~= nil and View.meta(state):find("<span>1 tok</span></span>", 1, true) ~= nil, View.meta(state))
-  local idle = View.actions(state, true)
+  assert(Html.raw(View.meta(state)):find('data-model="m&lt;"', 1, true) ~= nil and Html.raw(View.meta(state)):find("<span>1 tok</span></span>", 1, true) ~= nil, Html.raw(View.meta(state)))
+  local idle = Html.raw(View.actions(state, true))
   assert(idle:find('aria-label="Send"', 1, true) ~= nil and idle:find('id="stop"', 1, true) == nil, idle)
   state.facts.busy = true
-  local busy = View.actions(state, true)
+  local busy = Html.raw(View.actions(state, true))
   assert(busy:find('id="stop"', 1, true) ~= nil and busy:find('class="busy"', 1, true) ~= nil, busy)
   -- An ended session sends nothing: no stop, and the send button is disabled.
-  local ended = View.actions(state, false)
+  local ended = Html.raw(View.actions(state, false))
   assert(ended:find('id="stop"', 1, true) == nil and ended:find(" disabled>", 1, true) ~= nil, ended)
 end
 
 local function test_a_fresh_page_is_cleared_first()
-  local html = LogView.clear()
+  local html = Html.raw(LogView.clear())
   for _, part in ipairs({ '<div id="log" hx-swap-oob="innerHTML"></div>', '<div id="live" hx-swap-oob="innerHTML"></div>',
       '<span id="meta" hx-swap-oob="true"></span>', '<span id="session" hx-swap-oob="true"></span>' }) do
     assert(html:find(part, 1, true) ~= nil, part)
   end
-  assert(View.notice("no <way>") == '<div class="note bad" role="alert">no &lt;way&gt;</div>')
+  assert(Html.raw(View.notice("no <way>")) == '<div class="note bad" role="alert">no &lt;way&gt;</div>')
 end
 
 --- Each message from the person (or another session) counts: a prompt's box carries its count in the run, which
@@ -571,7 +572,7 @@ end
 
 --- The page's start of the tutorial ("[begin]") leaves the log empty.
 local function test_the_tutorials_start_shows_nothing()
-  assert(View.user("[begin]") == "" and View.user("[begin] now") ~= "")
+  assert(Html.raw(View.user("[begin]")) == "" and Html.raw(View.user("[begin] now")) ~= "")
 end
 
 --- A proposal's card names what it changes and why, and tells the page's line what to ask; the answer replaces it in place.
@@ -598,7 +599,7 @@ local function test_a_proposal_shows_a_card_and_its_answer_replaces_it()
 end
 
 local function test_a_prompt_shows_the_calls_ran_before_it_as_quiet_lines()
-  local html = View.user("[you ran /model haiku]\n[you ran /go 7]\nhello")
+  local html = Html.raw(View.user("[you ran /model haiku]\n[you ran /go 7]\nhello"))
   assert(html:find('<p class="call ran">/model haiku</p>', 1, true) ~= nil and html:find("you ran", 1, true) == nil, html)
   assert(html:find('<details class="runs calls by-user">', 1, true) == 1 and html:find(">Ran 2 actions<", 1, true) ~= nil and html:find(" · ", 1, true) == nil, html)
   assert(html:find("/go 7", 1, true) ~= nil and html:find('<div class="msg user">hello</div>', 1, true) ~= nil, html)
@@ -607,67 +608,67 @@ end
 --- Functions you run in a row: the newest shows open; the ones before fold into one shut "Ran N actions" row.
 local function test_function_rows_in_a_row_fold_into_one_group()
   local state = View.new()
-  local one = LogView.fn_add(state, "connect", "<p>a</p>")
+  local one = Html.raw(LogView.fn_add(state, "connect", "<p>a</p>"))
   assert(one:find('<details class="msg fn runs by-user" id="fn-1" open>', 1, true) == 1, one)
-  local two = LogView.fn_add(state, "sessions", "<p>b</p>")
+  local two = Html.raw(LogView.fn_add(state, "sessions", "<p>b</p>"))
   assert(two:find('<details class="runs fns by-user" id="fg-2" hx-swap-oob="outerHTML:#fn-1">', 1, true) == 1, two)
   assert(two:find(">Ran 1 action<", 1, true) ~= nil and two:find('<details class="msg fn runs by-user"><summary>', 1, true) ~= nil, two)
   assert(two:find('id="fn-2" open', 1, true) ~= nil, two)
-  local three = LogView.fn_add(state, "usage", "<p>c</p>")
+  local three = Html.raw(LogView.fn_add(state, "usage", "<p>c</p>"))
   assert(three:find('hx-swap-oob="delete:#fn-2"', 1, true) ~= nil and three:find('hx-swap-oob="beforeend:#fg-2-body"', 1, true) ~= nil, three)
   assert(three:find('id="fg-2-sum" hx-swap-oob="outerHTML"', 1, true) ~= nil and three:find(">Ran 2 actions<", 1, true) ~= nil, three)
   -- A row of the session ends the run: the next function starts alone.
   LogView.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"hm"}]}}')
-  local four = LogView.fn_add(state, "connect", "<p>d</p>")
+  local four = Html.raw(LogView.fn_add(state, "connect", "<p>d</p>"))
   assert(four:find("hx-swap-oob", 1, true) == nil and four:find('id="fn-4" open', 1, true) ~= nil, four)
 end
 
 --- A call the log shows as a function row is not shown again above the prompt that names it.
 local function test_a_prompt_leaves_out_the_calls_shown_as_rows()
-  local html = View.user("[you ran /connect]\n[you ran /model haiku]\nhello", nil, { ["/connect"] = true })
+  local html = Html.raw(View.user("[you ran /connect]\n[you ran /model haiku]\nhello", nil, { ["/connect"] = true }))
   assert(html:find(">Ran 1 action<", 1, true) ~= nil and html:find('<p class="call ran">/model haiku</p>', 1, true) ~= nil, html)
   assert(html:find("/connect", 1, true) == nil, html)
-  local alone = View.user("[you ran /connect]\nhello", nil, { ["/connect"] = true })
+  local alone = Html.raw(View.user("[you ran /connect]\nhello", nil, { ["/connect"] = true }))
   assert(alone == '<div class="msg user">hello</div>', alone)
 end
 
 local function test_a_turn_with_calls_before_it_marks_the_prompt()
-  local html = View.user("[you ran /go 7]\nhello", nil, nil, { seq = 3 })
+  local html = Html.raw(View.user("[you ran /go 7]\nhello", nil, nil, { seq = 3 }))
   assert(html:find('<div class="msg user" data-seq="3">hello</div>', 1, true) ~= nil, html)
 end
 
 local function test_github_sign_in_shows_each_state()
-  local out = ListView.github({ state = "out" })
+  local out = Html.raw(ListView.github({ state = "out" }))
   assert(out:find('hx-post="/ui/github/start"', 1, true) ~= nil, out)
-  local waiting = ListView.github({ state = "waiting", code = "WDJB-MJHT", uri = "https://github.com/login/device", interval = 7 })
+  local waiting = Html.raw(ListView.github({ state = "waiting", code = "WDJB-MJHT", uri = "https://github.com/login/device", interval = 7 }))
   assert(waiting:find("WDJB-MJHT", 1, true) ~= nil and waiting:find('hx-trigger="every 7s"', 1, true) ~= nil, waiting)
   assert(waiting:find(">github.com/login/device</a>", 1, true) ~= nil, waiting)
   assert(waiting:find('<button type="button" class="copy" data-copy="WDJB-MJHT">Copy code</button>', 1, true) ~= nil, waiting)
-  local installed = ListView.github({ state = "in", login = "whilp", install = "https://github.com/apps/x/installations/new" })
+  local installed = Html.raw(ListView.github({ state = "in", login = "whilp", install = "https://github.com/apps/x/installations/new" }))
   assert(installed:find("https://github.com/apps/x/installations/new", 1, true) ~= nil, installed)
-  local signed = ListView.github({ state = "in", login = "<whilp>" })
+  local signed = Html.raw(ListView.github({ state = "in", login = "<whilp>" }))
   assert(signed:find("&lt;whilp&gt;", 1, true) ~= nil and signed:find("/ui/github/logout", 1, true) ~= nil, signed)
-  assert(ListView.github({ state = "none" }):find("GITHUB_CLIENT_ID", 1, true) ~= nil)
-  assert(ListView.github({ state = "out" }, "the code expired"):find("the code expired", 1, true) ~= nil)
+  assert(Html.raw(ListView.github({ state = "none" })):find("GITHUB_CLIENT_ID", 1, true) ~= nil)
+  assert(Html.raw(ListView.github({ state = "out" }, "the code expired")):find("the code expired", 1, true) ~= nil)
   assert(out:find('hx-target="closest .github"', 1, true) ~= nil, out)
 end
 
 local function test_github_says_whether_the_app_reaches_the_repository()
-  local yes = ListView.github({ state = "in", login = "w", repo = "whilp/agent", reach = "yes" })
+  local yes = Html.raw(ListView.github({ state = "in", login = "w", repo = "whilp/agent", reach = "yes" }))
   assert(yes:find("reaches <code>whilp/agent</code>", 1, true) ~= nil and yes:find("/ui/github/check", 1, true) == nil, yes)
-  local none = ListView.github({ state = "in", login = "w", repo = "whilp/agent", reach = "none", fix = "https://github.com/apps/x/installations/new/permissions?target_id=42" })
+  local none = Html.raw(ListView.github({ state = "in", login = "w", repo = "whilp/agent", reach = "none", fix = "https://github.com/apps/x/installations/new/permissions?target_id=42" }))
   assert(none:find("Install it", 1, true) ~= nil and none:find("target_id=42", 1, true) ~= nil and none:find("/ui/github/check", 1, true) ~= nil, none)
-  local account = ListView.github({ state = "in", login = "w", repo = "whilp/agent", reach = "account", fix = "https://github.com/settings/installations/9" })
+  local account = Html.raw(ListView.github({ state = "in", login = "w", repo = "whilp/agent", reach = "account", fix = "https://github.com/settings/installations/9" }))
   assert(account:find("Add the repository", 1, true) ~= nil, account)
-  local unknown = ListView.github({ state = "in", login = "w", repo = "whilp/agent", reach = "unknown", why = "status 401" })
+  local unknown = Html.raw(ListView.github({ state = "in", login = "w", repo = "whilp/agent", reach = "unknown", why = "status 401" }))
   assert(unknown:find("status 401", 1, true) ~= nil, unknown)
 end
 
 local function test_github_signed_out_says_why_the_last_sign_in_ended()
-  local out = ListView.github({ state = "out", why = "the code expired: run /connect github again" })
+  local out = Html.raw(ListView.github({ state = "out", why = "the code expired: run /connect github again" }))
   assert(out:find("the code expired", 1, true) ~= nil and out:find("/ui/github/start", 1, true) ~= nil, out)
   -- Signed in, `why` is the repository check's, shown there and not as a note.
-  local signed = ListView.github({ state = "in", login = "w", why = "x" })
+  local signed = Html.raw(ListView.github({ state = "in", login = "w", why = "x" }))
   assert(signed:find('class="note"', 1, true) == nil, signed)
 end
 
@@ -692,11 +693,11 @@ local function test_history_stamps_each_message_with_its_kept_time()
     { role = "assistant", content = { { type = "text", text = "hello" } } },
     { role = "user", content = "next" },
   }
-  local html = LogView.history(3, messages, {}, { 1795990740, 1795990800, 0 })
+  local html = Html.raw(LogView.history(3, messages, {}, { 1795990740, 1795990800, 0 }))
   assert(html:find('data-seq="1"><time class="ts" datetime="2026-11-29T22:19:00Z"></time>hi', 1, true) ~= nil, html)
   assert(html:find('<div class="msg assistant md"><time class="ts" datetime="2026-11-29T22:20:00Z"></time>', 1, true) ~= nil, html)
   assert(select(2, html:gsub("<time ", "")) == 2, "a message with no time has no stamp")
-  local report = View.user("[child #9 · lint] finished its turn. Its last words:\n\nall good", nil, nil, { at = 1795990740 })
+  local report = Html.raw(View.user("[child #9 · lint] finished its turn. Its last words:\n\nall good", nil, nil, { at = 1795990740 }))
   assert(report:find("<summary><time ", 1, true) ~= nil, report)
 end
 
@@ -717,14 +718,14 @@ local function test_opened_boxes_and_the_new_line()
     { role = "user", content = { { type = "tool_result", tool_use_id = "a", content = "1" } } },
     { role = "assistant", content = { { type = "text", text = "done" } } },
   }
-  local html = LogView.history(5, messages, {}, { 100, 101, 102, 200 })
+  local html = Html.raw(LogView.history(5, messages, {}, { 100, 101, 102, 200 }))
   assert(html:find('<details class="runs" id="g%-%d+" data%-key="g:t%-a" open>') ~= nil, html)
   assert(html:find('<details class="code" data-key="t-a:code">', 1, true) ~= nil, html)
   View.opened = {}
-  local parts = table.concat(LogView.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 150))
+  local parts = Html.raw(Html.concat(LogView.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 150)))
   local unread = parts:find('<div id="unread" class="unread" data-after="200">New</div>', 1, true)
   assert(unread ~= nil and unread < (parts:find('<div class="msg assistant md">', 1, true) or 0) and unread > (parts:find('id="t-a"', 1, true) or 0), parts)
-  assert(table.concat(LogView.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 300)):find("unread", 1, true) == nil)
+  assert(Html.raw(Html.concat(LogView.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 300))):find("unread", 1, true) == nil)
 end
 
 --- A proposal puts its OK? bar in the line, out of band, the newest one waiting; an answer takes it away.

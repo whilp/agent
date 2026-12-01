@@ -68,7 +68,11 @@ end
 local function kept_parts(s: Server, id: integer): Sessions.Loaded?, {string}, string
   local loaded, html, why = Lanes.saved_log(s, id)
   if loaded == nil then return nil, {}, why end
-  return loaded, LogView.history_parts(id, loaded.messages, html, nil, loaded.ats), ""
+  local parts: mut {string} = {}
+  for i, part in ipairs(LogView.history_parts(id, loaded.messages, html, nil, loaded.ats)) do
+    parts[i] = Html.raw(part)
+  end
+  return loaded, parts, ""
 end
 
 --- A kept session's page as it first paints, as a live one's does ([`Stream.first_paint`]): the end of its log, #older
@@ -93,17 +97,17 @@ function Stream.kept_paint(s: Server, given: string): Page.Painted?, string
   local shown: mut {string} = {}
   for i = first, #parts do
     local part = parts[i]!
-    shown[#shown + 1] = if #part > Lanes.MAX_EVENT then View.too_long(#part) else part end
+    shown[#shown + 1] = if #part > Lanes.MAX_EVENT then Html.raw(View.too_long(#part)) else part end
   end
   local bar = LogView.kept_bar(id, loaded.model, s.options.wake ~= nil and Server.live(s, id) == nil, effort,
     if one ~= nil then one.ref else nil end)
   return { log = Lanes.linked(s, table.concat(shown)), mark = "", older = Paging.older(named, first - 1, true, false), kept = id,
-    bar = Lanes.linked(s, bar) }, ""
+    bar = Lanes.linked(s, Html.raw(bar)) }, ""
 end
 
 --- The header, the totals and the rest of the page around the log as they are now, out of band.
 local function now_html(s: Server, lane: Lane): string
-  return Log.around(lane.log) .. Lanes.header_html(s, lane) .. View.meta(lane.view) .. LogView.ask(lane.view)
+  return Log.around(lane.log) .. Lanes.header_html(s, lane) .. Html.raw(View.meta(lane.view)) .. Html.raw(LogView.ask(lane.view))
 end
 
 --- `named`'s parts before part `before` ([`Paging.page`]), into #log.
@@ -136,7 +140,7 @@ local function snapshot(s: Server, lane: Lane): {Sse.Event}
     local first = Paging.tail_start(parts, s.options.tail or Stream.TAIL)
     local data = Lanes.linked(s, table.concat(parts, "", first, #parts))
     if #data > Lanes.MAX_EVENT then
-      data = View.too_long(#data)
+      data = Html.raw(View.too_long(#data))
     end
     out[#out + 1] = { event = "log", data = data .. Paging.older(log_named(lane), first - 1, true, true) }
   end
@@ -164,7 +168,7 @@ function Stream.first_paint(s: Server, n?: integer): Page.Painted?
   local shown: mut {string} = {}
   for i = first, #parts do
     local part = parts[i]!
-    shown[#shown + 1] = if #part > Lanes.MAX_EVENT then View.too_long(#part) else part end
+    shown[#shown + 1] = if #part > Lanes.MAX_EVENT then Html.raw(View.too_long(#part)) else part end
   end
   return { log = Lanes.linked(s, table.concat(shown)), mark = painted_mark(lane), older = Paging.older(log_named(lane), first - 1, true, false) }
 end
@@ -181,7 +185,7 @@ function Stream.routes(s: Server): {Web.Route}
       -- as x-agent-page, and its own topic reaches it alone ([`Lanes.to_page`]).
       local page_id = Server.random_text():sub(1, 16):gsub("[^%w]", "x")
       Lanes.remember_page(s, page_id, lane)
-      local initial: mut {Sse.Event} = { { event = "log", data = View.page_mark(page_id) ..
+      local initial: mut {Sse.Event} = { { event = "log", data = Html.raw(View.page_mark(page_id)) ..
           Lanes.opened_span(s) } }
       -- An id past the lane's last is a server's that ran before this one (or a lane's that ended): the page
       -- is drawn the log afresh, or it would skip this server's first events.
@@ -206,7 +210,7 @@ function Stream.routes(s: Server): {Web.Route}
           sub:close()
           sub, why = s.hub:subscribe(topics)
         end
-        initial = { initial[1]!, { event = "log", data = LogView.clear() } }
+        initial = { initial[1]!, { event = "log", data = Html.raw(LogView.clear()) } }
         for _, ev in ipairs(snapshot(s, lane)) do
           initial[#initial + 1] = ev
         end
@@ -317,7 +321,7 @@ function Stream.routes(s: Server): {Web.Route}
       for one, lane in pairs(s.pages) do
         if one ~= from and lane.facts.session == id then
           -- Into <span id="read">, which every page has (an oob swap that finds no target reloads the page).
-          Lanes.to_page(s, one, { event = "log", data = View.read_mark(at) })
+          Lanes.to_page(s, one, { event = "log", data = Html.raw(View.read_mark(at)) })
         end
       end
       return Web.empty(204)

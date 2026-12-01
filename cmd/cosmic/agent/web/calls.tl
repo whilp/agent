@@ -2,6 +2,7 @@
 --- from the server's state. Serve builds the table once and dispatches to it.
 
 local Html = require("cosmic.html")
+local Markup = require("cosmic.template.html")
 local Htmx = require("cosmic.web.htmx")
 local Json = require("cosmic.json")
 local Keys = require("cmd.cosmic.agent.web.keys")
@@ -77,28 +78,31 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
         local has = set[setting] == true
         local row: View.Connection = { name = label, connected = has,
           state = if has then "connected (a " .. spec.secret .. " is saved)" else "not connected" end,
-          action = if has then View.cmd("/connect " .. name .. " off") .. " forgets it." else nil end }
+          action = if has then Markup.html("{{.}} forgets it.", View.cmd("/connect " .. name .. " off")) else nil end }
         if name == "github" then
           local sign_in = s.options.library.github
           local st = if sign_in ~= nil then sign_in.state() else nil end
           if st ~= nil and st.state == "in" then
             row.connected, row.state = true, "signed in as " .. (st.login or "?")
-            row.action = if has then "A saved token is used first; " .. View.cmd("/connect github off") .. " forgets it." else nil end
+            row.action = if has then Markup.html("A saved token is used first; {{.}} forgets it.", View.cmd("/connect github off")) else nil end
           elseif not has then
-            row.action = "Run " .. View.cmd("/connect github") .. " to sign in, or " .. View.cmd("/connect github <token>") .. " to save a token."
+            row.action = Markup.html("Run {{.sign}} to sign in, or {{.save}} to save a token.",
+              { sign = View.cmd("/connect github"), save = View.cmd("/connect github <token>") })
           end
         elseif name == "openrouter" and not has then
-          row.action = '<a href="/ui/openrouter/start">Sign in with OpenRouter</a>, or run ' .. View.cmd("/connect openrouter <key>") .. "."
+          row.action = Markup.html('<a href="/ui/openrouter/start">Sign in with OpenRouter</a>, or run {{.}}.',
+            View.cmd("/connect openrouter <key>"))
         elseif name == "anthropic" and not has then
-          row.action = View.out_link("https://console.anthropic.com/settings/keys", "Get a key") .. ", then run " ..
-            View.cmd("/connect anthropic <key>") .. "."
+          row.action = Markup.html("{{.get}}, then run {{.run}}.",
+            { get = View.out_link("https://console.anthropic.com/settings/keys", "Get a key"), run = View.cmd("/connect anthropic <key>") })
         elseif name == "anthropic-admin" and not has then
           row.state = "not connected: the agent reads no organization cost"
-          row.action = View.out_link("https://console.anthropic.com/settings/admin-keys", "Get an Admin API key") ..
-            ", then run " .. View.cmd("/connect anthropic-admin <key>") .. "."
+          row.action = Markup.html("{{.get}}, then run {{.run}}.",
+            { get = View.out_link("https://console.anthropic.com/settings/admin-keys", "Get an Admin API key"),
+              run = View.cmd("/connect anthropic-admin <key>") })
         end
         if has and saved == name then
-          row.action = "New sessions use it. " .. (row.action or "")
+          row.action = Markup.html("New sessions use it. {{.}}", row.action or Html.escape(""))
         end
         rows[#rows + 1] = row
       end
@@ -107,7 +111,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if note == "" and s.options.started ~= nil and not s.options.started() then
       note = "The session starts once an API key is set: /connect anthropic <key>."
     end
-    return ListView.connections(rows, note), ""
+    return Html.raw(ListView.connections(rows, note)), ""
   end
 
   --- /connect [service [token | off]]. A token is kept, never printed, and never told to the model: the log and
@@ -170,7 +174,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
           if started == nil then return Request.fail(why) end
           st = started
         end
-        return Lanes.to_log(s, req, "connect github", ListView.github(st))
+        return Lanes.to_log(s, req, "connect github", Html.raw(ListView.github(st)))
       end
     end
     local html, why = connections(service)
@@ -184,8 +188,8 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if given == "" then
       Lanes.ran(s, req, "/branch-prefix")
       local prefix = if value ~= nil then value("COSMIC_AGENT_BRANCH_PREFIX") else nil end
-      return Lanes.to_log(s, req, "branch-prefix", "<p>Branches the agent pushes start with " ..
-          View.cmd(prefix or "agent/") .. ". /branch-prefix &lt;prefix/&gt; sets it.</p>")
+      return Lanes.to_log(s, req, "branch-prefix", Html.raw(Markup.html(
+        "<p>Branches the agent pushes start with {{.}}. /branch-prefix &lt;prefix/&gt; sets it.</p>", View.cmd(prefix or "agent/"))))
     end
     local prefix = given:match("^%s*(.-)%s*$") or ""
     if prefix:sub(-1) ~= "/" or prefix:find("^[%w._/-]+$") == nil or prefix:find("..", 1, true) ~= nil or
@@ -197,8 +201,9 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if not ok then return Request.fail(why) end
     local changed = s.options.changed
     if changed ~= nil then changed() end
-    return Lanes.to_log(s, req, "branch-prefix", "<p>Branches the agent pushes now start with " .. View.cmd(prefix) ..
-        ". New sessions use it; restart existing sessions to pick it up.</p>")
+    return Lanes.to_log(s, req, "branch-prefix", Html.raw(Markup.html(
+      "<p>Branches the agent pushes now start with {{.}}. New sessions use it; restart existing sessions to pick it up.</p>",
+      View.cmd(prefix))))
   end
 
   --- /context [tokens]: the session length to aim for, shown or set.

@@ -3,6 +3,7 @@
 
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
+local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Lane = require("cmd.cosmic.agent.web.lane")
 local Url = require("cosmic.url")
@@ -100,7 +101,7 @@ function Pictures.new(): Pictures.Store
         end
         local sha = remember_picture(media, body)
         -- Its chip for the composer (View.picture_chip), which names it by its sha.
-        return Web.text(View.picture_chip(sha), { headers = { ["content-type"] = "text/html; charset=utf-8", ["cache-control"] = "no-store" } })
+        return Web.text(Html.raw(View.picture_chip(sha)), { headers = { ["content-type"] = "text/html; charset=utf-8", ["cache-control"] = "no-store" } })
       end),
       Web.get("/ui/img/:sha", function(req: Web.Request): Web.Response
         local sha = req.params["sha"] or ""

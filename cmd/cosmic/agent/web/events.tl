@@ -21,6 +21,7 @@
 
 local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
+local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local View = require("cmd.cosmic.agent.web.view")
@@ -407,7 +408,7 @@ function Events.summary(store: Events.Store): Events.Summary
 end
 
 local function esc(text: string): string
-  return View.escape(text)
+  return Html.raw(View.escape(text))
 end
 
 local function ms_text(ms: number): string

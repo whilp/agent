@@ -29,7 +29,7 @@ end
 
 --- An error as a notice in the page's #notice, which htmx swaps in place of the target.
 function Request.fail(why: string): Web.Response
-  local res = Request.html(View.notice(why))
+  local res = Request.html(Html.raw(View.notice(why)))
   local ok, _ = Htmx.apply(res, { retarget = "#notice", reswap = "innerHTML" })
   if not ok then return Web.text(why .. "\n", { status = 422 }) end
   return res

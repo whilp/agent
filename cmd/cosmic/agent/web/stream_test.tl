@@ -1,6 +1,7 @@
 --- A live session's page as it opens and goes on ([`cmd.cosmic.agent.web.stream`]): its events as HTML, what a page that
 --- loads late is drawn, what it posts, its pictures, and what the reader read and opened.
 
+local Html = require("cosmic.html")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Time = require("cosmic.time")
@@ -579,5 +580,5 @@ local function test_a_prompt_carries_the_readers_local_time()
     assert(sent:find("hi\\n\\n[sent ", 1, true) ~= nil and sent:find("America/Los_Angeles]", 1, true) ~= nil, sent)
   end)
   local View = require("cmd.cosmic.agent.web.view")
-  assert(View.user("hi\n\n[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]") == '<div class="msg user">hi</div>')
+  assert(Html.raw(View.user("hi\n\n[sent Sun 2026-11-29 16:17 PST, America/Los_Angeles]")) == '<div class="msg user">hi</div>')
 end

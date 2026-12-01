@@ -62,7 +62,7 @@ function Lanes.publish(s: Server, lane: Lane, out: View.Out)
   lane.seq = lane.seq + 1
   local data = if out.event == "log" then Lanes.linked(s, out.data) else out.data end
   if #data > Lanes.MAX_EVENT then
-    data = View.too_long(#data)
+    data = Html.raw(View.too_long(#data))
   end
   local ev: Sse.Event = { id = tostring(lane.seq), event = out.event, data = data }
   if out.keep then Lanes.keep(lane, data) end
@@ -89,7 +89,7 @@ function Lanes.header_html(s: Server, lane: Lane): string
   local id = lane.facts.session
   if id <= 0 then return "" end
   local one = s.directory.summary(id)
-  return View.session_head(id, if one ~= nil then one.ref else nil end, lane.name, s.directory.project_name(s.directory.project_of(id)))
+  return Html.raw(View.session_head(id, if one ~= nil then one.ref else nil end, lane.name, s.directory.project_name(s.directory.project_of(id))))
 end
 
 --- Shows a lane's header on its pages.
@@ -148,7 +148,7 @@ function Lanes.history(s: Server, lane: Lane): {string}, boolean
     if #slice > 0 then
       local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
       for _, part in ipairs(LogView.history_parts(id, slice, html, open, loaded.ats, Lanes.read_of(s, id))) do
-        parts[#parts + 1] = part
+        parts[#parts + 1] = Html.raw(part)
       end
     end
   end
@@ -204,7 +204,7 @@ function Lanes.opened_span(s: Server): string
   end
   local text = Json.encode(recent) or "{}"
   if text == "[]" then text = "{}" end
-  return View.opened_mark(text)
+  return Html.raw(View.opened_mark(text))
 end
 
 --- A turn's times, as the server sees them: from the page's send (or the turn's start) to its first words,
@@ -270,7 +270,7 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
     lane.view, lane.log, lane.ran = View.new(lane.facts), Log.new(), {}
     lane.saved, lane.cut, lane.cut_open = 0, 0, 0
     -- Not kept: a page that loads afresh is shown it first (the snapshot).
-    lane.intro = View.cleared(e.into or 0)
+    lane.intro = Html.raw(View.cleared(e.into or 0))
     Lanes.publish(s, lane, { event = "log", keep = false, data = lane.intro })
     if lane.name ~= "" then Lanes.header(s, lane) end
   elseif e ~= nil and e.type == "name" then
@@ -383,7 +383,7 @@ function Lanes.fn_html(s: Server, req: Web.Request, name: string, body: string):
   end
   -- The lane's view keeps the run of function rows: the newest open, the ones before it folded.
   local lane = Request.lane_of(s, req)
-  local html = if lane ~= nil then LogView.fn_add(lane.view, name, body) else LogView.fn(name, body) end
+  local html = Html.raw(if lane ~= nil then LogView.fn_add(lane.view, name, body) else LogView.fn(name, body) end)
   if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
   if lane ~= nil then
     -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.

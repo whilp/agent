@@ -28,40 +28,39 @@ local NONE = Html.escape("")
 --- Markup of `parts`, one after another.
 local concat = Html.concat
 
---- Markup that the view module ([`cmd.cosmic.agent.web.view`]) drew, each text in it escaped there, or that this module
---- drew and kept as a string ([`View.State.fn_prev_shut`]): it returns strings until it returns [`SafeHtml`].
+--- A function's answer, as the function drew it ([`LogView.fn`]): markup, each text in it escaped there.
 local function drawn(markup: string): SafeHtml
   return Html.trust(markup)
 end
 
 local function note(text: string): SafeHtml
-  return drawn(View.note(text))
+  return (View.note(text))
 end
 
 local function bad(text: string): SafeHtml
-  return drawn(View.bad(text))
+  return (View.bad(text))
 end
 
 local record LogView
   --- What a page that connects afresh is sent first: an empty log and status.
-  clear: function(): string
+  clear: function(): SafeHtml
   --- A failed turn's error as its cell says it: a short state by what went wrong (no credit, a refused key, a rate
   --- limit, an overloaded or failing server, no network), a link that fixes it where there is one, the raw words.
   failure: function(why: string, model?: string): View.Failure
   --- A function's result as the log shows it ([`LogView.fn`]), and `/sessions`'s list.
-  fn: function(name: string, body: string, id?: integer, shut?: boolean): string
+  fn: function(name: string, body: string, id?: integer, shut?: boolean): SafeHtml
   --- A function's result added to the log: the newest of a run of them shows open, the ones before fold into one
   --- shut "Ran N actions" row (hx-swap-oob parts move them).
-  fn_add: function(state: View.State, name: string, body: string): string
+  fn_add: function(state: View.State, name: string, body: string): SafeHtml
   --- A kept session's messages as the live log draws them, with no bar.
-  history: function(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): string
+  history: function(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): SafeHtml
   --- The same, its top-level parts one by one.
-  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {string}
+  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {SafeHtml}
   --- A kept session, read only; `html` holds each assistant message's rendered words, by its index; its bar shows `ref` ("web/2").
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
     ats?: {integer}, ref?: string): string
-  proposal: function(e: Protocol.Event): string
-  proposal_done: function(e: Protocol.Event): string
+  proposal: function(e: Protocol.Event): SafeHtml
+  proposal_done: function(e: Protocol.Event): SafeHtml
   --- The fragments for one line of the rpc child's events; `state` carries what spans events.
   render: function(state: View.State, line: string): {View.Out}
   --- As `render`, for a line already decoded.
@@ -479,9 +478,9 @@ end
 local function retry_started(state: View.State): SafeHtml
   state.replied = false
   local f = state.err
-  if f == nil then return drawn(View.actions(state, true)) end
+  if f == nil then return (View.actions(state, true)) end
   state.retrying = true
-  return concat({ failure_cell(f, "retrying", true), clear_resume(), drawn(View.actions(state, true)) })
+  return concat({ failure_cell(f, "retrying", true), clear_resume(), (View.actions(state, true)) })
 end
 
 --- The retried turn came back (its first words or call, or an end that went well): its cell says so, and shuts.
@@ -631,20 +630,20 @@ end
 --- The card of a proposal (a `propose` event: the root asks to change a child's config, or to start a child with
 --- one): what it would change and why it asks. The line's OK? bar ([`LogView.ask`]) answers the newest one not yet
 --- answered. It is `#proposal-<id>`, which [`LogView.proposal_done`] swaps for the answer.
-function LogView.proposal(e: Protocol.Event): string
-  return Html.raw(proposal(e))
+function LogView.proposal(e: Protocol.Event): SafeHtml
+  return proposal(e)
 end
 
 --- The line's OK? bar, out of band: the newest proposal not yet answered (`state.facts.asks`), what it would do and why,
 --- with Run and No (`/ui/do` cmd approve or deny); hidden where none waits. The page's keys answer it too (Enter runs
 --- it, Esc says no), read from its `data-proposal`.
-function LogView.ask(state: View.State): string
-  return Html.raw(ask(state))
+function LogView.ask(state: View.State): SafeHtml
+  return ask(state)
 end
 
 --- What replaces a proposal's card once the person answers it (a `proposal` event: its id, status and note).
-function LogView.proposal_done(e: Protocol.Event): string
-  return Html.raw(proposal_done(e))
+function LogView.proposal_done(e: Protocol.Event): SafeHtml
+  return proposal_done(e)
 end
 
 --- The rpc events that add a row to the log, so end a run of function rows.
@@ -665,7 +664,7 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
   -- The session's own events, typed; nil for a turn's.
   local e = Protocol.event_of(object)
   if ROWS[kind] == true then
-    state.fn_prev, state.fn_prev_shut, state.fn_group, state.fn_n = 0, "", 0, 0
+    state.fn_prev, state.fn_prev_shut, state.fn_group, state.fn_n = 0, NONE, 0, 0
   end
   local function log(html: SafeHtml): {View.Out}
     return { { event = "log", data = Html.raw(html), keep = true } }
@@ -713,7 +712,7 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
         <button type="button" hx-post="/ui/resume" hx-swap="none">Finish it</button></div>')
     end
     return log(Markup.html('<span id="session" hx-swap-oob="true">{{with .id}}<span class="sid">{{.}}</span>{{end}}</span>\z
-      {{.meta}}{{.offer}}', { id = e.id, meta = drawn(View.meta(state)), offer = offer }))
+      {{.meta}}{{.offer}}', { id = e.id, meta = (View.meta(state)), offer = offer }))
   elseif kind == "message" then
     local message = Json.object_of(object["message"])
     if message == nil then return {} end
@@ -757,7 +756,7 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
       -- What the user sent while the model worked rides after the results (a steer): shown here, where the model reads it.
       local steered = words(message["content"])
       if steered:match("%S") ~= nil then
-        results[#results + 1] = drawn(View.user(steered, pictures_of(message["content"], state.facts.session), state.shown,
+        results[#results + 1] = (View.user(steered, pictures_of(message["content"], state.facts.session), state.shown,
           { steer = true, at = state.now }))
       end
       return log(concat(results))
@@ -770,9 +769,9 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
     for call in pairs(state.shown) do
       state.shown[call] = nil
     end
-    return log(concat({ failure_settled(state), drawn(said), clear_resume(), drawn(View.actions(state, true)) }))
+    return log(concat({ failure_settled(state), said, clear_resume(), (View.actions(state, true)) }))
   elseif kind == "model" or kind == "effort" or kind == "request" then
-    return log(drawn(View.meta(state)))
+    return log((View.meta(state)))
   elseif kind == "result" then
     -- A call ended: its changes wait for its result, which draws them in its box.
     local id = table.remove(state.pending, 1)
@@ -784,7 +783,7 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
     return log(note("blocked: " .. (Json.string_of(object["name"]) or "") .. ": " .. (Json.string_of(object["reason"]) or "")))
   elseif e ~= nil and e.type == "end" then
     state.open = 0
-    local tail = concat({ clear_live(), drawn(View.actions(state, true)) })
+    local tail = concat({ clear_live(), (View.actions(state, true)) })
     local cell = tail
     if e.ok ~= true then
       -- A turn that did not end well offers to go on: the turn starts again from where it stopped.
@@ -832,7 +831,7 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
     return log(concat({ proposal_done(e), ask(state) }))
   elseif e ~= nil and e.type == "exit" then
     state.open = 0
-    return log(concat({ bad("the session ended: " .. (e.why or "")), clear_live(), drawn(View.actions(state, false)) }))
+    return log(concat({ bad("the session ended: " .. (e.why or "")), clear_live(), (View.actions(state, false)) }))
   end
   return {}
 end
@@ -899,10 +898,10 @@ local function history_items(id: integer, messages: {Json.Value}, kept_html: {Js
         local text = words(message["content"])
         local pics = pictures_of(message["content"], id)
         -- Answers alone (a run's results): the open group's last answer came then.
-        if #boxes > 0 and at > 0 and text == "" and pics == "" then group.ended = at end
-        if text ~= "" or pics ~= "" then
+        if #boxes > 0 and at > 0 and text == "" and not Html.filled(pics) then group.ended = at end
+        if text ~= "" or Html.filled(pics) then
           flush()
-          local said = drawn(View.user(text, pics, nil, { session = id, seq = i, at = at }))
+          local said = (View.user(text, pics, nil, { session = id, seq = i, at = at }))
           rows[#rows + 1] = said
         end
       end
@@ -913,20 +912,16 @@ local function history_items(id: integer, messages: {Json.Value}, kept_html: {Js
 end
 
 --- A kept session's messages as the live log draws them, with each tool's result in its box.
-function LogView.history(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): string
-  return Html.raw(concat(history_items(id, messages, html, nil, ats)))
+function LogView.history(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): SafeHtml
+  return concat(history_items(id, messages, html, nil, ats))
 end
 
 --- As [`LogView.history`], its top-level parts one by one, so a long session can be sent in pieces. Where `open` is
 --- given, a group of runs at the very end is drawn with that id, as the live log's open group, so the events that
 --- come after (more runs, their results) find it. `ats` holds each message's time (Unix seconds, 0 where not known).
 --- `read` (Unix seconds, where given and above 0) puts the "New" line above the first message kept after it.
-function LogView.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {string}
-  local out: mut {string} = {}
-  for i, part in ipairs(history_items(id, messages, html, open, ats, read)) do
-    out[i] = Html.raw(part)
-  end
-  return out
+function LogView.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {SafeHtml}
+  return history_items(id, messages, html, open, ats, read)
 end
 
 --- A kept session's bar ([`LogView.kept_bar`]), and its composer buttons apart, which [`LogView.past`] puts after the
@@ -940,15 +935,15 @@ local function kept_parts(id: integer, model: string, can_continue?: boolean, ef
     {{with .name}} · {{.}}{{end}}</span> <button type="button" class="flat" hx-get="/ui/info/{{.id}}" hx-target="#past" \z
     hx-swap="innerHTML" hx-push-url="/info/{{.id}}">Info</button></div>',
     { kept = can_continue == true, id = id, model = model, name = name, effort = effort or "", ref = ref })
-  return bar, drawn(View.chips(model, effort or "", true))
+  return bar, (View.chips(model, effort or "", true))
 end
 
 --- A kept session's bar, read only (its ref and model, Info), and its composer buttons out of band. The bar carries the
 --- session's own model and effort (`effort` "" for the default), which the composer bar shows on this page in place of
 --- the live session's; `can_continue` where words in the line continue it (data-kept).
-function LogView.kept_bar(id: integer, model: string, can_continue?: boolean, effort?: string, ref?: string): string
+function LogView.kept_bar(id: integer, model: string, can_continue?: boolean, effort?: string, ref?: string): SafeHtml
   local bar, chips = kept_parts(id, model, can_continue, effort, ref)
-  return Html.raw(concat({ bar, chips }))
+  return concat({ bar, chips })
 end
 
 --- A kept session, read only, whole: its bar ([`LogView.kept_bar`]), then its messages.
@@ -960,11 +955,11 @@ end
 
 --- What a page that connects afresh is sent first, before the kept events: an empty log, so a
 --- reconnect that gets every kept event again shows each of them once.
-function LogView.clear(): string
-  return Html.raw(concat({ Markup.html('<div id="log" hx-swap-oob="innerHTML"></div>'), clear_live(), clear_resume(),
-    drawn(View.actions(View.new(), true)),
+function LogView.clear(): SafeHtml
+  return concat({ Markup.html('<div id="log" hx-swap-oob="innerHTML"></div>'), clear_live(), clear_resume(),
+    (View.actions(View.new(), true)),
     Markup.html('<span id="meta" hx-swap-oob="true"></span><span id="session" hx-swap-oob="true"></span>'),
-    drawn(View.chips("", "", false)), drawn(View.meter(View.new())), ask(View.new()) }))
+    (View.chips("", "", false)), (View.meter(View.new())), ask(View.new()) })
 end
 
 --- A function's result as the log shows it: see [`LogView.fn`].
@@ -977,8 +972,8 @@ local function fn_row(name: string, body: SafeHtml, id?: integer, shut?: boolean
 end
 
 --- A function's result as the log shows it: "you ran /name", then what it gave (`body`, markup).
-function LogView.fn(name: string, body: string, id?: integer, shut?: boolean): string
-  return Html.raw(fn_row(name, drawn(body), id, shut))
+function LogView.fn(name: string, body: string, id?: integer, shut?: boolean): SafeHtml
+  return fn_row(name, drawn(body), id, shut)
 end
 
 --- The head of a group of function rows: "Ran 2 actions", yours.
@@ -988,26 +983,26 @@ local function fn_group_head(id: integer, n: integer, oob: boolean): SafeHtml
 end
 
 --- A function's row added to the log's run of function rows: the newest open, the ones before it folded.
-function LogView.fn_add(state: View.State, name: string, body: string): string
+function LogView.fn_add(state: View.State, name: string, body: string): SafeHtml
   state.fn_seq = state.fn_seq + 1
   local id = state.fn_seq
   local row = fn_row(name, drawn(body), id)
   local shut = fn_row(name, drawn(body), nil, true)
-  local prev, prev_shut = state.fn_prev, drawn(state.fn_prev_shut)
-  state.fn_prev, state.fn_prev_shut = id, Html.raw(shut)
-  if prev == 0 then return Html.raw(row) end
+  local prev, prev_shut = state.fn_prev, state.fn_prev_shut
+  state.fn_prev, state.fn_prev_shut = id, shut
+  if prev == 0 then return row end
   if state.fn_group == 0 then
     -- The second in a row: the first folds into a new shut group, in its place.
     state.fn_group, state.fn_n = id, 1
-    return Html.raw(Markup.html('<details class="runs fns by-user" id="fg-{{.g}}" hx-swap-oob="outerHTML:#{{.prev}}">\z
+    return Markup.html('<details class="runs fns by-user" id="fg-{{.g}}" hx-swap-oob="outerHTML:#{{.prev}}">\z
       <summary>{{.head}}</summary><div class="runbody" id="fg-{{.g}}-body">{{.shut}}</div></details>{{.row}}',
-      { g = id, prev = "fn-" .. tostring(prev), head = fn_group_head(id, 1, false), shut = prev_shut, row = row }))
+      { g = id, prev = "fn-" .. tostring(prev), head = fn_group_head(id, 1, false), shut = prev_shut, row = row })
   end
   -- Later ones: the one before folds into the group, which counts it.
   state.fn_n = state.fn_n + 1
-  return Html.raw(Markup.html('<div hx-swap-oob="delete:#{{.prev}}"></div><div hx-swap-oob="beforeend:#{{.body}}">\z
+  return Markup.html('<div hx-swap-oob="delete:#{{.prev}}"></div><div hx-swap-oob="beforeend:#{{.body}}">\z
     {{.shut}}</div>{{.head}}{{.row}}',
-    { prev = "fn-" .. tostring(prev), body = "fg-" .. tostring(state.fn_group) .. "-body", shut = prev_shut, head = fn_group_head(state.fn_group, state.fn_n, true), row = row }))
+    { prev = "fn-" .. tostring(prev), body = "fg-" .. tostring(state.fn_group) .. "-body", shut = prev_shut, head = fn_group_head(state.fn_group, state.fn_n, true), row = row })
 end
 
 return LogView

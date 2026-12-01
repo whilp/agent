@@ -18,40 +18,34 @@ local type SafeHtml = Html.SafeHtml
 --- Markup of `parts`, one after another.
 local concat = Html.concat
 
---- Markup that the view module ([`cmd.cosmic.agent.web.view`]) or a caller drew, each text in it escaped there: they
---- give strings until they give [`SafeHtml`].
-local function drawn(markup: string): SafeHtml
-  return Html.trust(markup)
-end
-
 local record ListView
   --- The page's themes; the first is the main one.
   THEMES: {View.Theme}
   --- A palette row's detail columns, as small spans that line up from row to row.
-  cols: function(cols?: {string}): string
+  cols: function(cols?: {string}): SafeHtml
   --- What /connect prints: one line a service, and, where given, what to do next.
-  connections: function(rows: {View.Connection}, said?: string): string
+  connections: function(rows: {View.Connection}, said?: string): SafeHtml
   --- `/projects`'s list: each project, a link to its meta session (`/p/<id>`).
-  fn_projects: function(projects: {View.Project}): string
-  fn_sessions: function(rows: {View.Row}, now?: integer, zone?: Time.Zone): string
-  github: function(st: View.GithubState, said?: string): string
+  fn_projects: function(projects: {View.Project}): SafeHtml
+  fn_sessions: function(rows: {View.Row}, now?: integer, zone?: Time.Zone): SafeHtml
+  github: function(st: View.GithubState, said?: string): SafeHtml
   --- One session's detail view, with what may be done with it.
-  info: function(row: View.Row): string
+  info: function(row: View.Row): SafeHtml
   --- The palette's rows that fit `query`, best first, under their groups' titles (at most 40).
-  palette: function(items: {View.Item}, query: string): string
+  palette: function(items: {View.Item}, query: string): SafeHtml
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
   --- A project's view: a bar naming `project`, over its sessions grouped.
-  sessions: function(rows: {View.Row}, project: string, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+  sessions: function(rows: {View.Row}, project: string, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
   --- The sessions grouped: the meta session on top, then Working, Idle and Archived (shut).
   --- `folds`: which groups the reader left open (true) or shut (false), by lower-case name, from the page's
   --- agent_folds cookie ([`ListView.folds`]); a group not named is open, but Archived, which is shut.
-  grouped: function(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+  grouped: function(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
   --- The groups' folds an agent_folds cookie holds ("working:1.archived:0").
   folds: function(cookie?: string): {string: boolean}
   --- A group's head, the summary of its details: its name, its count, and a post to /ui/fold of what a tap makes it
   --- (`open` is what it is now); "" for a group the list has not.
-  fold_head: function(name: string, count: integer, open: boolean): string
+  fold_head: function(name: string, count: integer, open: boolean): SafeHtml
   --- `folds` as the agent_folds cookie holds them.
   folds_cookie: function(folds: {string: boolean}): string
   --- `given` where it names a theme, else the main theme's name.
@@ -199,8 +193,8 @@ local function cols_html(cols?: {string}): SafeHtml
 end
 
 --- The detail columns of a palette row, as small spans that line up from row to row.
-function ListView.cols(cols?: {string}): string
-  return Html.raw(cols_html(cols))
+function ListView.cols(cols?: {string}): SafeHtml
+  return cols_html(cols)
 end
 
 --- One palette row: a button that fills the line, loads a fragment into its target (an element's id: `#past`), or
@@ -228,7 +222,7 @@ local function palette_row(item: View.Item, wanted: string): SafeHtml
 end
 
 --- The palette's rows that fit `query`, best first, grouped, the letters found in bold.
-function ListView.palette(items: {View.Item}, query: string): string
+function ListView.palette(items: {View.Item}, query: string): SafeHtml
   local out: mut {SafeHtml} = {}
   local group = ""
   local shown = 0
@@ -282,7 +276,7 @@ function ListView.palette(items: {View.Item}, query: string): string
     out[#out + 1] = palette_row(item, wanted)
   end
   if shown == 0 then out[#out + 1] = Markup.html('<div class="empty">nothing matches</div>') end
-  return Html.raw(concat(out))
+  return concat(out)
 end
 
 --- The button back from a kept session's view to the live one.
@@ -358,8 +352,8 @@ local function fold_head(name: string, count: integer, open: boolean): SafeHtml
 end
 
 --- The head of a group of the session list, which a tap folds or opens.
-function ListView.fold_head(name: string, count: integer, open: boolean): string
-  return Html.raw(fold_head(name, count, open))
+function ListView.fold_head(name: string, count: integer, open: boolean): SafeHtml
+  return fold_head(name, count, open)
 end
 
 function ListView.folds_cookie(folds: {string: boolean}): string
@@ -413,21 +407,21 @@ end
 
 --- The sessions grouped as a thumb reads them: the project's meta session on top, then Working, Idle and Archived
 --- (shut unless the reader opened it), each newest first; each row its ref and title over a line of facts, a link to it.
-function ListView.grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
-  return Html.raw(grouped(rows, now, zone, folds))
+function ListView.grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
+  return grouped(rows, now, zone, folds)
 end
 
 --- A project's own view, what its page opens on: a bar naming it, and its sessions grouped ([`ListView.grouped`]).
-function ListView.sessions(rows: {View.Row}, project: string, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+function ListView.sessions(rows: {View.Row}, project: string, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
   local live = 0
   for _, r in ipairs(rows) do
     if r.kind ~= "archived" then live = live + 1 end
   end
   -- It asks for itself again every few seconds, so a session that starts or stops working moves group.
-  return Html.raw(Markup.html('<div class="note" id="pastbar" data-list="1"><span class="where">{{.project}}</span> \z
+  return Markup.html('<div class="note" id="pastbar" data-list="1"><span class="where">{{.project}}</span> \z
     <span class="dim">{{.count}}</span></div><div class="plist" hx-get="/ui/sessions" hx-trigger="every 5s" hx-select=".plist" \z
     hx-swap="outerHTML" hx-disinherit="*">{{.list}}</div>',
-    { project = project, count = String.counted(live, "session"), list = grouped(rows, now, zone, folds) }))
+    { project = project, count = String.counted(live, "session"), list = grouped(rows, now, zone, folds) })
 end
 
 --- A fact of a session's detail: its name, its words, and its exact value where the words round it.
@@ -438,7 +432,7 @@ local record Fact
 end
 
 --- One session's detail: everything about it, whole, and what can be done with it.
-function ListView.info(r: View.Row): string
+function ListView.info(r: View.Row): SafeHtml
   local facts: mut {Fact} = {}
   local function fact(k: string, val: string, exact?: string)
     if val ~= "" then facts[#facts + 1] = { k = k, val = val, exact = exact } end
@@ -451,7 +445,7 @@ function ListView.info(r: View.Row): string
   fact("context", if r.context > 0 then human.count(r.context, "token") else "" end, String.counted(r.context, "token"))
   fact("under", if r.parent ~= nil then "#" .. tostring(r.parent) else "" end)
   local archived = r.kind == "archived"
-  return Html.raw(Markup.html('<div class="note" id="pastbar"><span class="where">{{.sid}}</span> <button type="button" \z
+  return Markup.html('<div class="note" id="pastbar"><span class="where">{{.sid}}</span> <button type="button" \z
     class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>\z
     <div class="sinfo"><h2>{{.ref}} {{.title}}</h2><dl>\z
     {{range .facts}}<dt>{{.k}}</dt><dd{{with .exact}} title="{{.}}"{{end}}>{{.val}}</dd>{{end}}</dl>\z
@@ -462,29 +456,29 @@ function ListView.info(r: View.Row): string
     {{if .can_continue}}<button type="button" hx-post="/ui/do" hx-swap="none" hx-vals="{{.resume}}">Continue</button>{{end}}\z
     {{if .can_archive}}<button type="button" class="quiet" hx-post="/ui/do" hx-swap="none" hx-vals="{{.archive}}">\z
     {{.archive_label}}</button>{{end}}</div></div>',
-    { sid = drawn(View.sid(r)), ref = View.ref_of(r), title = if r.title ~= "" then r.title else "(no prompt)" end,
+    { sid = (View.sid(r)), ref = View.ref_of(r), title = if r.title ~= "" then r.title else "(no prompt)" end,
       facts = facts, first = r.first, live = r.kind == "live", id = r.id, go = if r.here then "Back to it" else "Go to it" end,
       can_continue = r.can_continue, resume = (assert(Html.json({ cmd = "continue", arg = tostring(r.id) }))),
       can_archive = r.can_archive,
       archive = (assert(Html.json({ cmd = if archived then "unarchive" else "archive" end, arg = tostring(r.id) }))),
-      archive_label = if archived then "Unarchive" else "Archive" end }))
+      archive_label = if archived then "Unarchive" else "Archive" end })
 end
 
 --- A session's page whose session is not there (an old link, a store made afresh): the bar with the way back, why,
 --- and the sessions there are now (`list`, [`ListView.fn_sessions`]'s), so the page keeps its line and its keys.
-function ListView.missing(given: string, why: string, list: string): string
+function ListView.missing(given: string, why: string, list: SafeHtml): SafeHtml
   -- The store's own "no session N" says nothing more; another why (a store that cannot be read) is shown.
   local more = why ~= "" and why ~= "no session " .. given
   local said = "Session " .. given .. " is not here" .. (if more then ": " .. why else "" end) ..
     ". Go back to live, press Ctrl+1 for session 1, or open one of these."
-  return Html.raw(Markup.html('<div class="note" id="pastbar"><span class="where">No session <span class="sid">{{.given}}</span>\z
+  return Markup.html('<div class="note" id="pastbar"><span class="where">No session <span class="sid">{{.given}}</span>\z
     </span> {{.back}}</div>{{.notice}}{{.list}}',
-    { given = given, back = back(), notice = drawn(View.notice(said)), list = drawn(list) }))
+    { given = given, back = back(), notice = (View.notice(said)), list = list })
 end
 
 --- The GitHub sign-in, as /connect github prints it: who is signed in and whether the App reaches the checkout's
 --- repository, the code to enter while a sign-in waits, or a button to start one. `said` is a note over it.
-function ListView.github(st: View.GithubState, said?: string): string
+function ListView.github(st: View.GithubState, said?: string): SafeHtml
   -- Laid out as /connect's rows are: "GitHub: state", then quieter lines, then the buttons in a row.
   local out: mut {SafeHtml} = {}
   local function link(url: string, text: string): SafeHtml
@@ -558,30 +552,30 @@ function ListView.github(st: View.GithubState, said?: string): string
   end
   -- Signed out, `why` is why the last sign-in ended.
   local shown_note = if said ~= nil and said ~= "" then said elseif st.state == "out" then st.why else nil end
-  return Html.raw(Markup.html('<div class="github connections">{{.rows}}{{with .note}}<p class="note">{{.}}</p>{{end}}</div>',
-    { rows = concat(out), note = shown_note }))
+  return Markup.html('<div class="github connections">{{.rows}}{{with .note}}<p class="note">{{.}}</p>{{end}}</div>',
+    { rows = concat(out), note = shown_note })
 end
 
 --- What /connect prints: each service, whether it is connected, and what connects it (`action`, markup).
-function ListView.connections(rows: {View.Connection}, said?: string): string
+function ListView.connections(rows: {View.Connection}, said?: string): SafeHtml
   local out: mut {SafeHtml} = {}
   for _, one in ipairs(rows) do
     local action = one.action
     out[#out + 1] = Markup.html('<p class="{{.class}}"><strong>{{.name}}</strong>: {{.state}}.{{if .acts}} {{.action}}{{end}}</p>',
       { class = if one.connected then "on" else "off" end, name = one.name, state = one.state, acts = action ~= nil,
-        action = drawn(action or "") })
+        action = action or Html.escape("") })
   end
-  return Html.raw(Markup.html('<div class="connections">{{with .said}}<p class="note">{{.}}</p>{{end}}{{.rows}}</div>',
-    { said = said, rows = concat(out) }))
+  return Markup.html('<div class="connections">{{with .said}}<p class="note">{{.}}</p>{{end}}{{.rows}}</div>',
+    { said = said, rows = concat(out) })
 end
 
 --- The sessions as `/sessions` prints them into the log: grouped as the project's view shows them.
-function ListView.fn_sessions(rows: {View.Row}, now?: integer, zone?: Time.Zone): string
+function ListView.fn_sessions(rows: {View.Row}, now?: integer, zone?: Time.Zone): SafeHtml
   return ListView.grouped(rows, now, zone)
 end
 
 --- The projects as `/projects` prints them into the log: one line each, a link to its page.
-function ListView.fn_projects(projects: {View.Project}): string
+function ListView.fn_projects(projects: {View.Project}): SafeHtml
   local out: mut {SafeHtml} = {}
   for _, proj in ipairs(projects) do
     out[#out + 1] = Markup.html('<a class="frow" href="/p/{{.id}}"><span class="sid ref">{{.key}}</span><span class="ft">{{.name}}\z
@@ -589,8 +583,8 @@ function ListView.fn_projects(projects: {View.Project}): string
       { id = proj.id, key = proj.key or tostring(proj.id), name = proj.name,
         meta = String.counted(proj.sessions, "session") .. (if proj.here then " · here" else "" end) })
   end
-  return Html.raw(Markup.html('<div class="flist">{{.}}<span class="dim">/project name goes to a project, and makes it where \z
-    there is none.</span></div>', concat(out)))
+  return Markup.html('<div class="flist">{{.}}<span class="dim">/project name goes to a project, and makes it where \z
+    there is none.</span></div>', concat(out))
 end
 
 return ListView

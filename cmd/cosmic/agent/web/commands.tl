@@ -6,6 +6,7 @@ local Calls = require("cmd.cosmic.agent.web.calls")
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Events = require("cmd.cosmic.agent.web.events")
+local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
 local Json = require("cosmic.json")
 local Lane = require("cmd.cosmic.agent.web.lane")
@@ -136,13 +137,13 @@ function Commands.routes(s: Server): {Web.Route}
       if form == nil then return Web.text("not a form\n", { status = 400 }) end
       local group, open = Url.query_first(form, "group") or "", Url.query_first(form, "open") == "1"
       local head = ListView.fold_head(group, math.tointeger(tonumber(Url.query_first(form, "count") or "0")) or 0, open)
-      if head == "" then return ui_fail("not a group: " .. group) end
+      if not Html.filled(head) then return ui_fail("not a group: " .. group) end
       local folds: mut {string: boolean} = {}
       for k, v in pairs(ListView.folds(Cookies.parse(req:header("cookie"))["agent_folds"])) do
         folds[k] = v
       end
       folds[group:lower()] = open
-      local res = ui_html(head)
+      local res = ui_html(Html.raw(head))
       local ok, trouble = Cookies.set(res, "agent_folds", ListView.folds_cookie(folds),
         { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = true })
       if not ok then return ui_fail(tostring(trouble)) end
@@ -157,16 +158,16 @@ function Commands.routes(s: Server): {Web.Route}
         local p = request_project(req)
         local list = ListView.fn_sessions(session_rows(true, (lane_of(req) or root).facts.session, p), Clock.now_ns() // 1000000000, zone_of(req))
         if #projects() > 1 then
-          list = View.project_line(project_name(p)) .. list
+          list = Html.concat({ View.project_line(project_name(p)), list })
         end
-        return ui_html(fn_html(req, name, list))
+        return ui_html(fn_html(req, name, Html.raw(list)))
       elseif name == "projects" then
         local p = request_project(req)
         local shown: mut {View.Project} = {}
         for _, one in ipairs(projects()) do
           shown[#shown + 1] = { id = one.id, key = one.key, name = one.name, sessions = one.sessions, here = one.id == p }
         end
-        return ui_html(fn_html(req, name, ListView.fn_projects(shown)))
+        return ui_html(fn_html(req, name, Html.raw(ListView.fn_projects(shown))))
       elseif name == "events" then
         if store == nil then return ui_fail("this server keeps no events") end
         return ui_html(fn_html(req, name, Events.html(Events.summary(store))))
@@ -181,7 +182,7 @@ function Commands.routes(s: Server): {Web.Route}
       local input = palette_input(s, req, "", lane, theme_of(req))
       local rows = Line.items(input, text)
       if #rows.items == 0 then return ui_html("") end
-      return ui_html(ListView.palette(rows.items, rows.query))
+      return ui_html(Html.raw(ListView.palette(rows.items, rows.query)))
     end),
     -- The session list, and one session's detail: as fragments for htmx, as whole pages for a load.
     -- The palette's rows for `q` ([`cmd.cosmic.agent.web.palette`]): what the line's rows are drawn from, and what tests read.
@@ -189,7 +190,7 @@ function Commands.routes(s: Server): {Web.Route}
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
       local lane = lane_of(req) or root
-      return ui_html(ListView.palette(Palette.items(palette_input(s, req, q, lane, theme_of(req))), q))
+      return ui_html(Html.raw(ListView.palette(Palette.items(palette_input(s, req, q, lane, theme_of(req))), q)))
     end),
   }
 end
