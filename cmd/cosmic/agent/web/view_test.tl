@@ -18,7 +18,7 @@ end
 local function test_a_turn_sets_the_buttons_and_its_end_sets_them_back()
   local state = View.new()
   local started = LogView.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
-  assert(#started == 1 and started[1].event == "log" and started[1].keep)
+  assert(#started == 1 and started[1].event == "log")
   assert(state.facts.busy and started[1].data:find('aria-label="Steer"', 1, true) ~= nil, started[1].data)
   assert(started[1].data:find('id="stop"', 1, true) ~= nil)
   local ended = LogView.render(state, '{"type":"end","ok":false,"error":"aborted"}')
@@ -43,7 +43,7 @@ local function test_a_delta_is_not_kept_and_a_message_clears_it()
   local state = View.new()
   -- The first words show only that an answer is coming; raw Markdown never shows.
   local d = LogView.render(state, '{"type":"delta","text":"<x> **a"}')
-  assert(d[1]!.event == "delta" and d[1]!.data == '<span class="typing"></span>' and not d[1]!.keep, d[1]!.data)
+  assert(d[1]!.event == "delta" and d[1]!.data == '<span class="typing"></span>', d[1]!.data)
   assert(#LogView.render(state, '{"type":"delta","text":"b**"}') == 0)
   -- A blank line ends a block: the page gets the whole blocks so far, rendered.
   local para = LogView.render(state, '{"type":"delta","text":"\\n\\n```\\ncode\\n\\nmore"}')[1]!.data
@@ -588,7 +588,7 @@ local function test_a_proposal_shows_a_card_and_its_answer_replaces_it()
   -- The card has no buttons: the line's OK? bar, after it, answers it.
   local card = html:sub(1, (html:find('<div id="ask"', 1, true) or 0) - 1)
   assert(html:find('data-proposal="4" data-what="change the config of #7"', 1, true) ~= nil and card:find("<button", 1, true) == nil, html)
-  assert(out[1]!.keep)
+  assert(#state.cells == 1 and state.cells[1]!.key == "proposal-4", "the card is a cell of the log")
   local done = LogView.render(state, '{"type":"proposal","id":4,"status":"approved","note":"network: off → on"}')[1]!.data
   assert(done:find('id="proposal-4"', 1, true) ~= nil and done:find('hx-swap-oob="true"', 1, true) ~= nil, done)
   assert(done:find("approved", 1, true) ~= nil and done:find("<button", 1, true) == nil, done)
@@ -709,6 +709,15 @@ local function test_a_sessions_day_is_in_the_readers_zone()
   assert(View.ago("2026-11-30 03:00:00", now, la) == "2026-11-29", View.ago("2026-11-30 03:00:00", now, la))
 end
 
+--- The cells of a log, drawn whole, one after another.
+local function drawn(cells: {View.Cell}, lazy?: string): string
+  local out: mut {string} = {}
+  for _, cell in ipairs(cells) do
+    out[#out + 1] = Html.raw(LogView.draw(cell, lazy))
+  end
+  return table.concat(out)
+end
+
 --- A box or a group the reader opened or shut stays so; a New line goes above the first message after a read.
 local function test_opened_boxes_and_the_new_line()
   View.opened = { ["t-a:code"] = false, ["g:t-a"] = true }
@@ -722,10 +731,10 @@ local function test_opened_boxes_and_the_new_line()
   assert(html:find('<details class="runs" id="g%-%d+" data%-key="g:t%-a" open>') ~= nil, html)
   assert(html:find('<details class="code" data-key="t-a:code">', 1, true) ~= nil, html)
   View.opened = {}
-  local parts = Html.raw(Html.concat(LogView.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 150)))
+  local parts = drawn(LogView.history_cells(5, messages, {}, { 100, 101, 102, 200 }, 150))
   local unread = parts:find('<div id="unread" class="unread" data-after="200">New</div>', 1, true)
   assert(unread ~= nil and unread < (parts:find('<div class="msg assistant md">', 1, true) or 0) and unread > (parts:find('id="t-a"', 1, true) or 0), parts)
-  assert(Html.raw(Html.concat(LogView.history_parts(5, messages, {}, nil, { 100, 101, 102, 200 }, 300))):find("unread", 1, true) == nil)
+  assert(drawn(LogView.history_cells(5, messages, {}, { 100, 101, 102, 200 }, 300)):find("unread", 1, true) == nil)
 end
 
 --- A proposal puts its OK? bar in the line, out of band, the newest one waiting; an answer takes it away.
@@ -745,4 +754,61 @@ local function test_the_ok_bar_is_the_newest_proposal_waiting()
   assert(answered:find('data-proposal="3"', 1, true) ~= nil, answered)
   local none = LogView.render(state, '{"type":"proposal","id":3,"status":"denied"}')[1]!.data
   assert(none:find('<div id="ask" hx-swap-oob="true" hidden></div>', 1, true) ~= nil, none)
+end
+
+--- The log a live view keeps is cells: a group of runs whose result fills its box, as the events drew it.
+local function test_the_live_log_keeps_a_group_whose_result_fills_its_box()
+  local state = View.new()
+  local _ = LogView.render(state, '{"type":"message","message":{"role":"user","content":"go"}}')
+  local _ = LogView.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"run","input":{"code":"print(1)"}}]}}')
+  assert(#state.cells == 2 and state.cells[2]!.kind == "group", tostring(#state.cells))
+  local running = drawn(state.cells)
+  assert(running:find('class="tool running" id="t-t1"', 1, true) ~= nil, running)
+  local _ = LogView.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"1"}]}}')
+  local html = drawn(state.cells)
+  assert(html:find('<div class="msg user" data-turn="1">go</div>', 1, true) ~= nil, html)
+  assert(html:find('class="tool ok" id="t-t1"', 1, true) ~= nil and html:find("hx-swap-oob", 1, true) == nil, html)
+  assert(html:find('<span class="gs ok" id="g-1-sum">', 1, true) ~= nil, html)
+end
+
+--- A long fold shut is drawn without its body where the page fetches it, and its body is found by its key.
+local function test_a_long_fold_is_left_out_and_found_by_its_key()
+  local state = View.new()
+  local long = ("x"):rep(900)
+  local _ = LogView.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"run","input":{"code":"print(1)"}}]}}')
+  local _ = LogView.render(state, '{"type":"message","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"' .. long .. '"}]}}')
+  local whole = drawn(state.cells)
+  assert(whole:find(long, 1, true) ~= nil, whole)
+  local lazy = drawn(state.cells, "&kept=12")
+  assert(lazy:find(long, 1, true) == nil, lazy)
+  assert(lazy:find('<details class="output" data-key="t-t2:output" hx-get="/ui/fold?key=t-t2:output&amp;kept=12" hx-trigger="toggle once"', 1, true) ~= nil, lazy)
+  local body = LogView.fold_body(state.cells, "t-t2:output")
+  assert(body ~= nil and Html.raw(body):find(long, 1, true) ~= nil)
+  assert(LogView.fold_body(state.cells, "t-none:output") == nil)
+end
+
+--- Function rows in a row fold into one cell, the newest open after it.
+local function test_function_rows_fold_into_one_cell()
+  local state = View.new()
+  for _, name in ipairs({ "a", "b", "c" }) do
+    local _ = LogView.fn_add(state, name, Html.escape(name))
+  end
+  assert(#state.cells == 2 and state.cells[1]!.kind == "fns" and state.cells[2]!.key == "fn-3", tostring(#state.cells))
+  local html = drawn(state.cells)
+  assert(html:find('<details class="runs fns by-user" id="fg-2">', 1, true) ~= nil and html:find("Ran 2 actions", 1, true) ~= nil, html)
+  assert(html:find('id="fn-3" open', 1, true) ~= nil, html)
+end
+
+--- A failed turn is a cell; the prompt after it takes its Retry away, and a proposal's answer replaces its card.
+local function test_a_failure_and_a_proposal_change_their_cells()
+  local state = View.new()
+  local _ = LogView.render(state, '{"type":"end","ok":false,"error":"HTTP 429 rate limit"}')
+  assert(#state.cells == 1 and state.cells[1]!.kind == "fail")
+  assert(drawn(state.cells):find(">Retry</button>", 1, true) ~= nil, drawn(state.cells))
+  local _ = LogView.render(state, '{"type":"message","message":{"role":"user","content":"again"}}')
+  assert(drawn(state.cells):find(">Retry</button>", 1, true) == nil, drawn(state.cells))
+  local _ = LogView.render(state, '{"type":"propose","id":6,"kind":"restart"}')
+  local _ = LogView.render(state, '{"type":"proposal","id":6,"status":"denied"}')
+  local html = drawn(state.cells)
+  assert(html:find('<div id="proposal-6" class="msg proposal done bad">', 1, true) ~= nil, html)
 end

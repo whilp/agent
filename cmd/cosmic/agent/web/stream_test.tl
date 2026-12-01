@@ -286,18 +286,23 @@ local function test_a_fresh_page_gets_the_saved_messages_then_the_events_after()
     assert(count(after, "only the log shows this") == 1, after)
     assert(after:find("<strong>earlier</strong>", 1, true)! < after:find(">go<", 1, true)!, after)
     assert(second:close())
-    -- A turn whose events go past the limits: they start over, the saved messages give the rest, and its open group
-    -- of runs has its live id, so its result (after) finds it.
+    -- A log past its limit starts over, and the saved messages give what came before; not while a call waits for its
+    -- result, which fills its box in the log.
     said({ role = "assistant", content = { { type = "tool_use", id = "t9", name = "run", input = { code = "1" } } } })
     for _ = 1, Serve.KEPT + 5 do
-      fx.built.feed('{"type":"request","request":{"input_tokens":10,"output_tokens":1}}')
+      fx.built.feed('{"type":"error","error":"a note"}')
     end
     said({ role = "user", content = { { type = "tool_result", tool_use_id = "t9", content = "done" } } })
     local third = assert(get(client, "/ui/events", { stream = true }).stream)
-    local turn = read_until(third, 'id="g-1-sum" hx-swap-oob')
-    assert(count(turn, ">go<") == 1 and count(turn, "<strong>now</strong>") == 1, turn)
-    assert(turn:find('id="g-1-body"', 1, true)! < turn:find('id="t-t9" hx-swap-oob', 1, true)!, turn)
+    local waited = read_until(third, 'id="ask"')
+    assert(waited:find('class="tool ok" id="t-t9"', 1, true) ~= nil, waited:sub(1, 400))
     assert(third:close())
+    fx.built.feed('{"type":"error","error":"after the cut"}')
+    local fourth = assert(get(client, "/ui/events", { stream = true }).stream)
+    local turn = read_until(fourth, 'id="ask"')
+    assert(count(turn, ">go<") == 1 and count(turn, "<strong>now</strong>") == 1 and count(turn, "a note") == 0, turn:sub(1, 400))
+    assert(turn:find('class="tool ok" id="t-t9"', 1, true) ~= nil and turn:find("after the cut", 1, true) ~= nil, turn:sub(1, 400))
+    assert(fourth:close())
   end)
 end
 

@@ -10,7 +10,6 @@ local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local Htmx = require("cosmic.web.htmx")
 local Lane = require("cmd.cosmic.agent.web.lane")
-local Log = require("cmd.cosmic.agent.web.log")
 local Line = require("cmd.cosmic.agent.web.line")
 local Markdown = require("cosmic.markdown")
 local Paging = require("cmd.cosmic.agent.web.paging")
@@ -26,14 +25,12 @@ local type Sessions = require("cosmic.agent.sessions")
 local id_of = Lane.id_of
 
 local record Lanes
-  --- The most events and bytes a lane keeps for a page that loads late, and the longest event sent whole.
+  --- The most cells a lane's view keeps for a page that loads late, and the longest event sent whole.
   KEPT: integer
-  KEPT_BYTES: integer
   MAX_EVENT: integer
 end
 
 Lanes.KEPT = 2000
-Lanes.KEPT_BYTES = 8 * 1024 * 1024
 Lanes.MAX_EVENT = 1024 * 1024
 
 --- The first project's id ([`Sessions.HOME`]): the one a session the store names no project of is in.
@@ -43,13 +40,13 @@ local PAGES <const> = 200
 local OPENED <const> = 2000
 local SHOWN_OPENED <const> = 300
 
---- Takes one of a lane's log events into its log ([`Log.apply`]). Past the limits, the log starts over here, and
---- what came before is drawn from the saved session.
-function Lanes.keep(lane: Lane, html: string)
-  if lane.log.applied >= Lanes.KEPT or lane.log.total + #html > Lanes.KEPT_BYTES then
-    lane.log, lane.cut, lane.cut_open = Log.new(), lane.saved, lane.view.open
+--- `cells` drawn, each as a string for the page: see [`LogView.draw`].
+function Lanes.draw_all(cells: {View.Cell}, lazy?: string): {string}
+  local out: mut {string} = {}
+  for i, cell in ipairs(cells) do
+    out[i] = Html.raw(LogView.draw(cell, lazy))
   end
-  Log.apply(lane.log, html)
+  return out
 end
 
 --- HTML with its session links made ([`View.link_sessions`]), as this server knows them.
@@ -70,7 +67,6 @@ function Lanes.publish(s: Server, lane: Lane, out: View.Out)
     data = Html.raw(View.too_long(#data))
   end
   local ev: Sse.Event = { id = tostring(lane.seq), event = out.event, data = data }
-  if out.keep then Lanes.keep(lane, data) end
   s.hub:publish(lane.topic, ev)
 end
 
@@ -100,7 +96,7 @@ end
 --- Shows a lane's header on its pages.
 function Lanes.header(s: Server, lane: Lane)
   if lane.facts.session <= 0 then return end
-  Lanes.publish(s, lane, { event = "log", keep = true, data = Lanes.header_html(s, lane) })
+  Lanes.publish(s, lane, { event = "log", data = Lanes.header_html(s, lane) })
 end
 
 --- The HTML of an assistant's message, or nil for any other message or one with no words.
@@ -126,41 +122,37 @@ function Lanes.saved_log(s: Server, id: integer): Sessions.Loaded?, {Json.Value}
 end
 
 --- A lane's log as the page draws it: its saved messages up to the cut (the session's start in this server, or where
---- its log last went past its limits), then its log's cells ([`cmd.cosmic.agent.web.log`]). Its parts, top first
---- ("Context cleared" first where the context was), and whether it has any but that note.
-function Lanes.history(s: Server, lane: Lane): {string}, boolean
-  local parts: mut {string} = {}
+--- its log last went past its limits), then its view's cells. Its cells, top first ("Context cleared" first where the
+--- context was), and whether it has any but that note.
+function Lanes.history(s: Server, lane: Lane): {View.Cell}, boolean
+  local cells: mut {View.Cell} = {}
   local id = lane.facts.session
-  if id <= 0 then return parts, false end
-  local note = lane.intro:match('^<div id="log" hx%-swap%-oob="innerHTML">(.*)</div>$')
-  if note ~= nil then parts[1] = note end
-  -- Read and drawn as a kept session's page is ([`Lanes.saved_log`]), up to the cut; not read where the log holds it all.
-  local loaded: Sessions.Loaded? = nil
-  local drawn: {Json.Value} = {}
+  if id <= 0 then return cells, false end
+  local cleared = lane.cleared
+  if cleared ~= nil then
+    cells[1] = { kind = "html", key = "", html = View.cleared_note(cleared) }
+  end
+  -- Read and drawn as a kept session's page is ([`Lanes.saved_log`]), up to the cut; not read where the view holds it all.
   if lane.cut > 0 then
-    local got, got_html, _ = Lanes.saved_log(s, id)
-    loaded, drawn = got, got_html
-  end
-  if loaded ~= nil then
-    local slice: mut {Json.Value} = {}
-    local html: mut {Json.Value} = {}
-    for i, m in ipairs(loaded.messages) do
-      if i <= lane.cut then
-        slice[#slice + 1] = m
-        html[#html + 1] = Json.string_of(drawn[i]) or ""
+    local loaded, drawn, _ = Lanes.saved_log(s, id)
+    if loaded ~= nil then
+      local slice: mut {Json.Value} = {}
+      local html: mut {Json.Value} = {}
+      for i, m in ipairs(loaded.messages) do
+        if i <= lane.cut then
+          slice[#slice + 1] = m
+          html[#html + 1] = Json.string_of(drawn[i]) or ""
+        end
       end
-    end
-    if #slice > 0 then
-      local open = if lane.cut_open ~= 0 then lane.cut_open else nil end
-      for _, part in ipairs(LogView.history_parts(id, slice, html, open, loaded.ats, Lanes.read_of(s, id))) do
-        parts[#parts + 1] = Html.raw(part)
+      for _, cell in ipairs(LogView.history_cells(id, slice, html, loaded.ats, Lanes.read_of(s, id))) do
+        cells[#cells + 1] = cell
       end
     end
   end
-  for _, cell in ipairs(lane.log.cells) do
-    parts[#parts + 1] = cell
+  for _, cell in ipairs(lane.view.cells) do
+    cells[#cells + 1] = cell
   end
-  return parts, #parts > (if note ~= nil then 1 else 0 end)
+  return cells, #cells > (if cleared ~= nil then 1 else 0 end)
 end
 
 --- When the reader last read session `id` (Unix seconds; 0 for never).
@@ -247,36 +239,36 @@ end
 function Lanes.feed(s: Server, lane: Lane, line: string)
   local before = lane.facts.session
   local was_busy = lane.facts.busy
-  local open = lane.view.open
   lane.view.now = Clock.now_ns() // 1000000000
   -- Each line is decoded once, here: the view and the lane read the same object.
   local object, _ = Json.decode_object(line)
   if object == nil then return end
   local outs = LogView.render_object(lane.view, object)
-  local cut = lane.cut
   for _, out in ipairs(outs) do
     Lanes.publish(s, lane, out)
   end
-  -- Kept events that started over in this line (publish: past their limits) may update the group that was
-  -- open before it. They start over only there, not at each prompt: the saved messages lack what only the log
-  -- shows (notes, errors, proposals, reports), so a page drawn from them showed a part of the log.
-  if lane.cut ~= cut then lane.cut_open = open end
   -- Each message the session tells of is saved before it is told (cosmic.agent's add).
   local kind = object["type"]
   local e = Protocol.event_of(object)
   if kind == "message" or (e ~= nil and e.type == "large" and e.of == "message") then
     lane.saved = lane.saved + 1
   end
+  -- Past its limit, the view's log starts over here, and what came before is drawn from the saved session; not while
+  -- a group of runs is open, whose later boxes go in its cell, nor while a call waits for its result, which fills its box. Only there, not at each prompt: the saved messages
+  -- lack what only the log shows (notes, errors, proposals, reports), so a page drawn from them shows a part of it.
+  if #lane.view.cells > Lanes.KEPT and lane.view.open == 0 and next(lane.view.boxes) == nil then
+    lane.view.cells, lane.cut = {}, lane.saved
+  end
   turn_times(s, lane, was_busy, object)
   if e ~= nil and e.type == "cleared" then
     -- The context is empty again: the log starts over, on every page that shows it, and a page that loads late
     -- is given only what came after.
     lane.facts = Facts.cleared(lane.facts)
-    lane.view, lane.log, lane.ran = View.new(lane.facts), Log.new(), {}
-    lane.saved, lane.cut, lane.cut_open = 0, 0, 0
-    -- Not kept: a page that loads afresh is shown it first (the snapshot).
-    lane.intro = Html.raw(View.cleared(e.into or 0))
-    Lanes.publish(s, lane, { event = "log", keep = false, data = lane.intro })
+    lane.view, lane.ran = View.new(lane.facts), {}
+    lane.saved, lane.cut = 0, 0
+    -- Not a cell: a page that loads afresh is shown it first (the snapshot).
+    lane.cleared = e.into or 0
+    Lanes.publish(s, lane, { event = "log", data = Html.raw(View.cleared(lane.cleared or 0)) })
     if lane.name ~= "" then Lanes.header(s, lane) end
   elseif e ~= nil and e.type == "name" then
     lane.name = e.name or ""
@@ -291,9 +283,9 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
       lane.cut = lane.saved
       if loaded ~= nil and #loaded.messages > 0 then
         -- Its end, and #older for the rest, as a page that loads afresh is drawn: never the whole of a long session.
-        local parts = Paging.slim(Lanes.history(s, lane), "")
+        local parts = Lanes.draw_all(Lanes.history(s, lane), "")
         local first = Paging.tail_start(parts, s.options.tail or Paging.TAIL)
-        Lanes.publish(s, lane, { event = "log", keep = false, data = table.concat(parts, "", first) ..
+        Lanes.publish(s, lane, { event = "log", data = table.concat(parts, "", first) ..
             Paging.older(Paging.live(id, lane.cut), first - 1, true, true) })
       end
       -- A session that starts again has the name it was given before.
@@ -392,11 +384,9 @@ function Lanes.fn_html(s: Server, req: Web.Request, name: string, drawn: Html.Sa
   -- Cutting a secret's text out, for words with no markup, leaves the markup as safe as it was.
   local safe = Html.trust(body)
   local html = if lane ~= nil then LogView.fn_add(lane.view, name, safe) else LogView.fn(name, safe) end
+  -- Its cell is kept in the lane's view (fn_add), not sent to the other pages open on the lane: the page that asked
+  -- shows the answer itself.
   if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
-  if lane ~= nil then
-    -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.
-    Lanes.keep(lane, Html.raw(html))
-  end
   return html
 end
 

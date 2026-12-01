@@ -2,7 +2,6 @@
 --- page that loads late, and how to talk to it. The first lane is the root session, which the command line started;
 --- each other is a child. Serve makes and feeds them; its calls ([`cmd.cosmic.agent.web.calls`]) and routes read them.
 
-local type Log = require("cmd.cosmic.agent.web.log")
 local Web = require("cosmic.web")
 local type Facts = require("cmd.cosmic.agent.web.facts")
 local type View = require("cmd.cosmic.agent.web.view")
@@ -12,8 +11,6 @@ local record Lane
   mut facts: Facts
   --- How its log is drawn, of its facts.
   mut view: View.State
-  --- Its log as it is now, for a page that loads late ([`cmd.cosmic.agent.web.log`]): what came after the cut.
-  mut log: Log
   mut seq: integer
   topic: string
   send: function(line: string): boolean, string
@@ -34,14 +31,13 @@ local record Lane
   --- the next prompt does not show it again ([`LogView.fn_add`]).
   mut ran_req?: Web.Request
   mut ran_call: string
-  --- What a page that loads afresh is shown first ("Context cleared."): "" for nothing.
-  mut intro: string
-  --- How many of the session's messages are saved, as of the line being fed; how many of them a page that loads
-  --- afresh is drawn from the saved session (the lane's log holds what came after); and the live log's
-  --- open group then, which the saved messages' last group is drawn as (0 for none).
+  --- Where the earlier messages went when the context was last cleared (0 for nowhere): a page that loads afresh is
+  --- shown "Context cleared." first. Nil where it was not cleared.
+  mut cleared?: integer
+  --- How many of the session's messages are saved, as of the line being fed, and how many of them a page that loads
+  --- afresh is drawn from the saved session (its view's cells hold what came after).
   mut saved: integer
   mut cut: integer
-  mut cut_open: integer
 end
 
 --- A session's id in `text` (digits only), or nil.

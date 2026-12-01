@@ -65,6 +65,40 @@ local record View
     mut err?: View.Failure
     mut err_seq: integer
     mut retrying: boolean
+    --- The log as it is now, top first, for a page that loads late: what it shows, kept as records, drawn when a page
+    --- needs it ([`cmd.cosmic.agent.web.view.log.draw`]). The events the page is sent are drawn from the same records.
+    mut cells: mut {View.Cell}
+    --- The boxes of the calls not yet answered, by id: a result fills its box.
+    boxes: mut {string: View.Box}
+    --- What the line above the composer offers: "unfinished" (the last turn did not finish: Finish it), "stopped"
+    --- (Continue), or "" for nothing.
+    mut resume: string
+    --- Whether the session ended (its rpc child exited).
+    mut exited: boolean
+  end
+
+  --- A tool call's box as the log keeps it: the call, and once it answers, its result and what it changed.
+  record Box
+    block: {string: Json.Value}
+    mut result?: {string: Json.Value}
+    mut changes?: {Json.Value}
+  end
+
+  --- One cell of the log: a top-level element of #log, as what it shows. `kind` says which: "html" (drawn once: a
+  --- message, a note, a function's row, a proposal's card), "group" (a group of run calls: `gid`, `group`, `boxes`),
+  --- "tool" (one call's box: `boxes[1]`), "fail" (a failed turn: `fail`, `mode`, `retry`) or "fns" (function rows
+  --- folded into one: `gid`, `rows`). `key` is its element's id, by which a later event finds it ("" for none).
+  record Cell
+    kind: string
+    key: string
+    mut html?: Html.SafeHtml
+    boxes?: mut {View.Box}
+    gid?: integer
+    group?: View.Group
+    mut fail?: View.Failure
+    mut mode?: string
+    mut retry?: boolean
+    rows?: mut {Html.SafeHtml}
   end
 
   --- What a failed turn's cell says: a short state ("Out of OpenRouter credit"), a link that fixes it ("" for none),
@@ -98,8 +132,6 @@ local record View
   record Out
     event: string
     data: string
-    --- Whether a page that loads late is sent it again. A delta is not: its message is.
-    keep: boolean
   end
 
   --- A palette query split: the group it names (or ""), and the words to search for.
@@ -266,6 +298,8 @@ local record View
   too_long: function(bytes: integer): Html.SafeHtml
   --- The log emptied: "Context cleared.", and where its earlier messages went (`into`, 0 for nowhere).
   cleared: function(into: integer): Html.SafeHtml
+  --- The note the log shows once the context was cleared, alone: see [`View.cleared`].
+  cleared_note: function(into: integer): Html.SafeHtml
   --- The page's own id (`#page`), which it sends back as x-agent-page.
   page_mark: function(id: string): Html.SafeHtml
   --- The read mark (`#read`): Unix time `at`, up to which the reader read.
@@ -330,7 +364,8 @@ View.UNREAD = '<div id="unread" class="unread">New</div>'
 function View.new(facts?: Facts): View.State
   return { facts = facts or Facts.new(), replied = false, tools = {}, pending = {},
     changes = {}, live = "", settled = 0, open = 0, seq = 0, groups = {}, owner = {}, now = 0,
-    fn_seq = 0, fn_prev = 0, fn_prev_shut = Html.escape(""), fn_group = 0, fn_n = 0, shown = {}, err_seq = 0, retrying = false }
+    fn_seq = 0, fn_prev = 0, fn_prev_shut = Html.escape(""), fn_group = 0, fn_n = 0, shown = {}, err_seq = 0, retrying = false,
+    cells = {}, boxes = {}, resume = "", exited = false }
 end
 
 function View.escape(text: string): Html.SafeHtml
@@ -795,9 +830,13 @@ function View.too_long(bytes: integer): Html.SafeHtml
   return Markup.html('<div class="note">(a part of {{.}} KiB was too long to show)</div>', bytes // 1024)
 end
 
+function View.cleared_note(into: integer): Html.SafeHtml
+  return Markup.html('<div class="note">Context cleared.{{if .into}} Its earlier messages are in #{{.into}}.{{end}}</div>',
+    { into = if into > 0 then into else nil end })
+end
+
 function View.cleared(into: integer): Html.SafeHtml
-  return Markup.html('<div id="log" hx-swap-oob="innerHTML"><div class="note">Context cleared.\z
-    {{if .into}} Its earlier messages are in #{{.into}}.{{end}}</div></div>', { into = if into > 0 then into else nil end })
+  return Markup.html('<div id="log" hx-swap-oob="innerHTML">{{.}}</div>', View.cleared_note(into))
 end
 
 function View.page_mark(id: string): Html.SafeHtml

@@ -7,7 +7,6 @@ local Directory = require("cmd.cosmic.agent.web.directory")
 local Facts = require("cmd.cosmic.agent.web.facts")
 local Json = require("cosmic.json")
 local Lane = require("cmd.cosmic.agent.web.lane")
-local Log = require("cmd.cosmic.agent.web.log")
 local Pictures = require("cmd.cosmic.agent.web.pictures")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
@@ -96,10 +95,10 @@ local function make_lane(made: integer, options: Types.Options, send: function(l
   local facts = Facts.new()
   local value = options.library.value
   facts.target = Usage.target(if value ~= nil then value("CONTEXT_TARGET") else nil end)
-  return { facts = facts, view = View.new(facts), log = Log.new(), seq = 0,
+  return { facts = facts, view = View.new(facts), seq = 0,
     topic = if made == 1 then "ui" else "ui:" .. tostring(made) end, send = send, ended = false,
-    parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {}, ran_call = "", intro = "",
-    saved = 0, cut = 0, cut_open = 0 }
+    parent = parent, task = task, name = "", close = close, sent_at = 0, turn_at = 0, first = false, ran = {}, ran_call = "",
+    saved = 0, cut = 0 }
 end
 
 --- Adds a live session but the meta session, whose commands go to `send`: its lane.

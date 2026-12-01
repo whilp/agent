@@ -49,8 +49,6 @@ local record LogView
   fn_add: function(state: View.State, name: string, body: SafeHtml): SafeHtml
   --- A kept session's messages as the live log draws them, with no bar.
   history: function(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): SafeHtml
-  --- The same, its top-level parts one by one.
-  history_parts: function(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {SafeHtml}
   --- A kept session, read only; `html` holds each assistant message's rendered words, by its index; its bar shows `ref` ("web/2").
   past: function(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
     ats?: {integer}, ref?: string): string
@@ -60,7 +58,20 @@ local record LogView
   render: function(state: View.State, line: string): {View.Out}
   --- As `render`, for a line already decoded.
   render_object: function(state: View.State, object: {string: Json.Value}): {View.Out}
+  --- A kept session's messages as the cells of its log ([`View.Cell`]), each drawn by [`LogView.draw`].
+  history_cells: function(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}, read?: integer): {View.Cell}
+  --- One cell of the log, drawn: see [`View.Cell`].
+  draw: function(cell: View.Cell, lazy?: string): SafeHtml
+  --- The body of a box's fold left out of a drawn cell: see [`LogView.draw`].
+  fold_body: function(cells: {View.Cell}, key: string): SafeHtml?
+  --- The parts of the page around the log as they are now, out of band: the totals, the actions, the resume line, the
+  --- OK? bar.
+  around: function(state: View.State): SafeHtml
+  --- The least bytes of a fold's body that [`LogView.draw`] leaves out: smaller ones stay.
+  LAZY_MIN: integer
 end
+
+LogView.LAZY_MIN = 512
 
 --- How much of `text` is whole blocks: up to its last blank line or closed code fence outside a
 --- code block; 0 where no block has ended yet.
@@ -89,6 +100,18 @@ end
 
 local function clear_resume(): SafeHtml
   return Markup.html('<div id="resume" hx-swap-oob="true"></div>')
+end
+
+--- The line above the composer, out of band, by what it offers ([`View.State.resume`]).
+local function resume_html(offer: string): SafeHtml
+  if offer == "unfinished" then
+    return Markup.html('<div id="resume" class="note" hx-swap-oob="true">This session\'s last turn did not finish. \z
+      <button type="button" hx-post="/ui/resume" hx-swap="none">Finish it</button></div>')
+  elseif offer == "stopped" then
+    return Markup.html('<div id="resume" class="note again" hx-swap-oob="true">\z
+      Stopped. <button type="button" hx-post="/ui/resume" hx-swap="none">Continue</button></div>')
+  end
+  return clear_resume()
 end
 
 local function count_lines(text: string): integer
@@ -205,9 +228,23 @@ local function run_notes(notes: {string}): SafeHtml
   return Markup.html('{{range .}}<div class="note runnote">{{.}}</div>{{end}}', notes)
 end
 
+--- A box's fold (`kind` "code" or "output", its part `key`): its summary, and its body where it is open, or small, or
+--- `lazy` is nil. Else the body is left out and fetched from /ui/fold (`lazy`: more of its query, "&kept=12" for a
+--- kept session's) as the reader opens it: about four fifths of a long session's bytes are what its calls ran and
+--- printed, which the reader sees only in these folds.
+local function fold(kind: string, key: string, open: boolean, summary: SafeHtml, body: SafeHtml, lazy?: string): SafeHtml
+  if lazy ~= nil and not open and #Html.raw(body) >= LogView.LAZY_MIN then
+    return Markup.html('<details class="{{.kind}}" data-key="{{.key}}" hx-get="{{.url}}" hx-trigger="toggle once" \z
+      hx-swap="beforeend"><summary>{{.summary}}</summary></details>',
+      { kind = kind, key = key, url = "/ui/fold?key=" .. key .. lazy, summary = summary })
+  end
+  return Markup.html('<details class="{{.kind}}" data-key="{{.key}}"{{if .open}} open{{end}}><summary>{{.summary}}</summary>\z
+    {{.body}}</details>', { kind = kind, key = key, open = open, summary = summary, body = body })
+end
+
 --- What run answered, in its parts: the notes in brackets before it, what it printed, what it returned, its error.
---- What it printed folds, open where the reader left the box's `key` open.
-local function run_output(text: string, failed: boolean, key: string): SafeHtml, string
+--- What it printed folds, open where the reader left the box's `key` open. Its fold's body too, where it has one.
+local function run_output(text: string, failed: boolean, key: string, lazy?: string): SafeHtml, string, SafeHtml?
   local pieces: mut {SafeHtml} = {}
   local notes: mut {string} = {}
   local meta = ""
@@ -216,7 +253,7 @@ local function run_output(text: string, failed: boolean, key: string): SafeHtml,
     local head, body = rest:match("^([^\n]*)\n?(.*)$")
     local shown, more = cut_note(body or "", View.LIMIT)
     return Markup.html('<div class="refused"><div class="label">{{.head}}</div><pre class="err">{{.shown}}{{.more}}</pre></div>',
-      { head = head or "", shown = shown, more = more }), "not run"
+      { head = head or "", shown = shown, more = more }), "not run", nil
   end
   while rest:sub(1, 1) == "[" do
     local stop = rest:find("%]\n") or rest:find("%]$")
@@ -241,15 +278,18 @@ local function run_output(text: string, failed: boolean, key: string): SafeHtml,
     returned, rest = rest:sub(ret_at + 11), rest:sub(1, ret_at - 1)
   end
   if rest == "(no output)" then rest = "" end
+  local inner: SafeHtml? = nil
   if rest ~= "" then
     local shown, more = cut_note(rest, View.LIMIT)
     meta = human.count(count_lines(rest), "line")
     -- What it printed is folded, its size in the summary; errors and the returned value stay open. The notes before
     -- it (the output was cut, say) are about it, so they fold with it, and the summary says it was cut.
     local cut = table.concat(notes):find("cut", 1, true) ~= nil
-    pieces[#pieces + 1] = Markup.html('<details class="output" data-key="{{.key}}"{{if .open}} open{{end}}><summary>output · \z
-      {{.meta}}{{if .cut}} · cut{{end}}</summary>{{.notes}}<pre class="out">{{.shown}}{{.more}}</pre></details>',
-      { key = key, open = open_of(key, false), meta = meta, cut = cut, notes = run_notes(notes), shown = shown, more = more })
+    local body = Markup.html('{{.notes}}<pre class="out">{{.shown}}{{.more}}</pre>',
+      { notes = run_notes(notes), shown = shown, more = more })
+    inner = body
+    pieces[#pieces + 1] = fold("output", key, open_of(key, false),
+      Markup.html("output · {{.meta}}{{if .cut}} · cut{{end}}", { meta = meta, cut = cut }), body, lazy)
     notes = {}
   end
   if returned ~= "" then
@@ -262,14 +302,18 @@ local function run_output(text: string, failed: boolean, key: string): SafeHtml,
     local shown, more = cut_note(error_text, View.LIMIT)
     pieces[#pieces + 1] = Markup.html('<pre class="err">{{.shown}}{{.more}}</pre>', { shown = shown, more = more })
   end
-  return concat({ run_notes(notes), concat(pieces) }), meta
+  return concat({ run_notes(notes), concat(pieces) }), meta, inner
 end
 
---- A tool call's box, by the tool: run's code (Teal, highlighted, folded), bash's command, an edit's diff;
---- under it, where the result is known, what it printed, returned and changed. `oob` swaps it in for the
---- box drawn while it ran. Each fold names its key (data-key), by which the page tells the server it was opened or
---- shut by hand (/ui/open); what the reader opened or shut stays so.
-local function tool_box(block: {string: Json.Value}, result?: {string: Json.Value}, changes?: {Json.Value}, oob?: boolean): SafeHtml
+--- A box drawn ([`tool_parts`]), and the bodies of its folds, where it has them.
+local record ToolParts
+  html: SafeHtml
+  code?: SafeHtml
+  output?: SafeHtml
+end
+
+local function tool_parts(block: {string: Json.Value}, result?: {string: Json.Value}, changes?: {Json.Value}, oob?: boolean,
+                          lazy?: string): ToolParts
   local raw_id = Json.string_of(block["id"]) or ""
   local id = safe_id(raw_id)
   local name = Json.string_of(block["name"]) or "tool"
@@ -277,6 +321,7 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
   local failed = result ~= nil and result["is_error"] == true
   local state = if result == nil then "running" elseif failed then "bad" else "ok" end
   local hint, body = "", NONE
+  local code_body, out_body: SafeHtml?, SafeHtml? = nil, nil
   local code = if input ~= nil then Json.string_of(input["code"]) else nil end
   local command = if input ~= nil then Json.string_of(input["command"]) else nil end
   local path = if input ~= nil then Json.string_of(input["path"]) else nil end
@@ -285,10 +330,10 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
     local shown, more = cut_note(code, View.LIMIT)
     local n = count_lines(code)
     local key = "t-" .. id .. ":code"
-    body = Markup.html('<details class="code" data-key="{{.key}}"{{if .open}} open{{end}}><summary>code · {{.n}}</summary>\z
-      <pre class="hl">{{.code}}{{.more}}</pre></details>',
-      { key = key, open = open_of(key, result == nil and n <= 12), n = human.count(n, "line"),
-        code = Highlight.code("teal", shown), more = more })
+    local inner = Markup.html('<pre class="hl">{{.code}}{{.more}}</pre>', { code = Highlight.code("teal", shown), more = more })
+    code_body = inner
+    body = fold("code", key, open_of(key, result == nil and n <= 12), Markup.html("code · {{.}}", human.count(n, "line")),
+      inner, lazy)
   elseif command ~= nil then
     hint = first_line(command)
     body = Markup.html('<pre class="cmd hl">{{.}}</pre>', Highlight.code("console", "$ " .. command))
@@ -310,7 +355,7 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
   if result ~= nil then
     local text = words(result["content"])
     if name == "run" then
-      out, meta = run_output(text, failed, "t-" .. id .. ":output")
+      out, meta, out_body = run_output(text, failed, "t-" .. id .. ":output", lazy)
     elseif text ~= "" then
       local shown, more = cut_note(text, View.LIMIT)
       out = Markup.html('<pre class="{{.class}}">{{.shown}}{{.more}}</pre>',
@@ -318,12 +363,22 @@ local function tool_box(block: {string: Json.Value}, result?: {string: Json.Valu
       meta = human.count(count_lines(text), "line")
     end
   end
-  return Markup.html('<div class="tool {{.state}}" id="t-{{.id}}"{{if .oob}} hx-swap-oob="outerHTML"{{end}}>\z
+  local html = Markup.html('<div class="tool {{.state}}" id="t-{{.id}}"{{if .oob}} hx-swap-oob="outerHTML"{{end}}>\z
     <div class="head"><span class="st">{{.status}}</span><span class="name">{{.name}}</span>\z
     {{with .hint}}<code class="hint">{{.}}</code>{{end}}{{with .meta}}<span class="meta">{{.}}</span>{{end}}</div>\z
     {{.body}}{{.out}}{{.changes}}</div>',
     { state = state, id = id, oob = oob == true, status = if result == nil then "…" elseif failed then "✗" else "✓" end,
       name = name, hint = hint, meta = meta, body = body, out = out, changes = changes_html(changes) })
+  return { html = html, code = code_body, output = out_body }
+end
+
+--- A tool call's box, by the tool: run's code (Teal, highlighted, folded), bash's command, an edit's diff; under it,
+--- where the result is known, what it printed, returned and changed. `oob` swaps it in for the box drawn while it ran.
+--- Each fold names its key (data-key), by which the page tells the server it was opened or shut by hand (/ui/open);
+--- what the reader opened or shut stays so. `lazy`: see [`fold`].
+local function tool_box(block: {string: Json.Value}, result?: {string: Json.Value}, changes?: {Json.Value}, oob?: boolean,
+                        lazy?: string): SafeHtml
+  return tool_parts(block, result, changes, oob, lazy).html
 end
 
 --- One part of an assistant message ([`assistant_items`]): its markup, and for a tool call, its id, its box's
@@ -336,6 +391,36 @@ local record Item
   failed: boolean
   done: boolean
   hint: string
+  --- A tool call's box as the log keeps it.
+  rec?: View.Box
+end
+
+--- The place of the newest cell of the log with element id `key`; 0 where the log has none (it went with an earlier
+--- cut).
+local function place(state: View.State, key: string): integer
+  local cells = state.cells
+  for k = #cells, 1, -1 do
+    if cells[k]!.key == key then return k end
+  end
+  return 0
+end
+
+--- The newest cell of the log with element id `key`: see [`place`].
+local function find(state: View.State, key: string): View.Cell?
+  local at = place(state, key)
+  return if at > 0 then state.cells[at] else nil end
+end
+
+--- Adds `cell` to the end of the log.
+local function add(state: View.State, cell: View.Cell)
+  local cells = state.cells
+  cells[#cells + 1] = cell
+end
+
+--- Adds markup drawn once to the end of the log, with element id `key` ("" for none); gives it back.
+local function keep_html(state: View.State, html: SafeHtml, key?: string): SafeHtml
+  add(state, { kind = "html", key = key or "", html = html })
+  return html
 end
 
 --- A group's time so far: what it took where it has ended; nil where its start is not known.
@@ -469,13 +554,28 @@ local function failure_cell(f: View.Failure, mode: string, oob?: boolean, retry?
       wait = f.wait, detail = linked(f.detail) })
 end
 
+--- A failed turn's cell ([`failure_cell`]) as the log keeps it: a new one at its end, or the one drawn before, in
+--- place (`oob`).
+local function fail_cell(state: View.State, f: View.Failure, mode: string, oob?: boolean, retry?: boolean): SafeHtml
+  local key = "err-" .. tostring(f.id)
+  local cell = find(state, key)
+  if cell == nil and oob ~= true then
+    local made: View.Cell = { kind = "fail", key = key }
+    add(state, made)
+    cell = made
+  end
+  if cell ~= nil then cell.fail, cell.mode, cell.retry = f, mode, retry end
+  return failure_cell(f, mode, oob, retry)
+end
+
 --- A retry is on (Serve sent resume): the failed turn's cell says Retrying, and the turn is on.
 local function retry_started(state: View.State): SafeHtml
   state.replied = false
   local f = state.err
   if f == nil then return (View.actions(state, true)) end
   state.retrying = true
-  return concat({ failure_cell(f, "retrying", true), clear_resume(), (View.actions(state, true)) })
+  state.resume = ""
+  return concat({ fail_cell(state, f, "retrying", true), clear_resume(), (View.actions(state, true)) })
 end
 
 --- The retried turn came back (its first words or call, or an end that went well): its cell says so, and shuts.
@@ -483,7 +583,7 @@ local function recovered(state: View.State): SafeHtml
   local f = state.err
   if f == nil or not state.retrying then return NONE end
   state.err, state.retrying = nil, false
-  return failure_cell(f, "recovered", true)
+  return fail_cell(state, f, "recovered", true)
 end
 
 --- The failed cell loses its Retry: a new prompt, not a retry, came after it.
@@ -491,7 +591,7 @@ local function failure_settled(state: View.State): SafeHtml
   local f = state.err
   if f == nil then return NONE end
   state.err, state.retrying = nil, false
-  return failure_cell(f, "failed", true, false)
+  return fail_cell(state, f, "failed", true, false)
 end
 
 --- A turn that failed ends its open groups: a call that never answered counts as failed, so no row keeps saying Running.
@@ -509,6 +609,9 @@ local function end_groups(state: View.State): SafeHtml
   end
   for id in pairs(state.tools) do
     state.tools[id] = nil
+  end
+  for id in pairs(state.boxes) do
+    state.boxes[id] = nil
   end
   while #state.pending > 0 do table.remove(state.pending) end
   return concat(out)
@@ -537,11 +640,13 @@ local function assistant_items(object: {string: Json.Value}, message: {string: J
         local input = Json.object_of(block["input"])
         local code = if input ~= nil then Json.string_of(input["code"]) else nil end
         local is_run = block["name"] == "run" and code ~= nil
+        local rec: View.Box = { block = block, result = result }
         items[#items + 1] = { html = tool_box(block, result), run = is_run, id = id, box = "t-" .. safe_id(id),
           failed = result ~= nil and result["is_error"] == true, done = result ~= nil,
-          hint = if is_run and code ~= nil then first_line(code) else "" end }
+          hint = if is_run and code ~= nil then first_line(code) else "" end, rec = rec }
         if state ~= nil then
           state.tools[id] = block
+          state.boxes[id] = rec
           state.pending[#state.pending + 1] = id
         end
       end
@@ -554,9 +659,15 @@ end
 local function assistant(object: {string: Json.Value}, message: {string: Json.Value}, state: View.State): SafeHtml
   local out: mut {SafeHtml} = {}
   for _, item in ipairs(assistant_items(object, message, nil, state, state.now)) do
+    local rec = item.rec
     if not item.run then
       state.open = 0
       out[#out + 1] = item.html
+      if rec ~= nil then
+        add(state, { kind = "tool", key = item.box, boxes = { rec } })
+      else
+        keep_html(state, item.html)
+      end
     elseif state.open == 0 then
       state.seq = state.seq + 1
       state.open = state.seq
@@ -564,12 +675,18 @@ local function assistant(object: {string: Json.Value}, message: {string: Json.Va
       state.groups[state.open] = g
       state.owner[item.id] = state.open
       out[#out + 1] = group_html(state.open, g, item.html, item.box)
+      add(state, { kind = "group", key = "g-" .. tostring(state.open), gid = state.open, group = g, boxes = { rec! } })
     else
       local id = state.open
       local g = state.groups[id]!
       g.n = g.n + 1
       g.hint = item.hint
       state.owner[item.id] = id
+      local cell = find(state, "g-" .. tostring(id))
+      if cell ~= nil and cell.boxes ~= nil and rec ~= nil then
+        local boxes = cell.boxes
+        boxes[#boxes + 1] = rec
+      end
       out[#out + 1] = Markup.html('<div hx-swap-oob="beforeend:#{{.body}}">{{.box}}</div>',
         { body = "g-" .. tostring(id) .. "-body", box = item.html })
       out[#out + 1] = group_head(id, g, true)
@@ -614,12 +731,21 @@ local function ask(state: View.State): SafeHtml
 end
 
 --- What replaces a proposal's card: see [`LogView.proposal_done`].
-local function proposal_done(e: Protocol.Event): SafeHtml
+local function proposal_answered(e: Protocol.Event, oob: boolean): SafeHtml
   local status = e.status or ""
-  return Markup.html('<div id="proposal-{{.id}}" class="msg proposal done{{if .bad}} bad{{end}}" hx-swap-oob="true">\z
+  return Markup.html('<div id="proposal-{{.id}}" class="msg proposal done{{if .bad}} bad{{end}}"{{if .oob}} hx-swap-oob="true"{{end}}>\z
     <span class="who">proposal #{{.id}}</span> <span class="state">{{.status}}</span>\z
     {{with .answer}} <span class="gist">{{.}}</span>{{end}}</div>',
-    { id = e.id or 0, bad = status ~= "approved", status = status, answer = e.note or "" })
+    { id = e.id or 0, bad = status ~= "approved", oob = oob, status = status, answer = e.note or "" })
+end
+
+local function proposal_done(e: Protocol.Event): SafeHtml
+  return proposal_answered(e, true)
+end
+
+--- An answered proposal's card as its cell keeps it, in the log.
+local function proposal_card_done(e: Protocol.Event): SafeHtml
+  return proposal_answered(e, false)
 end
 
 --- The card of a proposal (a `propose` event: the root asks to change a child's config, or to start a child with
@@ -662,11 +788,11 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
     state.fn_prev, state.fn_prev_shut, state.fn_group, state.fn_n = 0, NONE, 0, 0
   end
   local function log(html: SafeHtml): {View.Out}
-    return { { event = "log", data = Html.raw(html), keep = true } }
+    return { { event = "log", data = Html.raw(html) } }
   end
   local function with_back(back: SafeHtml, outs: {View.Out}): {View.Out}
     if not Html.filled(back) then return outs end
-    local all: mut {View.Out} = { { event = "log", data = Html.raw(back), keep = true } }
+    local all: mut {View.Out} = { { event = "log", data = Html.raw(back) } }
     for _, one in ipairs(outs) do
       all[#all + 1] = one
     end
@@ -690,10 +816,10 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
       local from = state.settled
       state.settled = cut
       local html = Highlight.markdown(Markdown.html(state.live:sub(from + 1, cut)))
-      return with_back(out_back, { { event = "delta", data = Html.raw(if first then concat({ typing, html }) else html end), keep = false } })
+      return with_back(out_back, { { event = "delta", data = Html.raw(if first then concat({ typing, html }) else html end) } })
     end
     if first then
-      return with_back(out_back, { { event = "delta", data = Html.raw(typing), keep = false } })
+      return with_back(out_back, { { event = "delta", data = Html.raw(typing) } })
     end
     return with_back(out_back, {})
   end
@@ -703,8 +829,8 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
   if e ~= nil and e.type == "session" then
     local offer = NONE
     if state.facts.unfinished then
-      offer = Markup.html('<div id="resume" class="note" hx-swap-oob="true">This session\'s last turn did not finish. \z
-        <button type="button" hx-post="/ui/resume" hx-swap="none">Finish it</button></div>')
+      state.resume = "unfinished"
+      offer = resume_html(state.resume)
     end
     return log(Markup.html('<span id="session" hx-swap-oob="true">{{with .id}}<span class="sid">{{.}}</span>{{end}}</span>\z
       {{.meta}}{{.offer}}', { id = e.id, meta = (View.meta(state)), offer = offer }))
@@ -724,6 +850,9 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
         if block ~= nil and block["type"] == "tool_result" then
           local id = Json.string_of(block["tool_use_id"]) or ""
           local call = state.tools[id]
+          local rec = state.boxes[id]
+          if rec ~= nil then rec.result, rec.changes = block, state.changes[id] end
+          state.boxes[id] = nil
           if call ~= nil then
             results[#results + 1] = tool_box(call, block, state.changes[id], true)
             local gid = state.owner[id]
@@ -751,20 +880,22 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
       -- What the user sent while the model worked rides after the results (a steer): shown here, where the model reads it.
       local steered = words(message["content"])
       if steered:match("%S") ~= nil then
-        results[#results + 1] = (View.user(steered, pictures_of(message["content"], state.facts.session), state.shown,
+        results[#results + 1] = keep_html(state, View.user(steered, pictures_of(message["content"], state.facts.session), state.shown,
           { steer = true, at = state.now }))
       end
       return log(concat(results))
     end
     state.open = 0
     state.replied = false
-    local said = View.user(words(message["content"]), pictures_of(message["content"], state.facts.session), state.shown,
-      { turn = state.facts.prompts, at = state.now })
+    local settled = failure_settled(state)
+    local prompt = keep_html(state, View.user(words(message["content"]), pictures_of(message["content"], state.facts.session),
+      state.shown, { turn = state.facts.prompts, at = state.now }))
     -- That prompt named the calls before it: the next one names its own.
     for call in pairs(state.shown) do
       state.shown[call] = nil
     end
-    return log(concat({ failure_settled(state), said, clear_resume(), (View.actions(state, true)) }))
+    state.resume = ""
+    return log(concat({ settled, prompt, clear_resume(), (View.actions(state, true)) }))
   elseif kind == "model" or kind == "effort" or kind == "request" then
     return log((View.meta(state)))
   elseif kind == "result" then
@@ -775,7 +906,7 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
     return {}
   elseif kind == "blocked" then
     state.open = 0
-    return log(note("blocked: " .. (Json.string_of(object["name"]) or "") .. ": " .. (Json.string_of(object["reason"]) or "")))
+    return log(keep_html(state, note("blocked: " .. (Json.string_of(object["name"]) or "") .. ": " .. (Json.string_of(object["reason"]) or ""))))
   elseif e ~= nil and e.type == "end" then
     state.open = 0
     local tail = concat({ clear_live(), (View.actions(state, true)) })
@@ -789,17 +920,20 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
         if was ~= nil and state.retrying then
           -- A retry stopped: its cell offers Retry again.
           state.retrying = false
-          cell = concat({ ended, note("stopped"), failure_cell(was, "failed", true), tail, clear_resume() })
+          state.resume = ""
+          local stopped = keep_html(state, note("stopped"))
+          cell = concat({ ended, stopped, fail_cell(state, was, "failed", true), tail, clear_resume() })
         else
-          cell = concat({ ended, note("stopped"), tail, Markup.html('<div id="resume" class="note again" hx-swap-oob="true">\z
-            Stopped. <button type="button" hx-post="/ui/resume" hx-swap="none">Continue</button></div>') })
+          state.resume = "stopped"
+          cell = concat({ ended, keep_html(state, note("stopped")), tail, resume_html(state.resume) })
         end
       elseif was ~= nil and state.retrying and not state.replied then
         -- The retry failed before it showed anything: the same cell, one more try, as it went wrong this time.
         local f = LogView.failure(why, state.facts.model)
         f.id, f.tries = was.id, was.tries + 1
         state.err, state.retrying = f, false
-        cell = concat({ ended, failure_cell(f, "failed", true), tail, clear_resume() })
+        state.resume = ""
+        cell = concat({ ended, fail_cell(state, f, "failed", true), tail, clear_resume() })
       else
         -- One cell says what went wrong, links the fix, offers Retry, and keeps the raw words shut inside it.
         local back = if state.retrying then recovered(state) else failure_settled(state) end
@@ -807,33 +941,41 @@ function LogView.render_object(state: View.State, object: {string: Json.Value}):
         state.err_seq = state.err_seq + 1
         f.id = state.err_seq
         state.err, state.retrying = f, false
-        cell = concat({ ended, back, failure_cell(f, "failed"), tail, clear_resume() })
+        state.resume = ""
+        cell = concat({ ended, back, fail_cell(state, f, "failed"), tail, clear_resume() })
       end
     else
-      cell = concat({ recovered(state), if state.replied then NONE else note("no reply") end, tail, clear_resume() })
+      local back = recovered(state)
+      state.resume = ""
+      cell = concat({ back, if state.replied then NONE else keep_html(state, note("no reply")) end, tail, clear_resume() })
     end
     state.replied = false
     return log(cell)
   elseif e ~= nil and e.type == "error" then
     state.open = 0
-    return log(bad(e.error or "error"))
+    return log(keep_html(state, bad(e.error or "error")))
   elseif e ~= nil and e.type == "large" then
-    return log(note("(an event of " .. String.counted(e.bytes or 0, "byte") .. " was not sent)"))
+    return log(keep_html(state, note("(an event of " .. String.counted(e.bytes or 0, "byte") .. " was not sent)")))
   elseif e ~= nil and e.type == "propose" then
     state.open = 0
-    return log(concat({ proposal(e), ask(state) }))
+    return log(concat({ keep_html(state, proposal(e), "proposal-" .. tostring(e.id or 0)), ask(state) }))
   elseif e ~= nil and e.type == "proposal" then
-    return log(concat({ proposal_done(e), ask(state) }))
+    local done = proposal_done(e)
+    -- The card, answered: its cell, in place (the card goes out of band to the page).
+    local card = find(state, "proposal-" .. tostring(e.id or 0))
+    if card ~= nil then card.html = proposal_card_done(e) end
+    return log(concat({ done, ask(state) }))
   elseif e ~= nil and e.type == "exit" then
     state.open = 0
-    return log(concat({ bad("the session ended: " .. (e.why or "")), clear_live(), (View.actions(state, false)) }))
+    state.exited = true
+    return log(concat({ keep_html(state, bad("the session ended: " .. (e.why or ""))), clear_live(), (View.actions(state, false)) }))
   end
   return {}
 end
 
---- A kept session's messages as the live log draws them: see [`LogView.history_parts`].
+--- A kept session's messages as the cells of its log: see [`LogView.history_cells`].
 local function history_items(id: integer, messages: {Json.Value}, kept_html: {Json.Value}, open?: integer, ats?: {integer},
-                             read?: integer): {SafeHtml}
+                             read?: integer): {View.Cell}
   local results: mut {string: {string: Json.Value}} = {}
   for _, one in ipairs(messages) do
     local message = Json.object_of(one)
@@ -847,10 +989,12 @@ local function history_items(id: integer, messages: {Json.Value}, kept_html: {Js
       end
     end
   end
-  local rows: mut {SafeHtml} = {}
-  -- Consecutive run calls are one group row, drawn when something else comes (or at the end).
-  local boxes: mut {SafeHtml} = {}
-  local first: string? = nil
+  local rows: mut {View.Cell} = {}
+  local function row(html: SafeHtml)
+    rows[#rows + 1] = { kind = "html", key = "", html = html }
+  end
+  -- Consecutive run calls are one group row, made when something else comes (or at the end).
+  local boxes: mut {View.Box} = {}
   local group: View.Group = { n = 0, done = 0, bad = 0, hint = "", start = 0, ended = 0 }
   -- The ids stay apart from a live log's groups (and another session's), which are swapped by id.
   local seq = 1000000 + id * 10000
@@ -859,9 +1003,10 @@ local function history_items(id: integer, messages: {Json.Value}, kept_html: {Js
     seq = seq + 1
     group.n = #boxes
     if open_id == nil then group.done = #boxes end
-    local row = group_html(open_id or seq, group, concat(boxes), first)
-    rows[#rows + 1] = row
-    boxes, first = {}, nil
+    local gid = open_id or seq
+    local cell: View.Cell = { kind = "group", key = "g-" .. tostring(gid), gid = gid, group = group, boxes = boxes }
+    rows[#rows + 1] = cell
+    boxes = {}
     group = { n = 0, done = 0, bad = 0, hint = "", start = 0, ended = 0 }
   end
   for i, one in ipairs(messages) do
@@ -872,21 +1017,25 @@ local function history_items(id: integer, messages: {Json.Value}, kept_html: {Js
       -- Above the first message after it that shows (not a run's answer alone).
       if read ~= nil and read > 0 and at > read and (role == "assistant" or words(message["content"]) ~= "") then
         flush()
-        local line = Markup.html('<div id="unread" class="unread" data-after="{{.}}">New</div>', at)
-        rows[#rows + 1] = line
+        row(Markup.html('<div id="unread" class="unread" data-after="{{.}}">New</div>', at))
         read = nil
       end
       if role == "assistant" then
         for _, item in ipairs(assistant_items({ html = (if kept_html[i] ~= nil then kept_html[i] else "" end) }, message, results, nil, at)) do
-          if item.run then
-            if #boxes == 0 then group.start, group.ended, first = at, at, item.box end
-            boxes[#boxes + 1] = item.html
+          local rec = item.rec
+          if item.run and rec ~= nil then
+            if #boxes == 0 then group.start, group.ended = at, at end
+            boxes[#boxes + 1] = rec
             group.bad = group.bad + (if item.failed then 1 else 0 end)
             group.done = group.done + (if item.done then 1 else 0 end)
             if not item.done then group.hint = item.hint end
           else
             flush()
-            rows[#rows + 1] = item.html
+            if rec ~= nil then
+              rows[#rows + 1] = { kind = "tool", key = item.box, boxes = { rec } }
+            else
+              row(item.html)
+            end
           end
         end
       else
@@ -896,8 +1045,7 @@ local function history_items(id: integer, messages: {Json.Value}, kept_html: {Js
         if #boxes > 0 and at > 0 and text == "" and not Html.filled(pics) then group.ended = at end
         if text ~= "" or Html.filled(pics) then
           flush()
-          local said = (View.user(text, pics, nil, { session = id, seq = i, at = at }))
-          rows[#rows + 1] = said
+          row(View.user(text, pics, nil, { session = id, seq = i, at = at }))
         end
       end
     end
@@ -906,17 +1054,25 @@ local function history_items(id: integer, messages: {Json.Value}, kept_html: {Js
   return rows
 end
 
---- A kept session's messages as the live log draws them, with each tool's result in its box.
-function LogView.history(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): SafeHtml
-  return concat(history_items(id, messages, html, nil, ats))
+--- A kept session's messages as the cells of its log ([`View.Cell`]): each its own, as the live log draws them, with
+--- each tool's result in its box. `ats` holds each message's time (Unix seconds, 0 where not known). `read` (Unix
+--- seconds, where given and above 0) puts the "New" line above the first message kept after it.
+function LogView.history_cells(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}, read?: integer): {View.Cell}
+  return history_items(id, messages, html, nil, ats, read)
 end
 
---- As [`LogView.history`], its top-level parts one by one, so a long session can be sent in pieces. Where `open` is
---- given, a group of runs at the very end is drawn with that id, as the live log's open group, so the events that
---- come after (more runs, their results) find it. `ats` holds each message's time (Unix seconds, 0 where not known).
---- `read` (Unix seconds, where given and above 0) puts the "New" line above the first message kept after it.
-function LogView.history_parts(id: integer, messages: {Json.Value}, html: {Json.Value}, open?: integer, ats?: {integer}, read?: integer): {SafeHtml}
-  return history_items(id, messages, html, open, ats, read)
+--- `cells` drawn, one by one.
+local function drawn_all(cells: {View.Cell}): {SafeHtml}
+  local out: mut {SafeHtml} = {}
+  for i, cell in ipairs(cells) do
+    out[i] = LogView.draw(cell)
+  end
+  return out
+end
+
+--- A kept session's messages as the live log draws them, with each tool's result in its box.
+function LogView.history(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): SafeHtml
+  return concat(drawn_all(history_items(id, messages, html, nil, ats)))
 end
 
 --- A kept session's bar ([`LogView.kept_bar`]), and its composer buttons apart, which [`LogView.past`] puts after the
@@ -945,7 +1101,7 @@ end
 function LogView.past(id: integer, model: string, messages: {Json.Value}, html: {Json.Value}, can_continue?: boolean, effort?: string,
                       ats?: {integer}, ref?: string): string
   local bar, chips = kept_parts(id, model, can_continue, effort, ref)
-  return Html.raw(concat({ bar, concat(history_items(id, messages, html, nil, ats)), chips }))
+  return Html.raw(concat({ bar, concat(drawn_all(history_items(id, messages, html, nil, ats))), chips }))
 end
 
 --- What a page that connects afresh is sent first, before the kept events: an empty log, so a
@@ -985,19 +1141,83 @@ function LogView.fn_add(state: View.State, name: string, body: SafeHtml): SafeHt
   local shut = fn_row(name, body, nil, true)
   local prev, prev_shut = state.fn_prev, state.fn_prev_shut
   state.fn_prev, state.fn_prev_shut = id, shut
-  if prev == 0 then return row end
+  local prev_key = "fn-" .. tostring(prev)
+  if prev == 0 then return keep_html(state, row, "fn-" .. tostring(id)) end
   if state.fn_group == 0 then
     -- The second in a row: the first folds into a new shut group, in its place.
     state.fn_group, state.fn_n = id, 1
+    local at = place(state, prev_key)
+    if at > 0 then
+      table.remove(state.cells, at)
+      table.insert(state.cells, at, { kind = "fns", key = "fg-" .. tostring(id), gid = id, rows = { prev_shut } })
+    end
+    keep_html(state, row, "fn-" .. tostring(id))
     return Markup.html('<details class="runs fns by-user" id="fg-{{.g}}" hx-swap-oob="outerHTML:#{{.prev}}">\z
       <summary>{{.head}}</summary><div class="runbody" id="fg-{{.g}}-body">{{.shut}}</div></details>{{.row}}',
       { g = id, prev = "fn-" .. tostring(prev), head = fn_group_head(id, 1, false), shut = prev_shut, row = row })
   end
   -- Later ones: the one before folds into the group, which counts it.
   state.fn_n = state.fn_n + 1
+  local at = place(state, prev_key)
+  if at > 0 then table.remove(state.cells, at) end
+  local group = find(state, "fg-" .. tostring(state.fn_group))
+  if group ~= nil and group.rows ~= nil then
+    local rows = group.rows
+    rows[#rows + 1] = prev_shut
+  end
+  keep_html(state, row, "fn-" .. tostring(id))
   return Markup.html('<div hx-swap-oob="delete:#{{.prev}}"></div><div hx-swap-oob="beforeend:#{{.body}}">\z
     {{.shut}}</div>{{.head}}{{.row}}',
     { prev = "fn-" .. tostring(prev), body = "fg-" .. tostring(state.fn_group) .. "-body", shut = prev_shut, head = fn_group_head(state.fn_group, state.fn_n, true), row = row })
+end
+
+--- One cell of the log drawn ([`View.Cell`]). Where `lazy` is given (more of /ui/fold's query: "&kept=12" for a kept
+--- session's, "" for a live one's), its boxes' long folds shut are drawn without their bodies, which the page fetches as
+--- the reader opens them ([`LogView.fold_body`]).
+function LogView.draw(cell: View.Cell, lazy?: string): SafeHtml
+  local kind = cell.kind
+  if kind == "group" or kind == "tool" then
+    local out: mut {SafeHtml} = {}
+    for _, box in ipairs(cell.boxes or {}) do
+      out[#out + 1] = tool_box(box.block, box.result, box.changes, false, lazy)
+    end
+    local g = cell.group
+    if kind == "tool" or g == nil then return concat(out) end
+    local first = (cell.boxes or {})[1]
+    local first_id = if first ~= nil then "t-" .. safe_id(Json.string_of(first.block["id"]) or "") else nil end
+    return group_html(cell.gid or 0, g, concat(out), first_id)
+  elseif kind == "fail" then
+    local f = cell.fail
+    if f == nil then return NONE end
+    return failure_cell(f, cell.mode or "failed", false, cell.retry)
+  elseif kind == "fns" then
+    local rows = cell.rows or {}
+    return Markup.html('<details class="runs fns by-user" id="fg-{{.g}}"><summary>{{.head}}</summary>\z
+      <div class="runbody" id="fg-{{.g}}-body">{{.rows}}</div></details>',
+      { g = cell.gid or 0, head = fn_group_head(cell.gid or 0, #rows, false), rows = concat(rows) })
+  end
+  return cell.html or NONE
+end
+
+--- The body of the fold `key` ("t-<id>:code" or "t-<id>:output") of a box in `cells`, drawn whole, which
+--- [`LogView.draw`] left out; nil where no box has it.
+function LogView.fold_body(cells: {View.Cell}, key: string): SafeHtml?
+  local box_id, part = key:match("^(t%-[%w_%-]+):(%a+)$")
+  if box_id == nil or part == nil then return nil end
+  for k = #cells, 1, -1 do
+    for _, box in ipairs(cells[k]!.boxes or {}) do
+      if "t-" .. safe_id(Json.string_of(box.block["id"]) or "") == box_id then
+        local parts = tool_parts(box.block, box.result, box.changes)
+        return if part == "code" then parts.code elseif part == "output" then parts.output else nil end
+      end
+    end
+  end
+  return nil
+end
+
+--- The parts of the page around the log as they are now, out of band: see [`LogView.around`].
+function LogView.around(state: View.State): SafeHtml
+  return concat({ (View.meta(state)), (View.actions(state, not state.exited)), resume_html(state.resume), ask(state) })
 end
 
 return LogView
