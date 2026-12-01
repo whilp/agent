@@ -246,6 +246,21 @@ function Serve.main(setup: Serve.Setup): integer
   local stopping = false
   local server: Net.Server? = nil
   local made: Serve.Built? = nil
+  -- The server's own timers (the events' flush, the files' poll, the restart file's watch, the signal's wait, the
+  -- opener): each sleeps between looks, and the server returns only once every task has ended. A stop cancels
+  -- them, so a restart is not held up to the longest of their sleeps (2 s, the events').
+  local tickers: mut {Poll.Task} = {}
+  local function tick(fn: function())
+    local task = Poll.spawn(fn)
+    tickers[#tickers + 1] = task
+  end
+  local function halt(at: Net.Server)
+    stopping = true
+    for _, t in ipairs(tickers) do
+      t:cancel()
+    end
+    at:stop()
+  end
   -- Whether a turn is in progress: from a command the page sends to the child's `end`.
   local busy = false
 
@@ -269,7 +284,7 @@ function Serve.main(setup: Serve.Setup): integer
     code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 1 end
     -- The page reads the exit event before the server goes.
     local _, _ = Clock.sleep(Serve.LINGER_NS)
-    at:stop()
+    halt(at)
   end
 
   --- Starts the child where it is not running and the session is ready: true, or false and why not.
@@ -376,15 +391,14 @@ function Serve.main(setup: Serve.Setup): integer
         local held, why = Fs.chmod(socket, 384) -- 0600
         if held == nil then
           failed = "the socket: " .. tostring(why)
-          stopping = true
-          at:stop()
+          halt(at)
           return
         end
       end
       local kept_events = setup.events
       if kept_events ~= nil then
         -- The server's events are written every two seconds, and the page's as each batch comes.
-        Poll.spawn(function()
+        tick(function()
           -- A stop ends this too (the last flush follows the server's return), or the server waits on it.
           while not over and not stopping do
             local _, _ = Clock.sleep(Clock.seconds(2))
@@ -394,7 +408,7 @@ function Serve.main(setup: Serve.Setup): integer
       end
       if built.version() ~= "" then
         -- The page's files read from a directory (serve --assets): an edit to one reloads every open page.
-        Poll.spawn(function()
+        tick(function()
           local seen = built.version()
           while not over and not stopping do
             local _, _ = Clock.sleep(Serve.FILES_POLL_NS)
@@ -409,8 +423,7 @@ function Serve.main(setup: Serve.Setup): integer
       local ok, why = begin()
       if not ok and why ~= "" then
         failed = why
-        stopping = true
-        at:stop()
+        halt(at)
         return
       end
       local url = Access.url(origin, port, token)
@@ -428,17 +441,19 @@ function Serve.main(setup: Serve.Setup): integer
       local opener = setup.open
       if opener ~= nil and #logins == 0 then
         local link = url
-        -- A page open before a restart reconnects in about a second (the events' retry), and is
+        -- A page open before a restart reconnects within half a second (the events' retry), and is
         -- still signed in where the sid is kept: then there is no tab to open.
-        Poll.spawn(function()
-          local _, _ = Clock.sleep(Serve.OPEN_WAIT_NS)
-          if not over and built.watchers() == 0 then opener(link) end
+        tick(function()
+          local slept, _ = Clock.sleep(Serve.OPEN_WAIT_NS)
+          if slept == true and not over and not stopping and built.watchers() == 0 then
+            opener(link)
+          end
         end)
       end
       local restart_file = setup.restart_file
       if restart_file ~= nil then
         -- The supervisor leaves the request until this server consumes it, even during a turn.
-        Poll.spawn(function()
+        tick(function()
           -- Each stop ends both watchers: the server returns only once every task has.
           while not over and not stopping do
             local status, status_why = Fs.status(restart_file)
@@ -468,7 +483,7 @@ function Serve.main(setup: Serve.Setup): integer
                   local stdin = running.stdin_stream
                   if stdin ~= nil then local _, _ = stdin:close() end
                 end
-                at:stop()
+                halt(at)
               end
               return
             end
@@ -477,7 +492,7 @@ function Serve.main(setup: Serve.Setup): integer
         end)
       end
       if guard ~= nil then
-        Poll.spawn(function()
+        tick(function()
           while not over and not stopping do
             local taken, _ = guard:wait(Clock.seconds(1))
             if taken ~= nil then
@@ -493,7 +508,7 @@ function Serve.main(setup: Serve.Setup): integer
                   say("serve: the turn did not end in time; stopping anyway")
                 end
               end
-              at:stop()
+              halt(at)
               return
             end
           end
