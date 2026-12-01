@@ -123,6 +123,35 @@ local function now_html(s: Server, lane: Lane): string
   return Log.around(lane.log) .. Lanes.header_html(s, lane) .. View.meta(lane.view) .. LogView.ask(lane.view)
 end
 
+--- Where the last of `parts` that fits `limit` bytes starts (at least the last part).
+local function tail_start(parts: {string}, limit: integer): integer
+  local first, size = #parts, #(parts[#parts] or "")
+  while first > 1 and size + #parts[first - 1]! <= limit do
+    first = first - 1
+    size = size + #parts[first]!
+  end
+  return first
+end
+
+--- `parts` 1 to `last`, from the bottom up, as events that put each above what the log has, each at most half
+--- [`Lanes.MAX_EVENT`]; added to `out`.
+local function above(s: Server, parts: {string}, last: integer, out: mut {Sse.Event})
+  while last >= 1 do
+    local first = last
+    local size = #parts[last]!
+    while first > 1 and size + #parts[first - 1]! <= Lanes.MAX_EVENT // 2 do
+      first = first - 1
+      size = size + #parts[first]!
+    end
+    local data = Lanes.linked(s, table.concat(parts, "", first, last))
+    if #data > Lanes.MAX_EVENT then
+      data = View.too_long(#data)
+    end
+    out[#out + 1] = { event = "log", data = '<div id="log" hx-swap-oob="afterbegin">' .. data .. "</div>" }
+    last = first - 1
+  end
+end
+
 --- What a page that loads afresh is given: the lane's [`history`], then the header and the totals as they are now. The history comes from the bottom up: first the last of it (at most
 --- [`Stream.TAIL`]), which the page draws at its end, then the earlier parts, each event at most half
 --- [`Lanes.MAX_EVENT`], put above what the log has. So the page shows its end first and never scrolls there.
@@ -136,25 +165,17 @@ local function snapshot(s: Server, lane: Lane): {Sse.Event}
       out[#out + 1] = { event = "log", data = Lanes.linked(s, lane.intro) }
     end
   else
-    -- From the end: each event takes parts while they fit its limit (at least one part).
-    local last, limit, bottom = #parts, s.options.tail or Stream.TAIL, true
-    while last >= 1 do
-      local first, size = last, #parts[last]!
-      while first > 1 and size + #parts[first - 1]! <= limit do
-        first = first - 1
-        size = size + #parts[first]!
-      end
-      local data = Lanes.linked(s, table.concat(parts, "", first, last))
-      if #data > Lanes.MAX_EVENT then
-        data = View.too_long(#data)
-      end
-      -- The bottom goes into the empty log; what came before it goes above.
-      if not bottom then data = '<div id="log" hx-swap-oob="afterbegin">' .. data .. "</div>" end
-      out[#out + 1] = { event = "log", data = data }
-      last, limit, bottom = first - 1, Lanes.MAX_EVENT // 2, false
+    -- The bottom goes into the empty log; what came before it goes above.
+    local first = tail_start(parts, s.options.tail or Stream.TAIL)
+    local data = Lanes.linked(s, table.concat(parts, "", first, #parts))
+    if #data > Lanes.MAX_EVENT then
+      data = View.too_long(#data)
     end
+    out[#out + 1] = { event = "log", data = data }
+    above(s, parts, first - 1, out)
   end
-  out[#out + 1] = { event = "log", data = now_html(s, lane) }
+  local now = now_html(s, lane)
+  out[#out + 1] = { event = "log", data = now }
   return out
 end
 
@@ -170,11 +191,15 @@ function Stream.first_paint(s: Server, n?: integer): Page.Painted?
   local lane = if n ~= nil then Server.live(s, n) else s.root end
   if lane == nil or lane.facts.session <= 0 then return nil end
   local parts, _ = history(s, lane)
+  -- Only the last of the log (at most [`Stream.TAIL`]): every deferred script waits for the whole document, and a
+  -- phone over a tailnet relay never ran the scripts of a 293 KB page. The stream puts the rest above it.
+  local first = if #parts > 0 then tail_start(parts, s.options.tail or Stream.TAIL) else 1 end
   local shown: mut {string} = {}
-  for _, part in ipairs(parts) do
+  for i = first, #parts do
+    local part = parts[i]!
     shown[#shown + 1] = if #part > Lanes.MAX_EVENT then View.too_long(#part) else part end
   end
-  return { log = Lanes.linked(s, table.concat(shown)), mark = painted_mark(lane) }
+  return { log = Lanes.linked(s, table.concat(shown)), mark = painted_mark(lane) .. "." .. tostring(first - 1) }
 end
 
 --- The routes of the page's stream and what it posts: /ui/events, /ui/send, /ui/read and /ui/open.
@@ -200,8 +225,14 @@ function Stream.routes(s: Server): {Web.Route}
       -- names its last event) is given the events since that.
       local query, _ = req:query()
       local painted = if query ~= nil then Url.query_first(query, "painted") else nil end
-      local session, cut, seq = (painted or ""):match("^(%d+)%.(%d+)%.(%d+)$")
+      -- Its fourth number is how many of the log's parts the page was not drawn (above its tail): they come first.
+      local session, cut, seq, left = (painted or ""):match("^(%d+)%.(%d+)%.(%d+)%.?(%d*)$")
       if fresh and session == tostring(lane.facts.session) and cut == tostring(lane.cut) then
+        local skipped = math.tointeger(tonumber(left)) or 0
+        if skipped > 0 then
+          local parts, _ = history(s, lane)
+          above(s, parts, math.min(skipped, #parts), initial)
+        end
         local now = now_html(s, lane)
         initial[#initial + 1] = { event = "log", data = now }
         after = seq

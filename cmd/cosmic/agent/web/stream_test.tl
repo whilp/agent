@@ -362,6 +362,51 @@ local function test_a_fresh_page_gets_the_end_of_the_log_first_then_what_came_be
   end)
 end
 
+--- A long session's page is drawn with only the end of its log (at most [`Serve.TAIL`]): every deferred script waits for
+--- the whole document, and a phone did not run the scripts of a 293 KB page. Its stream, opened with the page's mark,
+--- puts the rest above, oldest last, and each message comes once.
+local function test_a_long_sessions_page_is_drawn_with_its_end_and_the_stream_puts_the_rest_above()
+  local messages: mut {Json.Value} = {}
+  for i = 1, 300 do
+    local asked: Json.Value = { role = "user", content = "prompt " .. tostring(i) .. " " .. ("x"):rep(200) }
+    local answered: Json.Value = { role = "assistant", content = { { type = "text", text = "answer " .. tostring(i) } } }
+    messages[#messages + 1] = asked
+    messages[#messages + 1] = answered
+  end
+  local library: Serve.Library = {
+    list = LIBRARY.list, settings = LIBRARY.settings, set = LIBRARY.set, models = LIBRARY.models,
+    load = function(id: integer): Sessions.Loaded?, string
+      if id ~= 4 then return nil, "no session " .. tostring(id) end
+      return { model = "m", restarts = 0, ended = false, messages = messages }, ""
+    end,
+  }
+  local fx = fixture(library)
+  Web.with_client(fx.built.app, function(client: Web.TestClient)
+    signed_in(client)
+    fx.built.feed('{"type":"session","id":4,"model":"m"}')
+    local page = get(client, "/").body
+    local log = assert(page:match('<div id="log" sse%-swap="log" hx%-swap="beforeend">(.-)</main>'), page:sub(1, 400))
+    assert(#log <= Serve.TAIL + 4096, tostring(#log))
+    assert(log:find(">answer 300<", 1, true) ~= nil and log:find(">answer 1<", 1, true) == nil, log:sub(1, 200))
+    local mark = assert(page:match('sse%-connect="/ui/events%?painted=([^"]+)"'), page:sub(1, 400))
+    assert(mark:match("^%d+%.%d+%.%d+%.%d+$") ~= nil, mark)
+    local body = assert(get(client, "/ui/events", { query = { painted = mark }, stream = true }).stream)
+    local text = ""
+    while text:find('id="meta"', 1, true) == nil do
+      local chunk, why = body:read()
+      assert(chunk is string, tostring(why) .. ": " .. text)
+      text = text .. chunk
+    end
+    assert(body:close())
+    assert(text:find('<div id="log" hx-swap-oob="afterbegin">', 1, true) ~= nil and text:find(">prompt 1 x", 1, true) ~= nil,
+      text:sub(1, 300))
+    assert(text:find(">answer 300<", 1, true) == nil, "the end is in the page already")
+    local _, in_page = log:gsub(">answer %d+<", "")
+    local _, in_stream = text:gsub(">answer %d+<", "")
+    assert(in_page + in_stream == 300, tostring(in_page) .. " + " .. tostring(in_stream))
+  end)
+end
+
 --- A page loads with its session's log already in it (the first paint): it shows the log before its stream opens,
 --- and the stream, opened with the page's mark, sends the header and what is new, not the log again. A stream whose
 --- mark is not the lane's (a page from before the context went past its limits) gets the log afresh.
