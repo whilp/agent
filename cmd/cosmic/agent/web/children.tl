@@ -65,6 +65,20 @@ local record Children
     stop: function()
   end
 
+  --- One session's rpc process, the root's or a child's: its lines in and out.
+  record Process
+    --- Passes one line to its input: false and why where it has ended or the write failed.
+    send: function(line: string): boolean, string
+    --- Closes its input, so it ends once its turn does (the session sleeps).
+    close: function()
+    --- Closes its input and lets it go.
+    stop: function()
+    --- Gives each line of its output to `each` until it ends ([`Children.read_out`]), then marks it ended.
+    pump: function(each: function(line: string), done?: function()): string, Child.Result?, string
+    --- Whether its output has ended.
+    ended: function(): boolean
+  end
+
   --- How long a child session has to name its session.
   START_NS: integer
 end
@@ -100,6 +114,37 @@ function Children.read_out(running: Child.Handle, each: function(line: string), 
   return (if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end), result, cut
 end
 
+--- Starts the rpc process `argv` with its input and output streamed: nil and why where it does not start.
+function Children.process(argv: {string}): Children.Process?, string
+  local started, start_why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
+  if started == nil then return nil, tostring(start_why) end
+  local running = started
+  local gone = false
+  local function close()
+    local stdin = running.stdin_stream
+    if stdin ~= nil then local _, _ = stdin:close() end
+  end
+  return {
+    send = function(line: string): boolean, string
+      if gone then return false, "its process ended" end
+      local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
+      if ok == nil then return false, tostring(trouble) end
+      return true, ""
+    end,
+    close = close,
+    stop = function()
+      close()
+      local _, _ = running:close()
+    end,
+    pump = function(each: function(line: string), done?: function()): string, Child.Result?, string
+      local why, result, cut = Children.read_out(running, each, done)
+      gone = true
+      return why, result, cut
+    end,
+    ended = function(): boolean return gone end,
+  }, ""
+end
+
 --- The pool over `d`.
 function Children.new(d: Children.Deps): Children.Pool
   local say, send_root = d.say, d.send_root
@@ -107,7 +152,7 @@ function Children.new(d: Children.Deps): Children.Pool
   local hand_on: function(line: string) = function(_line: string) end
 
   -- The child sessions started, each its own rpc child: they end with the server.
-  local children: mut {Child.Handle} = {}
+  local children: mut {Children.Process} = {}
 
   --- The send of each live child session, by its id: where a `tell` of the root goes.
   local tells: mut {integer: function(line: string): boolean, string} = {}
@@ -120,8 +165,8 @@ function Children.new(d: Children.Deps): Children.Pool
   end
 
   --- The pump of a session's lines to its lane, until it ends; the server stays.
-  local function child_pump(running: Child.Handle, lane: Children.Feed)
-    local why, _, _ = Children.read_out(running, function(line: string)
+  local function child_pump(running: Children.Process, lane: Children.Feed)
+    local why, _, _ = running.pump(function(line: string)
       Events.guarded(d.events, "child line", lane.session(), function()
         lane.feed(line)
         hand_on(line)
@@ -180,29 +225,21 @@ function Children.new(d: Children.Deps): Children.Pool
         argv[#argv + 1] = tostring(under)
       end
     end
-    local started, why = Child.start(argv, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
-    if started == nil then return nil, tostring(why) end
-    local running = started
-    children[#children + 1] = running
-    local gone = false
-    local function send(line: string): boolean, string
-      if gone then return false, "its process ended" end
-      local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
-      if ok == nil then return false, tostring(trouble) end
-      return true, ""
+    local running, why = Children.process(argv)
+    if running == nil then return nil, why end
+    -- An ended process is let go of at the next start, so the list holds the live ones.
+    local live: mut {Children.Process} = {}
+    for _, one in ipairs(children) do
+      if not one.ended() then live[#live + 1] = one end
     end
-    local function sleep()
-      local stdin = running.stdin_stream
-      if stdin ~= nil then local _, _ = stdin:close() end
-    end
+    live[#live + 1] = running
+    children = live
+    local send, sleep = running.send, running.close
     local lane = built.lane(send, parent, task, sleep)
-    Poll.spawn(function()
-      child_pump(running, lane)
-      gone = true
-    end)
+    Poll.spawn(function() child_pump(running, lane) end)
     -- Its first event names its session, which is the page's address of it.
     local waited = 0
-    while lane.session() == 0 and not gone do
+    while lane.session() == 0 and not running.ended() do
       if waited >= Children.START_NS then return nil, "it named no session in time" end
       local _, _ = Clock.sleep(DRAIN_STEP_NS)
       waited = waited + DRAIN_STEP_NS
@@ -409,15 +446,12 @@ function Children.new(d: Children.Deps): Children.Pool
     start = start_child, spawn = spawn, reconfigure = reconfigure, decide = decide, hand_on = hand_on,
     close = function()
       for _, one in ipairs(children) do
-        local stdin = one.stdin_stream
-        if stdin ~= nil then local _, _ = stdin:close() end
+        one.close()
       end
     end,
     stop = function()
       for _, one in ipairs(children) do
-        local stdin = one.stdin_stream
-        if stdin ~= nil then local _, _ = stdin:close() end
-        local _, _ = one:close()
+        one.stop()
       end
     end,
   }

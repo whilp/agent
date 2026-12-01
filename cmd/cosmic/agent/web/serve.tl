@@ -27,7 +27,6 @@
 --- origin gives a Secure cookie.
 --- @public
 
-local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
 local Time = require("cosmic.time")
 local Events = require("cmd.cosmic.agent.web.events")
@@ -173,7 +172,7 @@ function Serve.main(setup: Serve.Setup): integer
   local command, port, say, origin, socket = setup.command, setup.port, setup.say, setup.origin, setup.socket
   local token = setup.token or random_text()
   local logins = setup.logins or {}
-  local child: Child.Handle? = nil
+  local child: Children.Process? = nil
   local over = false
   local guard, _ = Signal.guard()
   local code = 0
@@ -209,8 +208,8 @@ function Serve.main(setup: Serve.Setup): integer
   local hand_on: function(line: string) = function(_line: string) end
 
   --- The pump of the child's lines to `built`, until it ends; then the server goes too.
-  local function pump(running: Child.Handle, at: Net.Server, built: Serve.Built)
-    local why, result, cut = Children.read_out(running, function(line: string)
+  local function pump(running: Children.Process, at: Net.Server, built: Serve.Built)
+    local why, result, cut = running.pump(function(line: string)
       if line:find('"end"', 1, true) ~= nil and Children.kind_of(line) == "end" then
         busy = false
       end
@@ -235,10 +234,10 @@ function Serve.main(setup: Serve.Setup): integer
     if child ~= nil then return true, "" end
     local at = server
     if at == nil or not setup.ready() then return false, "" end
-    local started, why = Child.start(command, { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
+    local started, why = Children.process(command)
     if started == nil then
-      Events.note(setup.events, "error", "rpc start", nil, nil, { why = tostring(why) })
-      return false, tostring(why)
+      Events.note(setup.events, "error", "rpc start", nil, nil, { why = why })
+      return false, why
     end
     child = started
     Events.note(setup.events, "rpc", "start")
@@ -254,8 +253,8 @@ function Serve.main(setup: Serve.Setup): integer
       return false, "it has not started: set the API key with /connect anthropic <key>"
     end
     if over then return false, "its process ended" end
-    local ok, trouble = assert(running.stdin_stream):write(line .. "\n")
-    if ok == nil then return false, tostring(trouble) end
+    local ok, trouble = running.send(line)
+    if not ok then return false, trouble end
     -- Only a turn's start makes it busy: a command between turns (model, effort, clear) has no end to wait for.
     local kind = Children.kind_of(line)
     if kind == "prompt" or kind == "steer" or kind == "follow_up" or kind == "resume" then
@@ -447,10 +446,7 @@ function Serve.main(setup: Serve.Setup): integer
                 -- them; this file does not, and serve would wait on them for good.
                 pool.close()
                 local running = child
-                if running ~= nil then
-                  local stdin = running.stdin_stream
-                  if stdin ~= nil then local _, _ = stdin:close() end
-                end
+                if running ~= nil then running.close() end
                 halt(at)
               end
               return
@@ -486,11 +482,7 @@ function Serve.main(setup: Serve.Setup): integer
   })
   over = true
   local running = child
-  if running ~= nil then
-    local stdin = running.stdin_stream
-    if stdin ~= nil then local _, _ = stdin:close() end
-    local _, _ = running:close()
-  end
+  if running ~= nil then running.stop() end
   pool.stop()
   if guard ~= nil then local _, _ = guard:release() end
   local kept_events = setup.events
