@@ -13,12 +13,12 @@ local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Auth = require("cosmic.agent.auth")
 local Config = require("cosmic.agent.config")
+local Budget = require("cosmic.agent.budget")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Sessions = require("cosmic.agent.sessions")
 local Settings = require("cosmic.agent.settings")
 local Sqlite = require("cosmic.sqlite")
 local Serve = require("cmd.cosmic.agent.web.serve")
-local Usage = require("cmd.cosmic.agent.web.usage")
 
 local record Library
   --- What [`Library.new`] takes.
@@ -141,7 +141,7 @@ function Library.new(o: Library.Options): Serve.Library
 
   local models_kept: {Json.Value}? = nil
   local models_at = 0
-  local usage_kept: Usage.Info? = nil
+  local usage_kept: Budget.Reading? = nil
   local usage_at = 0
 
   return {
@@ -259,7 +259,7 @@ function Library.new(o: Library.Options): Serve.Library
     value = function(name: string): string?
       return o.env()(name)
     end,
-    usage = function(): Usage.Info?, string
+    usage = function(): Budget.Reading?, string
       -- The numbers change as turns run, but the page asks often: one answer is kept for a minute.
       if usage_kept ~= nil and Clock.now_ns() - usage_at < Clock.minutes(1) then
         return usage_kept, ""
@@ -269,18 +269,12 @@ function Library.new(o: Library.Options): Serve.Library
       if key == nil or key == "" then
         return nil, "no OpenRouter key: set OPENROUTER_API_KEY with /connect openrouter <key>"
       end
-      local base = OpenRouter.base_url(env)
-      local info, why = Usage.read(function(path: string): string?, string
-        local reply, bad = Http.request("GET", base .. path,
-          { timeout_ns = Clock.seconds(15), headers = { authorization = "Bearer " .. key } })
+      local info = Budget.openrouter(env, function(url: string, headers: {string: string}): Budget.Reply?, string
+        local reply, bad = Http.request("GET", url, { timeout_ns = Clock.seconds(15), headers = headers })
         if reply == nil then return nil, tostring(bad) end
-        -- A refusal still carries OpenRouter's own words (an error object): the parser reads them.
-        if reply.status ~= 200 and #reply.body == 0 then
-          return nil, "HTTP " .. tostring(reply.status)
-        end
-        return reply.body, ""
+        return { status = reply.status, body = reply.body }, ""
       end)
-      if info == nil then return nil, why end
+      if info.spent == nil and info.balance == nil then return nil, "OpenRouter: " .. info.note end
       usage_kept, usage_at = info, Clock.now_ns()
       return info, ""
     end,

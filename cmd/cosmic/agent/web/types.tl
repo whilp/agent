@@ -11,7 +11,7 @@ local type Failure = require("cosmic.failure")
 local type Json = require("cosmic.json")
 local type Sessions = require("cosmic.agent.sessions")
 local type Tailscale = require("cosmic.tailscale")
-local type Usage = require("cmd.cosmic.agent.web.usage")
+local type Budget = require("cosmic.agent.budget")
 local type Web = require("cosmic.web")
 
 local record Types
@@ -124,7 +124,7 @@ local record Types
     models?: function(): {Json.Value}?, string
     --- What OpenRouter says of the key's budget and the account's credits ([`cmd.cosmic.agent.web.usage`]), or nil and why;
     --- the library keeps an answer for a short while. Nil where the page shows none.
-    usage?: function(): Usage.Info?, string
+    usage?: function(): Budget.Reading?, string
     --- The setting `name` ([`cosmic.agent.settings`]), or the environment's: nil where neither is set.
     value?: function(name: string): string?
     --- Archives session `id`, or unarchives it where `on` is false: true, or false and why. Nil where none may be.

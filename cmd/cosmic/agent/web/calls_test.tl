@@ -5,7 +5,7 @@ local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Serve = require("cmd.cosmic.agent.web.serve")
-local Usage = require("cmd.cosmic.agent.web.usage")
+local type Budget = require("cosmic.agent.budget")
 local Web = require("cosmic.web")
 local Testing = require("cmd.cosmic.agent.web.testing")
 local TOKEN = Testing.TOKEN
@@ -298,8 +298,9 @@ local function test_the_balance_is_data_for_the_footer_and_there_is_no_usage_fun
     value = function(name: string): string?
       return (if name == "CONTEXT_TARGET" then "100k" else nil end)
     end,
-    usage = function(): Usage.Info?, string
-      return Usage.parse('{"data":{"label":"k","usage":10,"limit":40,"limit_remaining":30}}', '{"data":{"total_credits":50,"total_usage":5}}')
+    usage = function(): Budget.Reading?, string
+      return { provider = "openrouter", connection = "key", exposes = "", note = "", label = "k", spent = 10, limit = 40,
+        left = 30, credits = 50, used = 5, balance = 45 }, ""
     end,
   }
   local fx = fixture(library)

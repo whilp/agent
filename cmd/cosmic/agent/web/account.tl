@@ -5,6 +5,7 @@ local Clock = require("cosmic.clock")
 local Json = require("cosmic.json")
 local OpenrouterAuth = require("cosmic.openrouter_auth")
 local Url = require("cosmic.url")
+local type Budget = require("cosmic.agent.budget")
 local Usage = require("cmd.cosmic.agent.web.usage")
 local View = require("cmd.cosmic.agent.web.view")
 local ListView = require("cmd.cosmic.agent.web.view.lists")
@@ -57,7 +58,7 @@ function Account.routes(s: Server): {Web.Route}
     Web.get("/ui/balance", function(_req: Web.Request): Web.Response
       -- The composer bar's short form: empty where it is not known (no key, no network), so the bar shows nothing.
       local read = lib.usage
-      local info: Usage.Info? = nil
+      local info: Budget.Reading? = nil
       if read ~= nil then
         local got, _ = read()
         info = got
