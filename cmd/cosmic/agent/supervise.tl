@@ -8,6 +8,7 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
@@ -168,6 +169,9 @@ function Supervise.prepare(user: integer, group: integer, own: {string}, say: fu
     end
   end
   for _, dir in ipairs(own) do
+    -- Its parents as anyone may pass through (a fresh container has no /run), the directory itself the user's alone.
+    local up, up_why = Fs.mkdirs(Fs.dirname(dir), tonumber("755", 8))
+    if up == nil then return dir .. ": " .. tostring(up_why) end
     local made, made_why = Fs.mkdirs(dir, tonumber("700", 8))
     if made == nil then return dir .. ": " .. tostring(made_why) end
     local owned, owned_why = sys.chown(dir, user, group)
@@ -263,7 +267,11 @@ function Supervise.main(setup: Supervise.Setup): integer
       argv[#argv + 1] = word
     end
     local began = Clock.monotonic_ns()
-    local child, start_why = Child.start(argv, { timeout_ns = Child.FOREVER, credentials = credentials })
+    -- The supervisor's own cache of cores, where a root supervisor is given one (COSMIC_PORTABLE_CACHE): the launcher
+    -- takes a cache only of its own user, and serve, as the user, keeps its own in its HOME.
+    local env = Env.all()
+    env["COSMIC_PORTABLE_CACHE"] = nil
+    local child, start_why = Child.start(argv, { timeout_ns = Child.FOREVER, credentials = credentials, env = env })
     local code, signal = 1, 0
     local stopping = false
     if child == nil then

@@ -231,8 +231,14 @@ Two other ways to reach serve:
 container run -d --name cosmic-agent --cap-add CAP_SYS_ADMIN -c 2 -m 3G \
   -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic -w /work/cosmic \
   -e HOME=/work/home -e USER=agent -e PATH=/bin:/usr/bin -e LANG=C.UTF-8 \
+  -e COSMIC_PORTABLE_CACHE=/var/cosmic-supervisor \
   busybox:musl <the command of step 5>
 ```
+
+`COSMIC_PORTABLE_CACHE` gives the supervisor, which runs as root, a cache of
+its own: the tool's launcher takes a cache only of its own user, and serve,
+as `agent`, keeps its own in its `HOME`. The supervisor does not pass the
+variable on to serve.
 
 On the first start only, sign the container's node in and set up HTTPS:
 

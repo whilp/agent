@@ -41,6 +41,7 @@ tailscaled, as its own node.
     container run -d --name cosmic-agent --cap-add CAP_SYS_ADMIN -c 2 -m 3G \
       -v cosmic-work:/work -v ~/<agent-work>:/work/cosmic -w /work/cosmic \
       -e HOME=/work/home -e USER=agent -e PATH=/bin:/usr/bin -e LANG=C.UTF-8 \
+      -e COSMIC_PORTABLE_CACHE=/var/cosmic-supervisor \
       busybox:musl /work/releases/live agent serve --supervise --user 1001:1001 \
       --tailscaled /work/tailscale --releases /work/releases --restart-file /work/run/reload \
       --commands --sandbox off --socket /run/cosmic/cosmic.sock \
