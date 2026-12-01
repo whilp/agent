@@ -251,7 +251,7 @@ function Library.new(o: Library.Options): Serve.Library
         { timeout_ns = Clock.seconds(30) })
       if reply == nil then return nil, "OpenRouter: " .. tostring(why) end
       if reply.status ~= 200 then return nil, "OpenRouter: HTTP " .. tostring(reply.status) end
-      local got, bad = Serve.models(reply.body)
+      local got, bad = OpenRouter.models(reply.body)
       if got == nil then return nil, "OpenRouter: " .. bad end
       models_kept, models_at = got, Clock.now_ns()
       return got, ""

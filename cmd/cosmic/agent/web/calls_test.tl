@@ -3,6 +3,7 @@
 
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
+local OpenRouter = require("cosmic.agent.openrouter")
 local Serve = require("cmd.cosmic.agent.web.serve")
 local Usage = require("cmd.cosmic.agent.web.usage")
 local Web = require("cosmic.web")
@@ -40,11 +41,11 @@ local function test_models_keeps_those_that_take_tools_with_prices_a_million_tok
     { id = "x/no-tools", name = "No", supported_parameters = { "seed" } },
     { id = "bare", name = "not maker/model" },
   } }))
-  local list = assert(Serve.models(body))
+  local list = assert(OpenRouter.models(body))
   assert(#list == 1)
   local one = assert(Json.object_of(list[1]))
   assert(one["id"] == "openai/gpt-5" and one["context"] == 400000 and one["prompt"] == 1 and one["completion"] == 10)
-  assert(Serve.models("[]") == nil)
+  assert(OpenRouter.models("[]") == nil)
 end
 
 local function test_a_connect_that_is_not_from_the_page_or_not_known_is_refused()

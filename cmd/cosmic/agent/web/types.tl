@@ -120,7 +120,7 @@ local record Types
     held?: function(name: string): string?
     --- Keeps the secret `name` as `value`, or lets it go where nil: true, or false and why.
     hold?: function(name: string, value?: string): boolean, string
-    --- The OpenRouter models a session may use, as [`Serve.models`] gives them; nil where none are offered.
+    --- The OpenRouter models a session may use, as [`OpenRouter.models`] gives them; nil where none are offered.
     models?: function(): {Json.Value}?, string
     --- What OpenRouter says of the key's budget and the account's credits ([`cmd.cosmic.agent.web.usage`]), or nil and why;
     --- the library keeps an answer for a short while. Nil where the page shows none.

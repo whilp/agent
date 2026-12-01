@@ -2,8 +2,8 @@
 --- per model, in the order shown.
 ---
 --- `id` is what the `model` command takes. The Claude rows use the short names (opus, sonnet, haiku) that
---- cosmic.agent maps to the current Claude ids. The other rows are OpenRouter ids (`vendor/name`) and
---- need OPENROUTER_API_KEY. Check an id against https://openrouter.ai/api/v1/models; the picker also
+--- cosmic.agent maps to the current Claude ids. The other rows are OpenRouter ids (a maker and a name, as
+--- `openai/gpt-6-sol`) and need OPENROUTER_API_KEY. Check an id against https://openrouter.ai/api/v1/models; the picker also
 --- flags an id that the live list does not have.
 --- @public
 
@@ -21,12 +21,11 @@ local record Models
     routed: boolean
   end
 
+  --- The rows the picker shows first, in order.
   ROWS: {Models.Row}
   --- The model a new session gets where none is named and an OpenRouter key is set (else cosmic.agent's default).
   DEFAULT: string
-  --- The friendly name of a curated OpenRouter id ("openai/gpt-6-luna" is "Luna"); nil for any other id.
   name_of: function(id: string): string?
-  --- The label of a row: "Vendor tier".
   label: function(row: Models.Row): string
 end
 
@@ -41,6 +40,7 @@ Models.ROWS = {
 
 Models.DEFAULT = "openai/gpt-6-sol"
 
+--- The friendly name of a curated OpenRouter id ("openai/gpt-6-luna" is "Luna"); nil for any other id.
 function Models.name_of(id: string): string?
   for _, row in ipairs(Models.ROWS) do
     if row.routed and row.id == id then return row.name end
@@ -48,6 +48,7 @@ function Models.name_of(id: string): string?
   return nil
 end
 
+--- The label of a row: "Vendor tier".
 function Models.label(row: Models.Row): string
   return row.vendor .. " " .. row.tier
 end

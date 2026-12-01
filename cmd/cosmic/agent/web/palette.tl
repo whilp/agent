@@ -5,7 +5,7 @@
 --- [`ListView.palette`] searches and draws the rows; serve's `/ui/do` runs the `post` ones.
 
 local Json = require("cosmic.json")
-local Models = require("cmd.cosmic.agent.web.models")
+local Models = require("cosmic.agent.models")
 local View = require("cmd.cosmic.agent.web.view")
 local ListView = require("cmd.cosmic.agent.web.view.lists")
 local type Facts = require("cmd.cosmic.agent.web.facts")
@@ -72,7 +72,7 @@ local record Palette
     shown: integer
     --- The meta session's id, 0 until it names it.
     root: integer
-    --- OpenRouter's models, as [`Serve.models`] gives them; asked for only by a search in the "model " scope.
+    --- OpenRouter's models, as [`OpenRouter.models`] gives them; asked for only by a search in the "model " scope.
     models?: function(): {Json.Value}?, string
     --- Whether OPENROUTER_API_KEY is set.
     keyed: boolean
@@ -127,7 +127,7 @@ local function detail(m?: {string: Json.Value}): {string}
   return out
 end
 
---- The Model rows: a free id typed after "model", the short list (cmd/cosmic/agent/web/models.tl), and OpenRouter's whole
+--- The Model rows: a free id typed after "model", the short list (cosmic/agent/models.tl), and OpenRouter's whole
 --- list to a search inside the "model " scope. Its reply tells what each model costs and holds, and which curated
 --- ids it does not know.
 local function model_rows(input: Palette.Input, add: function(item: View.Item))
