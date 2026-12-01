@@ -702,6 +702,11 @@ local function test_the_ok_bar_is_the_newest_proposal_waiting()
   assert(first:find([[hx-vals='{"cmd":"approve","arg":"3"}'>Run</button>]], 1, true) ~= nil, first)
   local second = LogView.render(state, '{"type":"propose","id":4,"kind":"restart"}')[1]!.data
   assert(second:find('data-proposal="4"', 1, true) ~= nil, second)
+  -- A restart onto a tool says so, and leaves the tool's long path to the card.
+  local onto = LogView.render(state, '{"type":"propose","id":5,"kind":"restart","task":"/b/x/bin/cosmic","reason":"v3"}')[1]!.data
+  assert(onto:find('<span class="what">restart the server on a new tool</span><span class="why">v3</span>', 1, true) ~= nil, onto)
+  assert(onto:find('<div class="task">/b/x/bin/cosmic</div>', 1, true) ~= nil, onto)
+  local _ = LogView.render(state, '{"type":"proposal","id":5,"status":"approved"}')
   local answered = LogView.render(state, '{"type":"proposal","id":4,"status":"approved"}')[1]!.data
   assert(answered:find('data-proposal="3"', 1, true) ~= nil, answered)
   local none = LogView.render(state, '{"type":"proposal","id":3,"status":"denied"}')[1]!.data

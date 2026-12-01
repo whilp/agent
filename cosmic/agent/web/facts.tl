@@ -47,13 +47,18 @@ function Facts.new(): Facts
     busy = false, unfinished = false, prompts = 0, asks = {} }
 end
 
---- What a proposal would do ("change the config of #4"), and that with its task where it has one.
+--- What a proposal would do ("change the config of #4"), and that with its task where it has one (not a restart's tool).
 function Facts.proposal_what(object: {string: Json.Value}): string, string
   local target = Json.integer_of(object["target"]) or 0
   local task = Json.string_of(object["task"]) or ""
   local kind = Json.string_of(object["kind"])
+  if kind == "restart" then
+    -- Its task is the path of the tool it restarts on, a long build path: the card shows it, the OK? line its reason.
+    local what = if task ~= "" then "restart the server on a new tool" else "restart the server" end
+    return what, what
+  end
   local what = if kind == "change" then "change the config of #" .. tostring(target)
-    elseif kind == "project" then "make a project" elseif kind == "restart" then "restart the server" else "start a session" end
+    elseif kind == "project" then "make a project" else "start a session" end
   return what, what .. (if task ~= "" then ": " .. task else "" end)
 end
 
@@ -75,7 +80,9 @@ function Facts.apply(f: Facts, object: {string: Json.Value})
     f.unfinished = object["unfinished"] == true
   elseif kind == "message" then
     local message = Json.object_of(object["message"])
-    if message == nil or Json.string_of(message["role"]) == "assistant" or not is_prompt(message) then return end
+    if message == nil or Json.string_of(message["role"]) == "assistant" or not is_prompt(message) then
+      return
+    end
     f.busy = true
     f.unfinished = false
     f.prompts = f.prompts + 1
