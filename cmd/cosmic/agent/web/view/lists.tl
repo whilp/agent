@@ -4,15 +4,25 @@
 --- @public
 
 local Html = require("cosmic.html")
-local Json = require("cosmic.json")
+local Markup = require("cosmic.template.html")
 local Time = require("cosmic.time")
 local String = require("cosmic.string")
 local human = require("cmd.cosmic.agent.web.human")
 local View = require("cmd.cosmic.agent.web.view")
 
-local esc = View.escape
 local model_name = View.model_name
 local started_at = View.started_at
+
+local type SafeHtml = Html.SafeHtml
+
+--- Markup of `parts`, one after another.
+local concat = Html.concat
+
+--- Markup that the view module ([`cmd.cosmic.agent.web.view`]) or a caller drew, each text in it escaped there: they
+--- give strings until they give [`SafeHtml`].
+local function drawn(markup: string): SafeHtml
+  return Html.trust(markup)
+end
 
 local record ListView
   --- The page's themes; the first is the main one.
@@ -106,7 +116,7 @@ local function score(label: string, other: string, query: string): number
 end
 
 --- `label` escaped, with the letters the search found in it bold.
-local function marked(label: string, query: string): string
+local function marked(label: string, query: string): SafeHtml
   local low = label:lower()
   local hit: mut {integer: boolean} = {}
   for word in query:lower():gmatch("%S+") do
@@ -114,17 +124,17 @@ local function marked(label: string, query: string): string
       hit[i] = true
     end
   end
-  local out: mut {string} = {}
+  local out: mut {SafeHtml} = {}
   local i = 1
   while i <= #label do
     local j = i
     local on = hit[i] == true
     while j + 1 <= #label and (hit[j + 1] == true) == on do j = j + 1 end
-    local piece = esc(label:sub(i, j))
-    out[#out + 1] = if on then "<b>" .. piece .. "</b>" else piece end
+    local piece = label:sub(i, j)
+    out[#out + 1] = if on then Markup.html("<b>{{.}}</b>", piece) else Html.escape(piece) end
     i = j + 1
   end
-  return table.concat(out)
+  return concat(out)
 end
 
 local PALETTE_MAX <const> = 40
@@ -182,26 +192,50 @@ function ListView.scope(items: {View.Item}, query: string): View.Scope
   return { group = found, words = rest }
 end
 
+--- The detail columns of a palette row: see [`ListView.cols`].
+local function cols_html(cols?: {string}): SafeHtml
+  if cols == nil then return Html.escape("") end
+  return Markup.html('<span class="cols">{{range .}}<span class="col">{{.}}</span>{{end}}</span>', cols)
+end
+
 --- The detail columns of a palette row, as small spans that line up from row to row.
 function ListView.cols(cols?: {string}): string
-  if cols == nil then return "" end
-  local out: mut {string} = {}
-  for _, c in ipairs(cols) do
-    out[#out + 1] = '<span class="col">' .. esc(c) .. "</span>"
+  return Html.raw(cols_html(cols))
+end
+
+--- One palette row: a button that fills the line, loads a fragment into its target (an element's id: `#past`), or
+--- runs a command. A "get" row swaps `innerHTML` (the default) or `beforeend`.
+local function palette_row(item: View.Item, wanted: string): SafeHtml
+  local get = item.fill == nil and item.method == "get"
+  local target = if item.target ~= nil then item.target:match("^#([%w_%-]+)$") else nil end
+  if get and item.target ~= nil and target == nil then
+    error("cmd.cosmic.agent.web.view.lists: a palette row's target is an element's id, as #past: " .. item.target)
   end
-  return '<span class="cols">' .. table.concat(out) .. "</span>"
+  local swap = item.swap or "innerHTML"
+  if get and swap ~= "innerHTML" and swap ~= "beforeend" then
+    error("cmd.cosmic.agent.web.view.lists: a palette row swaps innerHTML or beforeend, not " .. swap)
+  end
+  return Markup.html('<button type="button" class="item{{if .fn}} fn{{end}}" role="option"{{if .disabled}} disabled{{end}}\z
+    {{with .complete}} data-complete="{{.}}"{{end}}{{if .fills}} data-fill="{{.fill}}"\z
+    {{else if .get}} hx-get="{{.url}}"{{with .target}} hx-target="#{{.}}"{{else}} hx-target=""{{end}} \z
+    hx-swap="{{if .append}}beforeend{{else}}innerHTML{{end}}"{{with .push}} hx-push-url="{{.}}"{{end}}\z
+    {{else}} hx-post="/ui/do" hx-swap="none" hx-vals="{{.vals}}"{{end}}><span class="label">{{.label}}</span>\z
+    {{with .hint}} <small>{{.}}</small>{{end}}{{.cols}}</button>',
+    { fn = item.fn == true, disabled = item.disabled == true, complete = item.complete, fills = item.fill ~= nil,
+      fill = item.fill or "", get = get, url = item.url or "", target = target, append = swap == "beforeend", push = item.push,
+      vals = (assert(Html.json({ cmd = item.cmd or "", arg = item.arg or "" }))), label = marked(item.label, wanted),
+      hint = item.hint, cols = cols_html(item.cols) })
 end
 
 --- The palette's rows that fit `query`, best first, grouped, the letters found in bold.
 function ListView.palette(items: {View.Item}, query: string): string
-  local out: mut {string} = {}
+  local out: mut {SafeHtml} = {}
   local group = ""
   local shown = 0
   local split = ListView.scope(items, query)
   local scope, wanted = split.group, split.words
   if scope ~= "" then
-    out[#out + 1] = '<div class="scope" data-scope="' .. Html.raw_attr(Html.escape_attr(scope)) .. '">' .. esc(scope) ..
-      " <small>backspace for all</small></div>"
+    out[#out + 1] = Markup.html('<div class="scope" data-scope="{{.}}">{{.}} <small>backspace for all</small></div>', scope)
   end
   -- The rows that fit, best first: each group goes where its best row is, its rows by how well they
   -- fit, and ties keep the order they were given in. The "New" group (a row that makes something
@@ -240,41 +274,22 @@ function ListView.palette(items: {View.Item}, query: string): string
   for _, hit in ipairs(hits) do
     local item = hit.item
     if shown >= PALETTE_MAX then break end
-    do
-      shown = shown + 1
-      if item.group ~= group then
-        group = item.group
-        out[#out + 1] = '<div class="group" role="presentation">' .. esc(group) .. "</div>"
-      end
-      local attrs: mut {string} = { 'type="button" class="item' .. (if item.fn == true then " fn" else "" end) .. '" role="option"' }
-      if item.disabled == true then attrs[#attrs + 1] = "disabled" end
-      local complete = item.complete
-      if complete ~= nil then
-        attrs[#attrs + 1] = 'data-complete="' .. Html.raw_attr(Html.escape_attr(complete)) .. '"'
-      end
-      if item.fill ~= nil then
-        attrs[#attrs + 1] = 'data-fill="' .. Html.raw_attr(Html.escape_attr(item.fill)) .. '"'
-      elseif item.method == "get" then
-        attrs[#attrs + 1] = 'hx-get="' .. Html.raw_attr(Html.escape_attr(item.url or "")) .. '" hx-target="' ..
-          Html.raw_attr(Html.escape_attr(item.target or "")) .. '" hx-swap="' .. Html.raw_attr(Html.escape_attr(item.swap or "innerHTML")) .. '"'
-        if item.push ~= nil then
-          attrs[#attrs + 1] = 'hx-push-url="' .. Html.raw_attr(Html.escape_attr(item.push)) .. '"'
-        end
-      else
-        local vals = Json.encode({ cmd = item.cmd or "", arg = item.arg or "" }) or "{}"
-        attrs[#attrs + 1] = 'hx-post="/ui/do" hx-swap="none" hx-vals="' .. Html.raw_attr(Html.escape_attr(vals)) .. '"'
-      end
-      out[#out + 1] = "<button " .. table.concat(attrs, " ") .. ">" .. "<span class=\"label\">" .. marked(item.label, wanted) .. "</span>" ..
-        (if item.hint ~= nil and item.hint ~= "" then " <small>" .. esc(item.hint) .. "</small>" else "" end) ..
-        ListView.cols(item.cols) .. "</button>"
+    shown = shown + 1
+    if item.group ~= group then
+      group = item.group
+      out[#out + 1] = Markup.html('<div class="group" role="presentation">{{.}}</div>', group)
     end
+    out[#out + 1] = palette_row(item, wanted)
   end
-  if shown == 0 then out[#out + 1] = '<div class="empty">nothing matches</div>' end
-  return table.concat(out)
+  if shown == 0 then out[#out + 1] = Markup.html('<div class="empty">nothing matches</div>') end
+  return Html.raw(concat(out))
 end
 
 --- The button back from a kept session's view to the live one.
-local BACK = '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Back to live</button>'
+local function back(): SafeHtml
+  return Markup.html('<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" \z
+    hx-push-url="/">Back to live</button>')
+end
 
 --- What a row of the session list says under its title: its state, how long ago it last moved, its context, cost
 --- and model.
@@ -327,18 +342,24 @@ end
 --- The groups the list draws, in order.
 local GROUPS <const> = { "Meta", "Working", "Idle", "Archived" }
 
-function ListView.fold_head(name: string, count: integer, open: boolean): string
+--- A group's head: see [`ListView.fold_head`]; none for a group the list does not draw.
+local function fold_head(name: string, count: integer, open: boolean): SafeHtml
   local known = false
   for _, g in ipairs(GROUPS) do
     if g == name then known = true end
   end
-  if not known then return "" end
+  if not known then return Html.escape("") end
   -- A tap folds or opens it there and then (the browser's own details), and tells the server, which keeps it in the
   -- agent_folds cookie and answers with this head again, saying what the next tap will be.
-  local vals = Json.encode({ group = name, count = tostring(count), open = if open then "0" else "1" end }) or "{}"
-  return '<summary class="sgroup" hx-post="/ui/fold" hx-vals="' .. Html.raw_attr(Html.escape_attr(vals)) ..
-    '" hx-target="this" hx-swap="outerHTML"><span class="gname">' .. name .. "</span>" ..
-    (if name ~= "Meta" then ' <span class="gcount">' .. tostring(count) .. "</span>" else "" end) .. "</summary>"
+  local vals = (assert(Html.json({ group = name, count = tostring(count), open = if open then "0" else "1" end })))
+  return Markup.html('<summary class="sgroup" hx-post="/ui/fold" hx-vals="{{.vals}}" hx-target="this" hx-swap="outerHTML">\z
+    <span class="gname">{{.name}}</span>{{if .counted}} <span class="gcount">{{.count}}</span>{{end}}</summary>',
+    { vals = vals, name = name, counted = name ~= "Meta", count = count })
+end
+
+--- The head of a group of the session list, which a tap folds or opens.
+function ListView.fold_head(name: string, count: integer, open: boolean): string
+  return Html.raw(fold_head(name, count, open))
 end
 
 function ListView.folds_cookie(folds: {string: boolean}): string
@@ -351,14 +372,15 @@ function ListView.folds_cookie(folds: {string: boolean}): string
   return table.concat(out, ".")
 end
 
-function ListView.grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+--- The session list grouped: see [`ListView.grouped`].
+local function grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
   local at = now or 0
   local groups: mut {string: mut {View.Row}} = { Meta = {}, Working = {}, Idle = {}, Archived = {} }
   for _, r in ipairs(rows) do
     local g = groups[group_of(r)]!
     g[#g + 1] = r
   end
-  local out: mut {string} = { '<div class="flist slist">' }
+  local out: mut {SafeHtml} = {}
   for _, name in ipairs(GROUPS) do
     local list = groups[name]!
     table.sort(list, function(x: View.Row, y: View.Row): boolean
@@ -370,23 +392,29 @@ function ListView.grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, fol
       local key = name:lower()
       local left = if folds ~= nil then folds[key] else nil end
       local open = if left ~= nil then left else name ~= "Archived" end
-      table.insert(out, '<details class="sfold" data-group="' .. key .. '"' .. (if open then " open" else "" end) .. ">" ..
-          ListView.fold_head(name, #list, open))
+      local links: mut {SafeHtml} = {}
       for _, r in ipairs(list) do
-        local url = r.url or "/s/" .. tostring(r.id)
-        table.insert(out, '<a class="srow ' .. r.kind .. (if r.kind == "live" then " " .. r.state else "" end) ..
-            (if r.meta == true then " meta" else "" end) .. (if r.here then " here" else "" end) .. '" href="' .. url ..
-            -- htmx goes in place: the session's page's #view swaps in (its own event stream), and the address follows.
-            '" hx-get="' .. url .. '" hx-target="#view" hx-select="#view" hx-swap="outerHTML" hx-push-url="true"' ..
-            ' data-id="' .. tostring(r.id) .. '"><span class="stitle"><b>' .. esc(View.ref_of(r)) .. "</b> " ..
-            esc(if r.title ~= "" then r.title else "(no prompt)" end) .. '</span><span class="smeta">' .. esc(list_meta(r, at, zone)) .. "</span></a>")
+        -- htmx goes in place: the session's page's #view swaps in (its own event stream), and the address follows.
+        links[#links + 1] = Markup.html('<a class="srow {{.kind}}{{with .state}} {{.}}{{end}}{{if .meta}} meta{{end}}\z
+          {{if .here}} here{{end}}" href="{{.url}}" hx-get="{{.url}}" hx-target="#view" hx-select="#view" hx-swap="outerHTML" \z
+          hx-push-url="true" data-id="{{.id}}"><span class="stitle"><b>{{.ref}}</b> {{.title}}</span>\z
+          <span class="smeta">{{.facts}}</span></a>',
+          { kind = r.kind, state = if r.kind == "live" then r.state else "" end, meta = r.meta == true, here = r.here,
+            url = r.url or "/s/" .. tostring(r.id), id = r.id, ref = View.ref_of(r),
+            title = if r.title ~= "" then r.title else "(no prompt)" end, facts = list_meta(r, at, zone) })
       end
-      table.insert(out, "</details>")
+      out[#out + 1] = Markup.html('<details class="sfold" data-group="{{.key}}"{{if .open}} open{{end}}>{{.head}}{{.links}}</details>',
+        { key = key, open = open, head = fold_head(name, #list, open), links = concat(links) })
     end
   end
-  if #rows == 0 then table.insert(out, '<div class="dim">no sessions yet</div>') end
-  table.insert(out, "</div>")
-  return table.concat(out)
+  return Markup.html('<div class="flist slist">{{.groups}}{{if .none}}<div class="dim">no sessions yet</div>{{end}}</div>',
+    { groups = concat(out), none = #rows == 0 })
+end
+
+--- The sessions grouped as a thumb reads them: the project's meta session on top, then Working, Idle and Archived
+--- (shut unless the reader opened it), each newest first; each row its ref and title over a line of facts, a link to it.
+function ListView.grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): string
+  return Html.raw(grouped(rows, now, zone, folds))
 end
 
 --- A project's own view, what its page opens on: a bar naming it, and its sessions grouped ([`ListView.grouped`]).
@@ -395,22 +423,25 @@ function ListView.sessions(rows: {View.Row}, project: string, now?: integer, zon
   for _, r in ipairs(rows) do
     if r.kind ~= "archived" then live = live + 1 end
   end
-  return '<div class="note" id="pastbar" data-list="1"><span class="where">' .. esc(project) .. '</span> <span class="dim">' ..
-    esc(String.counted(live, "session")) .. "</span></div>" ..
-    -- It asks for itself again every few seconds, so a session that starts or stops working moves group.
-    '<div class="plist" hx-get="/ui/sessions" hx-trigger="every 5s" hx-select=".plist" hx-swap="outerHTML" hx-disinherit="*">' ..
-    ListView.grouped(rows, now, zone, folds) .. "</div>"
+  -- It asks for itself again every few seconds, so a session that starts or stops working moves group.
+  return Html.raw(Markup.html('<div class="note" id="pastbar" data-list="1"><span class="where">{{.project}}</span> \z
+    <span class="dim">{{.count}}</span></div><div class="plist" hx-get="/ui/sessions" hx-trigger="every 5s" hx-select=".plist" \z
+    hx-swap="outerHTML" hx-disinherit="*">{{.list}}</div>',
+    { project = project, count = String.counted(live, "session"), list = grouped(rows, now, zone, folds) }))
+end
+
+--- A fact of a session's detail: its name, its words, and its exact value where the words round it.
+local record Fact
+  k: string
+  val: string
+  exact?: string
 end
 
 --- One session's detail: everything about it, whole, and what can be done with it.
 function ListView.info(r: View.Row): string
-  local out: mut {string} = {}
-  table.insert(out, '<div class="note" id="pastbar"><span class="where">' .. View.sid(r) .. '</span> <button type="button" class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>')
-  table.insert(out, '<div class="sinfo"><h2>' .. esc(View.ref_of(r)) .. " " .. esc(if r.title ~= "" then r.title else "(no prompt)" end) .. "</h2><dl>")
+  local facts: mut {Fact} = {}
   local function fact(k: string, val: string, exact?: string)
-    if val ~= "" then
-      table.insert(out, "<dt>" .. k .. "</dt><dd" .. (if exact ~= nil then ' title="' .. esc(exact) .. '"' else "" end) .. ">" .. esc(val) .. "</dd>")
-    end
+    if val ~= "" then facts[#facts + 1] = { k = k, val = val, exact = exact } end
   end
   fact("state", if r.kind == "live" then "live · " .. r.state elseif r.kind == "" then "saved" else r.kind end)
   fact("model", if r.model ~= "" and model_name(r.model) ~= r.model then model_name(r.model) .. " (" .. r.model .. ")" else r.model end)
@@ -419,122 +450,129 @@ function ListView.info(r: View.Row): string
   fact("cost", if r.cost > 0 then string.format("$%.2f", r.cost) else "" end)
   fact("context", if r.context > 0 then human.count(r.context, "token") else "" end, String.counted(r.context, "token"))
   fact("under", if r.parent ~= nil then "#" .. tostring(r.parent) else "" end)
-  table.insert(out, "</dl>")
-  if r.first ~= "" then table.insert(out, '<div class="sfirst">' .. esc(r.first) .. "</div>") end
-  table.insert(out, '<div class="sacts">')
-  if r.kind == "live" then
-    table.insert(out, '<button type="button" hx-get="/ui/go/' .. tostring(r.id) .. '" hx-target="#past" hx-swap="innerHTML">' .. (if r.here then "Back to it" else "Go to it" end) .. "</button>")
-  else
-    table.insert(out, '<button type="button" hx-get="/ui/past/' .. tostring(r.id) .. '" hx-target="#past" hx-swap="innerHTML" hx-push-url="/s/' .. tostring(r.id) .. '">Read it</button>')
-  end
-  if r.can_continue then
-    table.insert(out, '<button type="button" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"continue","arg":"' .. tostring(r.id) .. '"}\'>Continue</button>')
-  end
-  if r.can_archive then
-    local cmd = if r.kind == "archived" then "unarchive" else "archive" end
-    table.insert(out, '<button type="button" class="quiet" hx-post="/ui/do" hx-swap="none" hx-vals=\'{"cmd":"' .. cmd .. '","arg":"' .. tostring(r.id) .. '"}\'>' ..
-        (if r.kind == "archived" then "Unarchive" else "Archive" end) .. "</button>")
-  end
-  table.insert(out, "</div></div>")
-  return table.concat(out)
+  local archived = r.kind == "archived"
+  return Html.raw(Markup.html('<div class="note" id="pastbar"><span class="where">{{.sid}}</span> <button type="button" \z
+    class="flat" hx-get="/ui/sessions" hx-target="#past" hx-swap="innerHTML" hx-push-url="/list">All sessions</button></div>\z
+    <div class="sinfo"><h2>{{.ref}} {{.title}}</h2><dl>\z
+    {{range .facts}}<dt>{{.k}}</dt><dd{{with .exact}} title="{{.}}"{{end}}>{{.val}}</dd>{{end}}</dl>\z
+    {{with .first}}<div class="sfirst">{{.}}</div>{{end}}<div class="sacts">\z
+    {{if .live}}<button type="button" hx-get="/ui/go/{{.id}}" hx-target="#past" hx-swap="innerHTML">{{.go}}</button>\z
+    {{else}}<button type="button" hx-get="/ui/past/{{.id}}" hx-target="#past" hx-swap="innerHTML" hx-push-url="/s/{{.id}}">\z
+    Read it</button>{{end}}\z
+    {{if .can_continue}}<button type="button" hx-post="/ui/do" hx-swap="none" hx-vals="{{.resume}}">Continue</button>{{end}}\z
+    {{if .can_archive}}<button type="button" class="quiet" hx-post="/ui/do" hx-swap="none" hx-vals="{{.archive}}">\z
+    {{.archive_label}}</button>{{end}}</div></div>',
+    { sid = drawn(View.sid(r)), ref = View.ref_of(r), title = if r.title ~= "" then r.title else "(no prompt)" end,
+      facts = facts, first = r.first, live = r.kind == "live", id = r.id, go = if r.here then "Back to it" else "Go to it" end,
+      can_continue = r.can_continue, resume = (assert(Html.json({ cmd = "continue", arg = tostring(r.id) }))),
+      can_archive = r.can_archive,
+      archive = (assert(Html.json({ cmd = if archived then "unarchive" else "archive" end, arg = tostring(r.id) }))),
+      archive_label = if archived then "Unarchive" else "Archive" end }))
 end
 
 --- A session's page whose session is not there (an old link, a store made afresh): the bar with the way back, why,
 --- and the sessions there are now (`list`, [`ListView.fn_sessions`]'s), so the page keeps its line and its keys.
 function ListView.missing(given: string, why: string, list: string): string
-  local bar = '<div class="note" id="pastbar"><span class="where">No session <span class="sid">' .. esc(given) .. "</span></span> " ..
-    BACK .. "</div>"
   -- The store's own "no session N" says nothing more; another why (a store that cannot be read) is shown.
   local more = why ~= "" and why ~= "no session " .. given
   local said = "Session " .. given .. " is not here" .. (if more then ": " .. why else "" end) ..
     ". Go back to live, press Ctrl+1 for session 1, or open one of these."
-  return bar .. View.notice(said) .. list
+  return Html.raw(Markup.html('<div class="note" id="pastbar"><span class="where">No session <span class="sid">{{.given}}</span>\z
+    </span> {{.back}}</div>{{.notice}}{{.list}}',
+    { given = given, back = back(), notice = drawn(View.notice(said)), list = drawn(list) }))
 end
 
 --- The GitHub sign-in, as /connect github prints it: who is signed in and whether the App reaches the checkout's
 --- repository, the code to enter while a sign-in waits, or a button to start one. `said` is a note over it.
 function ListView.github(st: View.GithubState, said?: string): string
   -- Laid out as /connect's rows are: "GitHub: state", then quieter lines, then the buttons in a row.
-  local out: mut {string} = { '<div class="github connections">' }
-  local function link(url: string, text: string): string
-    return '<a href="' .. Html.raw_attr(Html.escape_attr(url)) .. '" target="_blank" rel="noopener">' .. esc(text) .. "</a>"
+  local out: mut {SafeHtml} = {}
+  local function link(url: string, text: string): SafeHtml
+    return Markup.html('<a href="{{.url}}" target="_blank" rel="noopener">{{.text}}</a>', { url = url, text = text })
   end
-  local function head(on: boolean, text: string)
-    local line = '<p class="' .. (if on then "on" else "off" end) .. '"><strong>GitHub</strong>: ' .. text .. "</p>"
+  local function head(on: boolean, text: SafeHtml)
+    local line = Markup.html('<p class="{{.class}}"><strong>GitHub</strong>: {{.text}}</p>',
+      { class = if on then "on" else "off" end, text = text })
     out[#out + 1] = line
   end
-  local function sub(text: string) out[#out + 1] = '<p class="sub">' .. text .. "</p>" end
-  local function buttons(...: string)
-    local row = '<div class="acts">' .. table.concat({ ... }) .. "</div>"
+  local function sub(text: SafeHtml)
+    local line = Markup.html('<p class="sub">{{.}}</p>', text)
+    out[#out + 1] = line
+  end
+  local function buttons(...: SafeHtml)
+    local row = Markup.html('<div class="acts">{{.}}</div>', concat({ ... }))
     out[#out + 1] = row
   end
-  local function button(path: string, text: string): string
-    return '<button type="button" hx-post="' .. path .. '" hx-target="closest .github" hx-swap="outerHTML">' .. text .. "</button>"
+  local function button(path: string, text: string): SafeHtml
+    return Markup.html('<button type="button" hx-post="{{.path}}" hx-target="closest .github" hx-swap="outerHTML">{{.text}}</button>',
+      { path = path, text = text })
   end
   local check = button("/ui/github/check", "Check again")
   local signout = button("/ui/github/logout", "Sign out")
   if st.state == "in" then
-    head(true, "signed in as <code>" .. esc(st.login or "?") .. "</code>. The agent pushes and opens pull requests as you.")
+    head(true, Markup.html("signed in as <code>{{.}}</code>. The agent pushes and opens pull requests as you.", st.login or "?"))
     local repo, reach, install = st.repo, st.reach, st.install
     if repo ~= nil and reach ~= nil then
       if reach == "yes" then
-        sub("The App reaches <code>" .. esc(repo) .. "</code>.")
+        sub(Markup.html("The App reaches <code>{{.}}</code>.", repo))
         buttons(signout)
       elseif reach == "added" then
-        sub("Added <code>" .. esc(repo) .. "</code> to the App's repositories.")
+        sub(Markup.html("Added <code>{{.}}</code> to the App's repositories.", repo))
         buttons(signout)
       elseif reach == "none" or reach == "account" then
         local fix = st.fix or install or "https://github.com/settings/installations"
-        sub("The App does not reach <code>" .. esc(repo) .. "</code> yet. " ..
-            link(fix, if reach == "none" then "Install it" else "Add the repository" end) .. ", then check again.")
+        sub(Markup.html("The App does not reach <code>{{.repo}}</code> yet. {{.link}}, then check again.",
+          { repo = repo, link = link(fix, if reach == "none" then "Install it" else "Add the repository" end) }))
         buttons(check, signout)
       else
-        sub("Could not check <code>" .. esc(repo) .. "</code>: " .. esc(st.why or "unknown") .. ".")
+        sub(Markup.html("Could not check <code>{{.repo}}</code>: {{.why}}.", { repo = repo, why = st.why or "unknown" }))
         buttons(check, signout)
       end
     else
       if install ~= nil then
-        sub("It reaches only the repositories you " .. link(install, "install the App on") .. ".")
+        sub(Markup.html("It reaches only the repositories you {{.}}.", link(install, "install the App on")))
       end
       buttons(signout)
     end
   elseif st.state == "waiting" then
     local uri = st.uri or "https://github.com/login/device"
     -- The copy button selects the code and puts it on the clipboard (app.js), so it is one click to paste on GitHub.
-    head(false, 'enter <code class="devcode">' .. esc(st.code or "") .. '</code> at ' .. link(uri, (uri:gsub("^https://", ""))) .. ".")
-    local every = tostring(st.interval or 5)
-    out[#out + 1] = '<span hx-post="/ui/github/poll" hx-trigger="every ' .. every ..
-      's" hx-target="closest .github" hx-swap="outerHTML"></span>'
-    buttons('<button type="button" class="copy" data-copy="' .. esc(st.code or "") .. '">Copy code</button>', button("/ui/github/logout", "Cancel"))
+    head(false, Markup.html('enter <code class="devcode">{{.code}}</code> at {{.link}}.',
+      { code = st.code or "", link = link(uri, (uri:gsub("^https://", ""))) }))
+    -- hx-trigger takes no slot in a template (a filter in it is script): the interval is a whole number this program
+    -- read, written as digits.
+    local every = tostring(math.tointeger(st.interval or 5) or 5)
+    local poll = Html.trust('<span hx-post="/ui/github/poll" hx-trigger="every ' .. every ..
+        's" hx-target="closest .github" hx-swap="outerHTML"></span>')
+    out[#out + 1] = poll
+    buttons(Markup.html('<button type="button" class="copy" data-copy="{{.}}">Copy code</button>', st.code or ""),
+      button("/ui/github/logout", "Cancel"))
   elseif st.state == "out" then
-    head(false, "not signed in.")
-    sub("Sign in so the agent can push and open pull requests as you.")
+    head(false, Html.escape("not signed in."))
+    sub(Html.escape("Sign in so the agent can push and open pull requests as you."))
     buttons(button("/ui/github/start", "Sign in to GitHub"))
   else
-    head(false, "not connected.")
-    sub("Set <code>GITHUB_CLIENT_ID</code> (a GitHub App with device flow on) to sign in, or run <code>/connect github &lt;token&gt;</code>.")
+    head(false, Html.escape("not connected."))
+    sub(Markup.html("Set <code>GITHUB_CLIENT_ID</code> (a GitHub App with device flow on) to sign in, or run \z
+      <code>/connect github &lt;token&gt;</code>."))
   end
   -- Signed out, `why` is why the last sign-in ended.
   local shown_note = if said ~= nil and said ~= "" then said elseif st.state == "out" then st.why else nil end
-  if shown_note ~= nil and shown_note ~= "" then
-    local said_line = '<p class="note">' .. esc(shown_note) .. "</p>"
-    out[#out + 1] = said_line
-  end
-  out[#out + 1] = "</div>"
-  return table.concat(out)
+  return Html.raw(Markup.html('<div class="github connections">{{.rows}}{{with .note}}<p class="note">{{.}}</p>{{end}}</div>',
+    { rows = concat(out), note = shown_note }))
 end
 
---- What /connect prints: each service, whether it is connected, and what connects it.
+--- What /connect prints: each service, whether it is connected, and what connects it (`action`, markup).
 function ListView.connections(rows: {View.Connection}, said?: string): string
-  local out: mut {string} = { '<div class="connections">' }
-  if said ~= nil and said ~= "" then out[#out + 1] = '<p class="note">' .. esc(said) .. "</p>" end
+  local out: mut {SafeHtml} = {}
   for _, one in ipairs(rows) do
     local action = one.action
-    out[#out + 1] = '<p class="' .. (if one.connected then "on" else "off" end) .. '"><strong>' .. esc(one.name) .. "</strong>: " ..
-      esc(one.state) .. "." .. (if action ~= nil then " " .. action else "" end) .. "</p>"
+    out[#out + 1] = Markup.html('<p class="{{.class}}"><strong>{{.name}}</strong>: {{.state}}.{{if .acts}} {{.action}}{{end}}</p>',
+      { class = if one.connected then "on" else "off" end, name = one.name, state = one.state, acts = action ~= nil,
+        action = drawn(action or "") })
   end
-  out[#out + 1] = "</div>"
-  return table.concat(out)
+  return Html.raw(Markup.html('<div class="connections">{{with .said}}<p class="note">{{.}}</p>{{end}}{{.rows}}</div>',
+    { said = said, rows = concat(out) }))
 end
 
 --- The sessions as `/sessions` prints them into the log: grouped as the project's view shows them.
@@ -544,15 +582,15 @@ end
 
 --- The projects as `/projects` prints them into the log: one line each, a link to its page.
 function ListView.fn_projects(projects: {View.Project}): string
-  local out: mut {string} = { '<div class="flist">' }
-  for _, p in ipairs(projects) do
-    local meta = String.counted(p.sessions, "session") .. (if p.here then " · here" else "" end)
-    table.insert(out, '<a class="frow" href="/p/' .. tostring(p.id) .. '"><span class="sid ref">' .. esc(p.key or tostring(p.id)) ..
-        '</span><span class="ft">' .. esc(p.name) .. '</span><span class="fm">' .. esc(meta) .. "</span></a>")
+  local out: mut {SafeHtml} = {}
+  for _, proj in ipairs(projects) do
+    out[#out + 1] = Markup.html('<a class="frow" href="/p/{{.id}}"><span class="sid ref">{{.key}}</span><span class="ft">{{.name}}\z
+      </span><span class="fm">{{.meta}}</span></a>',
+      { id = proj.id, key = proj.key or tostring(proj.id), name = proj.name,
+        meta = String.counted(proj.sessions, "session") .. (if proj.here then " · here" else "" end) })
   end
-  table.insert(out, '<span class="dim">/project name goes to a project, and makes it where there is none.</span>')
-  table.insert(out, "</div>")
-  return table.concat(out)
+  return Html.raw(Markup.html('<div class="flist">{{.}}<span class="dim">/project name goes to a project, and makes it where \z
+    there is none.</span></div>', concat(out)))
 end
 
 return ListView
