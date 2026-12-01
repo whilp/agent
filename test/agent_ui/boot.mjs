@@ -1,0 +1,53 @@
+// The page's first script (boot.js) and the service worker's keeping of named files, in a browser:
+//   node test/agent_ui/boot.mjs <login URL>
+// - a page that comes up sends its "boot" line and connects;
+// - a script that throws, or does not load, shows "Page error" on the page and reaches /events/recent.json at once;
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url + "/../" + process.cwd() + "/");
+let pw;
+try { pw = require("playwright"); } catch { pw = createRequire(process.env.NODE_PATH + "/")("playwright"); }
+const { chromium, devices } = pw;
+
+const [login] = process.argv.slice(2);
+const origin = new URL(login).origin;
+let failed = 0;
+const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
+const browser = await chromium.launch();
+// Signed in once, to read what the server kept.
+const reader = await browser.newContext();
+await (await reader.newPage()).goto(login);
+const recent = async (_p, name) => (await (await reader.request.get(origin + "/events/recent.json?n=200")).json()).events.filter((e) => e.name === name);
+
+// A page that comes up.
+{
+  const ctx = await browser.newContext(devices["iPhone 13"]);
+  const p = await ctx.newPage();
+  await p.goto(login);
+  await p.waitForFunction(() => document.getElementById("link").className === "up", null, { timeout: 8000 }).catch(() => {});
+  check(await p.$eval("#link", (e) => e.className) === "up", "the page connects");
+  check(await p.evaluate(() => document.scripts[0].src.includes("/boot.js?v=")), "boot.js is the page's first script, by its content");
+  await p.waitForTimeout(500);
+  check((await recent(p, "load")).some((e) => e.kind === "boot"), "the page sent its boot line");
+  await ctx.close();
+}
+
+// A script that throws, and one that does not load.
+for (const [what, file, answer, said] of [
+  ["a script that throws", "app.js", { contentType: "text/javascript", body: "const x = ;" }, "boot.js"],
+  ["a script that does not load", "cells.js", { status: 404, body: "" }, "boot.load"],
+]) {
+  const ctx = await browser.newContext(devices["iPhone 13"]);
+  const p = await ctx.newPage();
+  await p.route("**/" + file + "?v=*", (r) => r.fulfill(answer));
+  const before = (await recent(p, said)).length;
+  await p.goto(login);
+  await p.waitForTimeout(800);
+  const notice = await p.$eval("#notice", (e) => e.textContent);
+  check(notice.includes("Page error") && notice.includes(file), `${what} shows on the page (${notice.slice(0, 80)})`);
+  check((await recent(p, said)).length > before, `${what} reaches the server at once`);
+  await ctx.close();
+}
+
+await browser.close();
+if (failed) { console.log(failed + " failed"); process.exit(1); }
+console.log("all ok");
