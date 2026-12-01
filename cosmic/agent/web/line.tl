@@ -202,6 +202,12 @@ function Line.items(input: Palette.Input, text: string): Line.Rows
   if fn == nil then return { items = {}, query = "" } end
   local words = rest or ""
   local n = fn.name
+  if n == "restart" and (words:match("%S") ~= nil) then
+    -- A tool's path after it (the checkout's own build): the row restarts on that tool, kept as a release.
+    local tool = words:match("^%s*(.-)%s*$") or ""
+    return { items = { { group = "Functions", fn = true, label = "/restart " .. tool, hint = "restart on this tool once the turns end",
+      words = "restart", method = "post", cmd = "restart", arg = tool } }, query = "" }
+  end
   if not fn.takes then return { items = { fn_row(input, fn) }, query = "" } end
   -- Each value row says what Tab puts in the line: the function and the value it names, shell style.
   local function completed(items: {View.Item}, value: function(item: View.Item): string?): {View.Item}

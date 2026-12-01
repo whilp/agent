@@ -37,6 +37,9 @@ local function test_restart_is_offered_only_where_the_server_can_be_started_agai
   local can = input(nil, nil, nil, nil, true)
   local row = labels(Line.items(can, "restart"))["/restart"]
   assert(row ~= nil and row.cmd == "restart" and row.method == "post")
+  -- A tool's path typed after it goes with the row: the server restarts on that tool.
+  local onto = labels(Line.items(can, "restart /work/new/cosmic "))["/restart /work/new/cosmic"]
+  assert(onto ~= nil and onto.cmd == "restart" and onto.arg == "/work/new/cosmic")
   assert(labels(Line.items(input(), "restart"))["/restart"] == nil)
 end
 
