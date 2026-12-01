@@ -6,6 +6,7 @@ local type Palette = require("cmd.cosmic.agent.web.palette")
 local View = require("cmd.cosmic.agent.web.view")
 local ListView = require("cmd.cosmic.agent.web.view.lists")
 local type Sessions = require("cosmic.agent.sessions")
+local Host = require("cosmic.agent.host")
 
 local function input(busy?: boolean, sessions?: {Sessions.Summary}, shown?: integer, reveal?: string, restart?: boolean): Palette.Input
   local view = View.new()
@@ -181,4 +182,18 @@ local function test_hours_sets_the_clock_and_cl_still_completes_to_clear()
     if label:find("^/cl") ~= nil then names[#names + 1] = label end
   end
   assert(#names == 1 and names[1] == "/clear", table.concat(names, ","))
+end
+
+--- Each function of the line names what an agent calls to do the same (a Host call that is there), or why it is the
+--- reader's alone, or that no call does it yet: a new function comes with its agent's call.
+local function test_every_function_has_an_agents_call_or_says_why_not()
+  for _, name in ipairs(Line.names()) do
+    local said = Line.AGENT[name]
+    assert(said ~= nil, "/" .. name .. " names no agent's call: add it to Line.AGENT (a Host call, page: why, or todo: what)")
+    local call = said:match("^Host%.([%w_]+)$")
+    assert(call ~= nil or said:match("^page: .") ~= nil or said:match("^todo: .") ~= nil, name .. ": " .. said)
+    if call ~= nil then
+      assert(type(rawget(Host, call)) == "function", name .. ": no Host." .. call)
+    end
+  end
 end

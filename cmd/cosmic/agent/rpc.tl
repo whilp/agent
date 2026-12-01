@@ -79,15 +79,87 @@ local function children(r: Run, s: Agent.Session, root?: integer):
     if db == nil or own == nil then
       return nil, Failure.new(name .. ": this session is kept nowhere")
     end
+    --- The session `args.id` names, of this project: nil and why where it names none, or one of another project.
+    local function of_project(what: string): integer?, string
+      local id, id_why = session_of(db, args["id"])
+      if id == nil then return nil, what .. ": " .. id_why end
+      local theirs, _ = Sessions.project(db, id)
+      local mine, _ = Sessions.project(db, own)
+      if theirs == nil then return nil, what .. ": no session " .. tostring(id) end
+      if theirs ~= mine then
+        return nil, what .. ": " .. ref_of(db, id) .. " is in another project"
+      end
+      return id, ""
+    end
+    --- Whether session `id` is its project's meta session.
+    local function is_meta(id: integer): boolean
+      local p, _ = Sessions.project(db, id)
+      local meta, _ = Sessions.meta(db, s.cwd, p)
+      return meta == id
+    end
     if name == "session.rename" then
       local given = args["name"]
       if not (given is string) then
         return nil, Failure.new("session.rename: the call has no name")
       end
-      local ok, why = Sessions.rename(db, own, given)
+      -- This session, or another of this project (`id`).
+      local target = own
+      if args["id"] ~= nil then
+        local id, bad = of_project("session.rename")
+        if id == nil then return nil, Failure.new(bad) end
+        target = id
+      end
+      local ok, why = Sessions.rename(db, target, given)
       if not ok then return nil, Failure.new("session.rename: " .. why) end
-      emit(r, { type = "name", id = own, name = (given:gsub("%s+", " "):match("^%s*(.-)%s*$") or "") })
+      emit(r, { type = "name", id = target, name = (given:gsub("%s+", " "):match("^%s*(.-)%s*$") or "") })
       return true
+    end
+    if name == "session.pin" or name == "session.archive" then
+      -- A session of this project: pinned to the top of its list (serve keeps the pins), or archived. Its meta
+      -- session is pinned always, and never archived.
+      local id, bad = of_project(name)
+      if id == nil then return nil, Failure.new(bad) end
+      local on = args["on"] ~= false
+      if is_meta(id) then
+        return nil, Failure.new(name .. ": " .. ref_of(db, id) .. " is the project's meta session, pinned always and never archived")
+      end
+      if name == "session.archive" then
+        if id == own then return nil, Failure.new("session.archive: that is this session") end
+        local ok, why = Sessions.archive(db, id, on)
+        if not ok then return nil, Failure.new("session.archive: " .. why) end
+      end
+      emit(r, { type = if name == "session.pin" then "pin" else "archive" end, id = id, on = on })
+      return { id = id, ref = ref_of(db, id), on = on }
+    end
+    if name == "project.rename" or name == "project.archive" then
+      -- A meta session's, as it asks for a project: a project renamed, or archived or brought back.
+      if root ~= nil then
+        return nil, Failure.new(name .. ": only a meta session (" .. ref_of(db, root) .. ") renames or archives a project")
+      end
+      local given = args["id"]
+      local p = if given is number then math.tointeger(given) else nil end
+      if given is string then
+        local found, _ = Sessions.find_project(db, given)
+        p = found
+      end
+      if p == nil then
+        return nil, Failure.new(name .. ": the call names no project (its key or id)")
+      end
+      if name == "project.rename" then
+        local wanted = args["name"]
+        if not (wanted is string) or wanted:match("^%s*$") ~= nil then
+          return nil, Failure.new("project.rename: the call has no name")
+        end
+        local ok, why = Sessions.rename_project(db, p, wanted)
+        if not ok then return nil, Failure.new("project.rename: " .. why) end
+        emit(r, { type = "project", id = p, name = (wanted:gsub("%s+", " "):match("^%s*(.-)%s*$") or "") })
+        return { id = p }
+      end
+      local on = args["on"] ~= false
+      local ok, why = Sessions.archive_project(db, p, on)
+      if not ok then return nil, Failure.new("project.archive: " .. why) end
+      emit(r, { type = "project", id = p, on = on })
+      return { id = p, on = on }
     end
     if name == "serve.restart" then
       -- Any session of serve's may ask; the person decides, and serve restarts once its turns end.

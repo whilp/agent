@@ -655,6 +655,41 @@ local function test_rpc_root_names_itself_and_tells_the_tree()
   assert(listed.out:find("counting files", 1, true) ~= nil, listed.out)
 end
 
+--- A meta session renames, pins and archives the sessions of its project, and renames and archives a project; a
+--- sibling does what is of its own project but not a project's, and nobody pins or archives the meta session.
+local function test_rpc_sessions_and_projects_are_renamed_pinned_and_archived()
+  home = scratch()
+  local db = assert(Sessions.open(home .. "/.local/share/cosmic/agent/sessions.db"))
+  assert(Sessions.new_project(db, "web", 0) == 2)
+  local far = assert(Sessions.start(db, assert(Fs.absolute(".")), "m", 0, nil, 2))
+  assert(db:close())
+  local code = 'local id = Host.session_start("count the files")\n' ..
+    'Host.session_rename("counter", id)\n' ..
+    'Host.session_pin(id)\nHost.session_pin(id, false)\nHost.session_archive(id)\n' ..
+    'local meta, meta_why = pcall(Host.session_pin, "home/1")\n' ..
+    'local other, other_why = pcall(Host.session_archive, ' .. tostring(far) .. ')\n' ..
+    'Host.project_rename("web", "site")\nHost.project_archive("site")\n' ..
+    'local first, first_why = pcall(Host.project_archive, 1)\n' ..
+    'print(meta_why, other_why, first_why)'
+  local r, a = cli({ "rpc", "--role", "meta", "--children" }, KEYED,
+    { { content = { run_call("t1", code) }, stop_reason = "tool_use" }, text_reply("done") }, { '{"type":"prompt","text":"go"}' })
+  assert(r.code == 0, r.out .. r.err)
+  assert(r.out:find('{"id":3,"name":"counter","type":"name"}', 1, true) ~= nil, r.out)
+  assert(r.out:find('{"id":3,"on":true,"type":"pin"}', 1, true) ~= nil and r.out:find('{"id":3,"on":false,"type":"pin"}', 1, true) ~= nil, r.out)
+  assert(r.out:find('{"id":3,"on":true,"type":"archive"}', 1, true) ~= nil, r.out)
+  assert(r.out:find('{"id":2,"name":"site","type":"project"}', 1, true) ~= nil and r.out:find('{"id":2,"on":true,"type":"project"}', 1, true) ~= nil, r.out)
+  assert(kept_count("SELECT count(*) FROM sessions WHERE id = 3 AND archived = 1 AND name = 'counter'") == 1)
+  assert(kept_count("SELECT count(*) FROM projects WHERE id = 2 AND archived = 1 AND name = 'site'") == 1)
+  local told = said(a, 2)
+  assert(told:find("is the project's meta session", 1, true) ~= nil, told)
+  assert(told:find("is in another project", 1, true) ~= nil, told)
+  assert(told:find("the first project stays", 1, true) ~= nil, told)
+  local sibling = cli({ "rpc", "--root", "1" }, KEYED, { { content = { run_call("t1",
+    'local ok, why = pcall(Host.project_rename, 1, "x")\nprint(ok, why)') }, stop_reason = "tool_use" }, text_reply("done") },
+    { '{"type":"prompt","text":"go"}' })
+  assert(sibling.out:find('"type":"project"', 1, true) == nil, sibling.out)
+end
+
 --- rpc --role meta: the session's config marks it as the directory's meta session, and its prompt says its job. A
 --- clear between turns empties its context: the next request holds the next prompt alone, and the earlier messages
 --- are kept in a new archived session.

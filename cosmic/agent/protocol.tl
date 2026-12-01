@@ -41,12 +41,15 @@ local record Protocol
   --- - `spawn`: session `id` was made to do `task`; the reader runs it.
   --- - `tell`: session `from` (ref `from_ref`) tells session `id` `text`.
   --- - `propose`: proposal `id` asks the person to approve a `kind` of thing (see [`Protocol.ProposalKind`]).
+  --- - `pin`: session `id` is pinned to the top of its list (`on`), or not.
+  --- - `archive`: session `id` is archived (`on`), or brought back.
+  --- - `project`: project `id` changed: renamed (`name`), or archived or brought back (`on`).
   ---
   --- And the reader's (serve's), in the same log: `proposal` (proposal `id` was answered: `status`, `note`),
   --- `large` (an event of type `of` was `bytes` long, too long to keep) and `exit` (the session's process ended:
   --- `why`).
   enum EventKind "session" "end" "error" "model" "effort" "cleared" "name" "spawn" "tell" "propose" "proposal"
-    "large" "exit" end
+    "large" "exit" "pin" "archive" "project" end
 
   --- What a proposal asks: a restart onto `task` (a tool's path; "" for the same), a project named `task`, a change
   --- to the config of session `target`, or a new session to do `task`.
@@ -100,6 +103,8 @@ local record Protocol
     bytes?: integer
     --- exit: why the process ended.
     why?: string
+    --- pin, archive, project: pinned or archived (true), or not.
+    on?: boolean
   end
 
   encode_command: function(c: Command): string
@@ -118,7 +123,7 @@ local COMMANDS <const>: {string: Protocol.CommandKind} = {
 local EVENTS <const>: {string: Protocol.EventKind} = {
   session = "session", ["end"] = "end", error = "error", model = "model", effort = "effort", cleared = "cleared",
   name = "name", spawn = "spawn", tell = "tell", propose = "propose", proposal = "proposal", large = "large",
-  exit = "exit",
+  exit = "exit", pin = "pin", archive = "archive", project = "project",
 }
 
 local PROPOSALS <const>: {string: Protocol.ProposalKind} = {
@@ -203,6 +208,7 @@ function Protocol.encode_event(e: Protocol.Event): string
   put("of", e.of)
   put("bytes", e.bytes)
   put("why", e.why)
+  put("on", e.on)
   return encoded(object)
 end
 
@@ -235,6 +241,7 @@ function Protocol.event_of(object: {string: Json.Value}): Protocol.Event?
     of = Json.string_of(object["of"]),
     bytes = Json.integer_of(object["bytes"]),
     why = Json.string_of(object["why"]),
+    on = Json.boolean_of(object["on"]),
   }
 end
 

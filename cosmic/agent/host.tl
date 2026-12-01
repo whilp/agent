@@ -1048,10 +1048,39 @@ function Host.project_send(id: integer | string, text: string)
 end
 
 --- Names this session `name` (at most 120 bytes; blank lets its name go), as the person sees it in the page and its
---- palette. Raises outside a tree of sessions.
-function Host.session_rename(name: string)
-  local _, why = Host.call("session.rename", { name = name })
+--- palette; or, with `id` (its ref, `"web/2"`), another session of this project. Raises outside a tree of sessions.
+function Host.session_rename(name: string, id?: History.Ref)
+  local args: mut {string: Json.Value} = { name = name }
+  if id ~= nil then args["id"] = id end
+  local _, why = Host.call("session.rename", args)
   if why ~= nil then error("host: session_rename: " .. tostring(why), 2) end
+end
+
+--- Pins session `id` of this project (its ref, `"web/2"`) to the top of the project's session list, as the person's
+--- /pin does; `on` false unpins it. The project's meta session is pinned always: it raises for that one.
+function Host.session_pin(id: History.Ref, on?: boolean)
+  local _, why = Host.call("session.pin", { id = id, on = on ~= false })
+  if why ~= nil then error("host: session_pin: " .. tostring(why), 2) end
+end
+
+--- Archives session `id` of this project (its ref, `"web/2"`), as the person's /archive does: it leaves the lists and
+--- search, and stops where it is idle; `on` false brings it back. It raises for this session and the meta session.
+function Host.session_archive(id: History.Ref, on?: boolean)
+  local _, why = Host.call("session.archive", { id = id, on = on ~= false })
+  if why ~= nil then error("host: session_archive: " .. tostring(why), 2) end
+end
+
+--- Names project `id` ([`Host.projects`]: its key or id) `name`. Only a meta session renames a project.
+function Host.project_rename(id: integer | string, name: string)
+  local _, why = Host.call("project.rename", { id = id, name = name })
+  if why ~= nil then error("host: project_rename: " .. tostring(why), 2) end
+end
+
+--- Archives project `id` ([`Host.projects`]: its key or id): it leaves the project list's live groups; `on` false
+--- brings it back. The first project stays. Only a meta session archives a project.
+function Host.project_archive(id: integer | string, on?: boolean)
+  local _, why = Host.call("project.archive", { id = id, on = on ~= false })
+  if why ~= nil then error("host: project_archive: " .. tostring(why), 2) end
 end
 
 --- Sends `text` to session `id` of this project (its ref, `"web/2"`) as its next prompt, which begins

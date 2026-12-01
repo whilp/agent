@@ -255,7 +255,8 @@ end
 --- rpc's: a waiting session's, and whether it is the meta session or a sibling of it, as serve runs them.
 local rpc_spec = waiting_spec()
 rpc_spec["--children"] = { about = "the meta session, as serve runs it: snippets start and message sibling sessions " ..
-    "(Host.session_start, Host.session_send), name this one (Host.session_rename), and ask the person for a session's " ..
+    "(Host.session_start, Host.session_send), name, pin and archive sessions (Host.session_rename, Host.session_pin, " ..
+    "Host.session_archive) and projects (Host.project_rename, Host.project_archive), and ask the person for a session's " ..
     "config (Host.session_configure, Host.session_propose); the program that reads the events runs them" }
 rpc_spec["--root"] = { value = "id", about = "as --children, for a sibling of the meta session of this id: it asks " ..
     "for no config" }

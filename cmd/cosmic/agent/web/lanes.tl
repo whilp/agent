@@ -274,8 +274,27 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
     Lanes.publish(s, lane, { event = "log", data = Html.raw(View.cleared(lane.cleared or 0)) })
     if lane.name ~= "" then Lanes.header(s, lane) end
   elseif e ~= nil and e.type == "name" then
-    lane.name = e.name or ""
-    Lanes.header(s, lane)
+    -- This session's name, or another's of its project (Host.session_rename with an id).
+    local id = e.id or lane.facts.session
+    local named = if id == lane.facts.session then lane else Server.live(s, id) end
+    s.directory.forget_list()
+    if named ~= nil then
+      named.name = e.name or ""
+      Lanes.header(s, named)
+    end
+  elseif e ~= nil and e.type == "pin" and e.id ~= nil then
+    -- A session pinned or unpinned by an agent (Host.session_pin): serve keeps the pins.
+    local _, _ = s.directory.pin(e.id!, e.on ~= false)
+  elseif e ~= nil and e.type == "archive" and e.id ~= nil then
+    -- A session archived by an agent (Host.session_archive): the lists read it again, and an idle one stops.
+    s.directory.forget_list()
+    local open = Server.live(s, e.id!)
+    if e.on ~= false and open ~= nil and open ~= s.root and open.close ~= nil and not open.facts.busy then
+      local close = assert(open.close)
+      close()
+    end
+  elseif e ~= nil and e.type == "project" then
+    s.directory.forget_list()
   elseif e ~= nil and e.type == "session" and lane.facts.session > 0 then
     if before == 0 then
       -- A session that starts again shows what it said before, ahead of its new turns.

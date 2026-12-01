@@ -642,7 +642,8 @@ local CALLS <const>: {{string}} = {
   { "github.comment", "github" }, { "github.comments", "github" }, { "github.pr_state", "github" },
   { "session.start", "sessions" }, { "session.send", "sessions" }, { "session.rename", "sessions" },
   { "session.configure", "sessions" }, { "session.propose", "sessions" }, { "project.propose", "sessions" },
-  { "project.send", "sessions" }, { "serve.restart", "sessions" },
+  { "project.send", "sessions" }, { "serve.restart", "sessions" }, { "session.pin", "sessions" },
+  { "session.archive", "sessions" }, { "project.rename", "sessions" }, { "project.archive", "sessions" },
   { "budget", "accounts" }, { "provider.get", "accounts" },
   { "mcp.servers", "mcp" }, { "mcp.tools", "mcp" }, { "mcp.call", "mcp" },
 }

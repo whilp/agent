@@ -48,6 +48,12 @@ local record Line
   fns: function(input: Palette.Input): {Line.Fn}
   --- The command each function's rows post, of every function whether it is offered now or not.
   commands: function(): {string}
+  --- Every function's name, as the line offers them.
+  names: function(): {string}
+  --- What an agent calls to do what each function does, by the function's name: "Host.<name>" (a call of
+  --- [`cosmic.agent.host`]), "page: <why>" where it is the reader's alone, or "todo: <what>" where no call does it
+  --- yet. A test holds every function to a row here, so a new one comes with its call or says why not.
+  AGENT: {string: string}
 end
 
 --- The palette rows of `input` (searched as `q`) for which `keep` is true.
@@ -363,6 +369,44 @@ local ENTRIES <const>: {Entry} = {
     shown = function(input: Palette.Input): boolean return input.events == true end,
   },
 }
+
+Line.AGENT = {
+  stop = "todo: stop another session's turn",
+  resume = "todo: resume another session's cut-short turn",
+  go = "page: moves the reader's page",
+  model = "Host.session_configure",
+  effort = "Host.session_configure",
+  new = "Host.session_start",
+  sessions = "Host.sessions",
+  project = "Host.project_propose",
+  projects = "Host.projects",
+  connect = "page: the person types a secret",
+  context = "page: the person's setting",
+  ["branch-prefix"] = "page: the person's setting",
+  theme = "page: the reader's display",
+  reveal = "page: the reader's display",
+  times = "page: the reader's display",
+  keys = "page: the reader's keys",
+  hours = "page: the reader's display",
+  tutorial = "page: a session for the reader to learn in",
+  ["stop-children"] = "todo: stop the project's working sessions",
+  sleep = "todo: put another session to sleep",
+  restart = "Host.restart",
+  clear = "todo: empty another session's context",
+  rename = "Host.session_rename",
+  continue = "Host.session_archive",
+  pin = "Host.session_pin",
+  archive = "Host.session_archive",
+  events = "page: the page's own timings",
+}
+
+function Line.names(): {string}
+  local out: mut {string} = {}
+  for _, e in ipairs(ENTRIES) do
+    out[#out + 1] = e.name
+  end
+  return out
+end
 
 function Line.commands(): {string}
   local out: mut {string} = {}
