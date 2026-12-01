@@ -1,9 +1,9 @@
 --- `cosmic agent` as the build registers it: [`cmd.cosmic.agent`] with what only the build carries, the formatter
 --- ([`build.fix`]), the snippet checker of the worker that runs snippets ([`build.check`]) and the terminal relay
---- ([`build.term_relay`]).
+--- ([`cosmic.sandbox.term_relay`]).
 
 local Cli = require("cmd.cosmic.agent")
-local TermRelay = require("build.term_relay")
+local TermRelay = require("cosmic.sandbox.term_relay")
 local verb_spec = require("build.verb_spec")
 
 --- The `cosmic agent` verb: `run` is what [`build/dispatch.tl`] calls.
