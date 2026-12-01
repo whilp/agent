@@ -142,26 +142,49 @@ watchOlder();
 // The composer's height is a variable too, for what floats over the log.
 const vv = window.visualViewport;
 let tallest = 0;
+// iOS's home-screen app with a translucent status bar draws the page from the screen's top, under the status bar,
+// but reports a viewport (innerHeight, 100dvh) short by the status bar's inset: 812 of 874 on an iPhone 16 Pro.
+// The body then ends that inset above the screen's bottom, an empty band under the composer. When the screen is
+// taller than the viewport by the top inset alone, the body is the screen's height. Elsewhere this is 0: the
+// stylesheet's 100dvh stands.
+const STANDALONE = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const inset = document.createElement("div");
+inset.style.cssText = "position:fixed;visibility:hidden;pointer-events:none;height:env(safe-area-inset-top)";
+document.body.appendChild(inset);
+function screenHeight() {
+  if (!STANDALONE || !screen.height) return 0;
+  const portrait = innerHeight >= innerWidth;
+  const full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+  const top = inset.offsetHeight;
+  const gap = full - innerHeight;
+  return top > 0 && gap > 0 && Math.abs(gap - top) <= 2 ? full : 0;
+}
 function fit() {
   if (vv && box.value) grow(); // the line's cap follows the keyboard
-  // The body follows the visual viewport only while a field has the focus (the keyboard can be up). Otherwise it is
-  // the stylesheet's 100dvh: iOS (the home-screen app most) sends no resize as the keyboard goes, or reports a short
-  // viewport for a moment as the page opens, and a height kept from then left the composer far above the bottom.
+  // With the keyboard up there is no home indicator under the composer, so no inset under it. iOS may shrink
+  // innerHeight with the keyboard too, so the test is against the tallest the viewport has been.
   const typing = !!document.activeElement && document.activeElement.matches("textarea, input");
+  if (vv) tallest = typing ? Math.max(tallest, Math.round(vv.height)) : Math.round(vv.height);
+  const kb = !!vv && Math.max(tallest, innerHeight) - vv.height > 120;
+  document.documentElement.classList.toggle("kb", kb);
+  // The body follows the visual viewport only while the keyboard is up. A field can have the focus with no keyboard
+  // (the page puts it in the line as it opens; iOS shows no keys for that), and iOS (the home-screen app most) may
+  // send no resize as the keyboard goes: a height kept from then left the composer above the bottom. Otherwise the
+  // body is the screen's height where iOS reports a viewport short of it (screenHeight), else the stylesheet's 100dvh.
   const root = document.documentElement.style;
-  if (vv && typing) {
+  const full = screenHeight();
+  if (kb && typing) {
     document.body.style.height = Math.round(vv.height) + "px";
     root.setProperty("--vvh", Math.round(vv.height) + "px");
+  } else if (full) {
+    document.body.style.height = full + "px";
+    root.removeProperty("--vvh");
   } else {
     document.body.style.removeProperty("height");
     root.removeProperty("--vvh");
   }
   if (scrollY) scrollTo(0, 0);
   document.documentElement.style.setProperty("--form-h", form.offsetHeight + "px");
-  // With the keyboard up there is no home indicator under the composer, so no inset under it. iOS may shrink
-  // innerHeight with the keyboard too, so the test is against the tallest the viewport has been.
-  if (vv) tallest = typing ? Math.max(tallest, Math.round(vv.height)) : Math.round(vv.height);
-  document.documentElement.classList.toggle("kb", !!vv && Math.max(tallest, innerHeight) - vv.height > 120);
   if (stuck) scroller.scrollTop = scroller.scrollHeight;
 }
 // Only a resize (the keyboard) refits; iOS's own panning while a swipe settles must not be fought,

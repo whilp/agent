@@ -653,6 +653,39 @@ async function landscape(name) {
 for (const n of ["iPhone SE", "iPhone 13", "iPhone 15 Pro Max"]) await portrait(n);
 for (const n of ["iPhone SE landscape", "iPhone 13 landscape"]) await landscape(n);
 
+// The home-screen app on an iPhone 16 Pro, as neo's events show it: a 402×874 screen, a 62 px status bar inset, and
+// innerHeight (and 100dvh) 812, short by that inset, while the page is drawn from the screen's top. The body must
+// reach the screen's bottom, so the composer sits on the home indicator's inset and not 62 px above it.
+{
+  const ctx = await browser.newContext({ ...devices["iPhone 13"], viewport: { width: 402, height: 812 }, screen: { width: 402, height: 874 } });
+  await ctx.addCookies(cookies);
+  await ctx.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { get: () => true });
+    Object.defineProperty(screen, "height", { get: () => 874 });
+    Object.defineProperty(screen, "width", { get: () => 402 });
+  });
+  const p = await ctx.newPage();
+  p.on("pageerror", (e) => errors.push("standalone: " + e.message));
+  const cdp = await ctx.newCDPSession(p);
+  const insets = await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 62, bottom: 34, left: 0, right: 0 } }).then(() => true, () => false);
+  await p.goto(origin + "/");
+  await p.waitForSelector("#link.up", { state: "attached" });
+  console.log("-- home-screen app, short viewport 402×812 of 874");
+  if (!insets) console.log("skip (this Chromium has no safe-area override)");
+  else {
+    const at = await p.evaluate(() => ({ body: document.body.getBoundingClientRect().height, form: document.getElementById("form").getBoundingClientRect().bottom }));
+    check(at.body === 874 && at.form === 874, `the body and the composer reach the screen's bottom (body ${at.body}, composer ends at ${at.form} of 874)`);
+    // The keyboard up and gone again: still at the bottom.
+    await p.tap("#text");
+    await p.evaluate(() => document.getElementById("text").blur());
+    await p.waitForTimeout(500);
+    const again = await p.evaluate(() => document.getElementById("form").getBoundingClientRect().bottom);
+    check(again === 874, `after the line had the focus, the composer ends at the screen's bottom (${again})`);
+    if (shots) await p.screenshot({ path: `${shots}/m-standalone-short.png` });
+  }
+  await ctx.close();
+}
+
 // What makes it installable and native-feeling, read from the page's own head.
 {
   const html = await (await bp.request.get(origin + "/")).text();
