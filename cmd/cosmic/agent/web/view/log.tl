@@ -28,11 +28,6 @@ local NONE = Html.escape("")
 --- Markup of `parts`, one after another.
 local concat = Html.concat
 
---- A function's answer, as the function drew it ([`LogView.fn`]): markup, each text in it escaped there.
-local function drawn(markup: string): SafeHtml
-  return Html.trust(markup)
-end
-
 local function note(text: string): SafeHtml
   return (View.note(text))
 end
@@ -48,10 +43,10 @@ local record LogView
   --- limit, an overloaded or failing server, no network), a link that fixes it where there is one, the raw words.
   failure: function(why: string, model?: string): View.Failure
   --- A function's result as the log shows it ([`LogView.fn`]), and `/sessions`'s list.
-  fn: function(name: string, body: string, id?: integer, shut?: boolean): SafeHtml
+  fn: function(name: string, body: SafeHtml, id?: integer, shut?: boolean): SafeHtml
   --- A function's result added to the log: the newest of a run of them shows open, the ones before fold into one
   --- shut "Ran N actions" row (hx-swap-oob parts move them).
-  fn_add: function(state: View.State, name: string, body: string): SafeHtml
+  fn_add: function(state: View.State, name: string, body: SafeHtml): SafeHtml
   --- A kept session's messages as the live log draws them, with no bar.
   history: function(id: integer, messages: {Json.Value}, html: {Json.Value}, ats?: {integer}): SafeHtml
   --- The same, its top-level parts one by one.
@@ -972,8 +967,8 @@ local function fn_row(name: string, body: SafeHtml, id?: integer, shut?: boolean
 end
 
 --- A function's result as the log shows it: "you ran /name", then what it gave (`body`, markup).
-function LogView.fn(name: string, body: string, id?: integer, shut?: boolean): SafeHtml
-  return fn_row(name, drawn(body), id, shut)
+function LogView.fn(name: string, body: SafeHtml, id?: integer, shut?: boolean): SafeHtml
+  return fn_row(name, body, id, shut)
 end
 
 --- The head of a group of function rows: "Ran 2 actions", yours.
@@ -983,11 +978,11 @@ local function fn_group_head(id: integer, n: integer, oob: boolean): SafeHtml
 end
 
 --- A function's row added to the log's run of function rows: the newest open, the ones before it folded.
-function LogView.fn_add(state: View.State, name: string, body: string): SafeHtml
+function LogView.fn_add(state: View.State, name: string, body: SafeHtml): SafeHtml
   state.fn_seq = state.fn_seq + 1
   local id = state.fn_seq
-  local row = fn_row(name, drawn(body), id)
-  local shut = fn_row(name, drawn(body), nil, true)
+  local row = fn_row(name, body, id)
+  local shut = fn_row(name, body, nil, true)
   local prev, prev_shut = state.fn_prev, state.fn_prev_shut
   state.fn_prev, state.fn_prev_shut = id, shut
   if prev == 0 then return row end

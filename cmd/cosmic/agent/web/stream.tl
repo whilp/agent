@@ -234,17 +234,17 @@ function Stream.routes(s: Server): {Web.Route}
       if kept ~= nil then
         local loaded, whole, _ = kept_parts(s, kept)
         if loaded == nil or before <= 0 then
-          return Request.html(Paging.older("", 0, false, true))
+          return Request.kept(Paging.older("", 0, false, true))
         end
         local named = Paging.kept(kept)
-        return Request.html(older_page(s, Paging.slim(whole, "&amp;" .. named), before, named))
+        return Request.kept(older_page(s, Paging.slim(whole, "&amp;" .. named), before, named))
       end
       local lane = Request.lane_of(s, req)
       if lane == nil or "painted=" .. given("painted") ~= log_named(lane) then
         return Web.html(Html.trust(Paging.older("", 0, false, true)), { headers = { ["cache-control"] = "no-store", ["hx-trigger"] = "agentStale" } })
       end
       local whole, _ = Lanes.history(s, lane)
-      return Request.html(older_page(s, Paging.slim(whole, ""), before, log_named(lane)))
+      return Request.kept(older_page(s, Paging.slim(whole, ""), before, log_named(lane)))
     end),
     -- The body of a shut box the page was drawn without ([`Paging.lazy`]), as the reader opens it: a live session's, or
     -- a kept one's (`kept`); "" where the log no longer has it.
@@ -252,19 +252,19 @@ function Stream.routes(s: Server): {Web.Route}
       local query, _ = req:query()
       local key = if query ~= nil then Url.query_first(query, "key") or "" else "" end
       local kept = id_of(if query ~= nil then Url.query_first(query, "kept") or "" else "" end)
-      if key:match("^t%-[%w_%-]+:%a+$") == nil then return Request.html("") end
+      if key:match("^t%-[%w_%-]+:%a+$") == nil then return Request.kept("") end
       local whole: {string} = {}
       if kept ~= nil then
         local _, got, _ = kept_parts(s, kept)
         whole = got
       else
         local lane = Request.lane_of(s, req)
-        if lane == nil then return Request.html("") end
+        if lane == nil then return Request.kept("") end
         local got, _ = Lanes.history(s, lane)
         whole = got
       end
       local body = Paging.fold_body(whole, key)
-      return Request.html(if body ~= nil then Lanes.linked(s, body) else "" end)
+      return Request.kept(if body ~= nil then Lanes.linked(s, body) else "" end)
     end),
     Web.post("/ui/send", function(req: Web.Request): Web.Response
       if not Request.from_page(s, req) then return Request.not_from_page("a command") end

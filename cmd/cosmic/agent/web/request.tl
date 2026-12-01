@@ -23,13 +23,19 @@ end
 Request.MAX_FORM = 256 * 1024
 
 --- An HTML fragment, never cached.
-function Request.html(body: string): Web.Response
-  return Web.html(Html.trust(body), { headers = { ["cache-control"] = "no-store" } })
+function Request.html(body: Html.SafeHtml): Web.Response
+  return Web.html(body, { headers = { ["cache-control"] = "no-store" } })
+end
+
+--- A fragment of the markup a log keeps as text (its events, and pages and folds cut from them: [`cmd.cosmic.agent.web.paging`]),
+--- which the views drew before it was kept; never cached.
+function Request.kept(body: string): Web.Response
+  return Request.html(Html.trust(body))
 end
 
 --- An error as a notice in the page's #notice, which htmx swaps in place of the target.
 function Request.fail(why: string): Web.Response
-  local res = Request.html(Html.raw(View.notice(why)))
+  local res = Request.html(View.notice(why))
   local ok, _ = Htmx.apply(res, { retarget = "#notice", reswap = "innerHTML" })
   if not ok then return Web.text(why .. "\n", { status = 422 }) end
   return res

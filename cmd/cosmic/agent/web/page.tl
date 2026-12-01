@@ -175,7 +175,7 @@ local VERSIONED <const>: {string} = { "boot.js", "end.js", "events.js", "app.js"
 --- A file of the page, as a response of its own type and a cache of none. The page itself,
 --- index.html, gets the htmx the binary carries (with its integrity values) where it says
 --- `<!--htmx-->`, and `past` (a kept session's view, or nothing) where it says `<!--past-->`.
-function Page.render(source: Assets.Source, name: string, content_type: string, past?: string, live?: integer, prefs?: Page.Prefs, status?: integer,
+function Page.render(source: Assets.Source, name: string, content_type: string, past?: Html.SafeHtml, live?: integer, prefs?: Page.Prefs, status?: integer,
                      want?: string, painted?: Page.Painted): Web.Response
   local file, why = source:get(name)
   if file == nil then
@@ -201,7 +201,7 @@ function Page.render(source: Assets.Source, name: string, content_type: string, 
     end
     -- A kept session's own composer buttons come in its view out of band (View.chips), for htmx to move; a whole page
     -- has them in their place in the bar already.
-    local shown = past or ""
+    local shown = if past ~= nil then Html.raw(past) else "" end
     local from = shown:find('<span id="kept-chips"', 1, true)
     local _, to = shown:find("</svg></button></span>", from or 1, true)
     if from ~= nil and to ~= nil then

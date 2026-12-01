@@ -22,6 +22,7 @@
 local Clock = require("cosmic.clock")
 local type Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
+local Markup = require("cosmic.template.html")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local View = require("cmd.cosmic.agent.web.view")
@@ -41,7 +42,7 @@ local record Events
     --- The origins a page of this server's sends from.
     origins: {string}
     not_from_page: function(what: string): Web.Response
-    ui_html: function(body: string): Web.Response
+    ui_html: function(body: Html.SafeHtml): Web.Response
   end
   --- One event, as it is kept.
   record Event
@@ -407,10 +408,6 @@ function Events.summary(store: Events.Store): Events.Summary
   return out
 end
 
-local function esc(text: string): string
-  return Html.raw(View.escape(text))
-end
-
 local function ms_text(ms: number): string
   if ms >= 1000 then return string.format("%.1f s", ms / 1000) end
   if ms >= 10 then return string.format("%d ms", math.floor(ms + 0.5)) end
@@ -424,49 +421,37 @@ local function clock_text(ts: integer): string
 end
 
 --- The summary as the fragment of the page (and a page of its own): the timings, the most used, the trouble.
-function Events.html(s: Events.Summary): string
-  local out: mut {string} = {}
-  out[#out + 1] = '<div class="note" id="pastbar">events ' ..
-    '<button type="button" class="flat" hx-get="/ui/past/0" hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Live session</button></div>'
-  out[#out + 1] = '<div class="evstats" data-a="off"><p class="smeta">' ..
-    esc(String.counted(s.events, "event") .. " from " .. String.counted(s.pages, "page visit") .. " in the last " ..
-        String.counted(Events.WINDOW_DAYS, "day")) .. "</p>"
-  out[#out + 1] = "<h3>Timings</h3>"
-  if #s.timings == 0 then
-    out[#out + 1] = '<p class="smeta">none yet</p>'
-  else
-    out[#out + 1] = '<div class="slist">'
-    for _, t in ipairs(s.timings) do
-      out[#out + 1] = '<div class="srow"><span class="stitle"><b>' .. esc(t.src) .. "</b> " .. esc(t.kind .. " " .. t.name) ..
-        '</span><span class="smeta">' .. esc("p50 " .. ms_text(t.p50) .. " · p95 " .. ms_text(t.p95) .. " · max " .. ms_text(t.max) ..
-            " · " .. tostring(t.count) .. "×") .. "</span></div>"
-    end
-    out[#out + 1] = "</div>"
+function Events.html(s: Events.Summary): Html.SafeHtml
+  local record Row
+    src: string
+    what: string
+    meta: string
   end
-  out[#out + 1] = "<h3>Most used</h3>"
-  if #s.counts == 0 then
-    out[#out + 1] = '<p class="smeta">none yet</p>'
-  else
-    out[#out + 1] = '<div class="slist">'
-    for _, c in ipairs(s.counts) do
-      out[#out + 1] = '<div class="srow"><span class="stitle">' .. esc(c.kind .. " " .. c.name) .. '</span><span class="smeta">' ..
-        tostring(c.count) .. "×</span></div>"
-    end
-    out[#out + 1] = "</div>"
+  local timings: mut {Row} = {}
+  for _, t in ipairs(s.timings) do
+    timings[#timings + 1] = { src = t.src, what = t.kind .. " " .. t.name, meta = "p50 " .. ms_text(t.p50) .. " · p95 " ..
+        ms_text(t.p95) .. " · max " .. ms_text(t.max) .. " · " .. tostring(t.count) .. "×" }
   end
-  out[#out + 1] = "<h3>Trouble</h3>"
-  if #s.problems == 0 then
-    out[#out + 1] = '<p class="smeta">none</p>'
-  else
-    out[#out + 1] = '<div class="slist">'
-    for _, p in ipairs(s.problems) do
-      out[#out + 1] = '<div class="srow"><span class="stitle"><b>' .. esc(p.src) .. "</b> " .. esc(p.kind .. " " .. p.name) ..
-        '</span><span class="smeta">' .. esc(clock_text(p.ts) .. " UTC" .. (if p.data ~= nil then " · " .. p.data else "" end)) .. "</span></div>"
-    end
-    out[#out + 1] = "</div>"
+  local counts: mut {Row} = {}
+  for _, c in ipairs(s.counts) do
+    counts[#counts + 1] = { src = "", what = c.kind .. " " .. c.name, meta = tostring(c.count) .. "×" }
   end
-  out[#out + 1] = "</div>"
-  return table.concat(out)
+  local problems: mut {Row} = {}
+  for _, e in ipairs(s.problems) do
+    problems[#problems + 1] = { src = e.src, what = e.kind .. " " .. e.name,
+      meta = clock_text(e.ts) .. " UTC" .. (if e.data ~= nil then " · " .. e.data else "" end) }
+  end
+  return Markup.html('<div class="note" id="pastbar">events <button type="button" class="flat" hx-get="/ui/past/0" \z
+    hx-target="#past" hx-swap="innerHTML" hx-push-url="/">Live session</button></div><div class="evstats" data-a="off">\z
+    <p class="smeta">{{.said}}</p><h3>Timings</h3>{{with .timings}}<div class="slist">{{range .}}<div class="srow">\z
+    <span class="stitle"><b>{{.src}}</b> {{.what}}</span><span class="smeta">{{.meta}}</span></div>{{end}}</div>\z
+    {{else}}<p class="smeta">none yet</p>{{end}}<h3>Most used</h3>{{with .counts}}<div class="slist">{{range .}}\z
+    <div class="srow"><span class="stitle">{{.what}}</span><span class="smeta">{{.meta}}</span></div>{{end}}</div>\z
+    {{else}}<p class="smeta">none yet</p>{{end}}<h3>Trouble</h3>{{with .problems}}<div class="slist">{{range .}}\z
+    <div class="srow"><span class="stitle"><b>{{.src}}</b> {{.what}}</span><span class="smeta">{{.meta}}</span></div>{{end}}\z
+    </div>{{else}}<p class="smeta">none</p>{{end}}</div>',
+    { said = String.counted(s.events, "event") .. " from " .. String.counted(s.pages, "page visit") .. " in the last " ..
+        String.counted(Events.WINDOW_DAYS, "day"), timings = timings, counts = counts, problems = problems })
 end
 
 --- The events as JSON, newest first, for a person's script (`curl .../events/recent.json`).

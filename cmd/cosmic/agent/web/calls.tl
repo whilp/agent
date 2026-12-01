@@ -40,7 +40,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
   local function header(lane: Lane) Lanes.header(s, lane) end
   local function lane_for(req: Web.Request): Lane? return Lanes.lane_for(s, req) end
   local function ran(req: Web.Request, call: string) Lanes.ran(s, req, call) end
-  local function to_log(req: Web.Request, name: string, body: string): Web.Response
+  local function to_log(req: Web.Request, name: string, body: Html.SafeHtml): Web.Response
     return Lanes.to_log(s, req, name, body)
   end
   local function to_project(req: Web.Request, given: string, found_only?: boolean): Web.Response
@@ -67,7 +67,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
 
   --- What /connect prints with no token: where each service stands, or one service's, with what connects it.
   --- `saved` names the service whose secret was just saved: its row says new sessions use it.
-  local function connections(only?: string, saved?: string): string?, string
+  local function connections(only?: string, saved?: string): Html.SafeHtml?, string
     local set, why = s.options.library.settings()
     if set == nil then return nil, "the settings: " .. why end
     local rows: mut {View.Connection} = {}
@@ -111,7 +111,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if note == "" and s.options.started ~= nil and not s.options.started() then
       note = "The session starts once an API key is set: /connect anthropic <key>."
     end
-    return Html.raw(ListView.connections(rows, note)), ""
+    return ListView.connections(rows, note), ""
   end
 
   --- /connect [service [token | off]]. A token is kept, never printed, and never told to the model: the log and
@@ -174,7 +174,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
           if started == nil then return Request.fail(why) end
           st = started
         end
-        return Lanes.to_log(s, req, "connect github", Html.raw(ListView.github(st)))
+        return Lanes.to_log(s, req, "connect github", ListView.github(st))
       end
     end
     local html, why = connections(service)
@@ -188,8 +188,8 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if given == "" then
       Lanes.ran(s, req, "/branch-prefix")
       local prefix = if value ~= nil then value("COSMIC_AGENT_BRANCH_PREFIX") else nil end
-      return Lanes.to_log(s, req, "branch-prefix", Html.raw(Markup.html(
-        "<p>Branches the agent pushes start with {{.}}. /branch-prefix &lt;prefix/&gt; sets it.</p>", View.cmd(prefix or "agent/"))))
+      return Lanes.to_log(s, req, "branch-prefix", Markup.html(
+        "<p>Branches the agent pushes start with {{.}}. /branch-prefix &lt;prefix/&gt; sets it.</p>", View.cmd(prefix or "agent/")))
     end
     local prefix = given:match("^%s*(.-)%s*$") or ""
     if prefix:sub(-1) ~= "/" or prefix:find("^[%w._/-]+$") == nil or prefix:find("..", 1, true) ~= nil or
@@ -201,9 +201,9 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if not ok then return Request.fail(why) end
     local changed = s.options.changed
     if changed ~= nil then changed() end
-    return Lanes.to_log(s, req, "branch-prefix", Html.raw(Markup.html(
+    return Lanes.to_log(s, req, "branch-prefix", Markup.html(
       "<p>Branches the agent pushes now start with {{.}}. New sessions use it; restart existing sessions to pick it up.</p>",
-      View.cmd(prefix))))
+      View.cmd(prefix)))
   end
 
   --- /context [tokens]: the session length to aim for, shown or set.
@@ -211,7 +211,8 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if given == "" then
       Lanes.ran(s, req, "/context")
       local now = Server.context_target(s)
-      return Lanes.to_log(s, req, "context", '<p>The session length to aim for is ' .. String.counted(now, "token") .. '. /context &lt;tokens&gt; sets it.</p>')
+      return Lanes.to_log(s, req, "context", Markup.html("<p>The session length to aim for is {{.}}. /context &lt;tokens&gt; sets it.</p>",
+        String.counted(now, "token")))
     end
     local n = math.tointeger(tonumber((given:gsub("[,_]", ""))))
     if n == nil or n <= 0 then
@@ -226,7 +227,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     for _, lane in ipairs(s.lanes) do
       lane.facts.target = n
     end
-    return Lanes.to_log(s, req, "context", "<p>The session length to aim for is now " .. String.counted(n, "token") .. ".</p>")
+    return Lanes.to_log(s, req, "context", Markup.html("<p>The session length to aim for is now {{.}}.</p>", String.counted(n, "token")))
   end
 
   --- /model --default [name] and /effort --default [value]: the default of new sessions, shown, set or (as `reset`)
@@ -239,14 +240,14 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if rest == "" then
       Lanes.ran(s, req, said)
       local now = if value ~= nil then value(setting) else nil end
-      -- Only a value that would be taken is shown, so what is printed has no markup.
+      -- Only a value that would be taken is shown.
       if now ~= nil then
         local fit, _ = Config.default(cmd, now)
         if not fit then now = nil end
       end
       local shown = if now ~= nil then now else "not set" end
-      return Lanes.to_log(s, req, cmd, "<p>The default " .. cmd .. " is " .. shown ..
-          ". " .. said .. " &lt;" .. cmd .. "&gt; sets it; reset clears it.</p>")
+      return Lanes.to_log(s, req, cmd, Markup.html("<p>The default {{.cmd}} is {{.shown}}. {{.said}} &lt;{{.cmd}}&gt; sets it; \z
+        reset clears it.</p>", { cmd = cmd, shown = shown, said = said }))
     end
     local wanted: string? = rest
     if rest == "reset" then
@@ -262,7 +263,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     if changed ~= nil then changed() end
     local starts = "start with the built-in " .. cmd
     if wanted ~= nil then starts = "start with " .. cmd .. " " .. wanted end
-    return Lanes.to_log(s, req, cmd, "<p>New sessions " .. starts .. ", unless a flag says otherwise.</p>")
+    return Lanes.to_log(s, req, cmd, Markup.html("<p>New sessions {{.}}, unless a flag says otherwise.</p>", starts))
   end
 
   local calls: mut {string: function(c: Calls.Call): Web.Response} = {}
@@ -306,7 +307,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     local value = Keys.format(over)
     local ok, trouble = o.library.set("AGENT_KEYS", if value == "" then nil else value end)
     if not ok then return ui_fail("the key bindings: " .. trouble) end
-    local res = ui_html("")
+    local res = ui_html(Html.escape(""))
     local merged = Keys.merged(value)
     local detail: mut {string: Json.Value} = {}
     for k, list in pairs(merged) do
@@ -419,7 +420,7 @@ function Calls.new(s: Server): {string: function(c: Calls.Call): Web.Response}
     ran(c.req, "/restart" .. (if tool ~= "" then " " .. tool else "" end))
     local note, why = restart(if tool ~= "" then tool else nil end)
     if note == nil then return ui_fail(why) end
-    return to_log(c.req, "restart", "<p>" .. Html.raw(Html.escape(note)) .. "; the page reconnects.</p>")
+    return to_log(c.req, "restart", Markup.html("<p>{{.}}; the page reconnects.</p>", note))
   end
   calls["stop-children"] = function(c: Calls.Call): Web.Response
     -- The other sessions of the page's project.

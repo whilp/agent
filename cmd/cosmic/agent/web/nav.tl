@@ -171,7 +171,7 @@ function Nav.routes(s: Server): {Web.Route}
   local root, files, dir = s.root, s.files, s.directory
   local function asleep(p?: integer): {Sessions.Summary} return Lanes.asleep(s, p) end
   local function first_paint(n?: integer): Page.Painted? return Stream.first_paint(s, n) end
-  local function linked(html: string): string return Lanes.linked(s, html) end
+  local function linked(html: Html.SafeHtml): Html.SafeHtml return Lanes.linked_html(s, html) end
   local function kept_paint(given: string): Page.Painted?, string
     return Stream.kept_paint(s, given)
   end
@@ -192,9 +192,9 @@ function Nav.routes(s: Server): {Web.Route}
   local function request_project(req: Web.Request): integer return Request.project(s, req) end
 
   --- Project `p`'s view: its sessions grouped, archived ones too ([`ListView.sessions`]).
-  local function project_view(req: Web.Request, p: integer): string
-    return Html.raw(ListView.sessions(session_rows(true, 0, p), dir.project_name(p), Clock.now_ns() // 1000000000, zone_of(req),
-      ListView.folds(Cookies.parse(req:header("cookie"))["agent_folds"])))
+  local function project_view(req: Web.Request, p: integer): Html.SafeHtml
+    return ListView.sessions(session_rows(true, 0, p), dir.project_name(p), Clock.now_ns() // 1000000000, zone_of(req),
+      ListView.folds(Cookies.parse(req:header("cookie"))["agent_folds"]))
   end
 
   --- The page's project's view: a fragment for htmx (what the view asks for again every few seconds), else the whole page.
@@ -234,7 +234,7 @@ function Nav.routes(s: Server): {Web.Route}
       -- No such session (an old link, a store made afresh): the whole page still, its line and its keys, with
       -- why and the way back; a 404, so a script still sees it is not there.
       local list = ListView.fn_sessions(session_rows(false, root.facts.session), Clock.now_ns() // 1000000000, zone_of(req))
-      local shown = linked(Html.raw(ListView.missing(given, why, list)))
+      local shown = linked(ListView.missing(given, why, list))
       if not whole then return ui_html(shown) end
       return page(files, "index.html", "text/html; charset=utf-8", shown, nil, prefs_of(req), 404)
     end
@@ -250,7 +250,7 @@ function Nav.routes(s: Server): {Web.Route}
     Web.get("/ui/info/:id", function(req: Web.Request): Web.Response
       local n = id_of(req.params["id"])
       for _, r in ipairs(session_rows(true, (lane_of(req) or root).facts.session)) do
-        if r.id == n then return ui_html(Html.raw(ListView.info(r))) end
+        if r.id == n then return ui_html(ListView.info(r)) end
       end
       return ui_fail("no such session")
     end),
@@ -258,7 +258,7 @@ function Nav.routes(s: Server): {Web.Route}
       local n = id_of(req.params["id"])
       for _, r in ipairs(session_rows(true, root.facts.session)) do
         if r.id == n then
-          local html = Html.raw(ListView.info(r))
+          local html = ListView.info(r)
           if Htmx.partial(req) then return ui_html(html) end
           return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
         end
@@ -271,7 +271,7 @@ function Nav.routes(s: Server): {Web.Route}
     end),
     Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
-      if given == "0" then return ui_html("") end
+      if given == "0" then return ui_html(Html.escape("")) end
       local n = id_of(given)
       local painted, why = kept_paint(given)
       if painted == nil or n == nil then return ui_fail(why) end

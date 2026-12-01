@@ -57,6 +57,11 @@ function Lanes.linked(s: Server, html: string): string
   return View.link_sessions(html, s.directory.known, s.root.facts.session, s.directory.refs)
 end
 
+--- As [`Lanes.linked`], for markup a view just drew: the links it makes are drawn from templates, in its text alone.
+function Lanes.linked_html(s: Server, html: Html.SafeHtml): Html.SafeHtml
+  return Html.trust(Lanes.linked(s, Html.raw(html)))
+end
+
 --- Sends one of a lane's view's outputs to its pages, and keeps it for a page that loads late where it says so.
 function Lanes.publish(s: Server, lane: Lane, out: View.Out)
   lane.seq = lane.seq + 1
@@ -367,7 +372,8 @@ local SECRETS <const>: {Line.Service} = Line.SERVICES
 
 --- A function's result as the log shows it, kept with the lane's events so a page that loads afresh shows it too.
 --- No secret is kept or shown: the saved ones (/connect's) are cut out of it, whatever made it.
-function Lanes.fn_html(s: Server, req: Web.Request, name: string, body: string): string
+function Lanes.fn_html(s: Server, req: Web.Request, name: string, drawn: Html.SafeHtml): Html.SafeHtml
+  local body = Html.raw(drawn)
   local value = s.options.library.value
   if value ~= nil then
     for _, spec in ipairs(SECRETS) do
@@ -383,16 +389,18 @@ function Lanes.fn_html(s: Server, req: Web.Request, name: string, body: string):
   end
   -- The lane's view keeps the run of function rows: the newest open, the ones before it folded.
   local lane = Request.lane_of(s, req)
-  local html = Html.raw(if lane ~= nil then LogView.fn_add(lane.view, name, body) else LogView.fn(name, body) end)
+  -- Cutting a secret's text out, for words with no markup, leaves the markup as safe as it was.
+  local safe = Html.trust(body)
+  local html = if lane ~= nil then LogView.fn_add(lane.view, name, safe) else LogView.fn(name, safe) end
   if lane ~= nil and lane.ran_req == req then lane.view.shown[lane.ran_call] = true end
   if lane ~= nil then
     -- Kept, not sent to the other pages open on the lane: the page that asked shows the answer itself.
-    Lanes.keep(lane, html)
+    Lanes.keep(lane, Html.raw(html))
   end
   return html
 end
 
-function Lanes.to_log(s: Server, req: Web.Request, name: string, body: string): Web.Response
+function Lanes.to_log(s: Server, req: Web.Request, name: string, body: Html.SafeHtml): Web.Response
   local res = Request.html(Lanes.fn_html(s, req, name, body))
   local ok, _ = Htmx.apply(res, { retarget = "#log", reswap = "beforeend" })
   if not ok then return Request.fail("the log") end

@@ -2,7 +2,6 @@
 --- from the server's state ([`cmd.cosmic.agent.web.server`]); serve adds them to its routes.
 
 local Clock = require("cosmic.clock")
-local Html = require("cosmic.html")
 local Json = require("cosmic.json")
 local OpenrouterAuth = require("cosmic.openrouter_auth")
 local Url = require("cosmic.url")
@@ -52,7 +51,7 @@ function Account.routes(s: Server): {Web.Route}
     local sign_in = github
     if sign_in == nil then return ui_fail("this server offers no GitHub sign-in") end
     local shown = st or sign_in.state()
-    return ui_html(Html.raw(ListView.github(shown, if st == nil then why else nil end)))
+    return ui_html(ListView.github(shown, if st == nil then why else nil end))
   end
 
   return {
@@ -67,7 +66,7 @@ function Account.routes(s: Server): {Web.Route}
       local budget = if info ~= nil then Usage.percent(info) else nil end
       local left = if info ~= nil then Usage.short(info) else nil end
       -- The budget indicator, out of band; the context and the cache come with the session's header.
-      return ui_html(Html.raw(View.budget(budget, left)))
+      return ui_html(View.budget(budget, left))
     end),
     Web.get("/ui/openrouter/start", function(_req: Web.Request): Web.Response
       -- A sign-in: the browser goes to OpenRouter, which sends it back to /openrouter/callback with a code.

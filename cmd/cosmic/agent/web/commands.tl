@@ -76,7 +76,7 @@ end
 function Commands.routes(s: Server): {Web.Route}
   local root, store, secure, dir = s.root, s.store, s.secure, s.directory
   local calls = Calls.new(s)
-  local function fn_html(req: Web.Request, name: string, body: string): string
+  local function fn_html(req: Web.Request, name: string, body: Html.SafeHtml): Html.SafeHtml
     return Lanes.fn_html(s, req, name, body)
   end
   local function lane_for(req: Web.Request): Lane? return Lanes.lane_for(s, req) end
@@ -116,7 +116,7 @@ function Commands.routes(s: Server): {Web.Route}
       if pref ~= nil then
         local value, bad_value = pref.value(given)
         if value == nil then return ui_fail(bad_value) end
-        local res = ui_html("")
+        local res = ui_html(Html.escape(""))
         local ok, trouble = Cookies.set(res, pref.cookie, value, { secure = secure, same_site = "Strict", path = "/",
           max_age = if value == "" then 0 else 400 * 86400 end, http_only = false })
         if not ok then return ui_fail(tostring(trouble)) end
@@ -143,7 +143,7 @@ function Commands.routes(s: Server): {Web.Route}
         folds[k] = v
       end
       folds[group:lower()] = open
-      local res = ui_html(Html.raw(head))
+      local res = ui_html(head)
       local ok, trouble = Cookies.set(res, "agent_folds", ListView.folds_cookie(folds),
         { secure = secure, same_site = "Strict", path = "/", max_age = 400 * 86400, http_only = true })
       if not ok then return ui_fail(tostring(trouble)) end
@@ -160,14 +160,14 @@ function Commands.routes(s: Server): {Web.Route}
         if #projects() > 1 then
           list = Html.concat({ View.project_line(project_name(p)), list })
         end
-        return ui_html(fn_html(req, name, Html.raw(list)))
+        return ui_html(fn_html(req, name, list))
       elseif name == "projects" then
         local p = request_project(req)
         local shown: mut {View.Project} = {}
         for _, one in ipairs(projects()) do
           shown[#shown + 1] = { id = one.id, key = one.key, name = one.name, sessions = one.sessions, here = one.id == p }
         end
-        return ui_html(fn_html(req, name, Html.raw(ListView.fn_projects(shown))))
+        return ui_html(fn_html(req, name, ListView.fn_projects(shown)))
       elseif name == "events" then
         if store == nil then return ui_fail("this server keeps no events") end
         return ui_html(fn_html(req, name, Events.html(Events.summary(store))))
@@ -181,8 +181,8 @@ function Commands.routes(s: Server): {Web.Route}
       local lane = lane_of(req) or root
       local input = palette_input(s, req, "", lane, theme_of(req))
       local rows = Line.items(input, text)
-      if #rows.items == 0 then return ui_html("") end
-      return ui_html(Html.raw(ListView.palette(rows.items, rows.query)))
+      if #rows.items == 0 then return ui_html(Html.escape("")) end
+      return ui_html(ListView.palette(rows.items, rows.query))
     end),
     -- The session list, and one session's detail: as fragments for htmx, as whole pages for a load.
     -- The palette's rows for `q` ([`cmd.cosmic.agent.web.palette`]): what the line's rows are drawn from, and what tests read.
@@ -190,7 +190,7 @@ function Commands.routes(s: Server): {Web.Route}
       local query, _ = req:query()
       local q = if query ~= nil then Url.query_first(query, "q") or "" else "" end
       local lane = lane_of(req) or root
-      return ui_html(Html.raw(ListView.palette(Palette.items(palette_input(s, req, q, lane, theme_of(req))), q)))
+      return ui_html(ListView.palette(Palette.items(palette_input(s, req, q, lane, theme_of(req))), q))
     end),
   }
 end

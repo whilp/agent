@@ -1,5 +1,6 @@
 --- The events of `cosmic agent serve`'s page ([`cmd.cosmic.agent.web.events`]): what a batch keeps, and what the summary says.
 
+local Html = require("cosmic.html")
 local Events = require("cmd.cosmic.agent.web.events")
 local Json = require("cosmic.json")
 
@@ -63,7 +64,7 @@ local function test_the_summary_gives_each_timing_its_middle_and_slow_end()
   assert(first.kind == "turn" and first.count == 100 and first.p50 == 50 and first.p95 == 95 and first.max == 100)
   assert(sum.counts[1]!.name == "button#send" and sum.counts[1]!.count == 2)
   assert(#sum.problems == 1 and sum.problems[1]!.name == "js")
-  local html = Events.html(sum)
+  local html = Html.raw(Events.html(sum))
   assert(html:find("p95 95 ms", 1, true) ~= nil and html:find("boom", 1, true) ~= nil)
 end
 
@@ -81,7 +82,7 @@ end
 local function test_the_text_of_an_event_is_escaped()
   local s = store()
   local _, _ = Events.ingest(s, batch({ { k = "error", n = "<b>x</b>" } }))
-  local html = Events.html(Events.summary(s))
+  local html = Html.raw(Events.html(Events.summary(s)))
   assert(html:find("<b>x</b>", 1, true) == nil and html:find("&lt;b&gt;", 1, true) ~= nil)
 end
 

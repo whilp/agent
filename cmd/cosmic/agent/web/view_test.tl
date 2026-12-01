@@ -608,18 +608,18 @@ end
 --- Functions you run in a row: the newest shows open; the ones before fold into one shut "Ran N actions" row.
 local function test_function_rows_in_a_row_fold_into_one_group()
   local state = View.new()
-  local one = Html.raw(LogView.fn_add(state, "connect", "<p>a</p>"))
+  local one = Html.raw(LogView.fn_add(state, "connect", Html.trust("<p>a</p>")))
   assert(one:find('<details class="msg fn runs by-user" id="fn-1" open>', 1, true) == 1, one)
-  local two = Html.raw(LogView.fn_add(state, "sessions", "<p>b</p>"))
+  local two = Html.raw(LogView.fn_add(state, "sessions", Html.trust("<p>b</p>")))
   assert(two:find('<details class="runs fns by-user" id="fg-2" hx-swap-oob="outerHTML:#fn-1">', 1, true) == 1, two)
   assert(two:find(">Ran 1 action<", 1, true) ~= nil and two:find('<details class="msg fn runs by-user"><summary>', 1, true) ~= nil, two)
   assert(two:find('id="fn-2" open', 1, true) ~= nil, two)
-  local three = Html.raw(LogView.fn_add(state, "usage", "<p>c</p>"))
+  local three = Html.raw(LogView.fn_add(state, "usage", Html.trust("<p>c</p>")))
   assert(three:find('hx-swap-oob="delete:#fn-2"', 1, true) ~= nil and three:find('hx-swap-oob="beforeend:#fg-2-body"', 1, true) ~= nil, three)
   assert(three:find('id="fg-2-sum" hx-swap-oob="outerHTML"', 1, true) ~= nil and three:find(">Ran 2 actions<", 1, true) ~= nil, three)
   -- A row of the session ends the run: the next function starts alone.
   LogView.render(state, '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"hm"}]}}')
-  local four = Html.raw(LogView.fn_add(state, "connect", "<p>d</p>"))
+  local four = Html.raw(LogView.fn_add(state, "connect", Html.trust("<p>d</p>")))
   assert(four:find("hx-swap-oob", 1, true) == nil and four:find('id="fn-4" open', 1, true) ~= nil, four)
 end
 
