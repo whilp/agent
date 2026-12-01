@@ -95,7 +95,7 @@ local record Serve
 
   --- The source of the page's files: the directory `dir` where given, else the ones the tool
   --- carries, else (a tool that carries none) `cmd/cosmic/static/agent` of the working directory.
-  assets: function(dir?: string): Assets.Source
+  assets: function(dir?: string, held?: Assets.Source): Assets.Source
 
   build: function(options: Serve.Options): Serve.Built
   --- The text of a message's content, its text blocks joined by a blank line: "" where it has none.
