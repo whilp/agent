@@ -78,7 +78,7 @@ local function test_the_page_is_sent_its_events_as_html()
     local first = ui_wrote(body, 5)
     assert(first:find('event: log\ndata: <div id="log" hx-swap-oob="innerHTML"></div>', 1, true) ~= nil, first)
     -- The parts around the log as they are now: the session's.
-    assert(first:find('<span id="session" hx%-swap%-oob="true"[^>]*><span class="sid">7</span></span>') ~= nil, first)
+    assert(first:find('<span id="session" hx%-swap%-oob="true"[^>]*><span class="sep">/</span><span class="sid">7</span></span>') ~= nil, first)
     -- Each prompt carries the time it came, which the page writes.
     assert(first:find('<div class="msg user" data%-turn="1"><time class="ts" datetime="%d%d%d%d%-%d%d%-%d%dT[%d:]+Z"></time>&lt;i&gt;hi&lt;/i&gt;</div>') ~= nil, first)
     assert(first:find("<strong>ok</strong>", 1, true) ~= nil and first:find('id="t-t1"', 1, true) ~= nil, first)
@@ -394,7 +394,7 @@ local function test_a_long_sessions_page_is_drawn_with_its_end_and_fetches_the_r
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     fx.built.feed('{"type":"session","id":4,"model":"m"}')
-    local page = get(client, "/").body
+    local page = get(client, "/s/4").body
     local log = assert(page:match('<div id="log" sse%-swap="log" hx%-swap="beforeend">(.-)</main>'), page:sub(1, 400))
     assert(#log <= Serve.TAIL + 4096, tostring(#log))
     assert(log:find(">answer 300<", 1, true) ~= nil and log:find(">answer 1<", 1, true) == nil, log:sub(1, 200))
@@ -443,7 +443,7 @@ local function test_shut_boxes_are_drawn_without_their_bodies_and_fetched_as_the
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     fx.built.feed('{"type":"session","id":4,"model":"m"}')
-    local page = get(client, "/").body
+    local page = get(client, "/s/4").body
     local log = assert(page:match('<div id="log" sse%-swap="log" hx%-swap="beforeend">(.-)</main>'), page:sub(1, 400))
     assert(log:find("line of output", 1, true) == nil, "the big output is left out")
     assert(log:find(">small<", 1, true) ~= nil, "the small output stays: " .. log)
@@ -479,7 +479,7 @@ local function test_a_page_loads_with_its_log_and_its_stream_does_not_send_it_ag
   Web.with_client(fx.built.app, function(client: Web.TestClient)
     signed_in(client)
     fx.built.feed('{"type":"session","id":4,"model":"m"}')
-    local page = get(client, "/").body
+    local page = get(client, "/s/4").body
     local log = assert(page:match('<div id="log" sse%-swap="log" hx%-swap="beforeend">(.-)</main>'), page)
     assert(log:find(">answer 1<", 1, true) ~= nil and log:find(">answer 3<", 1, true) ~= nil, log)
     local mark = assert(page:match('sse%-connect="/ui/events%?painted=([^"]+)"'), page)

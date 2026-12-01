@@ -22,6 +22,10 @@ const errors = [];
 p.on("pageerror", (e) => { errors.push(e.message); if (process.env.DBG) console.log("PAGEERROR", e.message, String(e.stack).slice(0, 600)); });
 p.on("console", (m) => { if (m.type() === "error" && !m.text().includes("ERR_INTERNET_DISCONNECTED") && !m.text().startsWith("htmx:sendAbort") && !m.text().startsWith("htmx:afterRequest")) errors.push(m.text()); });
 await p.goto(login);
+// "/" lists the projects; the first meta session has its own page, slot 1's.
+await p.goto(origin + "/slot/1");
+// Where slot 1 is now: a restart of the server may start a new meta session.
+const metaNow = async () => new URL((await p.request.get(origin + "/slot/1")).url()).pathname;
 await p.waitForSelector("#link.up", { state: "attached", timeout: 5000 });
 check(true, "the events connect");
 
@@ -39,7 +43,7 @@ check(true, "the events connect");
     };
     requestAnimationFrame(tick);
   });
-  await q.goto(origin + "/");
+  await q.goto(origin + "/slot/1");
   await q.waitForTimeout(2600);
   const opened = await q.evaluate(() => ({ frames: window.frames_, jump: document.getElementById("jump").hidden,
     cells: [...document.querySelectorAll("#log > .msg")].map((c) => c.textContent.trim()) }));
@@ -382,7 +386,7 @@ check(await p.locator("#log .tool.ok pre.out").count() === 1, "a kept session's 
 await shot(p, "3-desktop-session");
 await p.goBack();
 await p.waitForFunction(() => !document.getElementById("pastbar"), null, { timeout: 4000 });
-check(new URL(p.url()).pathname === "/" && await p.isVisible("#form"), "Back returns to the live session");
+check(new URL(p.url()).pathname === await metaNow() && await p.isVisible("#form"), "Back returns to the live session");
 await p.goto(origin + "/s/5");
 await p.waitForSelector("#pastbar .sid.ref >> text=/^home\\/\\d+$/");
 check(true, "a session's URL loads it directly");
@@ -400,7 +404,7 @@ check(atSession(p, 5), "/continue in the line opens it live");
 await p.waitForSelector("#link.up", { state: "attached", timeout: 10000 });
 await p.waitForFunction((n) => document.querySelectorAll("#log .msg").length >= n, earlier, { timeout: 5000 }).catch(() => {});
 check(await p.locator("#log .msg").count() >= earlier && earlier > 0, "a continued session shows its earlier messages");
-await p.goto(origin + "/");
+await p.goto(origin + "/slot/1");
 const missing = await p.request.get(origin + "/s/99");
 check(missing.status() === 404, "a missing session is a 404");
 
@@ -539,7 +543,7 @@ await phone.addCookies(await ctx.cookies());
 const m = await phone.newPage();
 m.on("pageerror", (e) => { errors.push(e.message); if (process.env.DBG) console.log("PAGEERROR(phone)", e.message, String(e.stack).slice(0, 600)); });
 m.on("console", (c) => { if (process.env.DBG && c.type() === "error") console.log("CONSOLE(phone)", c.text().slice(0, 300)); });
-await m.goto(origin + "/");
+await m.goto(origin + "/slot/1");
 await m.waitForSelector("#link.up", { state: "attached" });
 await m.waitForTimeout(400);
 const overflow = await m.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -592,7 +596,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
 // The balance loader sits in the stats button, which once targeted the log: it must swap only itself. It inherited the
 // log as its target, and every 2 minutes replaced the whole log with the balance (the page "went blank").
 {
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   await p.waitForTimeout(800);
   const before = await p.locator("#log > *").count();
@@ -607,7 +611,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
 // A secret: "/connect anthropic " locks the line for the key alone. The key is masked, never in a URL or the kept
 // draft, Enter saves it with /connect, and a reload shows what /connect printed (kept), never the key.
 {
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   const KEY = "sk-ant-playtest-0123456789";
   const urls = [];
@@ -647,7 +651,7 @@ check(manifest.icons.some((i) => i.sizes === "512x512" && i.type === "image/png"
 // A page out of step with the server (on neo the log went empty, and a turn's updates found none of their parts):
 // the page loads again by itself, and the log is whole.
 {
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   const quiet = errors.length;
   await p.waitForTimeout(3200); // past the replay as the stream opens
@@ -683,7 +687,7 @@ if (process.env.SERVE_MATCH) {
     await p.waitForFunction(() => !document.querySelector("#slash .item"), null, { timeout: 5000 }).catch(() => {});
   };
   const note = (text) => p.waitForFunction((t) => new RegExp(t, "i").test(document.getElementById("model-chip").textContent), text, { timeout: 8000 }).then(() => true, () => false);
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   await run("/new fix the bug", "New session");
   await p.waitForURL(/\/s\/([\w-]+\/)?\d+$/, { timeout: 8000 });
@@ -709,13 +713,13 @@ if (process.env.SERVE_MATCH) {
   check(switched && !notice.includes("not live"), "after a restart the child's page still switches the model" + (notice ? ` (notice: ${notice.trim()})` : ""));
   // Ctrl+2 goes to the lowest-numbered session but the meta session (#3, asleep, which wakes), Ctrl+1 back to the
   // meta session; a slot with no session leaves the page where it is.
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   await p.keyboard.press("Control+2");
   const two = await p.waitForURL((u) => ["/s/home/3", "/s/3"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
   check(two, "Ctrl+2 goes to the lowest-numbered other session");
   await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
-  check(/^home\/\d+$/.test((await p.textContent("#session .sid")) || ""), "the header names the session by its ref, as home/3");
+  check(/^\/home\/\d+(\s|$)/.test((await p.textContent("#session")).trim()), "the header names the session by its ref, as home/3");
   // Ctrl+] and Ctrl+[ step to the project's session after and before, in Ctrl+1..9's order; Ctrl+O goes back.
   await p.keyboard.press("Control+]");
   const after = await p.waitForURL((u) => ["/s/home/4", "/s/4"].includes(u.pathname), { timeout: 8000 }).then(() => true, () => false);
@@ -741,14 +745,15 @@ if (process.env.SERVE_MATCH) {
     document.querySelectorAll("#log .msg").length === 0, null, { timeout: 8000 }).then(() => true, () => false);
   check(cleared, "/clear empties the log");
   await shot(p, "clear");
-  const kept = (await p.textContent("#session .sid")) || "";
-  check(atSession(p, 3) && /^home\/\d+$/.test(kept), "/clear keeps the session's ref (" + kept + ")");
+  const kept = ((await p.textContent("#session")) || "").trim();
+  check(atSession(p, 3) && /^\/home\/\d+(\s|$)/.test(kept), "/clear keeps the session's ref (" + kept + ")");
   await p.reload();
   await p.waitForSelector("#link.up", { state: "attached" });
   await p.waitForTimeout(300);
   check(await p.locator("#log .msg").count() === 0, "a page loaded after /clear shows none of the old messages");
   await p.keyboard.press("Control+1");
-  const one = await p.waitForURL(origin + "/", { timeout: 8000 }).then(() => true, () => false);
+  const metaPath = await metaNow();
+  const one = await p.waitForURL(origin + metaPath, { timeout: 8000 }).then(() => true, () => false);
   check(one, "Ctrl+1 goes back to the meta session");
   await p.waitForSelector("#link.up", { state: "attached", timeout: 8000 }).catch(() => {});
   await p.waitForTimeout(300);
@@ -759,12 +764,12 @@ if (process.env.SERVE_MATCH) {
   check(stay.stayed && stay.top >= topBefore, "Ctrl+1 on the meta session stays: no reload, no scroll " + JSON.stringify({ ...stay, topBefore }));
   await p.keyboard.press("Control+9");
   await p.waitForTimeout(500);
-  check(new URL(p.url()).pathname === "/", "a slot with no session leaves the page where it is");
+  check(new URL(p.url()).pathname === await metaNow(), "a slot with no session leaves the page where it is");
   await p.keyboard.press("Meta+2");
   await p.waitForTimeout(500);
-  check(new URL(p.url()).pathname === "/", "⌘2 stays the browser's: the page does not go to a session");
+  check(new URL(p.url()).pathname === await metaNow(), "⌘2 stays the browser's: the page does not go to a session");
   // /tutorial: a child of role tutorial, begun by a "[begin]" the log does not show.
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   await run("/tutorial", "/tutorial");
   await p.waitForURL(/\/s\/([\w-]+\/)?\d+$/, { timeout: 8000 }).catch(() => {});
@@ -779,7 +784,7 @@ if (process.env.SERVE_MATCH) {
 
 // Pictures: a paste, a file chosen (shrunk before it goes), a chip's remove button, and a message of a picture alone.
 {
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached", timeout: 5000 });
   await p.waitForFunction(() => !document.querySelector("#actions #stop"), null, { timeout: 15000 }).catch(() => {});
   const make = (w, h) => p.evaluate(async ([w, h]) => {
@@ -840,7 +845,7 @@ if (process.env.SERVE_MATCH) {
 // Moves: keys between turns, the prompt menu, "/" in the composer, a fork, a picture pasted off the composer,
 // and a child's report as one line.
 {
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached", timeout: 5000 });
   const idle = () => p.waitForFunction(() => !document.querySelector("#actions #stop"), null, { timeout: 15000 }).catch(() => {});
   await idle();
@@ -1193,7 +1198,7 @@ if (process.env.SERVE_MATCH) {
   await p.waitForSelector("#link.up", { state: "attached", timeout: 5000 }).catch(() => {});
   check(await p.inputValue("#text") === "third question", "the fork's composer holds the prompt");
   await p.fill("#text", "");
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
 }
 
 // The pointer hides while typing and when idle, and comes back on movement.

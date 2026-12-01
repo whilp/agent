@@ -80,7 +80,7 @@ b, strong, th, h1, h2, h3, h4, h5, h6 { font-weight: 600; }
 /* header: one quiet line of mono facts; what does not fit is cut */
 header#top { padding: 0 16px; height: 40px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line-muted);
   white-space: nowrap; min-width: 0; font: var(--t-ui) var(--sans); }
-header#top strong { font-weight: 600; }
+header#top #home { font-weight: 600; color: var(--fg); text-decoration: none; }
 /* Chrome is not text: a drag or ⌘A takes only the transcript. */
 header#top, .bar, #jump, #notice, #chips { -webkit-user-select: none; user-select: none; }
 header#top > span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -393,7 +393,9 @@ body:has(#pastbar[data-model]) #live-chips, body:not(:has(#pastbar[data-model]))
 #stats { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 12px; padding: 4px 8px; color: var(--dim); font: var(--t-small) var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #stats[hidden], #stats > [hidden] { display: none; }
 /* Back to the project's own view, from a session's page; not on that view itself. */
-body:has(#past:not(:empty)) #back { display: none; }
+/* Back shows on a session's page (to its project) and on a project's session list (to the projects), not on the
+   projects or a kept session's view. */
+body:has(#past:not(:empty)):not(:has(#pastbar[data-list="1"])) #back { display: none; }
 /* No number to show (each indicator hidden by the server), or a kept session's page, whose context is not the live one's. */
 #stats:not(:has(> span:not([hidden]))) { display: none; }
 body:has(#pastbar[data-model]) :is(#st-ctx, #st-cache) { display: none; }
@@ -528,8 +530,19 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 /* a ref ("web/2") is a name of its own: no "#" */
 .sid.ref::before { content: none; }
 /* A session of a project other than the first: the project's name, quiet, ahead of its number. */
-#session .proj { color: var(--dim); margin-right: 6px; }
-#session .proj::after { content: " /"; }
+/* The project, a link back to its view, then the session's number in it. */
+#session .proj { color: var(--dim); text-decoration: none; }
+#session .proj:hover { color: var(--fg); }
+#session .sep { color: var(--dim); margin: 0 6px; }
+#session .sep + .sid::before { content: none; }
+/* "cosmic / project / session": the first "/" sits as close to "cosmic" as the others to their words. */
+header#top #home { margin-right: -14px; }
+@media (max-width: 600px) { header#top #home { margin-right: -10px; } }
+/* A project's session list: "cosmic / project", without its meta session. */
+body:has(#pastbar[data-list="1"]) header#top #session :is(.sid, .sname, .proj ~ .sep) { display: none; }
+#session .sname { margin-left: 4px; }
+/* The list of projects names no session: the header leaves the meta session it talks to out. */
+body:has(#pastbar[data-list="projects"]) header#top #session { display: none; }
 #link::before { width: 8px; height: 8px; }
 
 /* Notes that come one after another read as one block. */
@@ -586,7 +599,7 @@ header#top #meta { font-variant-numeric: tabular-nums; }
 @media (pointer: coarse), (hover: none), (max-width: 600px) {
   /* The header names the session, nothing else; the connection's dot only when it is not up. The context ring is in
      the composer bar, without the cache and budget figures. */
-  header#top #meta, header#top > strong, header#top #status, header#top #link.up { display: none; }
+  header#top #meta, header#top #status, header#top #link.up { display: none; }
   header#top #session { display: inline; font-size: var(--t-body); }
   #link { font-size: var(--t-body); } /* the session's size, so the dot sits on its letters */
   /* the composer: a rounded field on the page's ground, the home indicator's inset under it */

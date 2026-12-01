@@ -24,6 +24,9 @@ const boot = await browser.newContext();
 const bp = await boot.newPage();
 await bp.goto(login);
 const cookies = await boot.cookies();
+// "/" lists the projects; the first meta session has its own page, slot 1's.
+await bp.goto(origin + "/slot/1");
+const metaPath = new URL(bp.url()).pathname;
 
 const idle = (p) => p.waitForSelector("#stop", { state: "detached", timeout: 8000 });
 const send = async (p, text) => {
@@ -189,14 +192,14 @@ async function switchInPlace(p) {
     const t0 = Date.now();
     await p.locator("#slash .item", { hasText: named(row) }).first().tap();
     const ok = await p.waitForFunction(([path, sid]) => location.pathname === path && document.getElementById("link").className === "up" &&
-      (sid === "" || new RegExp(sid).test(document.getElementById("session").textContent.trim())), [path, sid === "" ? "" : "^" + sid.replace(/[/]/g, "\\/") + "(\\s|$)"], { timeout: 8000 }).then(() => true, () => false);
+      (sid === "" || new RegExp(sid).test(document.getElementById("session").textContent.trim())), [path, sid === "" ? "" : "^/?" + sid.replace(/[/]/g, "\\/") + "(\\s|$)"], { timeout: 8000 }).then(() => true, () => false);
     const was = ok ? "" : " " + JSON.stringify(await p.evaluate(() => [location.pathname, document.getElementById("link").className, document.getElementById("session").textContent.trim().slice(0, 30)]));
     check(ok && loads === 0, `/go ${words} switches to ${path} in place, with no page load (${Date.now() - t0} ms, ${loads} loads)${was}`);
   };
   await go("4", "home/4", "/s/home/4", "home/4");
   await send(p, "hello from four");
   check(await p.locator("#log .msg.user", { hasText: "hello from four" }).count() === 1, "after a switch the line talks to the session switched to");
-  await go("meta", "Meta", "/", "");
+  await go("meta", "Meta", metaPath, "");
   check(await p.locator("#log .msg.user", { hasText: "hello from four" }).count() === 0, "and back on the meta session its log is its own");
   p.off("load", count);
 }
@@ -210,7 +213,7 @@ async function portrait(name) {
   p.on("pageerror", (e) => { errors.push(name + ": " + e.message); if (process.env.DBG) console.log("PAGEERROR", e.message, e.stack); });
   const tag = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const shot = async (n) => { if (shots) await p.screenshot({ path: `${shots}/m-${tag}-${n}.png` }); };
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);
 
@@ -484,7 +487,7 @@ async function portrait(name) {
   await p.waitForURL((u) => u.pathname === to, { timeout: 5000 }).catch(() => {});
   check(new URL(p.url()).pathname === to, `a row goes to its session (${to})`);
   check(await p.evaluate(() => performance.getEntriesByType("navigation").length === 1 && !document.querySelector("#past .plist")), "in place, by htmx: the page did not load again");
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
 
   // "/go " lists the sessions in the line; their rows carry detail columns and wrap rather than cut off.
@@ -524,7 +527,7 @@ async function portrait(name) {
   await p.locator("#pastbar button.flat", { hasText: "Info" }).tap();
   await p.waitForSelector("#past .sinfo");
   check(true, "a kept session's Info link opens its detail");
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
 
   // The keyboard: the visual viewport shrinks; the composer must stay on screen, the header too.
@@ -626,7 +629,7 @@ async function landscape(name) {
   await ctx.addCookies(cookies);
   const p = await ctx.newPage();
   p.on("pageerror", (e) => { errors.push(name + ": " + e.message); if (process.env.DBG) console.log("PAGEERROR", e.message, e.stack); });
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   console.log(`-- ${name} ${dev.viewport.width}×${dev.viewport.height}`);
   const tag = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -644,7 +647,7 @@ async function landscape(name) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 700 } });
   await ctx.addCookies(cookies);
   const p = await ctx.newPage();
-  await p.goto(origin + "/");
+  await p.goto(origin + "/slot/1");
   await p.waitForSelector("#link.up", { state: "attached" });
   await tall(p, "#fn", "(narrow, no touch) the / button");
   await tall(p, "#send", "(narrow, no touch) Send");

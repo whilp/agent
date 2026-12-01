@@ -42,6 +42,8 @@ local record Page
     kept?: integer
     --- A kept session's bar, above its log, with its composer buttons ([`LogView.kept_bar`]).
     bar?: string
+    --- A kept session's context and cache meters ([`View.meter`]), in place of index.html's empty ones.
+    meter?: string
   end
   --- A choice of the reader's that a cookie keeps (/theme, /reveal, /clock, /times): the cookie's value for what was
   --- given (nil and why where it is none; "" lets the cookie go), and the detail of the event the page applies it on.
@@ -239,6 +241,11 @@ function Page.render(source: Assets.Source, name: string, content_type: string, 
         local _ = put('<span id="kept-chips" class="set"></span>', chips)
       end
       local _ = put('<div id="older"></div>', bar .. painted.older)
+      local meter = painted.meter
+      local m_from, m_to = data:find('<span id="st-ctx"', 1, true), data:find('<span id="st-budget"', 1, true)
+      if meter ~= nil and m_from ~= nil and m_to ~= nil and m_to > m_from then
+        data = data:sub(1, m_from - 1) .. meter:gsub(' hx%-swap%-oob="true"', "") .. data:sub(m_to)
+      end
       if painted.kept ~= nil then
         -- A kept session's page: no event stream (data-kept says whose it is).
         local _ = put('sse-connect="/ui/events"', 'data-kept="' .. tostring(painted.kept) .. '"')

@@ -464,6 +464,37 @@ local function test_the_session_list_is_escaped_and_says_its_facts()
   assert(Html.raw(ListView.sessions({}, "web")):find("no sessions yet", 1, true) ~= nil)
 end
 
+local function test_the_session_list_shows_a_row_by_its_number_alone()
+  local r: View.Row = { id = 9, title = "t", kind = "", state = "", started = "", model = "", messages = 0, cost = 0, context = 0,
+    first = "", can_continue = false, can_archive = false, here = false, ref = "web/2", number = 2 }
+  local list = Html.raw(ListView.grouped({ r }))
+  assert(list:find("<b>2</b> t", 1, true) ~= nil and list:find("web/2", 1, true) == nil, list)
+end
+
+local function test_the_project_list_groups_projects_as_the_sessions_are()
+  local now = 1795910400
+  local list = Html.raw(ListView.projects({
+    { id = 1, key = "home", name = "home", sessions = 3, here = false, working = 0, last = now - 120 },
+    { id = 2, key = "web", name = "web <ui>", sessions = 2, here = false, working = 1, last = now - 60 },
+    { id = 3, key = "old", name = "old", sessions = 0, here = false, archived = true },
+  }, now))
+  assert(list:find('<span class="where">Projects</span> <span class="dim">2 projects</span>', 1, true) ~= nil, list)
+  local working, idle, archived = list:find(">Working<", 1, true), list:find(">Idle<", 1, true), list:find('data-group="archived">', 1, true)
+  assert(working ~= nil and idle ~= nil and archived ~= nil and working < idle and idle < archived, list)
+  assert(list:find('href="/p/2" data-project="2"><span class="stitle"><b>web &lt;ui&gt;</b></span>', 1, true) ~= nil, list)
+  assert(list:find("2 sessions · 1 working · 1 min ago", 1, true) ~= nil or list:find("2 sessions · 1 working", 1, true) ~= nil, list)
+  assert(list:find('hx-get="/ui/projects"', 1, true) ~= nil, list)
+  assert(Html.raw(ListView.projects({})):find("no projects yet", 1, true) ~= nil)
+end
+
+local function test_the_session_header_splits_the_project_from_the_number()
+  local head = Html.raw(View.session_head(9, "web/2", "fix it", "web <ui>", 2))
+  assert(head:find('<a class="proj" href="/p/2" title="project web &lt;ui&gt;">web &lt;ui&gt;</a><span class="sep">/</span>', 1, true) ~= nil, head)
+  assert(head:find('<span class="sid ref" data-id="9">2</span> <span class="sname">fix it</span>', 1, true) ~= nil, head)
+  local bare = Html.raw(View.session_head(9, nil, "", ""))
+  assert(bare:find('<span class="sid">9</span></span>', 1, true) ~= nil and bare:find("proj", 1, true) == nil, bare)
+end
+
 local function test_the_session_list_puts_the_meta_on_top_then_working_idle_and_archived()
   local function row(id: integer, kind: string, state: string, last: integer, meta?: boolean): View.Row
     return { id = id, title = "s" .. tostring(id), kind = kind, state = state, started = "", model = "", messages = 0, cost = 0,
@@ -476,9 +507,9 @@ local function test_the_session_list_puts_the_meta_on_top_then_working_idle_and_
   local html = Html.raw(ListView.grouped(rows, now))
   local function at(text: string): integer return (assert(html:find(text, 1, true), text)) end
   -- The meta first, whatever its state; then the groups in order, each newest first.
-  assert(at("<b>web/1</b>") < at(">Working<") and at(">Working<") < at("<b>web/4</b>"), html)
-  assert(at("<b>web/4</b>") < at(">Idle<") and at(">Idle<") < at("<b>web/3</b>") and at("<b>web/3</b>") < at("<b>web/2</b>"), html)
-  assert(at("<b>web/2</b>") < at(">Archived<") and at("<b>web/6</b>") < at("<b>web/5</b>"), html)
+  assert(at("<b>1</b>") < at(">Working<") and at(">Working<") < at("<b>4</b>"), html)
+  assert(at("<b>4</b>") < at(">Idle<") and at(">Idle<") < at("<b>3</b>") and at("<b>3</b>") < at("<b>2</b>"), html)
+  assert(at("<b>2</b>") < at(">Archived<") and at("<b>6</b>") < at("<b>5</b>"), html)
   -- Counts, the archived group shut, and humanized facts.
   assert(html:find('<span class="gname">Idle</span> <span class="gcount">2</span>', 1, true) ~= nil, html)
   assert(html:find('<details class="sfold" data-group="idle" open><summary', 1, true) ~= nil, html)

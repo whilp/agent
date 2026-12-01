@@ -104,6 +104,8 @@ function App.build(options: Types.Options): Types.Built
   end)
   for _, one in ipairs(FILES) do
     local path, name, kind = one[1] or "", one[2] or "", one[3] or ""
+    -- "/" is the list of projects ([`cmd.cosmic.agent.web.nav`]).
+    if path == "/" then continue end
     routes[#routes + 1] = Web.get(path, function(req: Web.Request): Web.Response
       local query, _ = req:query()
       local want = if query ~= nil then Url.query_first(query, "v") else nil end

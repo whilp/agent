@@ -125,10 +125,9 @@ function Directory.new(src: Directory.Source, first_id: function(): integer, liv
     return found
   end
 
-  --- The page's address of session `id`: `/` for the server's first meta session, else `/s/` and its ref
-  --- (`/s/web/2`), or its id where it has none.
+  --- The page's address of session `id`: `/s/` and its ref (`/s/web/2`), or its id where it has none. `/` is the
+  --- list of projects, over the server's first meta session.
   local function url_of(id: integer): string
-    if id == first_id() then return "/" end
     local one = summary(id)
     if one ~= nil and one.ref ~= nil then return "/s/" .. assert(one.ref) end
     return "/s/" .. tostring(id)

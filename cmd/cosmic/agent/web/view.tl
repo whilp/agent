@@ -220,6 +220,12 @@ local record View
     sessions: integer
     --- Whether the page is in it.
     here: boolean
+    --- How many of its sessions are working now; nil where not counted.
+    working?: integer
+    --- When a session of it last moved (Unix seconds); nil for none.
+    last?: integer
+    --- Whether it is archived.
+    archived?: boolean
   end
 
   --- A state for a live session that has shown nothing yet.
@@ -291,9 +297,10 @@ local record View
   --- in a tag, an entity, a word (`a#1`), code, pre or another link is left as it is.
   link_sessions: function(html: string, known: function(id: integer): boolean, root: integer, refs?: View.Refs): string
   notice: function(text: string): Html.SafeHtml
-  --- The header's session (`#session`, out of band): its ref ("web/2", or its id where it has none), its name, and
-  --- its project's name as its title. `data-id` is its unique id, which the page's script names it by.
-  session_head: function(id: integer, ref?: string, name: string, project: string): Html.SafeHtml
+  --- The header's session (`#session`, out of band): its project's name, a link back to the project's view
+  --- (`/p/<p>`), apart from its number in the project ("2" of "web/2"; its id where it has no ref), then its name.
+  --- `data-id` is its unique id, which the page's script names it by.
+  session_head: function(id: integer, ref?: string, name: string, project: string, p?: integer): Html.SafeHtml
   --- What stands for a part of `bytes` too long to send.
   too_long: function(bytes: integer): Html.SafeHtml
   --- The log emptied: "Context cleared.", and where its earlier messages went (`into`, 0 for nowhere).
@@ -722,7 +729,7 @@ end
 local UNLINKED <const>: {string: boolean} = { code = true, pre = true, a = true, textarea = true, script = true,
   style = true, kbd = true }
 
-function View.link_sessions(html: string, known: function(id: integer): boolean, root: integer, refs?: View.Refs): string
+function View.link_sessions(html: string, known: function(id: integer): boolean, _root: integer, refs?: View.Refs): string
   local project = if refs ~= nil then refs.project else nil end
   local ref = if refs ~= nil then refs.ref else nil end
   local find = if refs ~= nil then refs.find else nil end
@@ -731,7 +738,7 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
     return html
   end
   local function sref_chip(id: integer, shown: string): string
-    local href = if id == root then "/" elseif refs ~= nil and refs.url ~= nil then refs.url(id) else "/s/" .. tostring(id) end
+    local href = if refs ~= nil and refs.url ~= nil then refs.url(id) else "/s/" .. tostring(id) end
     return Html.raw(Markup.html('<a class="sref" href="{{.href}}" title="session {{.shown}}">{{.shown}}</a>',
       { href = href, shown = shown }))
   end
@@ -806,7 +813,7 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
       local shown = if ref ~= nil then ref(id) else nil end
       local url = if refs ~= nil then refs.url else nil end
       tag = Html.raw(Markup.html('<a class="sref" href="{{.href}}" title="session {{.shown}}">',
-        { href = if id == root then "/" elseif url ~= nil then url(id) else "/s/" .. tostring(id) end,
+        { href = if url ~= nil then url(id) else "/s/" .. tostring(id) end,
           shown = shown or "#" .. tostring(id) }))
     end
     in_sid = tag:find('^<span class="sid') ~= nil
@@ -820,10 +827,14 @@ function View.link_sessions(html: string, known: function(id: integer): boolean,
   return table.concat(out)
 end
 
-function View.session_head(id: integer, ref?: string, name: string, project: string): Html.SafeHtml
-  return Markup.html('<span id="session" hx-swap-oob="true"{{with .project}} title="project {{.}}"{{end}} \z
-    data-id="{{.id}}">{{.sid}}{{with .name}} {{.}}{{end}}</span>',
-    { project = project, id = id, sid = sid_html(id, ref), name = name })
+function View.session_head(id: integer, ref?: string, name: string, project: string, p?: integer): Html.SafeHtml
+  local number = if ref ~= nil then ref:match("/(%d+)$") else nil end
+  local linked = project ~= "" and p ~= nil and p > 0
+  return Markup.html('<span id="session" hx-swap-oob="true" data-id="{{.id}}"><span class="sep">/</span>{{if .linked}}<a class="proj" \z
+    href="/p/{{.p}}" title="project {{.project}}">{{.project}}</a><span class="sep">/</span>{{end}}{{with .number}}<span class="sid ref" \z
+    data-id="{{$.id}}">{{.}}</span>{{else}}{{.sid}}{{end}}{{with .name}} <span class="sname">{{.}}</span>{{end}}</span>',
+    { project = project, p = p or 0, linked = linked, id = id, number = if linked then number else nil end,
+      sid = sid_html(id, ref), name = name })
 end
 
 function View.too_long(bytes: integer): Html.SafeHtml

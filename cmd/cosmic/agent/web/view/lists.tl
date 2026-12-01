@@ -35,6 +35,9 @@ local record ListView
   palette: function(items: {View.Item}, query: string): SafeHtml
   --- The group a query's first word names, and the rest of the query.
   scope: function(items: {View.Item}, query: string): View.Scope
+  --- The landing page's view: the projects, grouped Working, Idle and Archived (shut) as the sessions are, each a
+  --- link to its own view (`/p/<id>`).
+  projects: function(projects: {View.Project}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
   --- A project's view: a bar naming `project`, over its sessions grouped.
   sessions: function(rows: {View.Row}, project: string, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
   --- The sessions grouped: the meta session on top, then Working, Idle and Archived (shut).
@@ -394,7 +397,9 @@ local function grouped(rows: {View.Row}, now?: integer, zone?: Time.Zone, folds?
           hx-push-url="true" data-id="{{.id}}"><span class="stitle"><b>{{.ref}}</b> {{.title}}</span>\z
           <span class="smeta">{{.facts}}</span></a>',
           { kind = r.kind, state = if r.kind == "live" then r.state else "" end, meta = r.meta == true, here = r.here,
-            url = r.url or "/s/" .. tostring(r.id), id = r.id, ref = View.ref_of(r),
+            url = r.url or "/s/" .. tostring(r.id), id = r.id,
+            -- Its number alone: the list is of one project already ("2", not "web/2").
+            ref = if r.number ~= nil then tostring(r.number) else (View.ref_of(r):match("/(%d+)$") or View.ref_of(r)) end,
             title = if r.title ~= "" then r.title else "(no prompt)" end, facts = list_meta(r, at, zone) })
       end
       out[#out + 1] = Markup.html('<details class="sfold" data-group="{{.key}}"{{if .open}} open{{end}}>{{.head}}{{.links}}</details>',
@@ -422,6 +427,57 @@ function ListView.sessions(rows: {View.Row}, project: string, now?: integer, zon
     <span class="dim">{{.count}}</span></div><div class="plist" hx-get="/ui/sessions" hx-trigger="every 5s" hx-select=".plist" \z
     hx-swap="outerHTML" hx-disinherit="*">{{.list}}</div>',
     { project = project, count = String.counted(live, "session"), list = grouped(rows, now, zone, folds) })
+end
+
+--- What a row of the project list says under its name: how many sessions, how many work, when one last moved.
+local function project_facts(proj: View.Project, now: integer, zone?: Time.Zone): string
+  local bits: mut {string} = { String.counted(proj.sessions, "session") }
+  if (proj.working or 0) > 0 then bits[#bits + 1] = tostring(proj.working) .. " working" end
+  if proj.here then bits[#bits + 1] = "here" end
+  local last = proj.last
+  if last ~= nil and last > 0 and now > 0 then bits[#bits + 1] = View.ago_at(last, now, zone) end
+  return table.concat(bits, " · ")
+end
+
+function ListView.projects(projects: {View.Project}, now?: integer, zone?: Time.Zone, folds?: {string: boolean}): SafeHtml
+  local at = now or 0
+  local groups: mut {string: mut {View.Project}} = { Working = {}, Idle = {}, Archived = {} }
+  for _, proj in ipairs(projects) do
+    local name = if proj.archived == true then "Archived" elseif (proj.working or 0) > 0 then "Working" else "Idle" end
+    local g = groups[name]!
+    g[#g + 1] = proj
+  end
+  local out: mut {SafeHtml} = {}
+  local live = 0
+  for _, name in ipairs({ "Working", "Idle", "Archived" }) do
+    local list = groups[name]!
+    if name ~= "Archived" then live = live + #list end
+    table.sort(list, function(x: View.Project, y: View.Project): boolean
+      local a, b = x.last or 0, y.last or 0
+      if a ~= b then return a > b end
+      return x.id < y.id
+    end)
+    if #list > 0 then
+      local key = name:lower()
+      local left = if folds ~= nil then folds[key] else nil end
+      local open = if left ~= nil then left else name ~= "Archived" end
+      local links: mut {SafeHtml} = {}
+      for _, proj in ipairs(list) do
+        -- A plain link: the project's page is its meta session's, with its own event stream.
+        links[#links + 1] = Markup.html('<a class="srow prow{{if .here}} here{{end}}" href="/p/{{.id}}" data-project="{{.id}}">\z
+          <span class="stitle"><b>{{.name}}</b></span><span class="smeta">{{.facts}}</span></a>',
+          { here = proj.here, id = proj.id, name = proj.name, facts = project_facts(proj, at, zone) })
+      end
+      out[#out + 1] = Markup.html('<details class="sfold" data-group="{{.key}}"{{if .open}} open{{end}}>{{.head}}{{.links}}</details>',
+        { key = key, open = open, head = fold_head(name, #list, open), links = concat(links) })
+    end
+  end
+  -- It asks for itself again every few seconds, so a project whose session starts or stops working moves group.
+  return Markup.html('<div class="note" id="pastbar" data-list="projects"><span class="where">Projects</span> \z
+    <span class="dim">{{.count}}</span></div><div class="plist" hx-get="/ui/projects" hx-trigger="every 5s" hx-select=".plist" \z
+    hx-swap="outerHTML" hx-disinherit="*"><div class="flist slist">{{.groups}}{{if .none}}<div class="dim">no projects yet</div>\z
+    {{end}}</div></div>',
+    { count = String.counted(live, "project"), groups = concat(out), none = #projects == 0 })
 end
 
 --- A fact of a session's detail: its name, its words, and its exact value where the words round it.

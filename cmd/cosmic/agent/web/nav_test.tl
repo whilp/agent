@@ -102,9 +102,9 @@ local function test_a_kept_session_has_its_own_url()
     local view = get(client, "/s/4", { headers = { ["hx-request"] = "true", ["hx-target"] = "view" } })
     assert(view.body:find('id="pastbar"', 1, true) ~= nil, view.body)
     assert(get(client, "/s/5").status == 404 and get(client, "/s/x").status == 404)
-    -- The live session's URL is the page itself.
+    -- The meta session's URL is its own page; "/" lists the projects.
     local live = get(client, "/s/9")
-    assert(live.status == 303 or live.status == 302, tostring(live.status))
+    assert(live.status == 200, tostring(live.status))
     assert(get(client, "/ui/past/0").body == "")
   end)
 end
@@ -177,7 +177,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     assert(tree:find("Meta #7", 1, true) ~= nil and tree:find("#8 fix the bug", 1, true) ~= nil, tree)
     assert(tree:find('hx-get="/ui/go/8"', 1, true) ~= nil, tree)
     local go = get(client, "/ui/go/7", { headers = { ["hx-request"] = "true" } })
-    assert(moved_to(go) == "/", tostring(go.status))
+    assert(moved_to(go) == "/s/7", tostring(go.status))
     -- A session at work can be stopped from any page; an idle one is put to sleep from its own.
     local stops = get(client, "/ui/palette").body
     assert(stops:find("Stop every other session", 1, true) ~= nil, stops)
@@ -188,7 +188,7 @@ local function test_a_child_session_has_its_own_live_page_events_and_commands()
     assert(get(client, "/ui/palette", { headers = mine }).body:find("Put this session to sleep", 1, true) ~= nil)
     assert(get(client, "/ui/palette").body:find("Put this session to sleep", 1, true) == nil)
     local slept = ui_post(client, "/ui/do", { cmd = "sleep" }, mine)
-    assert(moved_to(slept) == "/" and closed == 1, slept.body)
+    assert(moved_to(slept) == "/s/7" and closed == 1, slept.body)
     lane.finish("done")
     assert(get(client, "/ui/events", { query = { s = "8" } }).status == 404)
     -- /tutorial starts a session of role tutorial, begun by "[begin]", and goes to it.
@@ -261,7 +261,7 @@ local function test_a_slot_goes_to_the_meta_session_then_the_lowest_numbered()
       if res.status == 204 then return "stay" end
       return res.headers["location"] or tostring(res.status)
     end
-    assert(slot(1) == "/" and slot(2) == "/s/3" and slot(3) == "/s/11" and slot(4) == "/s/15", slot(2) .. slot(3))
+    assert(slot(1) == "/s/7" and slot(2) == "/s/3" and slot(3) == "/s/11" and slot(4) == "/s/15", slot(2) .. slot(3))
     assert(slot(5) == "stay" and slot(0) == "stay")
     -- The slot of the page the keys were pressed on stays.
     local function from(n: integer, at: string): string
@@ -269,8 +269,8 @@ local function test_a_slot_goes_to_the_meta_session_then_the_lowest_numbered()
       if res.status == 204 then return "stay" end
       return res.headers["location"] or tostring(res.status)
     end
-    assert(from(1, "/") == "stay" and from(1, "/s/7") == "stay" and from(2, "/s/3") == "stay", from(1, "/"))
-    assert(from(1, "/s/3") == "/" and from(2, "/") == "/s/3" and from(3, "/s/3") == "/s/11")
+    assert(from(1, "/") == "/s/7" and from(1, "/s/7") == "stay" and from(2, "/s/3") == "stay", from(1, "/"))
+    assert(from(1, "/s/3") == "/s/7" and from(2, "/") == "/s/3" and from(3, "/s/3") == "/s/11")
   end)
 end
 
@@ -323,7 +323,7 @@ local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
     end
     assert(from(1, "/s/21") == "/s/20" and from(2, "/s/23") == "/s/21" and from(3, "/s/21") == "/s/23", from(1, "/s/21"))
     assert(from(4, "/s/21") == "stay" and from(1, "/s/20") == "stay" and from(2, "/s/21") == "stay")
-    assert(from(2, "/") == "/s/3" and from(3, "/") == "stay" and from(1, "/s/3") == "/")
+    assert(from(2, "/") == "/s/3" and from(3, "/") == "stay" and from(1, "/s/3") == "/s/7")
     -- The keys that step through the project's sessions go in Ctrl+1..9's order, wrapping round.
     local function step(way: string, at: string): string
       local res = get(client, "/step/" .. way .. "?at=" .. at)
@@ -332,7 +332,7 @@ local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
     end
     assert(step("after", "/s/20") == "/s/21" and step("after", "/s/21") == "/s/23" and step("after", "/s/23") == "/s/20")
     assert(step("before", "/s/20") == "/s/23" and step("before", "/s/21") == "/s/20" and step("after", "/") == "/s/3")
-    assert(step("before", "/s/3") == "/" and step("sideways", "/") == "404")
+    assert(step("before", "/s/3") == "/s/7" and step("sideways", "/") == "404")
     -- A project's page is its view, over its meta session's page: its sessions, the meta session on top.
     local view = get(client, "/p/2")
     assert(view.status == 200 and view.body:find('id="pastbar" data-list="1"', 1, true) ~= nil, view.body)
@@ -340,7 +340,18 @@ local function test_a_project_scopes_the_slots_the_lists_and_the_picker()
     assert(view.body:find('href="/s/3"', 1, true) == nil, view.body)
     assert(get(client, "/p/web").body:find('href="/s/20"', 1, true) ~= nil)
     local p1 = get(client, "/p/1").body
-    assert(p1:find(' meta" href="/"', 1, true) ~= nil, p1:match("<section id=\"past\">.-</section>"))
+    assert(p1:find(' meta" href="/s/7"', 1, true) ~= nil, p1:match("<section id=\"past\">.-</section>"))
+    -- The landing page lists the projects, each a link to its view; its refresh is the list alone.
+    local landing = get(client, "/").body
+    assert(landing:find('<span class="where">Projects</span>', 1, true) ~= nil, landing)
+    assert(landing:find('href="/p/1"', 1, true) ~= nil and landing:find('href="/p/2"', 1, true) ~= nil, landing)
+    local plist = get(client, "/ui/projects", { headers = { ["hx-request"] = "true" } }).body
+    assert(plist:find('class="plist"', 1, true) ~= nil and plist:find("<html", 1, true) == nil, plist)
+    -- Back from a project's view goes to the projects; from a session, to its project's view.
+    local function back(at: string): string?
+      return Testing.moved_to(get(client, "/ui/back", { headers = { ["hx-request"] = "true", ["hx-current-url"] = "http://127.0.0.1:8765" .. at } }))
+    end
+    assert(back("/p/2") == "/" and back("/s/21") == "/p/2", tostring(back("/p/2")) .. " " .. tostring(back("/s/21")))
     assert(get(client, "/p/nope").status == 404 and #made == 0)
     -- The view's page talks to the meta session: its address names it.
     local on_p2 = { headers = { ["hx-request"] = "true", ["hx-current-url"] = "http://127.0.0.1:8765/p/2" } }
@@ -390,7 +401,7 @@ local function test_a_session_reference_links_to_its_page()
   local function known(id: integer): boolean return id == 7 or id == 9 end
   local html = '<p>see #9, root #7 and #8; a#9 &#9; <code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>'
   local got = Serve.link_sessions(html, known, 7)
-  assert(got == '<p>see <a class="sref" href="/s/9" title="session #9">#9</a>, root <a class="sref" href="/" title="session #7">#7</a> ' ..
+  assert(got == '<p>see <a class="sref" href="/s/9" title="session #9">#9</a>, root <a class="sref" href="/s/7" title="session #7">#7</a> ' ..
       'and #8; a#9 &#9; <code>#9</code></p><a href="/x">#9</a><div id="#9">x</div>', got)
   assert(Serve.link_sessions("no refs", known, 7) == "no refs")
   assert(Serve.link_sessions("[child #9 · x] done", known, 7) == '[child <a class="sref" href="/s/9" title="session #9">#9</a> · x] done')
@@ -406,7 +417,7 @@ local function test_a_session_reference_links_to_its_page()
   }
   local chip = '<a class="sref" href="/s/9" title="session web/2">web/2</a>'
   local named = Serve.link_sessions('<p>web/2, home/1. #9 and <a href="9">#2</a>; web/5 src/web/2 web/2/x <code>web/2</code></p>', known, 7, refs)
-  assert(named == '<p>' .. chip .. ', <a class="sref" href="/" title="session home/1">home/1</a>. ' .. chip ..
+  assert(named == '<p>' .. chip .. ', <a class="sref" href="/s/7" title="session home/1">home/1</a>. ' .. chip ..
       ' and <a class="sref" href="/s/9" title="session web/2">#2</a>; web/5 src/web/2 web/2/x <code>web/2</code></p>', named)
   -- A proposal and a project are chips of their own kinds; a proposal's number is never a session's.
   local chips = Serve.link_sessions("[proposal #9] approved: made project 3, its meta session web/2; project 4", known, 7, refs)
@@ -462,7 +473,7 @@ local function test_a_kept_session_is_continued_and_archived()
     local went = ui_post(client, "/ui/do", { cmd = "continue", arg = "4" }, page)
     assert(moved_to(went) == "/s/4" and woken[1] == "4@0", went.body)
     local put = ui_post(client, "/ui/do", { cmd = "archive", arg = "4" }, page)
-    assert(moved_to(put) == "/" and archived[4] == true, put.body)
+    assert(moved_to(put) == "/s/7" and archived[4] == true, put.body)
     local back = ui_post(client, "/ui/do", { cmd = "continue", arg = "12" }, page)
     assert(moved_to(back) == "/s/12" and archived[12] == false and woken[2] == "12@0", back.body)
     assert(ui_post(client, "/ui/do", { cmd = "archive", arg = "7" }, page).headers["hx-retarget"] == "#notice")
@@ -559,7 +570,7 @@ local function test_a_session_is_named_by_itself_and_by_the_page()
     local res = get(client, "/ui/events", { query = { s = "8" }, stream = true })
     local body = assert(res.stream)
     local had = ui_wrote(body, 2)
-    assert(had:find('<span class="sid">8</span> counter</span>', 1, true) ~= nil, had)
+    assert(had:find('<span class="sid">8</span> <span class="sname">counter</span></span>', 1, true) ~= nil, had)
     assert(body:close())
     lane.feed('{"type":"name","id":8,"name":"lines <b>"}')
     local tree = get(client, "/ui/palette").body:gsub("</?b>", "")
@@ -572,7 +583,7 @@ local function test_a_session_is_named_by_itself_and_by_the_page()
     local again = get(client, "/ui/events", { stream = true })
     local root_body = assert(again.stream)
     local shown = ui_wrote(root_body, 2)
-    assert(shown:find('<span class="sid">7</span> tidy up', 1, true) ~= nil, shown)
+    assert(shown:find('<span class="sid">7</span> <span class="sname">tidy up</span>', 1, true) ~= nil, shown)
     assert(root_body:close())
   end)
 end
@@ -687,7 +698,7 @@ local function test_a_session_is_addressed_by_its_ref()
     assert(by_id.headers["location"] == "/s/home/2", tostring(by_id.headers["location"]))
     local by_ref = get(client, "/s/home/2")
     assert(by_ref.status == 200 and by_ref.body:find('<span class="sid ref" data-id="4">home/2</span>', 1, true) ~= nil, by_ref.body)
-    assert(get(client, "/s/home/1").headers["location"] == "/")
+    assert(get(client, "/s/home/1").status == 200)
     assert(get(client, "/slot/2").headers["location"] == "/s/home/2")
     -- The keys know the page they were pressed on by its ref.
     assert(get(client, "/slot/2", { query = { at = "/s/home/2" } }).status == 204)

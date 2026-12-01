@@ -197,6 +197,38 @@ function Nav.routes(s: Server): {Web.Route}
       ListView.folds(Cookies.parse(req:header("cookie"))["agent_folds"]))
   end
 
+  --- The landing page's view: every project, grouped as the sessions are ([`ListView.projects`]).
+  local function projects_view(req: Web.Request): Html.SafeHtml
+    -- Each project's live sessions, for how many work and when one last moved.
+    local working: mut {integer: integer} = {}
+    local last: mut {integer: integer} = {}
+    local all, _ = s.options.library.list()
+    for _, one in ipairs(all or {}) do
+      local p, at = one.project or HOME, one.last or 0
+      if at > (last[p] or 0) then last[p] = at end
+    end
+    for _, lane in ipairs(s.lanes) do
+      local id = lane.facts.session
+      local state = Lanes.state_of(lane)
+      if id > 0 and (state == "working" or state == "starting") then
+        local p = project_of(id)
+        working[p] = (working[p] or 0) + 1
+      end
+    end
+    local shown: mut {View.Project} = {}
+    for _, one in ipairs(dir.projects()) do
+      shown[#shown + 1] = { id = one.id, key = one.key, name = one.name, sessions = one.sessions, here = false,
+        working = working[one.id] or 0, last = last[one.id], archived = one.archived }
+    end
+    return ListView.projects(shown, Clock.now_ns() // 1000000000, zone_of(req),
+      ListView.folds(Cookies.parse(req:header("cookie"))["agent_folds"]))
+  end
+
+  --- The server's first meta session's own page, live: what `/` was before it listed the projects.
+  local function root_page(req: Web.Request): Web.Response
+    return page(files, "index.html", "text/html; charset=utf-8", nil, nil, prefs_of(req), nil, nil, first_paint())
+  end
+
   --- The page's project's view: a fragment for htmx (what the view asks for again every few seconds), else the whole page.
   local function list_sessions(req: Web.Request): Web.Response
     local html = project_view(req, request_project(req))
@@ -245,6 +277,16 @@ function Nav.routes(s: Server): {Web.Route}
   end
 
   return {
+    -- The landing page: the projects, over the first meta session's page, so the line talks to it. A whole page for
+    -- a load or htmx's swap of #view; the list alone for its own refresh (/ui/projects).
+    Web.get("/", function(req: Web.Request): Web.Response
+      return page(files, "index.html", "text/html; charset=utf-8", linked(projects_view(req)), nil, prefs_of(req))
+    end),
+    Web.get("/ui/projects", function(req: Web.Request): Web.Response
+      local html = projects_view(req)
+      if Htmx.partial(req) then return ui_html(html) end
+      return page(files, "index.html", "text/html; charset=utf-8", html, nil, prefs_of(req))
+    end),
     Web.get("/ui/sessions", list_sessions),
     Web.get("/list", list_sessions),
     Web.get("/ui/info/:id", function(req: Web.Request): Web.Response
@@ -265,8 +307,10 @@ function Nav.routes(s: Server): {Web.Route}
       end
       return Web.text("no such session\n", { status = 404 })
     end),
-    -- The composer bar's back button: to the project of the session the page shows, its own view.
+    -- The composer bar's back button: from a session, to its project's view; from a project's view, to the projects.
     Web.get("/ui/back", function(req: Web.Request): Web.Response
+      local at = (req:header("hx-current-url") or ""):gsub("^https?://[^/]+", ""):gsub("[?#].*$", "")
+      if at:match("^/p/") ~= nil or at == "/list" then return go_to(req, "/") end
       return go_to(req, "/p/" .. tostring(request_project(req)))
     end),
     Web.get("/ui/past/:id", function(req: Web.Request): Web.Response
@@ -291,7 +335,8 @@ function Nav.routes(s: Server): {Web.Route}
       local p = project_of(shown)
       local meta = meta_of(p)
       if n == 1 then
-        if meta == 0 or (at ~= nil and shown == meta) then
+        -- From the list of projects ("/"), the first meta session's own page.
+        if meta == 0 or (at ~= nil and at ~= "/" and shown == meta) then
           return Web.empty(204)
         end
         return go_to(req, url_of(meta))
@@ -361,7 +406,10 @@ function Nav.routes(s: Server): {Web.Route}
     Web.get("/s/:id", function(req: Web.Request): Web.Response
       local given = req.params["id"] or ""
       local n = id_of(given)
-      if n ~= nil and n == root.facts.session then return Web.redirect("/") end
+      if n ~= nil and n == root.facts.session and not Htmx.partial(req) and url_of(n) ~= "/s/" .. given then
+        return Web.redirect(url_of(n))
+      end
+      if n ~= nil and n == root.facts.session then return root_page(req) end
       -- A page loaded by its id goes to its address by ref, the one the page shows.
       if n ~= nil and not Htmx.partial(req) and url_of(n) ~= "/s/" .. given then
         return Web.redirect(url_of(n))
@@ -373,7 +421,7 @@ function Nav.routes(s: Server): {Web.Route}
       if id == nil then
         return show_session(req, (req.params["key"] or "") .. "/" .. (req.params["n"] or ""))
       end
-      if id == root.facts.session then return Web.redirect("/") end
+      if id == root.facts.session then return root_page(req) end
       return show_session(req, tostring(id))
     end),
   }

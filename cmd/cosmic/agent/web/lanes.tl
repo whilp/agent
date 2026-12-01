@@ -90,7 +90,8 @@ function Lanes.header_html(s: Server, lane: Lane): string
   local id = lane.facts.session
   if id <= 0 then return "" end
   local one = s.directory.summary(id)
-  return Html.raw(View.session_head(id, if one ~= nil then one.ref else nil end, lane.name, s.directory.project_name(s.directory.project_of(id))))
+  local p = s.directory.project_of(id)
+  return Html.raw(View.session_head(id, if one ~= nil then one.ref else nil end, lane.name, s.directory.project_name(p), p))
 end
 
 --- Shows a lane's header on its pages.
@@ -291,6 +292,11 @@ function Lanes.feed(s: Server, lane: Lane, line: string)
       -- A session that starts again has the name it was given before.
       local one = s.directory.summary(id)
       if one ~= nil and one.name ~= nil then lane.name = assert(one.name) end
+      -- Its context as it would be sent again, what its last request held, until its next request says.
+      if one ~= nil and one.context > 0 and lane.facts.context == 0 then
+        lane.facts.context = one.context
+        Lanes.publish(s, lane, { event = "log", data = Html.raw(View.meter(lane.view)) })
+      end
     end
     -- The header shows the session's number in its project, its project's name, and its own name.
     Lanes.header(s, lane)

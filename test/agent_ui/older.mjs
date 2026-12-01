@@ -29,13 +29,13 @@ p.on("request", (r) => { if (r.url().includes("/ui/older")) older.push(r.url());
 await p.goto(login);
 await p.waitForFunction(() => document.getElementById("link").className === "up", null, { timeout: 10000 });
 older.length = 0;
-await p.goto(origin + "/");
+await p.goto(origin + "/slot/1");
 await p.waitForFunction(() => document.getElementById("link").className === "up", null, { timeout: 10000 });
 const ff = await p.evaluate(() => window.firstFrame);
 check(ff && ff.shown && ff.end, `the first frame shows the log at its end (${JSON.stringify(ff)})`);
 await p.evaluate(() => { window.sameDocument = true; });
 
-const html = await (await ctx.request.get(origin + "/")).text();
+const html = await (await ctx.request.get(origin + "/slot/1")).text();
 check(html.length < 64 * 1024, `the page of a 400-prompt session is small (${Math.round(html.length / 1024)} KB)`);
 check(html.includes(">answer 400<") && !html.includes(">answer 1<"), "the page has the log's end, not its start");
 check(!html.includes("output 400\noutput 400"), "the page has no shut box's body");
