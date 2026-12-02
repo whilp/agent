@@ -289,7 +289,7 @@ end
 
 tasks["rename"] = function()
   local body = text_of("cosmic/agent/tools.tl")
-  if body:find("MAX_LINES", 1, true) ~= nil then hashed((body:gsub("MAX_LINES", "MOST_LINES"))) end
+  if body:find("MAX_REPLY", 1, true) ~= nil then hashed((body:gsub("MAX_REPLY", "MOST_REPLY"))) end
 end
 
 tasks["imports"] = function()

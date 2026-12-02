@@ -668,7 +668,7 @@ Agent.tasks = {
   },
   {
     name = "rename",
-    prompt = "In cosmic/agent/tools.tl, rename the constant MAX_LINES to MOST_LINES everywhere it appears, " ..
+    prompt = "In cosmic/agent/tools.tl, rename the constant MAX_REPLY to MOST_REPLY everywhere it appears, " ..
       "and change nothing else.",
     truth = "\"$tool\" - rename < \"$shared/truth.tl\"",
     check = "sha256sum cosmic/agent/tools.tl | cut -c1-64",
