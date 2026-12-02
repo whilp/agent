@@ -301,6 +301,13 @@ local record Host
     checks_why?: string
   end
 
+  --- How [`Host.grep`] reads its pattern: `re` a regular expression (RE2), `lua` a Lua pattern (`%d+`, `%(`), `plain` text.
+  enum Syntax
+    "re"
+    "lua"
+    "plain"
+  end
+
   --- A line [`Host.grep`] found ([`Shell.Hit`]).
   --- One replacement of [`Host.edit`]: `old`, which the file holds once, becomes `new`.
   type Replacement = Edit.Replacement
@@ -1289,19 +1296,35 @@ function Host.write(path: string, text: string | {string})
   end
 end
 
---- The lines of `paths` that hold `pattern`, a regular expression ([`cosmic.regex`]'s syntax, which is RE2's:
---- `\d`, `\bword\b`, `a|b`, `(?i)`), or plain text where `plain`, as `grep -nP` finds them: in the order of
---- `paths`, then of lines. A line is searched without its newline or a `\r` before it, so `^` and `$` hold at its
---- ends. Raises where a file cannot be read or the pattern is malformed.
-function Host.grep(pattern: string, paths: {string}, plain?: boolean): mut {Host.Hit}
-  if plain == true then
+--- The lines of `paths` that hold `pattern`, read by `syntax` ([`Host.Syntax`]; "re" unless given): a regular expression
+--- ([`cosmic.regex`]'s syntax, which is RE2's: `\d`, `\bword\b`, `a|b`, `(?i)`), "lua" a Lua pattern (`%d+`, `%(`), or
+--- "plain" text, as `grep -nP` finds them: in the order of `paths`, then of lines. A line is searched without its
+--- newline or a `\r` before it, so `^` and `$` hold at its ends. Raises where a file cannot be read or the pattern is
+--- malformed.
+function Host.grep(pattern: string, paths: {string}, syntax?: Host.Syntax): mut {Host.Hit}
+  if syntax == "plain" then
     local hits, why = Shell.grep(pattern, paths, true)
     if hits == nil then raise("grep", why) end
     return hits
   end
+  local out: mut {Host.Hit} = {}
+  if syntax == "lua" then
+    local checked, bad = pcall(function(): boolean
+      local _ = ("").find("", pattern)
+      return true
+    end)
+    if not checked then raise("grep", Failure.new(pattern .. ": " .. tostring(bad))) end
+    for _, path in ipairs(paths) do
+      local lines, why = Shell.lines(path)
+      if lines == nil then raise("grep", why) end
+      for i, held in ipairs(lines) do
+        if held:find(pattern) ~= nil then out[#out + 1] = { path = path, line = i, text = held } end
+      end
+    end
+    return out
+  end
   local compiled, bad = Regex.compile(pattern)
   if compiled == nil then raise("grep", Failure.new(pattern .. ": " .. tostring(bad))) end
-  local out: mut {Host.Hit} = {}
   for _, path in ipairs(paths) do
     local lines, why = Shell.lines(path)
     if lines == nil then raise("grep", why) end
@@ -1315,11 +1338,11 @@ end
 --- Like [`Host.grep`], with the `context` lines before and after each match too, each as a hit whose `context` is
 --- true. A line is listed once, where the contexts of two matches overlap; the lines come in the order of `paths`, then
 --- of lines. Raises as [`Host.grep`] does, and where `context` is below 0.
-function Host.grep_context(pattern: string, paths: {string}, context: integer, plain?: boolean): mut {Host.ContextHit}
+function Host.grep_context(pattern: string, paths: {string}, context: integer, syntax?: Host.Syntax): mut {Host.ContextHit}
   if context < 0 then error("host: grep_context: context below 0", 2) end
   local out: mut {Host.ContextHit} = {}
   for _, path in ipairs(paths) do
-    local found = Host.grep(pattern, { path }, plain)
+    local found = Host.grep(pattern, { path }, syntax)
     if #found > 0 then
       local matched: mut {integer: boolean} = {}
       for _, h in ipairs(found) do
