@@ -480,6 +480,14 @@ local function test_refusals(tmp: string)
   assert(strange == nil and tostring(strange_why):find("unheardof", 1, true) ~= nil, tostring(strange_why))
 end
 
+--- A `.git` directory with no HEAD is no repository, as for git: the error says so, not that a file of it is missing.
+local function test_an_empty_dot_git_is_no_repository(tmp: string)
+  local dir = tmp .. "/emptygit"
+  assert(Fs.mkdirs(dir .. "/.git"))
+  local repo, why = Git.open(dir, true)
+  assert(repo == nil and tostring(why):find("not inside a git worktree", 1, true) ~= nil, tostring(why))
+end
+
 --- The refusals a hostile worktree or repository meets: a path through
 --- a link, `.git` in another spelling, a linked `.gitmodules`, a HEAD
 --- that names a file outside refs/, and an identity that would forge a

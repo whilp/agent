@@ -4611,7 +4611,12 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
     if errno == sys.ENOENT or errno == sys.ENOTDIR then return false end
     return nil, Failure.system(errno, dot_git)
   end
-  if st.kind == "dir" then return dot_git end
+  if st.kind == "dir" then
+    -- As git does, take a directory with no HEAD for no repository (a sandbox makes an empty `.git` to guard the path).
+    local head, _, herrno = sys.stat(dot_git .. "/HEAD")
+    if head == nil and (herrno == sys.ENOENT or herrno == sys.ENOTDIR) then return false end
+    return dot_git
+  end
   local text, trouble = Fs.read(dot_git)
   if text == nil then return nil, trouble end
   local target = text:match("^gitdir: (.-)%s*$")
