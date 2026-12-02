@@ -4,7 +4,7 @@
 --- files, and runs programs where the session lets it, through the snippet's Host (`cosmic docs cosmic.agent.host`):
 --- one environment, not a tool for each thing.
 ---
----     run    code, timeout?, output_bytes?
+---     run    code, timeout?, output_bytes?, reply?
 ---       what it printed, its start and end past 4KB, and the JSON of
 ---       what it returned; a refused snippet's result is the checker's
 ---       lines; 120 seconds unless the model says, after which the
@@ -920,6 +920,7 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
   end
   local set = context.worker
   if set == nil then return fail("No worker runs snippets here") end
+  context.answered = nil
   local answer, run_why = Worker.run(set, code, { cwd = context.cwd, policy = context.policy, commands = context.commands,
     modules = context.modules,
     seconds = seconds or RUN_SECONDS, stopped = context.stopped, serve = served(context) })
@@ -1010,7 +1011,12 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
     r.raw = said
   end
   r.changes = changes_in(answer["changes"])
-  if answer["ok"] == true then r.answer = context.answered end
+  if answer["ok"] == true then
+    r.answer = context.answered
+    -- The input's `reply` is the answer where the snippet gave none by Host.reply and ran to its end.
+    local given = input["reply"]
+    if r.answer == nil and given is string and given:match("^%s*$") == nil then r.answer = given end
+  end
   return r
 end
 
@@ -1091,6 +1097,9 @@ local ALL <const>: {Tools.Tool} = {
           "worker ends"),
       output_bytes = integer_field("About the most bytes of output to show, " .. tostring(RUN_BYTES) ..
           " by default, 1024 to " .. tostring(RUN_MOST)),
+      reply = string_field("Your whole reply to the person, as plain text, where the snippet finishes the task and " ..
+          "you need not see its output first: if it runs to its end, the turn ends with this text and no request " ..
+          "follows. Leave it out where what you say depends on what the snippet prints, or where it may fail"),
     }, { "code" }),
     run = run,
   },

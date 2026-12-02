@@ -43,7 +43,8 @@ local function test_the_run_description_is_its_template_filled()
   assert(tool.description:find("-> {{path, line, text}}:", 1, true) ~= nil, tool.description)
   assert(tool.description:find("^Run a program in cosmic, ") ~= nil, tool.description)
   -- No line ending after the example's last line, as the words were before the template.
-  assert(tool.description:sub(-4) == " end", tool.description)
+  assert(tool.description:sub(-3) == "})\n" or tool.description:sub(-2) == "})", tool.description)
+  assert(tool.description:sub(-1) ~= "\n", tool.description)
 end
 
 --- The evals' ablation takes a bullet out of the run text by its start, and says which prefixes started none.
