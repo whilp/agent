@@ -1,4 +1,4 @@
---- The right answers of the eval tasks that count, list or hash the cosmic tree, from cosmic's own stdlib alone: no
+--- The right answers of the eval tasks that count, list or hash the shop project (testdata/projects/shop), from cosmic's own stdlib alone: no
 --- shell, awk, sed or jq. `truth.tl NAME [DATA]` runs from the root of the tree and prints what the task wants, with
 --- the same lines the pipelines it replaces printed. `DATA` is the file the MCP and web tasks serve, as tab-separated
 --- lines.
@@ -50,7 +50,7 @@ local function sources(root: string, deep: boolean): {string}
   local out: mut {string} = {}
   for _, path in ipairs(assert(Fs.walk(root))) do
     if path:match("%.tl$") ~= nil and (deep or path:find("/", 1, true) == nil) then
-      out[#out + 1] = root .. "/" .. path
+      out[#out + 1] = (if root == "." then "" else root .. "/" end) .. path
     end
   end
   return out
@@ -100,10 +100,10 @@ local function count_lines(text: string): integer
   return n
 end
 
---- The distinct `require("cosmic.<...>")` module names of a text, or all of them with their repeats.
+--- The distinct `require("<...>")` module names of a text, or all of them with their repeats.
 local function required(text: string): {string}
   local out: mut {string} = {}
-  for name in text:gmatch('require%("(cosmic%.[^"]*)"%)') do
+  for name in text:gmatch('require%("([^"]*)"%)') do
     out[#out + 1] = name
   end
   return out
@@ -165,14 +165,14 @@ local tasks: mut {string: function(string?)} = {}
 
 tasks["largest"] = function()
   local rows: mut {Row} = {}
-  for _, path in ipairs(sources("cosmic", true)) do
+  for _, path in ipairs(sources(".", true)) do
     rows[#rows + 1] = { n = count_lines(text_of(path)), name = path }
   end
   show(ranked(rows, 5))
 end
 
 tasks["todos"] = function()
-  for _, path in ipairs(sources("cosmic", true)) do
+  for _, path in ipairs(sources(".", true)) do
     for number, line in ipairs(lines_of(text_of(path))) do
       if line:find("TODO", 1, true) ~= nil then print(path .. ":" .. tostring(number)) end
     end
@@ -181,7 +181,7 @@ end
 
 tasks["requires"] = function()
   local rows: mut {Row} = {}
-  for _, path in ipairs(only(sources("cosmic/agent", true), plain)) do
+  for _, path in ipairs(only(sources("lib", true), plain)) do
     rows[#rows + 1] = { n = #distinct(required(text_of(path))), name = path }
   end
   show(ranked(rows, 3))
@@ -189,7 +189,7 @@ end
 
 tasks["tests"] = function()
   local rows: mut {Row} = {}
-  for _, path in ipairs(only(sources("cosmic/agent", true), is_test)) do
+  for _, path in ipairs(only(sources("lib", true), is_test)) do
     local n = 0
     for _, line in ipairs(lines_of(text_of(path))) do
       if line:sub(1, 20) == "local function test_" then n = n + 1 end
@@ -207,7 +207,7 @@ tasks["tests"] = function()
 end
 
 tasks["undocumented"] = function()
-  for _, path in ipairs(only(sources("cosmic/agent", true), plain)) do
+  for _, path in ipairs(only(sources("lib", true), plain)) do
     for _, found in ipairs(undocumented_of(text_of(path))) do
       print(path .. ":" .. tostring(found.line) .. " " .. found.name)
     end
@@ -215,28 +215,28 @@ tasks["undocumented"] = function()
 end
 
 tasks["fan-in"] = function()
-  local files = sources("cosmic", true)
+  local files = sources(".", true)
   local texts: mut {string: string} = {}
   for _, path in ipairs(files) do
     texts[path] = text_of(path)
   end
   local rows: mut {Row} = {}
-  for _, own in ipairs(only(sources("cosmic", false), plain)) do
+  for _, own in ipairs(only(sources("lib", false), plain)) do
     local module = own:match("([^/]*)%.tl$") or ""
-    local needle = 'require("cosmic.' .. module .. '")'
+    local needle = 'require("lib.' .. module .. '")'
     local n = 0
     for _, path in ipairs(files) do
       if path ~= own and (texts[path] or ""):find(needle, 1, true) ~= nil then n = n + 1 end
     end
-    rows[#rows + 1] = { n = n, name = "cosmic." .. module }
+    rows[#rows + 1] = { n = n, name = "lib." .. module }
   end
   show(ranked(rows, 10))
 end
 
 tasks["two-hop"] = function()
   local rows: mut {Row} = {}
-  for _, module in ipairs(distinct(required(text_of("cosmic/agent/init.tl")))) do
-    local base = "cosmic/" .. module:sub(#"cosmic." + 1):gsub("%.", "/")
+  for _, module in ipairs(distinct(required(text_of("lib/init.tl")))) do
+    local base = (module:gsub("%.", "/"))
     local path = base .. ".tl"
     local found, _ = Fs.stat(path)
     if found == nil then path = base .. "/init.tl" end
@@ -247,10 +247,10 @@ end
 
 tasks["rename-many"] = function()
   local text: mut {string} = {}
-  for _, path in ipairs(sources("cosmic", true)) do
+  for _, path in ipairs(sources(".", true)) do
     local body = text_of(path)
-    if word(body, "MAX_BYTES") then
-      text[#text + 1] = path .. "\n" .. replaced(body, "MAX_BYTES", "BYTES_MOST")
+    if word(body, "MAX_ROWS") then
+      text[#text + 1] = path .. "\n" .. replaced(body, "MAX_ROWS", "ROWS_MOST")
     end
   end
   if #text > 0 then hashed(table.concat(text)) end
@@ -260,8 +260,8 @@ tasks["sqlite"] = function()
   print("SQLite format 3")
   local files: mut {string: integer} = {}
   local lines: mut {string: integer} = {}
-  for _, path in ipairs(sources("cosmic", true)) do
-    local directory = path:match("^(.*)/[^/]*$") or path
+  for _, path in ipairs(sources(".", true)) do
+    local directory = path:match("^(.*)/[^/]*$") or "."
     files[directory] = (files[directory] or 0) + 1
     lines[directory] = (lines[directory] or 0) + count_lines(text_of(path))
   end
@@ -288,13 +288,13 @@ tasks["hashes"] = function()
 end
 
 tasks["rename"] = function()
-  local body = text_of("cosmic/agent/tools.tl")
-  if body:find("MAX_REPLY", 1, true) ~= nil then hashed((body:gsub("MAX_REPLY", "MOST_REPLY"))) end
+  local body = text_of("lib/limit.tl")
+  if body:find("MAX_BYTES", 1, true) ~= nil then hashed((body:gsub("MAX_BYTES", "MOST_BYTES"))) end
 end
 
 tasks["imports"] = function()
   local names: mut {string} = {}
-  for _, path in ipairs(sources("cosmic/agent", true)) do
+  for _, path in ipairs(sources("lib", true)) do
     for _, name in ipairs(required(text_of(path))) do
       names[#names + 1] = name
     end
@@ -303,7 +303,7 @@ tasks["imports"] = function()
 end
 
 tasks["header"] = function()
-  local body = text_of("cosmic/agent/tools.tl")
+  local body = text_of("lib/parse.tl")
   if body:sub(1, 3) ~= "---" then return end
   local out: mut {string} = {}
   local heading = true
@@ -311,7 +311,7 @@ tasks["header"] = function()
     if heading and line:sub(1, 3) == "---" then
       -- dropped
     else
-      if heading then out[#out + 1] = "--- The tools of cosmic agent." end
+      if heading then out[#out + 1] = "--- The back office's parse rules." end
       heading = false
       out[#out + 1] = line
     end
@@ -384,7 +384,7 @@ tasks["earlier-log"] = function(data: string?)
 end
 
 tasks["docedit"] = function()
-  local body = text_of("cosmic/compress.tl")
+  local body = text_of("lib/queue.tl")
   local out: mut {string} = {}
   local previous = ""
   local n = 0
@@ -415,7 +415,7 @@ tasks["json-legs"] = function()
 end
 
 tasks["error-lines"] = function()
-  for _, path in ipairs(only(sources("cosmic/agent", false), plain)) do
+  for _, path in ipairs(only(sources("lib", false), plain)) do
     for number, line in ipairs(lines_of(text_of(path))) do
       if line:find("error(", 1, true) ~= nil then print(path .. ":" .. tostring(number)) end
     end
@@ -424,7 +424,7 @@ end
 
 tasks["append-many"] = function()
   local text: mut {string} = {}
-  for _, path in ipairs(only(sources("cosmic/agent", false), plain)) do
+  for _, path in ipairs(only(sources("lib", false), plain)) do
     text[#text + 1] = path .. "\n" .. text_of(path) .. "-- end\n"
   end
   hashed(table.concat(text))
@@ -432,13 +432,13 @@ end
 
 tasks["tested-modules"] = function()
   local tests: mut {string} = {}
-  for _, path in ipairs(assert(Fs.walk("cosmic/agent"))) do
+  for _, path in ipairs(assert(Fs.walk("lib"))) do
     if path:find("/", 1, true) == nil and is_test(path) then
-      tests[#tests + 1] = text_of("cosmic/agent/" .. path)
+      tests[#tests + 1] = text_of("lib/" .. path)
     end
   end
   local rows: mut {Row} = {}
-  for _, module in ipairs(distinct(required(text_of("cosmic/agent/host.tl")))) do
+  for _, module in ipairs(distinct(required(text_of("lib/host.tl")))) do
     local needle = 'require("' .. module .. '")'
     local n = 0
     for _, body in ipairs(tests) do
@@ -461,7 +461,7 @@ end
 
 tasks["longest-lines"] = function()
   local rows: mut {Row} = {}
-  for _, path in ipairs(only(sources("cosmic/agent", false), plain)) do
+  for _, path in ipairs(only(sources("lib", false), plain)) do
     local longest = 0
     for _, line in ipairs(lines_of(text_of(path))) do
       if #line > longest then longest = #line end
@@ -474,10 +474,10 @@ end
 tasks["rename-shared"] = function()
   local text: mut {string} = {}
   local found = false
-  for _, path in ipairs(sources("cosmic", true)) do
+  for _, path in ipairs(sources(".", true)) do
     local body = text_of(path)
-    if body:find("Cookies.format", 1, true) ~= nil then found = true end
-    text[#text + 1] = path .. "\n" .. (body:gsub("Cookies%.format%f[^%w_]", "Cookies.render"))
+    if body:find("Text.pad_left", 1, true) ~= nil then found = true end
+    text[#text + 1] = path .. "\n" .. (body:gsub("Text%.pad_left%f[^%w_]", "Text.left_pad"))
   end
   if found then hashed(table.concat(text)) end
 end
@@ -499,10 +499,12 @@ end
 
 tasks["write-dirs"] = function()
   local rows: mut {Row} = {}
-  for _, name in ipairs(assert(Fs.list("cosmic"))) do
-    local path = "cosmic/" .. name
+  for _, name in ipairs(assert(Fs.list("."))) do
+    local path = "./" .. name
     local status = assert(Fs.stat(path))
-    if status.kind == "dir" then rows[#rows + 1] = { n = #sources(path, true), name = path } end
+    if status.kind == "dir" and name:sub(1, 1) ~= "." then
+      rows[#rows + 1] = { n = #sources(path, true), name = path }
+    end
   end
   show(ranked(rows))
 end

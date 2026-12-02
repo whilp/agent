@@ -3,7 +3,7 @@
   "follow_up": "Write to answer.txt, for each component, how many lines of that log have level ERROR, as `count component`, such as `3 mailer`, one a line, most first, ties by component.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - earlier-log \"$DATA\" < \"$SHARED/truth.tl\"",
-  "fixture": "../../../testdata/projects/kit",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

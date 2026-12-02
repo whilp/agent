@@ -1,0 +1,46 @@
+--- The back office of the shop: every rule of lib, applied to one amount.
+
+local Parse = require("lib.parse")
+local Queue = require("lib.queue")
+local Cache = require("lib.cache")
+local Route = require("lib.route")
+local Limit = require("lib.limit")
+local Token = require("lib.token")
+local Scan = require("lib.scan")
+local Store = require("lib.store")
+local Merge = require("lib.merge")
+local Frame = require("lib.frame")
+local Stat = require("lib.stat")
+local Plan = require("lib.plan")
+local Host = require("lib.host")
+
+--- The text of every rule applied to `n`.
+return function(n: integer): {string}
+  local out: mut {string} = {}
+  out[#out + 1] = Parse.run(n)
+  out[#out + 1] = tostring(Queue.rule2(n))
+  out[#out + 1] = Queue.run(n)
+  out[#out + 1] = tostring(Cache.rule2(n))
+  out[#out + 1] = tostring(Cache.rule3(n))
+  out[#out + 1] = Cache.run(n)
+  out[#out + 1] = Route.run(n)
+  out[#out + 1] = tostring(Limit.rule2(n))
+  out[#out + 1] = Limit.run(n)
+  out[#out + 1] = tostring(Token.rule2(n))
+  out[#out + 1] = tostring(Token.rule3(n))
+  out[#out + 1] = Token.run(n)
+  out[#out + 1] = Scan.run(n)
+  out[#out + 1] = tostring(Store.rule2(n))
+  out[#out + 1] = Store.run(n)
+  out[#out + 1] = tostring(Merge.rule2(n))
+  out[#out + 1] = tostring(Merge.rule3(n))
+  out[#out + 1] = Merge.run(n)
+  out[#out + 1] = Frame.run(n)
+  out[#out + 1] = tostring(Stat.rule2(n))
+  out[#out + 1] = Stat.run(n)
+  out[#out + 1] = tostring(Plan.rule2(n))
+  out[#out + 1] = tostring(Plan.rule3(n))
+  out[#out + 1] = Plan.run(n)
+  out[#out + 1] = Host.run(n)
+  return out
+end

@@ -1,8 +1,8 @@
 {
-  "prompt": "Take each distinct module cosmic/agent/host.tl names as `require(\"cosmic.<...>\")`. For each, count the _test.tl files directly in cosmic/agent/ that hold the text `require(\"<the module>\")`. Write to answer.txt `count module` for each module with a count of 1 or more, such as `3 cosmic.x`, most first, ties by name.",
+  "prompt": "Take each distinct module lib/host.tl names as `require(\"<...>\")`. For each, count the _test.tl files directly in lib/ that hold the text `require(\"<the module>\")`. Write to answer.txt `count module` for each module with a count of 1 or more, such as `3 lib.x`, most first, ties by name.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - tested-modules < \"$SHARED/truth.tl\"",
-  "fixture": "../../../testdata/projects/kit",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

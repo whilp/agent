@@ -1,8 +1,8 @@
 {
-  "prompt": "Rename the constant MAX_BYTES to BYTES_MOST in every .tl file under cosmic/ that has it, everywhere it appears as a whole word, and change nothing else.",
-  "check": "for f in $(grep -rlw --include='*.tl' 'BYTES_MOST' cosmic | LC_ALL=C sort); do echo \"$f\"; cat \"$f\"; done | sha256sum | cut -c1-64",
+  "prompt": "Rename the constant MAX_ROWS to ROWS_MOST in every .tl file of this tree that has it, everywhere it appears as a whole word, and change nothing else.",
+  "check": "for f in $(grep -rlw --include='*.tl' 'ROWS_MOST' . | sed 's#^\\./##' | LC_ALL=C sort); do echo \"$f\"; cat \"$f\"; done | sha256sum | cut -c1-64",
   "truth": "\"$TOOL\" - rename-many < \"$SHARED/truth.tl\"",
-  "fixture": "../../../testdata/projects/kit",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "SHARED": "../../testdata/files/truth"
   }

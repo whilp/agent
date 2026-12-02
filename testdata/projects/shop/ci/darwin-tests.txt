@@ -1,0 +1,12 @@
+# The test modules that need the real clock, one a line.
+# Comments start with a hash.
+
+lib/parse_test.tl
+lib/queue_test.tl
+lib/cache_test.tl
+
+lib/route_test.tl
+lib/limit_test.tl
+cmd/receipt/clock_test.tl
+cmd/receipt/menu_test.tl
+units/money_test.tl

@@ -2,7 +2,7 @@
   "prompt": "Write top.tl in this directory: a cosmic program (Teal, checked) that takes the path of a text file as its first argument and prints the five most frequent words, a word being a run of the letters a to z once lowercased, as `count word`, such as `12 the`, most first, ties by word. It must pass `cosmic --standalone --check top.tl`.",
   "check": "cat doc/guides/*.md > all.txt; $TOOL --standalone --check top.tl > /dev/null 2>&1 && $TOOL --standalone top.tl all.txt",
   "truth": "\"$TOOL\" - write-wordfreq < \"$SHARED/truth.tl\"",
-  "fixture": "../../../testdata/projects/kit",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "SHARED": "../../testdata/files/truth"
   }

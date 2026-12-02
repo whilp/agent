@@ -1,8 +1,8 @@
 {
-  "prompt": "Make files.db, a SQLite database with a table files(dir text, path text, lines integer): one row for each .tl file under cosmic/, `lines` as `wc -l` counts them and `dir` the path's directory (cosmic, or cosmic/x/y). Then, with SQL on it, write to answer.txt one `dir count lines` per line, the files and lines of each dir, such as `cosmic/x 4 812`: the ten dirs of the most lines, most first, ties by dir.",
+  "prompt": "Make files.db, a SQLite database with a table files(dir text, path text, lines integer): one row for each .tl file in this tree, `path` from this directory with no leading `./`, `lines` as `wc -l` counts them and `dir` the path's directory (`.` for a file in this directory, or lib, or cmd/receipt). Then, with SQL on it, write to answer.txt one `dir count lines` per line, the files and lines of each dir, such as `lib 4 812`: the ten dirs of the most lines (all of them where there are fewer), most first, ties by dir.",
   "check": "head -c 15 files.db; echo; cat answer.txt",
   "truth": "\"$TOOL\" - sqlite < \"$SHARED/truth.tl\"",
-  "fixture": "../../../testdata/projects/kit",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "SHARED": "../../testdata/files/truth"
   }

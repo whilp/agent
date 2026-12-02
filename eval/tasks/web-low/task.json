@@ -2,7 +2,7 @@
   "prompt": "The inventory web API at {url} answers GET /items?page=N, from page 1, with JSON: `items`, each with id, name, category, price_cents and stock, and `next`, the page after it, which the last page has not. Write to answer.txt each item whose stock is below 3, as `id stock`, such as `i9999 2`, one a line, sorted by id.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - web-low \"$DATA\" < \"$SHARED/truth.tl\"",
-  "fixture": "../../../testdata/projects/kit",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

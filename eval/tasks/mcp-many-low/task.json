@@ -2,7 +2,7 @@
   "prompt": "Write to answer.txt each item of the warehouse whose stock is below 3, as `id stock`, such as `i9999 2`, one a line, sorted by id.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - mcp-many-low \"$DATA\" < \"$SHARED/truth.tl\"",
-  "fixture": "../../../testdata/projects/kit",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },
