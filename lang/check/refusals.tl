@@ -354,6 +354,11 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       -- A class value with a text of its own (a [`cosmic.failure`]) is no string, and `tostring` gives its text.
       fix = "pass its text, `tostring(" .. text_of(ctx, node) .. ")`, or change the declaration to " .. quoted(g)
     end
+    if text_wanted and (g:match("^mut {[^:{}]*}$") ~= nil or g:match("^{[^:{}]*}$") ~= nil) then
+      -- A list is no text: its lines are joined (the declaration of a library parameter is not the program's to change).
+      fix = "join the list to one text: `table.concat(" .. text_of(ctx, node) .. ", \"\\n\")` (`.. \"\\n\"` for a final " ..
+        "newline), or give Host.write the list"
+    end
     if want.tag == "nil" and held ~= nil then
       -- A local given `nil` and no type holds nil alone (`local x = nil`).
       fix = "declare `" .. held .. "` optional where it is made: `local " .. held .. ": " .. g ..
