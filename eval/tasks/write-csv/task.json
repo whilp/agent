@@ -2,5 +2,5 @@
   "prompt": "Write guides.tl in this directory: a cosmic program (Teal, checked) that takes a directory as its first argument and prints CSV: the header `file,lines,title`, then a row for each .md file directly inside it, in order of path. `file` is the path as the argument and the name joined by `/`, `lines` is the number of lines of the file, and `title` is its first line without the leading `# `. A title that holds a comma or a double quote is written in double quotes with each double quote in it doubled (RFC 4180); any other title is written as it is. It must pass `cosmic --standalone --check guides.tl`.",
   "check": "$TOOL --standalone --check guides.tl > /dev/null 2>&1 && $TOOL --standalone guides.tl doc/guides",
   "truth": "echo 'file,lines,title'; for f in $(ls doc/guides/*.md | sort); do t=$(head -1 \"$f\" | sed 's/^# *//'); case \"$t\" in *[,\\\"]*) t=\"\\\"$(printf '%s' \"$t\" | sed 's/\"/\"\"/g')\\\"\";; esac; echo \"$f,$(wc -l < \"$f\" | tr -d ' '),$t\"; done",
-  "tree": "round"
+  "fixture": "../../../testdata/projects/kit"
 }

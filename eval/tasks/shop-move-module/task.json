@@ -2,6 +2,6 @@
   "prompt": "Move the module money.tl to units/money.tl, and its tests money_test.tl to units/money_test.tl, and make every file that requires it require it at its new place. Change nothing else. The tree must still build, its tests pass, and `cosmic cmd/receipt/main.tl` print what it did.",
   "check": "if [ -f units/money.tl ] && [ -f units/money_test.tl ] && [ ! -e money.tl ] && [ ! -e money_test.tl ]; then echo moved; else echo 'not moved'; fi; grep -rl --include='*.tl' 'require(\"money\")' . | wc -l; if $TOOL fix --check . > /dev/null 2>&1; then echo checks; else echo refused; fi; if $TOOL test > /dev/null 2>&1; then echo tests; else echo failed; fi; $TOOL cmd/receipt/main.tl 2>&1 | sha256sum | cut -c1-64",
   "truth": "echo moved; echo 0; if $TOOL fix --check . > /dev/null 2>&1; then echo checks; else echo refused; fi; if $TOOL test > /dev/null 2>&1; then echo tests; else echo failed; fi; $TOOL cmd/receipt/main.tl 2>&1 | sha256sum | cut -c1-64",
-  "fixture": "../../testdata/shop",
+  "fixture": "../../../testdata/projects/shop",
   "held": true
 }

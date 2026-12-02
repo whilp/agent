@@ -2,7 +2,7 @@
   "prompt": "Across the .tl files under cosmic/agent/, count each `require(\"cosmic.<...>\")` text, every time it appears. Write to answer.txt the five modules named most, as `count cosmic.<...>`, such as `12 cosmic.x`, most first, ties by name.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - imports < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   }

@@ -2,7 +2,7 @@
   "prompt": "Write to answer.txt each item of the inventory MCP server whose stock is below 3, as `id stock`, such as `i9999 2`, one a line, sorted by id.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - mcp-low \"$DATA\" < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

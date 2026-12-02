@@ -2,7 +2,7 @@
   "prompt": "cosmic/agent/tools.tl starts with a block of lines that each start `---`. Replace that whole block, its first line too, with the one line `--- The tools of cosmic agent.` and change nothing else.",
   "check": "sha256sum cosmic/agent/tools.tl | cut -c1-64",
   "truth": "\"$TOOL\" - header < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   }

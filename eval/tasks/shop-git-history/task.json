@@ -3,7 +3,7 @@
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - < \"$FILES/truth.tl\"",
   "setup": "\"$TOOL\" - < \"$FILES/../shop-git-commit/shop.tl\"",
-  "fixture": "../../testdata/shop",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "FILES": "../../testdata/files/shop-git-history"
   }

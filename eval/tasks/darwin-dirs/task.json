@@ -2,7 +2,7 @@
   "prompt": "ci/darwin-tests.txt lists test modules, one a line, with comment lines that start `#` and blank lines. For each first path component of the listed paths (`cosmic` in `cosmic/x_test.tl`), count its listed paths. Write to answer.txt `count dir` per line, such as `4 cosmic`, most first, ties by name.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - darwin-dirs < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

@@ -2,7 +2,7 @@
   "prompt": "Write to answer.txt every line of the non-test .tl files directly in cosmic/agent/ that holds `error(`, as `path:line`, such as `cosmic/agent/x.tl:12` (line numbered from 1), one a line, sorted by path, then by line.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - error-lines < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

@@ -2,7 +2,7 @@
   "prompt": "In the .tl files under cosmic/agent/ whose names do not end in _test.tl, find each line that starts `local function <name>(` where the line just before it does not start with `---`. Write to answer.txt one `path:line name` per line, such as `cosmic/agent/x.tl:40 helper`, sorted by path, then by line.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - undocumented < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   }

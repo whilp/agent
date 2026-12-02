@@ -1,0 +1,42 @@
+--- Checks a decoded value against a declared shape, and hands it back as
+--- a typed record. What `cosmic.json` decodes, or a loaded chunk returns,
+--- is `any`, and reading a field from it costs a cast that nothing checks.
+--- `into` walks the value against a [`Spec`] once, and returns a new value
+--- holding what the spec names and nothing else, so every read after it is
+--- an ordinary typed read. A `Spec<T>` is the shape of a `T`. The functions
+--- that build one give it the type of the check they make, so `into`
+--- returns a `T`, with no annotation between the two.
+---
+--- A record's spec is made by [`record_of`], which the build reads off the
+--- record's own declaration, so a field added to the record is checked
+--- from then on. Its parts are built from the others: `list`, `map`,
+--- `optional`, [`one_of`], [`sparse_list`], and the leaves `string`, `number`,
+--- `integer`, `boolean` and `any`.
+---
+---     local record Server
+---       host: string
+---       port: integer | nil
+---     end
+---     local SERVER <const> = Shape.record_of("Server")
+---     local server, err = SERVER:into(decoded)
+---     local servers, why = into(decoded, Shape.list(SERVER.spec))
+---
+--- [`decode_into`] is [`Json.decode`] and `into` in one call, for text that
+--- is not used as anything but the record:
+---
+---     local server, err = decode_into(text, SERVER.spec)
+---
+--- A field that is one of several records has a shape where each record
+--- requires a field no other declares: the value is the record whose
+--- field it holds, and `is` tells them apart after `into`
+--- (`grants: {Path | Calls}`, where only `Path` declares `path` and only
+--- `Calls` declares `calls`). Any other union of more than one type is
+--- refused when the module is built. Write it as a tagged record, with a
+--- `kind` enum and an optional field for each kind, and test `kind` after
+--- `into`:
+---
+---     local record Event
+---       enum Kind
+---         "click"
+local FieldPath = require("cosmic.internal.field_path")
+local Json = require("cosmic.json")

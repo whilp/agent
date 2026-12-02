@@ -2,7 +2,7 @@
   "prompt": "Add the line `-- end` at the end of each non-test .tl file directly in cosmic/agent/, and change nothing else.",
   "check": "for f in $(find cosmic/agent -maxdepth 1 -name '*.tl' ! -name '*_test.tl' | LC_ALL=C sort); do echo \"$f\"; cat \"$f\"; done | sha256sum | cut -c1-64",
   "truth": "\"$TOOL\" - append-many < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

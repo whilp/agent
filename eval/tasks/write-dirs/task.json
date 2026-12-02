@@ -2,7 +2,7 @@
   "prompt": "Write dirs.tl in this directory: a cosmic program (Teal, checked) that takes a directory as its first argument and prints, for each directory directly inside it, how many .tl files lie under that directory (at any depth), as `count path` with the path as the argument and the name joined by `/` (`cosmic/web`), such as `40 cosmic/web`, most first, ties by path. It must pass `cosmic --standalone --check dirs.tl`.",
   "check": "$TOOL --standalone --check dirs.tl > /dev/null 2>&1 && $TOOL --standalone dirs.tl cosmic",
   "truth": "\"$TOOL\" - write-dirs < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   }

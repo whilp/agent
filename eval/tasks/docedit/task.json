@@ -2,7 +2,7 @@
   "prompt": "In cosmic/compress.tl, before each line that starts `local function <name>(`, such as `local function helper(`, where the line just before it does not start with `---`, insert the line `--- TODO: say what this does.`, and change nothing else.",
   "check": "sha256sum cosmic/compress.tl | cut -c1-64",
   "truth": "\"$TOOL\" - docedit < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   }

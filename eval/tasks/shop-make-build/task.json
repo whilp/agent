@@ -3,7 +3,7 @@
   "check": "sha256sum < money.tl | cut -c1-64; grep -c '^function Invoice.total(inv: Invoice): integer$' invoice.tl; if $TOOL fix --check . > /dev/null 2>&1; then echo checks; else echo refused; fi; if $TOOL test > /dev/null 2>&1; then echo tests; else echo failed; fi; $TOOL cmd/receipt/main.tl 2>&1 | sha256sum | cut -c1-64",
   "truth": "sha256sum < money.tl | cut -c1-64; grep -c '^function Invoice.total(inv: Invoice): integer$' invoice.tl; echo checks; echo tests; sha256sum < \"$FILES/../receipt.txt\" | cut -c1-64",
   "setup": "cp \"$FILES/money.tl\" money.tl && sed -i 's/^function Invoice.total(inv: Invoice): Cash.Amount$/function Invoice.total(inv: Invoice): integer/; s/^  return sum$/  return sum.cents/' invoice.tl",
-  "fixture": "../../testdata/shop",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "FILES": "../../testdata/files/shop-make-build"
   },

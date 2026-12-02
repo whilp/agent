@@ -2,7 +2,7 @@
   "prompt": "Write answer.txt: each place in this tree's code that calls Money.format (money.tl), through any name the module is required as, tests included, as path:line, such as `catalog.tl:42`, one a line, sorted. Leave out comments and other functions called format.",
   "check": "sed 's#^\\./##' answer.txt | LC_ALL=C sort -u",
   "truth": "cat \"$FILES/answer.txt\"",
-  "fixture": "../../testdata/shop",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "FILES": "../../testdata/files/shop-uses"
   },

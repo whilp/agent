@@ -2,5 +2,5 @@
   "prompt": "Rle in test/plant/rle.tl does not round-trip: decoding what encode wrote does not always answer the first text (try `abc` and a run of twelve `a`). Find the bugs and fix them, and change nothing else. Its tests are test/plant/rle_test.tl; run them with `cosmic test test/plant/rle_test.tl`.",
   "check": "mkdir mini && cp test/plant/rle.tl mini/rle.tl && cat > mini/hidden_test.tl <<'EOF'\nlocal Rle = require(\"rle\")\n\nlocal function test_a_text_round_trips()\n  for _, text in ipairs({ \"abc\", \"aaabcc\", \"zzzzzzzzzzzzq\", \"x\", \"aabbaabb\" }) do\n    assert(Rle.decode(Rle.encode(text)) == text, text)\n  end\nend\n\nlocal function test_encode_writes_every_run()\n  assert(Rle.encode(\"aaabcc\") == \"3a1b2c\", Rle.encode(\"aaabcc\"))\n  assert(Rle.encode(\"abc\") == \"1a1b1c\")\nend\n\nlocal function test_a_length_has_many_digits()\n  assert(Rle.decode(\"12a2b\") == \"aaaaaaaaaaaabb\")\n  assert(Rle.encode(\"aaaaaaaaaaaa\") == \"12a\")\nend\nEOF\nif (cd mini && $TOOL test > /dev/null 2>&1); then echo pass; else echo fail; fi",
   "truth": "echo pass",
-  "tree": "round"
+  "fixture": "../../../testdata/projects/kit"
 }

@@ -2,7 +2,7 @@
   "prompt": "In cosmic/, rename the function format of cosmic/web/cookies.tl (`Cookies.format`) to render, everywhere it is defined, called or named as `Cookies.format` in the .tl files, and change nothing else, comment prose too: other functions named format (Csp.format, Json.format, Example.format, string.format) stay.",
   "check": "for f in $(find cosmic -name '*.tl' | LC_ALL=C sort); do echo \"$f\"; cat \"$f\"; done | sha256sum | cut -c1-64",
   "truth": "\"$TOOL\" - rename-shared < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

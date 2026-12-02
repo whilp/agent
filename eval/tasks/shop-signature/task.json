@@ -2,7 +2,7 @@
   "prompt": "Give Money.format (money.tl) a second parameter, `symbol: string`, written after any minus sign and before the number: `Money.format(Money.of(-310), \"$\")` is `-$3.10`. Make every caller pass \"$\", and change the tests to match. Change nothing else. The tree must still build, and its tests pass.",
   "check": "grep -c '^function Money.format(a: Money.Amount, symbol: string): string$' money.tl; $TOOL -e 'local M = require(\"money\") print(M.format(M.of(-310), \"$\"))' 2>&1; if $TOOL fix --check . > /dev/null 2>&1; then echo checks; else echo refused; fi; if $TOOL test > /dev/null 2>&1; then echo tests; else echo failed; fi; $TOOL cmd/receipt/main.tl 2>&1 | sha256sum | cut -c1-64",
   "truth": "echo 1; echo '-$3.10'; if $TOOL fix --check . > /dev/null 2>&1; then echo checks; else echo refused; fi; if $TOOL test > /dev/null 2>&1; then echo tests; else echo failed; fi; sha256sum < \"$FILES/receipt.txt\" | cut -c1-64",
-  "fixture": "../../testdata/shop",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "FILES": "../../testdata/files/shop-signature"
   },

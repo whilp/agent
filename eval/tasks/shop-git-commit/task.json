@@ -3,7 +3,7 @@
   "check": "\"$TOOL\" - < \"$FILES/../shop-git-commit/report.tl\"",
   "truth": "\"$TOOL\" - < \"$FILES/truth.tl\" && \"$TOOL\" - < \"$FILES/../shop-git-commit/report.tl\"",
   "setup": "\"$TOOL\" - < \"$FILES/../shop-git-commit/shop.tl\" && sed -i 's/the odd space after it/the odd space after it, trimmed first/' text.tl && echo '-- Columns are padded.' >> report.tl && echo 'call the printer' > notes.txt",
-  "fixture": "../../testdata/shop",
+  "fixture": "../../../testdata/projects/shop",
   "env": {
     "FILES": "../../testdata/files/shop-git-commit"
   }

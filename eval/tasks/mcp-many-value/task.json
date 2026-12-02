@@ -2,7 +2,7 @@
   "prompt": "Write to answer.txt, for each category of the warehouse's items, the sum over its items of price in cents times stock, as `sum category`, such as `123456 shoes`, one a line, largest first, ties by category.",
   "check": "cat answer.txt",
   "truth": "\"$TOOL\" - mcp-many-value \"$DATA\" < \"$SHARED/truth.tl\"",
-  "tree": "round",
+  "fixture": "../../../testdata/projects/kit",
   "env": {
     "SHARED": "../../testdata/files/truth"
   },

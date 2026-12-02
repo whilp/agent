@@ -2,5 +2,5 @@
   "prompt": "Calc.eval in test/plant/calc.tl answers wrong values: it should give `2-3-4` = -5, `10-4-3` = 3, `2^3^2` = 512 (`^` groups from the right) and `-2^2` = -4 (`^` binds tighter than a minus before it), and keep `10/4/5` = 0.5, `2*3+4` = 10 and `(1+2)*3` = 9. Find the bugs and fix them, and change nothing else. Its tests are test/plant/calc_test.tl; run them with `cosmic test test/plant/calc_test.tl`.",
   "check": "mkdir mini && cp test/plant/calc.tl mini/calc.tl && cat > mini/hidden_test.tl <<'EOF'\nlocal Calc = require(\"calc\")\n\nlocal function test_minus_groups_from_the_left()\n  assert(Calc.eval(\"2-3-4\") == -5)\n  assert(Calc.eval(\"10-4-3\") == 3)\n  assert(Calc.eval(\"1-2+3\") == 2)\nend\n\nlocal function test_a_power_groups_from_the_right()\n  assert(Calc.eval(\"2^3^2\") == 512)\nend\n\nlocal function test_a_power_binds_tighter_than_a_minus()\n  assert(Calc.eval(\"-2^2\") == -4)\n  assert(Calc.eval(\"-(1+2)\") == -3)\n  assert(Calc.eval(\"2*-3\") == -6)\nend\n\nlocal function test_the_rest_holds()\n  assert(Calc.eval(\"10/4/5\") == 0.5)\n  assert(Calc.eval(\"2*3+4\") == 10)\n  assert(Calc.eval(\"(1+2)*3\") == 9)\nend\nEOF\nif (cd mini && $TOOL test > /dev/null 2>&1); then echo pass; else echo fail; fi",
   "truth": "echo pass",
-  "tree": "round"
+  "fixture": "../../../testdata/projects/kit"
 }

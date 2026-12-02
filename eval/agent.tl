@@ -553,7 +553,7 @@ return function(argv: {string}): integer
 end
 ]==]
 
---- The shop tasks (eval/testdata/shop): a hash of every .tl file of the tree, names and text, and of what its
+--- The shop tasks (testdata/projects/shop): a hash of every .tl file of the tree, names and text, and of what its
 --- program prints; for a check that the tree builds, its tests pass and what it does is kept.
 local SHOP_TL <const> = "find . -name '*.tl' | LC_ALL=C sort | while read -r f; do echo \"$f\"; cat \"$f\"; done | " ..
   "sha256sum | cut -c1-64"

@@ -7,7 +7,8 @@ local StandIn = require("cmd.cosmic.eval.standin")
 local Task = require("cmd.cosmic.eval.task")
 local Test = require("cosmic.test")
 
-Test.policy{ grants = { { path = "eval/tasks", letters = "r" }, { path = "eval/testdata", letters = "r" } } }
+Test.policy{ grants = { { path = "eval/tasks", letters = "r" }, { path = "eval/testdata", letters = "r" },
+  { path = "testdata/projects", letters = "r" } } }
 
 local function line(v: Json.Value): string
   return assert(Json.encode(v))
@@ -86,5 +87,5 @@ local function test_every_task_of_the_tree_loads()
     if t.site ~= nil then web = web + 1 end
     if t.round_tree then round = round + 1 end
   end
-  assert(mcp == 4 and web == 3 and round == 35, ("%d %d %d"):format(mcp, web, round))
+  assert(mcp == 4 and web == 3 and round == 0, ("%d %d %d"):format(mcp, web, round))
 end
