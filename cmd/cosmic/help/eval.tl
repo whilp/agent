@@ -60,7 +60,7 @@ local command: Flags.Command = {
         ["--name"] = { value = "name", about = "the tool's name in the store (default: the file's name)" },
         ["--reps"] = { value = "n", about = "runs of each task", integer = { min = 1, max = 100 }, default = "1" },
         ["--model"] = { value = "model", about = "the model, as serve's --model takes it" },
-        ["--fixture"] = { value = "dir", about = "the tree of the tasks whose tree is \"round\", such as a checkout of cosmic (`git archive <commit> | tar -x -C DIR`)" },
+        ["--fixture"] = { value = "dir", about = "the tree of the tasks whose tree is \"round\"; by default the commit in TASKS/fixture.commit, taken with `git archive` from the working directory's repository into OUT/fixture/<commit>" },
         ["--serve"] = { value = "words", about = "more of serve's command line, as the deployed serve has it (\"--commands --sandbox write\")" },
         ["--round"] = { value = "id", about = "the round's name in the store (default: today's date and the mode)" },
         ["--out"] = { value = "dir", about = "where runs and runs.db go (default: ~/.cache/cosmic/eval)" },

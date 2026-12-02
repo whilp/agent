@@ -124,6 +124,34 @@ local function sharded(argv: {string}, jobs: integer): (true) | (nil, string)
   return true
 end
 
+--- The tree of the tasks whose tree is "round", where `--fixture` names none: the commit `<tasks>/fixture.commit`
+--- holds, taken from the git repository of the working directory by `git archive` into `<out>/fixture/<commit>`
+--- (kept: a later round reuses it), so a round runs on one known tree whatever the checkout has since become.
+--- The directory, "" where no task needs a round tree or no commit is pinned; nil and why where it cannot be made.
+local function pinned_fixture(tasks_dir: string, tasks: {Task}, out: string): (string) | (nil, string)
+  local needed = false
+  for _, task in ipairs(tasks) do
+    if task.round_tree then needed = true end
+  end
+  if not needed then return "" end
+  local text, _ = Fs.read(tasks_dir .. "/fixture.commit")
+  local commit = (text or ""):match("^%s*(%x+)%s*$")
+  if commit == nil then return "" end
+  local dir = out .. "/fixture/" .. commit
+  if Fs.stat(dir .. "/.fixture-done") ~= nil then return dir end
+  if Fs.stat(dir) ~= nil then assert(Fs.remove_tree(dir)) end
+  assert(Fs.mkdirs(dir))
+  local started, why = Child.run({ "/bin/sh", "-c", "git archive " .. commit .. " | tar -x -C " .. dir },
+    { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(300) })
+  if started == nil then return nil, tostring(why) end
+  if started.code ~= 0 then
+    return nil, "git archive " .. commit .. ": " .. tostring(started.stderr or "") ..
+      " (the pinned commit must be in this checkout's history)"
+  end
+  assert(Fs.write(dir .. "/.fixture-done", commit .. "\n"))
+  return dir
+end
+
 local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: string), argv: {string}): integer
   local tasks_dir = assert(got.values["--tasks"])
   local names: {string}? = nil
@@ -158,6 +186,15 @@ local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: stri
   if db == nil then
     complain("runs.db: " .. db_why)
     return bare.undone
+  end
+  local given = got.values["--fixture"]
+  if given == nil then
+    local pinned, pin_why = pinned_fixture(tasks_dir, tasks, out)
+    if pinned == nil then
+      complain("fixture: " .. pin_why)
+      return bare.undone
+    end
+    if pinned ~= "" then got.values["--fixture"] = pinned end
   end
   local serve = split(got.values["--serve"])
   local model = got.values["--model"]
