@@ -62,7 +62,7 @@ local record Tools
   --- an error.
   record Result
     --- What the model reads.
-    text: string
+    mut text: string
     --- Whether it is an error.
     is_error: boolean
     --- The whole output, where `text` holds less of it: it is what the
@@ -161,6 +161,9 @@ local record Tools
     amend?: function(name: string, input: Object, result: Result): Result
     --- What a snippet gave by [`Host.reply`] as its answer to the user, where it gave one: the turn ends with it.
     mut answered?: string
+    --- Why a reply the snippet gave is held back: a cosmic program it ran (its tests, a rename) did not pass, so the
+    --- model reads what happened before it says it is done.
+    mut doubt?: string
   end
 
   --- A path a call touches, and how: one of [`Sandbox.permits`]'s actions.
@@ -467,6 +470,9 @@ local function ran_cosmic(context: Tools.Context, given: {string: Json.Value}, b
   local code, signal = res.code, res.signal
   if code ~= nil then out["code"] = code end
   if signal ~= nil then out["signal"] = signal end
+  if not res.ok and (verb == "test" or verb == "fix") then
+    context.doubt = "cosmic " .. verb .. " did not pass"
+  end
   return out
 end
 
@@ -909,7 +915,16 @@ end
 
 local function run(input: Tools.Object, context: Tools.Context): Tools.Result
   local code, why = text_of(input, "code")
-  if code == nil then return fail(why) end
+  if code == nil then
+    -- A reply alone ends the turn with it, where the model has seen all it needs (no snippet to run).
+    local alone = input["reply"]
+    if input["code"] == nil and alone is string and alone:match("^%s*$") == nil then
+      local r = ok("(no snippet: the reply is the answer)")
+      r.answer = alone
+      return r
+    end
+    return fail(why)
+  end
   local seconds, seconds_why = count(input, "timeout")
   if seconds_why ~= "" then return fail(seconds_why) end
   if too_long(seconds) ~= "" then return fail(too_long(seconds)) end
@@ -921,6 +936,7 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
   local set = context.worker
   if set == nil then return fail("No worker runs snippets here") end
   context.answered = nil
+  context.doubt = nil
   local answer, run_why = Worker.run(set, code, { cwd = context.cwd, policy = context.policy, commands = context.commands,
     modules = context.modules,
     seconds = seconds or RUN_SECONDS, stopped = context.stopped, serve = served(context) })
@@ -1016,6 +1032,12 @@ local function run(input: Tools.Object, context: Tools.Context): Tools.Result
     -- The input's `reply` is the answer where the snippet gave none by Host.reply and ran to its end.
     local given = input["reply"]
     if r.answer == nil and given is string and given:match("^%s*$") == nil then r.answer = given end
+    local doubt = context.doubt
+    if r.answer ~= nil and doubt ~= nil then
+      r.answer = nil
+      r.text = r.text .. (if r.text:sub(-1) == "\n" then "" else "\n" end) .. "[Your reply was not sent: " .. doubt ..
+        ". Read the output above, then fix it or reply again.]"
+    end
   end
   return r
 end
@@ -1099,8 +1121,9 @@ local ALL <const>: {Tools.Tool} = {
           " by default, 1024 to " .. tostring(RUN_MOST)),
       reply = string_field("Your whole reply to the person, as plain text, where the snippet finishes the task and " ..
           "you need not see its output first: if it runs to its end, the turn ends with this text and no request " ..
-          "follows. Leave it out where what you say depends on what the snippet prints, or where it may fail"),
-    }, { "code" }),
+          "follows; with no code, it is sent as it is. Leave it out where what you say depends on what the snippet " ..
+          "prints. It is held back where the tests or a rename the snippet ran did not pass, or the snippet failed"),
+    }, {}),
     run = run,
   },
 }

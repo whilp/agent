@@ -195,6 +195,11 @@ local function test_the_run_tool_shows_what_a_snippet_printed_returned_and_was_r
   assert(blank_given.answer == nil, tostring(blank_given.answer))
   local failed_given = tools_run("run", { code = "error(\"boom\")\n", reply = "done" }, context)
   assert(failed_given.is_error and failed_given.answer == nil, failed_given.text)
+  -- A reply with no code is the answer as it is; no code and no reply is an error.
+  local bare = tools_run("run", { reply = "all done" }, context)
+  assert(not bare.is_error and bare.answer == "all done", bare.text)
+  local neither = tools_run("run", { reply = "  " }, context)
+  assert(neither.is_error and neither.answer == nil, neither.text)
   local templated = tools_run("run", { code = "local n = 3\nHost.reply(\"{{.n}} files\", { n = n })\n" }, context)
   assert(not templated.is_error and templated.answer == "3 files", templated.text)
   local wrapped = tools_run("run", { code = "Host.reply(Template.text(\"{{.n}} files\", { n = 3 }))\n" }, context)
