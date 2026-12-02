@@ -64,6 +64,14 @@ local function test_check_reads_a_data_file_by_its_type(tmp: string)
   Test.raises(function() Host.check(tmp .. "/notes.txt") end, "notes.txt: no check for this type; it checks .tl, .json")
   Test.raises(function() Host.check(tmp .. "/a.json/Makefile") end, "Makefile: no check for this type")
   Test.raises(function() Host.check(tmp .. "/none.json") end, "host: check: ")
+  -- A write makes the directories its path needs.
+  Host.write(tmp .. "/made/deep/x.txt", "x\n")
+  assert(Host.read(tmp .. "/made/deep/x.txt") == "x\n")
+  -- A type named in the call stands in for the extension.
+  Host.write(tmp .. "/answer.txt", { "name,n", "a,1" })
+  Host.check(tmp .. "/answer.txt", "csv")
+  Test.raises(function() Host.check(tmp .. "/answer.txt", "json") end, "answer.txt does not pass: ")
+  Test.raises(function() Host.check(tmp .. "/answer.txt", "yaml") end, "no type yaml; the types are tl, json")
 end
 
 --- The helpers a snippet composes, named for the commands they do as: find, read, edit, grep, sed, wc, sort, uniq; each

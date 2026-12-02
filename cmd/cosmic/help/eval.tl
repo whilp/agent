@@ -58,6 +58,8 @@ local command: Flags.Command = {
         ["--task"] = { value = "names", about = "only these tasks (comma-separated)" },
         ["--tool"] = { value = "path", about = "the cosmic binary under test (default: this one)" },
         ["--name"] = { value = "name", about = "the tool's name in the store (default: the file's name)" },
+        ["--sample"] = { value = "n", about = "only n of the tasks, picked by --seed (the same seed, the same n tasks)", integer = { min = 1, max = 1000 } },
+        ["--seed"] = { value = "text", about = "what --sample picks by (default: the round's name, so a new round takes other tasks)" },
         ["--reps"] = { value = "n", about = "runs of each task", integer = { min = 1, max = 100 }, default = "1" },
         ["--model"] = { value = "model", about = "the model, as serve's --model takes it" },
         ["--fixture"] = { value = "dir", about = "the tree of the tasks whose tree is \"round\", such as a checkout of cosmic (`git archive <commit> | tar -x -C DIR`)" },

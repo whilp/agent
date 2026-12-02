@@ -31,6 +31,10 @@ local record Store
     refused: number
     errors: number
     seconds: number
+    --- The mean cost of the runs that passed; 0 for none.
+    cost_pass: number
+    --- The mean tokens a run took in all: input, output and the cache's, read and written.
+    tokens: number
   end
 end
 
@@ -87,14 +91,16 @@ end
 --- Each tool and task of `round` (every round where nil): runs, passes and the mean of what a run spent.
 function Store.report(db: Sqlite.Handle, round?: string): {Store.Line}?, string
   local rows, why = db:rows("SELECT round, tool, task, mode, count(*), sum(pass), avg(cost), avg(requests), avg(refused), " ..
-      "avg(errors), avg(seconds) FROM runs WHERE ?1 IS NULL OR round = ?1 GROUP BY round, tool, task, mode " ..
+      "avg(errors), avg(seconds), coalesce(sum(CASE WHEN pass = 1 THEN cost END) / nullif(sum(pass), 0), 0.0), " ..
+      "avg(input + output + cache_read + cache_write) FROM runs WHERE ?1 IS NULL OR round = ?1 GROUP BY round, tool, task, mode " ..
       "ORDER BY round, tool, task", { if round ~= nil then round else Sqlite.NULL end })
   if rows == nil then return nil, tostring(why) end
   local out: mut {Store.Line} = {}
   for _, row in ipairs(rows) do
     out[#out + 1] = { round = row:text(1), tool = row:text(2), task = row:text(3), mode = row:text(4),
       runs = row:integer(5), passed = row:integer(6), cost = row:number(7), requests = row:number(8),
-      refused = row:number(9), errors = row:number(10), seconds = row:number(11) }
+      refused = row:number(9), errors = row:number(10), seconds = row:number(11), cost_pass = row:number(12),
+      tokens = row:number(13) }
   end
   return out, ""
 end

@@ -780,10 +780,11 @@ end
 --- checker's lines for each module of a tree it requires too. `.json` is one value ([`Json.check`]); `.jsonl` and
 --- `.ndjson` a value a line ([`Json.decode_lines`]); `.csv` and `.tsv` records each as wide as the header
 --- ([`Csv.table`]), where a header alone or no text passes. Each of those raises with the one reason its module gives.
---- Any other type is refused before it is read; it raises too where the file cannot be read, or for `.tl` where no
+--- A second argument names the type in place of the extension (`Host.check("out", "json")`: one of tl, json, jsonl,
+--- ndjson, csv, tsv). Any other type is refused before it is read; it raises too where the file cannot be read, or for `.tl` where no
 --- checker is here (outside cosmic agent's worker). It is [`Check.file`], with the checker of the snippet's trees.
-function Host.check(path: string)
-  local _, why = Check.file(path, { teal = checks })
+function Host.check(path: string, kind?: string)
+  local _, why = Check.file(path, { teal = checks, kind = kind })
   if why ~= nil then error("host: " .. tostring(why), 2) end
 end
 
@@ -1261,7 +1262,8 @@ end
 
 --- Writes `text` to the file `path`, in place of what it held, as `>` does; a list of lines is written one a line, each ending
 --- in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
---- is not, and writes nothing; Fs.write writes any bytes. Raises too where it cannot be written.
+--- is not, and writes nothing; Fs.write writes any bytes. A directory the path needs and lacks is made. Raises too where it cannot be
+--- written.
 function Host.write(path: string, text: string | {string})
   refuse_git("write", path, linked(path))
   local body = if text is string then text elseif #text == 0 then "" else table.concat(text, "\n") .. "\n" end
@@ -1269,6 +1271,11 @@ function Host.write(path: string, text: string | {string})
   if bad ~= nil then
     error("host: write: " .. path .. ": byte " .. tostring(bad) .. " is not UTF-8 text, so nothing is written (a digest " ..
         "from Hash.sha256 is raw bytes: Hash.hex_sha256 spells it as sha256sum does; Fs.write writes bytes)", 2)
+  end
+  local parent = path:match("^(.+)/[^/]+$")
+  if parent ~= nil and Fs.stat(parent) == nil then
+    local made, made_why = Fs.mkdirs(parent)
+    if not made then error("host: write: " .. tostring(made_why), 2) end
   end
   local ok, why = Fs.write(path, body)
   if not ok then error("host: write: " .. tostring(why), 2) end

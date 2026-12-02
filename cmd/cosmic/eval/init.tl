@@ -8,6 +8,7 @@ local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Runner = require("cmd.cosmic.eval.runner")
 local StandIn = require("cmd.cosmic.eval.standin")
@@ -18,6 +19,15 @@ local Verb = require("cmd.cosmic.help.eval")
 local bare = require("build.bare")
 local plural = require("build.plural")
 local verb_spec = require("build.verb_spec")
+
+--- What a report adds up for one round and tool.
+local record Sum
+  mut runs: integer
+  mut passed: integer
+  mut cost: number
+  mut cost_pass: number
+  mut tokens: number
+end
 
 local record verb
   mut spec: verb_spec.Spec
@@ -48,6 +58,13 @@ local function split(text?: string, at?: string): mut {string}
     out[#out + 1] = word
   end
   return out
+end
+
+--- A count as "17k" or "1.2M".
+local function humanize(n: number): string
+  if n >= 1e6 then return ("%.1fM"):format(n / 1e6) end
+  if n >= 1e3 then return ("%.0fk"):format(n / 1e3) end
+  return ("%.0f"):format(n)
 end
 
 --- A number of dollars as "$0.0123".
@@ -124,6 +141,26 @@ local function sharded(argv: {string}, jobs: integer): (true) | (nil, string)
   return true
 end
 
+--- The `n` of `tasks` that `seed` picks, in their own order: each task ranks by the hash of the seed and its name.
+local function sampled(tasks: {Task}, n: integer, seed: string): {Task}
+  local ranked: mut {{key: string, at: integer}} = {}
+  for i, task in ipairs(tasks) do
+    ranked[#ranked + 1] = { key = Hash.hex_sha256(seed .. "\n" .. task.name), at = i }
+  end
+  table.sort(ranked, function(a: {key: string, at: integer}, b: {key: string, at: integer}): boolean
+    return a.key < b.key
+  end)
+  local picked: mut {integer: boolean} = {}
+  for i = 1, math.min(n, #ranked) do
+    picked[ranked[i].at] = true
+  end
+  local out: mut {Task} = {}
+  for i, task in ipairs(tasks) do
+    if picked[i] == true then out[#out + 1] = task end
+  end
+  return out
+end
+
 local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: string), argv: {string}): integer
   local tasks_dir = assert(got.values["--tasks"])
   local names: {string}? = nil
@@ -148,12 +185,14 @@ local function run(got: Flags.Parsed, io: verb.Io, complain: function(line: stri
     tool = self
   end
   tool = Fs.absolute(tool) or tool
+  local round = got.values["--round"] or (Time.format_date(Clock.now_ns()) .. "-" .. (if got.set["--replay"] == true then "replay" else "live" end))
+  local sample = got.integers["--sample"]
+  if sample ~= nil then tasks = sampled(tasks, sample, got.values["--seed"] or round) end
   local replay = got.set["--replay"] == true
   local mode = if replay then "replay" else "live" end
   local name = got.values["--name"] or tool:match("([^/]+)$") or tool
   local out = Fs.absolute(got.values["--out"] or default_out()) or (got.values["--out"] or default_out())
   assert(Fs.mkdirs(out))
-  local round = got.values["--round"] or (Time.format_date(Clock.now_ns()) .. "-" .. mode)
   local db, db_why = Store.open(out .. "/runs.db")
   if db == nil then
     complain("runs.db: " .. db_why)
@@ -270,14 +309,33 @@ local function report(got: Flags.Parsed, io: verb.Io, complain: function(line: s
     return bare.undone
   end
   local at = ""
+  local totals: mut {string: Sum} = {}
   for _, l in ipairs(lines) do
     local heading = l.round .. " " .. l.tool .. " (" .. l.mode .. ")"
     if heading ~= at then
       say(io, heading .. ":\n")
       at = heading
     end
-    say(io, ("  %s: %d/%d passed, %s, %.1f requests, %.1f refused, %.1f errors, %.0f s\n"):format(l.task, l.passed,
-      l.runs, dollars(l.cost), l.requests, l.refused, l.errors, l.seconds))
+    say(io, ("  %s: %d/%d passed, %s, %s tokens, %.1f requests, %.1f refused, %.1f errors, %.0f s\n"):format(l.task, l.passed,
+      l.runs, dollars(l.cost), humanize(l.tokens), l.requests, l.refused, l.errors, l.seconds))
+    local sum: Sum = totals[heading] or { runs = 0, passed = 0, cost = 0.0, cost_pass = 0.0, tokens = 0.0 }
+    sum.runs = sum.runs + l.runs
+    sum.passed = sum.passed + l.passed
+    sum.cost = sum.cost + l.cost * l.runs
+    sum.cost_pass = sum.cost_pass + l.cost_pass * l.passed
+    sum.tokens = sum.tokens + l.tokens * l.runs
+    totals[heading] = sum
+  end
+  local headings: mut {string} = {}
+  for heading in pairs(totals) do
+    headings[#headings + 1] = heading
+  end
+  table.sort(headings)
+  for _, heading in ipairs(headings) do
+    local sum = assert(totals[heading])
+    say(io, ("%s total: %d/%d passed, %s spent, %s per pass, %s tokens a run\n"):format(heading, sum.passed, sum.runs,
+      dollars(sum.cost), dollars(if sum.passed > 0 then sum.cost_pass / sum.passed else 0.0 end),
+      humanize(if sum.runs > 0 then sum.tokens / sum.runs else 0.0 end)))
   end
   local codes = Store.codes(db, round)
   local names: mut {string} = {}

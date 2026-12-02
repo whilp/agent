@@ -31,6 +31,17 @@ local function test_other_types_are_refused_before_a_read(tmp: string)
   assert(tostring(none):find("check: ", 1, true) == 1, tostring(none))
 end
 
+local function test_a_named_type_stands_in_for_the_extension(tmp: string)
+  local path = tmp .. "/answer.txt"
+  assert(Fs.write(path, "a,b\n1,2\n"))
+  assert(Check.file(path, { kind = "csv" }))
+  assert(Check.file(path, { kind = ".CSV" }))
+  local _, bad = Check.file(path, { kind = "json" })
+  assert(tostring(bad):find("answer.txt does not pass: ", 1, true) ~= nil, tostring(bad))
+  local _, none = Check.file(path, { kind = "yaml" })
+  assert(tostring(none):find("no type yaml; the types are tl, json", 1, true) ~= nil, tostring(none))
+end
+
 local function test_a_tl_file_is_checked_by_the_hook(tmp: string)
   local path = tmp .. "/x.tl"
   assert(Fs.write(path, "local x = 1\n"))

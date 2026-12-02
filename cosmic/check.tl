@@ -25,6 +25,8 @@ local record Check
   record Options
     --- Checks a `.tl` file's text; a `.tl` file fails without it.
     teal?: Check.Teal
+    --- The type to check as, in place of the path's extension: "tl", "json", "jsonl", "ndjson", "csv" or "tsv".
+    kind?: string
   end
 end
 
@@ -58,11 +60,20 @@ local readers: {string: function(text: string): (true) | (nil, Failure)} = {
 function Check.file(path: string, options?: Check.Options): (true) | (nil, Failure)
   local kind = (path:match("%.([%w]+)$") or ""):lower()
   local teal: Check.Teal? = nil
-  if options ~= nil then teal = options.teal end
+  if options ~= nil then
+    teal = options.teal
+    local given = options.kind
+    if given ~= nil then
+      kind = given:lower():gsub("^%.", "")
+      if kind ~= "tl" and readers[kind] == nil then
+        return nil, Failure.new("check: no type " .. given .. "; the types are tl, json, jsonl, ndjson, csv and tsv")
+      end
+    end
+  end
   local read = readers[kind]
   if kind ~= "tl" and read == nil then
     return nil, Failure.new("check: " .. path .. ": no check for this type; it checks .tl, .json, .jsonl, .ndjson, .csv " ..
-        "and .tsv files")
+        "and .tsv files, or name the type: check(path, \"json\")")
   end
   if kind == "tl" and teal == nil then
     return nil, Failure.new("check: " .. path .. ": no checker answers here: a .tl file is checked by the checker its " ..
