@@ -54,6 +54,13 @@ local readers: {string: function(text: string): (true) | (nil, Failure)} = {
   end,
 }
 
+--- Whether `path` has a check, by its extension or by `kind` as [`Check.file`] takes it: a type of `readers`, or tl.
+function Check.has(path: string, kind?: string): boolean
+  local k = (path:match("%.([%w]+)$") or ""):lower()
+  if kind ~= nil then k = kind:lower():gsub("^%.", "") end
+  return k == "tl" or readers[k] ~= nil
+end
+
 --- true where `path` passes the check of its type, as its module says; else nil and why: the one reason the module
 --- gives, with `path`, or the checker's lines for a `.tl` path. It fails too where the type has no check (before any
 --- bytes are taken), where `path` cannot be opened, or for `.tl` where `options` give no checker.

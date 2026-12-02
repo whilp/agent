@@ -61,8 +61,10 @@ local function test_check_reads_a_data_file_by_its_type(tmp: string)
   Host.write(tmp .. "/good.tsv", { "name\tn", "a,b\t1" })
   Host.check(tmp .. "/good.tsv")
   -- A type with no check is refused by name before any read; a dotted directory gives its file no type.
-  Test.raises(function() Host.check(tmp .. "/notes.txt") end, "notes.txt: no check for this type; it checks .tl, .json")
-  Test.raises(function() Host.check(tmp .. "/a.json/Makefile") end, "Makefile: no check for this type")
+  assert(Host.check(tmp .. "/good.tsv") == true)
+  assert(Host.check(tmp .. "/notes.txt") == false)
+  assert(Host.check(tmp .. "/a.json/Makefile") == false)
+  Test.raises(function() Host.check(tmp .. "/good.tsv", "txt") end, "no type txt")
   Test.raises(function() Host.check(tmp .. "/none.json") end, "host: check: ")
   -- A write makes the directories its path needs.
   Host.write(tmp .. "/made/deep/x.txt", "x\n")

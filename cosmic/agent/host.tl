@@ -781,11 +781,14 @@ end
 --- `.ndjson` a value a line ([`Json.decode_lines`]); `.csv` and `.tsv` records each as wide as the header
 --- ([`Csv.table`]), where a header alone or no text passes. Each of those raises with the one reason its module gives.
 --- A second argument names the type in place of the extension (`Host.check("out", "json")`: one of tl, json, jsonl,
---- ndjson, csv, tsv). Any other type is refused before it is read; it raises too where the file cannot be read, or for `.tl` where no
+--- ndjson, csv, tsv). It gives true where the file passes, and false, with nothing read, where its type has no check (print it: false means
+--- not checked); a type named that is none of those raises. It raises too where the file cannot be read, or for `.tl` where no
 --- checker is here (outside cosmic agent's worker). It is [`Check.file`], with the checker of the snippet's trees.
-function Host.check(path: string, kind?: string)
+function Host.check(path: string, kind?: string): boolean
+  if kind == nil and not Check.has(path) then return false end
   local _, why = Check.file(path, { teal = checks, kind = kind })
   if why ~= nil then error("host: " .. tostring(why), 2) end
+  return true
 end
 
 --- What the agent's call `cosmic` ran (`cosmic <verb> <args>`), as [`Host.Ran`]; raises where it could not run.
