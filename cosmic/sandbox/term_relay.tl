@@ -118,6 +118,11 @@ local record Terminal
   --- is written whole, between the program's writes, with the bytes a
   --- terminal could act on shown as "?" ([`TermRelay.note_lines`]).
   notes?: integer
+  --- Called at each turn of the loop, at most `TICK_MS` apart: what it returns is written to the caller's terminal
+  --- as it is, beside the program's output and in order with it, with no filter (nil for none). It is the caller's
+  --- own, trusted as the caller is: a terminal protocol the program may not speak itself (cosmic agent's herdr
+  --- reports, made from what its held session asks for).
+  tick?: function(): string
 end
 
 local record TermRelay
@@ -247,6 +252,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   local output = if terminal ~= nil then terminal.output else 1 end
   local errors = if terminal ~= nil then terminal.error else 2 end
   local notes = if terminal ~= nil then terminal.notes else nil end
+  local tick = if terminal ~= nil then terminal.tick else nil end
   local streams: mut {integer} = {}
   for number, fd in ipairs({ input, output, errors }) do
     if sys.isatty(fd) then streams[#streams + 1] = number - 1 end
@@ -467,12 +473,21 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
         local _, _ = sys.setwinsize(master, now_rows, now_columns)
       end
     end
+    if tick ~= nil then
+      local said = tick()
+      if said ~= "" then enqueue(shown, said, false) end
+    end
     local status, why = running:try_wait()
     if status == nil then
       relay.failure = "terminal: " .. tostring(why)
       break
     elseif status.finished then
       result = status.result
+      -- What the program asked for last, before it ended.
+      if tick ~= nil then
+        local said = tick()
+        if said ~= "" then enqueue(shown, said, false) end
+      end
       break
     end
     local keys_fd = if keys_open and #relay.pending < MOST_PENDING then input else -1 end
