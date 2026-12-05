@@ -48,6 +48,12 @@ local record Herdr
     live?: string
     --- The conversation, as the API takes it.
     messages: {Json.Value}
+    --- When each message came, in seconds since 1970, by its place in `messages`; 0 where not known.
+    ats?: {integer}
+    --- The input tokens of the last request, cache reads and writes too: how full the context is.
+    context?: integer
+    --- The session length to aim for, in tokens (the CONTEXT_TARGET setting).
+    target?: integer
   end
 
   --- What tells herdr-core what the chat does and how to start it again: the reports themselves ([`Herdr.direct`]),
@@ -85,6 +91,19 @@ local record Herdr
     report: Herdr.Reporter
     --- Writes `view` to the view file, at most once each [`Herdr.EVERY_NS`] unless `now`.
     show: function(view: Herdr.View, now?: boolean)
+    --- What the views written since the last call cost, as one JSON line's fields, and starts counting afresh:
+    --- views written and skipped, their bytes (all, most) and the milliseconds making them took (all, most).
+    perf: function(): mut {string: Json.Value}
+    --- Appends `fields` as one JSON line to the perf log ([`Options.log`]), with `ts_ms` and `terminal`.
+    note: function(fields: {string: Json.Value})
+  end
+
+  --- One of the line's functions, as the mod offers it: what to type, what the mod does with it (new: start a chat,
+  --- go: show another, stop: interrupt the turn, send: give the line to the chat) and what it does, for a person.
+  record Function
+    call: string
+    act: string
+    about: string
   end
 
   --- What [`Herdr.open`] reads and writes through.
@@ -100,6 +119,8 @@ local record Herdr
     time?: function(): integer
     --- A clock in nanoseconds, for the view's pace; nil writes each view.
     clock?: function(): integer
+    --- Appends a line to the perf log ([`Herdr.perf_path`]); nil keeps none.
+    log?: function(line: string)
   end
 
   --- What [`Herdr.install`] did: the files it wrote, and those it left as the person's own.
@@ -114,6 +135,8 @@ local record Herdr
     text: string
   end
 
+  --- The line's functions, in the order the mod lists them.
+  FUNCTIONS: {Herdr.Function}
   --- The fewest nanoseconds between two writes of a view while the model streams.
   EVERY_NS: integer
   --- The most messages a view holds: the newest.
@@ -124,6 +147,12 @@ local record Herdr
   MOST_OUTPUT: integer
 end
 
+Herdr.FUNCTIONS = {
+  { call = "/new", act = "new", about = "start a chat; the rest of the line is its first prompt" },
+  { call = "/go", act = "go", about = "show another chat: /go 2" },
+  { call = "/stop", act = "stop", about = "stop the turn (Esc does too)" },
+  { call = "/exit", act = "send", about = "end this chat" },
+}
 Herdr.EVERY_NS = 150 * 1000 * 1000
 Herdr.MOST_MESSAGES = 400
 Herdr.MOST_OUTPUT = 4000
@@ -226,6 +255,24 @@ local function cut(text: string, most: integer): string
   return text:sub(1, i) .. "\n…"
 end
 
+--- The first line of `text` that is not blank, trimmed; nil where there is none.
+local function first_line(text: string): string?
+  for line in text:gmatch("[^\n]+") do
+    local trimmed = line:match("^%s*(.-)%s*$")
+    if trimmed ~= "" then return trimmed end
+  end
+  return nil
+end
+
+--- `text` as a Markdown code block in `lang`, its fence longer than any run of backticks in it.
+local function fenced(text: string, lang: string): string
+  local fence = "```"
+  for run in text:gmatch("`+") do
+    if #run >= #fence then fence = string.rep("`", #run + 1) end
+  end
+  return fence .. lang .. "\n" .. text:gsub("\n$", "") .. "\n" .. fence
+end
+
 --- The text of a tool result's content: a string, or the text of its blocks.
 local function result_text(content?: Json.Value): string
   if content is string then return content end
@@ -256,13 +303,14 @@ local function said_by_person(text: string): string?
   return left
 end
 
---- The entries the mod draws of `messages`, in order: {kind = "you", text}, {kind = "said", text} (Markdown),
---- {kind = "run", code, output, error} (a tool call and what it gave), {kind = "picture"}. A tool result joins its
+--- The entries the mod draws of `messages`, in order: {kind = "you", text, at}, {kind = "said", text} (Markdown),
+--- {kind = "run", summary, failed, body} (a tool call: its first line, and its code and what it gave as Markdown),
+--- {kind = "picture"}. A tool result joins its
 --- call; a run's reply is said after it.
 ---
 ---     local e = Herdr.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(e[2])["text"] == "**yo**")
-function Herdr.entries(messages: {Json.Value}): {Json.Value}
+function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
   local out: mut {Json.Value} = {}
   local calls: mut {string: mut {string: Json.Value}} = {}
   local first = math.max(1, #messages - Herdr.MOST_MESSAGES + 1)
@@ -270,9 +318,15 @@ function Herdr.entries(messages: {Json.Value}): {Json.Value}
     local message = Json.object_of(messages[i])
     local role = if message ~= nil then message["role"] else nil end
     local content = if message ~= nil then message["content"] else nil end
+    local at = if ats ~= nil then ats[i] or 0 else 0 end
+    local function you(text: string)
+      local entry: mut {string: Json.Value} = { kind = "you", text = text }
+      if at > 0 then entry["at"] = at end
+      out[#out + 1] = entry
+    end
     if role == "user" and content is string then
       local text = said_by_person(content)
-      if text ~= nil then out[#out + 1] = { kind = "you", text = text } end
+      if text ~= nil then you(text) end
     elseif role == "user" or role == "assistant" then
       for _, one in ipairs(Json.array_of(content) or {}) do
         local block = Json.object_of(one) or {}
@@ -283,15 +337,16 @@ function Herdr.entries(messages: {Json.Value}): {Json.Value}
             out[#out + 1] = { kind = "said", text = text }
           else
             local mine = said_by_person(text)
-            if mine ~= nil then out[#out + 1] = { kind = "you", text = mine } end
+            if mine ~= nil then you(mine) end
           end
         elseif kind == "image" then
           out[#out + 1] = { kind = "picture" }
         elseif kind == "tool_use" then
           local input = Json.object_of(block["input"]) or {}
           local code = Json.string_of(input["code"]) or Json.string_of(input["command"]) or ""
-          local call: mut {string: Json.Value} = { kind = "run", name = Json.string_of(block["name"]) or "run",
-            code = code, output = "" }
+          local name = Json.string_of(block["name"]) or "run"
+          local call: mut {string: Json.Value} = { kind = "run", summary = first_line(code) or name, failed = false,
+            body = fenced(code, "lua") }
           out[#out + 1] = call
           local id = Json.string_of(block["id"])
           if id ~= nil then calls[id] = call end
@@ -303,8 +358,11 @@ function Herdr.entries(messages: {Json.Value}): {Json.Value}
           local id = Json.string_of(block["tool_use_id"])
           local call = if id ~= nil then calls[id] else nil end
           if call ~= nil then
-            call["output"] = cut(result_text(block["content"]), Herdr.MOST_OUTPUT)
-            call["error"] = block["is_error"] == true
+            local output = cut(result_text(block["content"]), Herdr.MOST_OUTPUT)
+            if output ~= "" then
+              call["body"] = tostring(call["body"]) .. "\n\n" .. fenced(output, "")
+            end
+            call["failed"] = block["is_error"] == true
           end
         end
       end
@@ -313,9 +371,11 @@ function Herdr.entries(messages: {Json.Value}): {Json.Value}
   return Json.array(out)
 end
 
---- The view of `v` as JSON: {v = 1, app = "cosmic", terminal, session, name, cwd, model, state, error, live,
---- updated, entries}; `name` is the first prompt's first words, `updated` the time in seconds.
-function Herdr.view(v: Herdr.View, time: integer): string
+--- The view of `v` as JSON, all the mod needs to draw it: {v = 2, app = "cosmic", terminal, session, name, cwd, place,
+--- model, state, error, live, context = {used, target, share}, functions, perf, updated, entries}; `name` is the
+--- first prompt's first words, `place` the last name of `cwd`, `share` the context's share of its target (0.25), and
+--- `updated` the time in seconds. `perf` ([`Herdr.open`]) goes in as given.
+function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): string
   local name: string? = nil
   for _, m in ipairs(v.messages) do
     local message = Json.object_of(m)
@@ -325,18 +385,26 @@ function Herdr.view(v: Herdr.View, time: integer): string
       if name ~= nil then break end
     end
   end
-  local out: mut {string: Json.Value} = { v = 1, app = "cosmic", terminal = v.terminal, cwd = v.cwd, state = v.state,
-    updated = time }
+  local functions: mut {Json.Value} = {}
+  for _, f in ipairs(Herdr.FUNCTIONS) do
+    functions[#functions + 1] = { call = f.call, act = f.act, about = f.about }
+  end
+  local out: mut {string: Json.Value} = { v = 2, app = "cosmic", terminal = v.terminal, cwd = v.cwd,
+    place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
+  if perf ~= nil then out["perf"] = perf end
   local model, why, live = v.model, v.error, v.live
   if name ~= nil then out["name"] = name end
   if model ~= nil then out["model"] = model end
   if why ~= nil then out["error"] = why end
   if live ~= nil then out["live"] = live end
-  local session = v.session
+  local session, context, target = v.session, v.context, v.target
   if session ~= nil then out["session"] = session end
+  if context ~= nil and context > 0 and target ~= nil and target > 0 then
+    out["context"] = { used = context, target = target, share = math.floor(context * 1000 / target + 0.5) / 1000 }
+  end
   -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go,
   -- half of them at a time, and `dropped` says how many.
-  local entries = Herdr.entries(v.messages)
+  local entries = Herdr.entries(v.messages, v.ats)
   local dropped = 0
   while true do
     local kept: mut {Json.Value} = {}
@@ -434,10 +502,22 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
   local path = if dir ~= nil then dir .. "/" .. Herdr.file_name(terminal) else nil end
   local clock = o.clock
   local last: integer? = nil
+  -- What the views cost, for the next perf(); each view also carries the cost of the one before it, and when it
+  -- was written (ms since 1970), so the mod can tell how long a view took to reach it.
+  local seq, wrote, skipped, bytes, most_bytes, ns, most_ns = 0, 0, 0, 0, 0, 0, 0
+  local before_bytes, before_ns = 0, 0
   local function write(view: Herdr.View)
     local write_to = o.write
     if path == nil or write_to == nil then return end
-    local _ = write_to(path, Herdr.view(view, time()))
+    local started = Clock.now_ns()
+    seq = seq + 1
+    local text = Herdr.view(view, time(), { seq = seq, at_ms = started // 1000000, before_bytes = before_bytes,
+      before_ms = before_ns / 1e6 })
+    local took = Clock.now_ns() - started
+    local _ = write_to(path, text)
+    wrote, bytes, ns = wrote + 1, bytes + #text, ns + took
+    most_bytes, most_ns = math.max(most_bytes, #text), math.max(most_ns, took)
+    before_bytes, before_ns = #text, took
   end
   return {
     terminal = terminal,
@@ -452,11 +532,37 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
       local at = clock()
       local before = last
       -- A dropped view is drawn by the next: each holds all, and the message that ends a stream is written now.
-      if before ~= nil and at - before < Herdr.EVERY_NS then return end
+      if before ~= nil and at - before < Herdr.EVERY_NS then
+        skipped = skipped + 1
+        return
+      end
       last = at
       write(view)
     end,
+    perf = function(): mut {string: Json.Value}
+      local out: mut {string: Json.Value} = { views = wrote, skipped = skipped, bytes = bytes, most_bytes = most_bytes,
+        ms = ns / 1e6, most_ms = most_ns / 1e6 }
+      wrote, skipped, bytes, most_bytes, ns, most_ns = 0, 0, 0, 0, 0, 0
+      return out
+    end,
+    note = function(fields: {string: Json.Value})
+      local log = o.log
+      if log == nil then return end
+      local line: mut {string: Json.Value} = { ts_ms = Clock.now_ns() // 1000000, terminal = terminal }
+      for k, v in pairs(fields) do
+        line[k] = v
+      end
+      local text, _ = Json.encode(line)
+      if text ~= nil then log(text .. "\n") end
+    end,
   }
+end
+
+--- Where the chat in terminal `terminal` appends its perf lines (JSON, one a turn), under `data`: beside the views and
+--- out of the folder the mod watches. The mod writes what it measures beside it, as `<name>.ui.json`.
+function Herdr.perf_path(data: string, terminal: string): string
+  local name = terminal:gsub("[^%w_-]", "_")
+  return data .. "/agent/herdr-perf/" .. name .. ".jsonl"
 end
 
 --- Where a held chat in terminal `terminal` appends its report lines, under `data` (the cosmic data directory): beside
@@ -529,7 +635,9 @@ local KIT <const>: {Herdr.File} = {
   { text = "mod.json", path = "mods/cosmic/mod.json" },
   { text = "icon.svg", path = "mods/cosmic/icon.svg" },
   { text = "layout.json", path = "layouts/cosmic.json" },
-  { text = "theme.json", path = "themes/cosmic.json" },
+  -- The layout names a theme; any herdr theme's colors serve, as the mod draws with theme() names only.
+  { text = "pierre-dark-colorblind.json", path = "themes/pierre-dark-colorblind.json" },
+  { text = "github-dark-colorblind.json", path = "themes/github-dark-colorblind.json" },
 }
 
 --- `text` as it goes between a JSON string's quotes.

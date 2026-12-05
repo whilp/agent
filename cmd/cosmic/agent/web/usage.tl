@@ -1,3 +1,4 @@
+--- @public
 --- What the agent page makes of OpenRouter's budget, as [`Budget.openrouter`] reads it: the composer bar's short
 --- form and its percent, and the session length to aim for. Every part is pure.
 

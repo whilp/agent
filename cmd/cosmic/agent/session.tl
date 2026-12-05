@@ -24,6 +24,7 @@ local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Tutorial = require("cosmic.agent.tutorial")
+local Usage = require("cmd.cosmic.agent.web.usage")
 local Verb = require("cmd.cosmic.help.agent")
 local Worker = require("cosmic.agent.worker")
 
@@ -540,9 +541,12 @@ function Session.herdr(r: Run): Herdr.Here?
   if terminal == nil or terminal == "" then return nil end
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   local dir: string? = nil
+  local perf: string? = nil
   if data ~= nil then
     local made, _ = Fs.mkdirs(data .. "/agent/herdr", 0x1c0)
     if made then dir = data .. "/agent/herdr" end
+    local perf_made, _ = Fs.mkdirs(data .. "/agent/herdr-perf", 0x1c0)
+    if perf_made then perf = Herdr.perf_path(data, terminal) end
   end
   -- Held (Linux), the session's terminal passes no OSC: it asks the process outside, which herdr-core sees, to report.
   local report: Herdr.Reporter
@@ -557,6 +561,9 @@ function Session.herdr(r: Run): Herdr.Here?
       pid = Proc.pid(), program = program or "cosmic", cwd = cwd(r) })
   end
   return Herdr.open({ env = r.io.env, report = report, dir = dir, clock = Clock.monotonic_ns,
+    log = function(line: string)
+      if perf ~= nil then local _, _ = Fs.append(perf, line, 0x180) end
+    end,
     write = function(path: string, data_text: string): boolean
       local wrote, _ = Fs.write(path, data_text, 0x180)
       return wrote == true
@@ -601,25 +608,47 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     local state = "idle"
     local failed = ""
     local live: mut {string} = {}
+    -- When each message came, by its place: the kept times, then the time each new one is first shown.
+    local ats: mut {integer} = {}
+    local context = 0
+    local first_words = 0
+    local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
+    local db, id = s.db, s.id
+    if here ~= nil and db ~= nil and id ~= nil then
+      local loaded, _ = Sessions.load(db, id)
+      if loaded ~= nil then
+        for _, at in ipairs(loaded.ats or {}) do
+          ats[#ats + 1] = at
+        end
+      end
+    end
     local function show(now: boolean)
       if here == nil then return end
+      -- A cleared or shortened session starts its times afresh.
+      while #ats > #s.messages do table.remove(ats) end
+      local at = Clock.now_ns() // Clock.seconds(1)
+      while #ats < #s.messages do ats[#ats + 1] = at end
       here.show({ terminal = here.terminal, session = s.id, cwd = here_cwd, model = s.model, state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
-        messages = s.messages }, now)
+        messages = s.messages, ats = ats, context = context, target = target }, now)
     end
     local on: function(event: Agent.Event) = events
     if here ~= nil then
       on = function(e: Agent.Event)
         events(e)
         if e.kind == "delta" then
+          if first_words == 0 then first_words = Clock.monotonic_ns() end
           live[#live + 1] = e.text
           show(false)
         elseif e.kind == "message" then
           live = {}
           show(true)
+        elseif e.kind == "request" then
+          local q = e.request
+          local used = (q.input_tokens or 0) + (q.cache_read or 0) + (q.cache_write_5m or 0) + (q.cache_write_1h or 0)
+          if used > 0 then context = used end
         end
       end
-      local id = s.id
       if id ~= nil then here.report.resume(id) end
       here.report.status("idle")
       show(true)
@@ -628,14 +657,24 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     end
     -- A turn, told to herdr: working, then idle, or error and why.
     local function turn(go: Go): boolean, string
+      local started = Clock.monotonic_ns()
+      first_words = 0
       if here ~= nil then
         state, failed = "working", ""
         live = {}
         here.report.status("working")
         show(true)
+        local _ = here.perf()
       end
       local ok, trouble = Session.turn(r, s, on, go, poll, steers)
       if here ~= nil then
+        -- One perf line a turn: how long it took, until the first words, and what writing its views cost.
+        local fields: mut {string: Json.Value} = here.perf()
+        fields["kind"], fields["ok"] = "turn", ok
+        fields["turn_ms"] = (Clock.monotonic_ns() - started) / 1e6
+        if first_words > 0 then fields["first_words_ms"] = (first_words - started) / 1e6 end
+        fields["messages"], fields["context"] = #s.messages, context
+        here.note(fields)
         state = if ok then "idle" else "error" end
         failed = if ok then "" else trouble end
         live = {}

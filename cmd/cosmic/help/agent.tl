@@ -34,9 +34,12 @@
 ---   it again after a reboot (OSC 7577: `chat --session <id>` in the same
 ---   directory), and writes the session to
 ---   `<data>/agent/herdr/<terminal>.json` for the cosmic mod to draw. At
----   its start it puts the mod, the `cosmic` layout and theme and a Cosmic
----   entry of the + menu in herdr-app's home, rewriting only what it wrote
----   before; `herdr` does that alone.
+---   its start it puts the mod, the `cosmic` layout, its themes (Pierre and
+---   GitHub Dark Colorblind) and a Cosmic entry of the + menu in
+---   herdr-app's home, rewriting only what it wrote before; `herdr` does
+---   that alone. Each turn appends what it and its views cost to
+---   `<data>/agent/herdr-perf/<terminal>.jsonl`; the mod writes what
+---   reading and drawing cost beside it, as `<terminal>.ui.json`.
 --- - `rpc` runs one session for another program. It reads commands as
 ---   JSON lines on standard input and writes events on standard output.
 ---   A failed turn does not end the session.

@@ -54,12 +54,23 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local you, said, run, reply = Json.object_of(e[1]), Json.object_of(e[2]), Json.object_of(e[3]), Json.object_of(e[4])
   assert(you ~= nil and you["kind"] == "you" and you["text"] == "list the files")
   assert(said ~= nil and said["kind"] == "said" and said["text"] == "Looking.")
-  assert(run ~= nil and run["kind"] == "run" and run["code"] == "print(1)" and run["output"] == "1\n" and run["error"] == false)
+  assert(run ~= nil and run["kind"] == "run" and run["summary"] == "print(1)" and run["failed"] == false and
+      run["body"] == "```lua\nprint(1)\n```\n\n```\n1\n```", tostring(run and run["body"]))
   assert(reply ~= nil and reply["kind"] == "said" and reply["text"] == "Done: **1**.")
   local view = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
     messages = messages }, 9))))
   assert(view ~= nil and view["name"] == "list the files" and view["session"] == 3 and view["updated"] == 9)
-  assert(view["error"] == nil and view["live"] == nil)
+  assert(view["error"] == nil and view["live"] == nil and view["context"] == nil)
+  -- A "you" entry carries its message's time, and the view the context and its target.
+  local timed = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", cwd = "/src", state = "idle",
+    messages = messages, ats = { 100, 0, 0, 0 }, context = 1200, target = 250000 }, 9))))
+  local entries = if timed ~= nil then Json.array_of(timed["entries"]) else nil end
+  local first = if entries ~= nil then Json.object_of(entries[1]) else nil end
+  local second = if entries ~= nil then Json.object_of(entries[2]) else nil end
+  local context = if timed ~= nil then Json.object_of(timed["context"]) else nil end
+  assert(context ~= nil and context["used"] == 1200 and context["target"] == 250000 and context["share"] == 0.005)
+  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #Herdr.FUNCTIONS)
+  assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
 end
 
 local function test_a_long_output_is_cut()
@@ -69,8 +80,8 @@ local function test_a_long_output_is_cut()
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = long } }) },
   })
   local run = Json.object_of(e[1]) or {}
-  local output = Json.string_of(run["output"]) or ""
-  assert(#output < #long and output:sub(-4) == "\n…" and utf8.len(output) ~= nil)
+  local body = Json.string_of(run["body"]) or ""
+  assert(#body < #long and body:sub(-8) == "\n…\n```" and utf8.len(body) ~= nil)
 end
 
 local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view()
@@ -181,7 +192,8 @@ local function test_a_view_past_its_bytes_drops_the_oldest_entries()
 end
 
 local function test_the_kit_points_the_layout_at_the_views_and_the_program()
-  local source = Assets.memory({ ["main.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>", ["theme.json"] = "{}",
+  local source = Assets.memory({ ["main.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>",
+    ["pierre-dark-colorblind.json"] = "{}", ["github-dark-colorblind.json"] = "{}",
     ["layout.json"] = "{\"dir\": \"@VIEWS@\", \"argv\": [\"@PROGRAM@\"]}" })
   local files = assert(Herdr.kit(source, "/home/a \"b\"/v", "cosmic"))
   local layout: Herdr.File? = nil
