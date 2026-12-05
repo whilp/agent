@@ -40,6 +40,7 @@ local record Herdr
     session?: integer
     cwd: string
     model?: string
+    effort?: string
     --- idle, working, error or ended.
     state: string
     --- Why the last turn failed, where it did.
@@ -137,6 +138,10 @@ local record Herdr
 
   --- The line's functions, in the order the mod lists them.
   FUNCTIONS: {Herdr.Function}
+  --- The keys.json section of the cosmic layout, and its keys: herdr's command palette and terminal picker open the
+  --- mod's line, at "/" and "/go ".
+  KEYS_SECTION: string
+  KEYS: {string: string}
   --- The fewest nanoseconds between two writes of a view while the model streams.
   EVERY_NS: integer
   --- The most messages a view holds: the newest.
@@ -153,6 +158,9 @@ Herdr.FUNCTIONS = {
   { call = "/stop", act = "stop", about = "stop the turn (Esc does too)" },
   { call = "/exit", act = "send", about = "end this chat" },
 }
+Herdr.KEYS_SECTION = "layout:cosmic"
+Herdr.KEYS = { ["ctrl-shift-p"] = "cosmic.palette", ["ctrl-shift-k"] = "cosmic.picker", ["cmd-shift-p"] = "cosmic.palette",
+  ["cmd-shift-k"] = "cosmic.picker" }
 Herdr.EVERY_NS = 150 * 1000 * 1000
 Herdr.MOST_MESSAGES = 400
 Herdr.MOST_OUTPUT = 4000
@@ -372,7 +380,7 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
 end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, app = "cosmic", terminal, session, name, cwd, place,
---- model, state, error, live, context = {used, target, share}, functions, perf, updated, entries}; `name` is the
+--- model, effort, state, error, live, context = {used, target, share}, functions, perf, updated, entries}; `name` is the
 --- first prompt's first words, `place` the last name of `cwd`, `share` the context's share of its target (0.25), and
 --- `updated` the time in seconds. `perf` ([`Herdr.open`]) goes in as given.
 function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): string
@@ -392,9 +400,10 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   local out: mut {string: Json.Value} = { v = 2, app = "cosmic", terminal = v.terminal, cwd = v.cwd,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
   if perf ~= nil then out["perf"] = perf end
-  local model, why, live = v.model, v.error, v.live
+  local model, effort, why, live = v.model, v.effort, v.error, v.live
   if name ~= nil then out["name"] = name end
   if model ~= nil then out["model"] = model end
+  if effort ~= nil and effort ~= "" then out["effort"] = effort end
   if why ~= nil then out["error"] = why end
   if live ~= nil then out["live"] = live end
   local session, context, target = v.session, v.context, v.target
@@ -626,12 +635,31 @@ function Herdr.install(home: string, files: {Herdr.File}, entry: {string: Json.V
       end
     end
   end
+  -- The cosmic layout's keys: herdr's two palettes open the mod's line instead. Only into a keys.json that is there
+  -- and has no such section: a file herdr has not written yet holds its defaults, which one written here would drop.
+  local keys_path = home .. "/keys.json"
+  local keys_text = read(keys_path)
+  local keys = if keys_text ~= nil then Json.object_of((Json.decode(keys_text))) else nil end
+  if keys ~= nil and keys[Herdr.KEYS_SECTION] == nil then
+    local all: mut {string: Json.Value} = {}
+    for k, v in pairs(keys) do
+      all[k] = v
+    end
+    local section: mut {string: Json.Value} = {}
+    for k, v in pairs(Herdr.KEYS) do
+      section[k] = v
+    end
+    all[Herdr.KEYS_SECTION] = section
+    local text, _ = Json.encode(all)
+    if text ~= nil and write(keys_path, text) then table.insert(done.written, "keys.json") end
+  end
   return done
 end
 
 --- The kit's files: each file the tool carries under `herdr/` (cmd/cosmic/static/herdr), and its path in herdr-app's home.
 local KIT <const>: {Herdr.File} = {
   { text = "main.js", path = "mods/cosmic/main.js" },
+  { text = "sky.js", path = "mods/cosmic/sky.js" },
   { text = "mod.json", path = "mods/cosmic/mod.json" },
   { text = "icon.svg", path = "mods/cosmic/icon.svg" },
   { text = "layout.json", path = "layouts/cosmic.json" },

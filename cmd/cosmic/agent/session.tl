@@ -628,7 +628,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       while #ats > #s.messages do table.remove(ats) end
       local at = Clock.now_ns() // Clock.seconds(1)
       while #ats < #s.messages do ats[#ats + 1] = at end
-      here.show({ terminal = here.terminal, session = s.id, cwd = here_cwd, model = s.model, state = state,
+      here.show({ terminal = here.terminal, session = s.id, cwd = here_cwd, model = s.model, effort = s.effort,
+        state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = s.messages, ats = ats, context = context, target = target }, now)
     end

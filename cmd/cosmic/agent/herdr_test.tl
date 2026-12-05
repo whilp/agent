@@ -164,6 +164,18 @@ local function test_install_writes_its_own_files_and_leaves_the_persons()
   for _, path in ipairs(third.written) do
     assert(path ~= "programs.json")
   end
+  -- keys.json gets the cosmic layout's section where it is there and lacks one; an absent file stays absent.
+  assert(disk["/h/keys.json"] == nil)
+  disk["/h/keys.json"] = "{\"global\":{\"alt-1\":\"space.select:1\"}}"
+  local fourth = Herdr.install("/h", files, entry, read, write)
+  local keys = Json.object_of((Json.decode(disk["/h/keys.json"]!))) or {}
+  local section = Json.object_of(keys[Herdr.KEYS_SECTION]) or {}
+  assert(keys["global"] ~= nil and section["ctrl-shift-p"] == "cosmic.palette", disk["/h/keys.json"])
+  assert(fourth.written[#fourth.written] == "keys.json")
+  local fifth = Herdr.install("/h", files, entry, read, write)
+  for _, path in ipairs(fifth.written) do
+    assert(path ~= "keys.json")
+  end
 end
 
 local function test_a_bracketed_paste_is_one_prompt()
@@ -192,7 +204,7 @@ local function test_a_view_past_its_bytes_drops_the_oldest_entries()
 end
 
 local function test_the_kit_points_the_layout_at_the_views_and_the_program()
-  local source = Assets.memory({ ["main.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>",
+  local source = Assets.memory({ ["main.js"] = "js", ["sky.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>",
     ["pierre-dark-colorblind.json"] = "{}", ["github-dark-colorblind.json"] = "{}",
     ["layout.json"] = "{\"dir\": \"@VIEWS@\", \"argv\": [\"@PROGRAM@\"]}" })
   local files = assert(Herdr.kit(source, "/home/a \"b\"/v", "cosmic"))
