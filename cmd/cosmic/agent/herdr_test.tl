@@ -1,0 +1,198 @@
+--- cmd.cosmic.agent.herdr: the OSC 7501 and 7577 reports herdr-core reads, the view the cosmic mod draws, and the
+--- install that keeps the person's own edits.
+
+local Assets = require("cosmic.web.assets")
+local Herdr = require("cmd.cosmic.agent.herdr")
+local Json = require("cosmic.json")
+
+-- herdr-core's own test vectors (crates/herdr-core/src/resume/protocol.rs), so a report here is one it takes.
+local TOKEN <const> = "dummy-token-replace-me"
+local TIME <const> = 1795543200
+
+local function test_a_resume_report_is_signed_as_herdr_core_checks_it()
+  local r = Herdr.resume(TOKEN, 74877, TIME, { "lazygit" }, "/home/user/src/project")
+  assert(r == "\27]7577;pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=" ..
+      "35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1\7", r)
+  assert(Herdr.forget(TOKEN, 74877, TIME) == "\27]7577;pid=74877:time=1795543200:clear=1:mac=" ..
+      "c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93\7")
+  -- A relative directory is no cwd the core takes: it is left out.
+  assert(Herdr.resume(TOKEN, 1, TIME, { "x" }, "rel"):find("cwd=", 1, true) == nil)
+end
+
+local function test_status_reports_carry_the_word_and_base64_text()
+  assert(Herdr.status({ state = "working", app = "cosmic" }) == "\27]7501;state=working:app=cosmic\27\\")
+  assert(Herdr.status({ state = "error", msg = "no key" }) == "\27]7501;state=error:msg=bm8ga2V5\27\\")
+  -- An app name the protocol cannot carry is dropped, not sent broken.
+  assert(Herdr.status({ state = "idle", app = "a:b" }) == "\27]7501;state=idle\27\\")
+end
+
+local function test_the_app_home_is_herdr_apps()
+  local function env_of(t: {string: string}): function(string): string?
+    return function(name: string): string? return t[name] end
+  end
+  assert(Herdr.app_home(env_of({ HOME = "/h" })) == "/h/.config/herdr-app")
+  assert(Herdr.app_home(env_of({ HOME = "/h", XDG_CONFIG_HOME = "/x" })) == "/x/herdr-app")
+  assert(Herdr.app_home(env_of({ HOME = "/h", HERDR_APP_HOME = "/a" })) == "/a")
+  assert(Herdr.app_home(env_of({})) == nil)
+  assert(Herdr.file_name("vps/t7") == "vps_t7.json")
+end
+
+local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
+  local messages: {Json.Value} = {
+    { role = "user", content = "[you ran /model haiku]\nlist the files" },
+    { role = "assistant", content = Json.array({
+      { type = "text", text = "Looking." },
+      { type = "tool_use", id = "u1", name = "run", input = { code = "print(1)", reply = "Done: **1**." } },
+    }) },
+    { role = "user", content = Json.array({
+      { type = "tool_result", tool_use_id = "u1", content = "1\n", is_error = false },
+    }) },
+    { role = "user", content = "[begin]" },
+  }
+  local e = Herdr.entries(messages)
+  assert(#e == 4, tostring(#e))
+  local you, said, run, reply = Json.object_of(e[1]), Json.object_of(e[2]), Json.object_of(e[3]), Json.object_of(e[4])
+  assert(you ~= nil and you["kind"] == "you" and you["text"] == "list the files")
+  assert(said ~= nil and said["kind"] == "said" and said["text"] == "Looking.")
+  assert(run ~= nil and run["kind"] == "run" and run["code"] == "print(1)" and run["output"] == "1\n" and run["error"] == false)
+  assert(reply ~= nil and reply["kind"] == "said" and reply["text"] == "Done: **1**.")
+  local view = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
+    messages = messages }, 9))))
+  assert(view ~= nil and view["name"] == "list the files" and view["session"] == 3 and view["updated"] == 9)
+  assert(view["error"] == nil and view["live"] == nil)
+end
+
+local function test_a_long_output_is_cut()
+  local long = string.rep("é", Herdr.MOST_OUTPUT)
+  local e = Herdr.entries({
+    { role = "assistant", content = Json.array({ { type = "tool_use", id = "a", name = "run", input = { code = "x" } } }) },
+    { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = long } }) },
+  })
+  local run = Json.object_of(e[1]) or {}
+  local output = Json.string_of(run["output"]) or ""
+  assert(#output < #long and output:sub(-4) == "\n…" and utf8.len(output) ~= nil)
+end
+
+local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view()
+  local wrote: mut {string} = {}
+  local now = 0
+  local env: {string: string} = {}
+  local said: mut {string} = {}
+  local report = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, pid = 1, program = "c", cwd = "/" })
+  local function options(): Herdr.Options
+    return { env = function(name: string): string? return env[name] end, report = report, dir = "/v",
+      time = function(): integer return TIME end, clock = function(): integer return now end,
+      write = function(path: string, _data: string): boolean
+        wrote[#wrote + 1] = path
+        return true
+      end }
+  end
+  assert(Herdr.open(options()) == nil)
+  env = { HC_TERMINAL_ID = "t7" }
+  local here = assert(Herdr.open(options()))
+  assert(here.path == "/v/t7.json")
+  local view: Herdr.View = { terminal = "t7", cwd = "/", state = "working", messages = {} }
+  here.show(view)
+  here.show(view)
+  now = Herdr.EVERY_NS
+  here.show(view)
+  here.show(view, true)
+  assert(#wrote == 3, tostring(#wrote))
+  -- No token, no resume: a direct reporter still reports status.
+  here.report.resume(3)
+  here.report.status("idle")
+  assert(#said == 1 and said[1] == "\27]7501;state=idle:app=cosmic\27\\")
+end
+
+local function test_a_held_chats_lines_become_the_outer_processes_reports()
+  local said: mut {string} = {}
+  local outer = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, token = TOKEN, pid = 74877,
+    program = "/bin/cosmic", cwd = "/src", time = function(): integer return TIME end })
+  local lines: mut {string} = {}
+  local inner = Herdr.lines(function(line: string) lines[#lines + 1] = line end)
+  inner.status("error", "no key")
+  inner.resume(12)
+  inner.forget()
+  local relay = Herdr.relay(outer)
+  local all = table.concat(lines)
+  -- Split anywhere, a line is reported once whole; what is not a line it knows is dropped.
+  relay(all:sub(1, 5))
+  assert(#said == 0)
+  relay(all:sub(6) .. "resume 1;rm -rf /\nnonsense\nstatus bogus\n")
+  assert(#said == 3, tostring(#said))
+  assert(said[1] == Herdr.status({ state = "error", app = "cosmic", msg = "no key" }))
+  assert(said[2] == Herdr.resume(TOKEN, 74877, TIME, { "/bin/cosmic", "agent", "chat", "--session", "12" }, "/src"))
+  assert(said[3] == Herdr.forget(TOKEN, 74877, TIME))
+  assert(Herdr.reports_path("/d", "vps/t7") == "/d/agent/herdr-reports/vps_t7.lines")
+end
+
+local function test_install_writes_its_own_files_and_leaves_the_persons()
+  local disk: mut {string: string} = { ["/h/programs.json"] = "{\"programs\":{\"pi\":{\"name\":\"Pi\"}}}" }
+  local function read(path: string): string? return disk[path] end
+  local function write(path: string, text: string): boolean
+    disk[path] = text
+    return true
+  end
+  local entry = Herdr.entry("cosmic")
+  local files: {Herdr.File} = { { path = "mods/cosmic/main.js", text = "one" }, { path = "layouts/cosmic.json", text = "{}" } }
+  local done = Herdr.install("/h", files, entry, read, write)
+  assert(#done.written == 3 and #done.left == 0)
+  local programs = Json.object_of((Json.decode(disk["/h/programs.json"]!))) or {}
+  local listed = Json.object_of(programs["programs"]) or {}
+  assert(listed["pi"] ~= nil and listed["cosmic"] ~= nil)
+  -- A new version replaces what cosmic wrote; a file the person edited is theirs.
+  disk["/h/layouts/cosmic.json"] = "{\"mine\":true}"
+  local again = Herdr.install("/h", { { path = "mods/cosmic/main.js", text = "two" },
+    { path = "layouts/cosmic.json", text = "{\"new\":1}" } }, entry, read, write)
+  assert(disk["/h/mods/cosmic/main.js"] == "two" and disk["/h/layouts/cosmic.json"] == "{\"mine\":true}")
+  assert(#again.written == 1 and again.left[1] == "layouts/cosmic.json")
+  -- programs.json with a cosmic entry, or that is not JSON, is not touched.
+  disk["/h/programs.json"] = "not json"
+  local third = Herdr.install("/h", files, entry, read, write)
+  assert(disk["/h/programs.json"] == "not json")
+  for _, path in ipairs(third.written) do
+    assert(path ~= "programs.json")
+  end
+end
+
+local function test_a_bracketed_paste_is_one_prompt()
+  local held: mut {string} = {}
+  assert(Herdr.joined(held, "plain") == "plain")
+  assert(Herdr.joined(held, "\27[200~one") == nil and #held == 1)
+  assert(Herdr.joined(held, "") == nil)
+  assert(Herdr.joined(held, "three\27[201~") == "one\n\nthree" and #held == 0)
+  assert(Herdr.joined(held, "\27[200~all\27[201~") == "all")
+end
+
+local function test_a_view_past_its_bytes_drops_the_oldest_entries()
+  local messages: mut {Json.Value} = {}
+  local big = string.rep("x", 100 * 1000)
+  for i = 1, 30 do
+    messages[i] = { role = "user", content = tostring(i) .. big }
+  end
+  local text = Herdr.view({ terminal = "t", cwd = "/", state = "idle", messages = messages }, 1)
+  assert(#text <= Herdr.MOST_BYTES, tostring(#text))
+  local view = Json.object_of((Json.decode(text))) or {}
+  local entries = Json.array_of(view["entries"]) or {}
+  local dropped = Json.integer_of(view["dropped"]) or 0
+  assert(dropped > 0 and dropped + #entries == 30)
+  local last = Json.object_of(entries[#entries]) or {}
+  assert((Json.string_of(last["text"]) or ""):sub(1, 2) == "30")
+end
+
+local function test_the_kit_points_the_layout_at_the_views_and_the_program()
+  local source = Assets.memory({ ["main.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>", ["theme.json"] = "{}",
+    ["layout.json"] = "{\"dir\": \"@VIEWS@\", \"argv\": [\"@PROGRAM@\"]}" })
+  local files = assert(Herdr.kit(source, "/home/a \"b\"/v", "cosmic"))
+  local layout: Herdr.File? = nil
+  for _, f in ipairs(files) do
+    if f.path == "layouts/cosmic.json" then layout = f end
+  end
+  local text = assert(layout).text
+  local decoded = Json.object_of((Json.decode(text))) or {}
+  assert(decoded["dir"] == "/home/a \"b\"/v", text)
+  local argv = Json.array_of(decoded["argv"]) or {}
+  assert(argv[1] == "cosmic")
+  local missing, why = Herdr.kit(Assets.memory({}), "/v", "cosmic")
+  assert(missing == nil and why:find("main.js", 1, true) ~= nil)
+end

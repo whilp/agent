@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Herdr = require("cmd.cosmic.agent.herdr")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Policy = require("cosmic.agent.policy")
 local Proc = require("cosmic.proc")
@@ -130,7 +131,10 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   end
   local env: mut {string} = {}
   for name, _ in pairs(Env.all()) do
-    if RELAY_SETS[name] ~= true and name ~= "COSMIC_AGENT_HELD" then env[#env + 1] = name end
+    -- herdr's resume token stays out here: this process signs what the session asks for ([`Herdr.relay`]).
+    if RELAY_SETS[name] ~= true and name ~= "COSMIC_AGENT_HELD" and name ~= "OSC7577_TOKEN" then
+      env[#env + 1] = name
+    end
   end
   table.sort(env)
   local held_to, why = Policy.session(tools, { keeps = keeps, reads = reads, connect = connect, env = env,
@@ -234,6 +238,40 @@ local function plumbed(program: string, dir: string): Plumbing?, string
   return plumbing, ""
 end
 
+--- For a chat in a herdr terminal (HC_TERMINAL_ID), what the relay calls each turn of its loop: the reports the held
+--- session asked for since the last call ([`Herdr.lines`] in the file of [`Herdr.reports_path`]), made here, by the
+--- process herdr-core sees in the terminal, signed with its token. Nil outside herdr and for every other command.
+local function herdr_tick(r: Run, argv: {string}, here: string): (function(): string)?
+  local terminal = r.io.env("HC_TERMINAL_ID")
+  if argv[2] ~= "chat" or terminal == nil or terminal == "" then return nil end
+  local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
+  local program, _ = Proc.executable()
+  if data == nil or program == nil then return nil end
+  local path = Herdr.reports_path(data, terminal)
+  local made, _ = Fs.mkdirs(Fs.dirname(path), 0x1c0)
+  -- A report of an earlier run in this terminal is not this one's.
+  local wrote, _ = Fs.write(path, "", 0x180)
+  if not made or not wrote then return nil end
+  local out: mut {string} = {}
+  local relay = Herdr.relay(Herdr.direct({ put = function(text: string) out[#out + 1] = text end,
+    token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = program, cwd = here }))
+  local read = 0
+  return function(): string
+    -- A stat each turn (20 ms), and a read only where the session added a line.
+    local st, _ = Fs.stat(path)
+    if st == nil or st.size <= read then return "" end
+    local text, _ = Fs.read(path)
+    if text == nil or #text <= read then return "" end
+    relay(text:sub(read + 1))
+    read = #text
+    local said = table.concat(out)
+    for i = #out, 1, -1 do
+      table.remove(out, i)
+    end
+    return said
+  end
+end
+
 --- Runs `argv`, a session's command line, again in a child held to the
 --- session's own policy: its exit code, or nil where the session runs
 --- here (held already, or on macOS, which has no nest). A terminal among
@@ -276,7 +314,8 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
   local code = 1
   if sys.isatty(0) or sys.isatty(1) or sys.isatty(2) then
-    local result, trouble = TermRelay.run(command, options)
+    local result, trouble = TermRelay.run(command, options, { input = 0, output = 1, error = 2,
+      tick = herdr_tick(r, argv, here) })
     unplumb(plumbing)
     if result == nil then
       r.complain("the session's sandbox: " .. trouble)

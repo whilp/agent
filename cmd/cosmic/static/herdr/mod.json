@@ -1,0 +1,2 @@
+{ "place": "none", "title": "Cosmic", "focusable": true,
+  "palette": [{ "title": "Cosmic layout", "command": "layout.switch", "args": { "name": "cosmic" }, "words": "cosmic agent chat" }] }

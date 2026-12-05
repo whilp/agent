@@ -1,4 +1,4 @@
---- `cosmic agent <ask|chat|policy|prompt|resume|rpc|serve|sessions|worker> ...`: a
+--- `cosmic agent <ask|chat|herdr|policy|prompt|resume|rpc|serve|sessions|worker> ...`: a
 --- small coding agent, after pi. It is Claude, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
@@ -29,6 +29,14 @@
 ---   terminal while the model works steers it. `/later <prompt>` waits
 ---   for the turn to end. A failed turn does not end the chat.
 --- - `resume` finishes the turn that a run left unfinished.
+--- - In a herdr terminal (herdr-core sets `HC_TERMINAL_ID`), `chat` tells
+---   herdr what it does (OSC 7501: working, idle, error) and how to start
+---   it again after a reboot (OSC 7577: `chat --session <id>` in the same
+---   directory), and writes the session to
+---   `<data>/agent/herdr/<terminal>.json` for the cosmic mod to draw. At
+---   its start it puts the mod, the `cosmic` layout and theme and a Cosmic
+---   entry of the + menu in herdr-app's home, rewriting only what it wrote
+---   before; `herdr` does that alone.
 --- - `rpc` runs one session for another program. It reads commands as
 ---   JSON lines on standard input and writes events on standard output.
 ---   A failed turn does not end the session.
@@ -270,7 +278,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "<ask|chat|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
+  usage = "<ask|chat|herdr|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
@@ -294,6 +302,7 @@ local command: Flags.Command = {
       spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
         ["--commands"] = commands } },
     worker = { about = "the process that runs the snippets; the agent starts it", spec = { ["--modules"] = modules } },
+    herdr = { about = "put cosmic's mod, layout and + menu entry in herdr-app's home (chat in a herdr terminal does at its start)" },
   },
 }
 

@@ -8,11 +8,14 @@ local Base = require("cmd.cosmic.agent.base")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Herdr = require("cmd.cosmic.agent.herdr")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
 local Meta = require("cmd.cosmic.agent.meta")
 local Name = require("cmd.cosmic.agent.name")
 local Number = require("cosmic.number")
+local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
 local Protocol = require("cosmic.agent.protocol")
 local Sessions = require("cosmic.agent.sessions")
@@ -530,6 +533,36 @@ function Session.ask(r: Run, got: Flags.Parsed): integer
   end)
 end
 
+--- The chat's herdr terminal ([`Herdr.open`]): nil outside herdr. It reports to the terminal on standard output, and
+--- writes its view beside sessions.db, in `<data>/agent/herdr/`, where the held session may write.
+function Session.herdr(r: Run): Herdr.Here?
+  local terminal = r.io.env("HC_TERMINAL_ID")
+  if terminal == nil or terminal == "" then return nil end
+  local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
+  local dir: string? = nil
+  if data ~= nil then
+    local made, _ = Fs.mkdirs(data .. "/agent/herdr", 0x1c0)
+    if made then dir = data .. "/agent/herdr" end
+  end
+  -- Held (Linux), the session's terminal passes no OSC: it asks the process outside, which herdr-core sees, to report.
+  local report: Herdr.Reporter
+  if r.io.env("COSMIC_AGENT_HELD") == "1" then
+    local reports = if data ~= nil then Herdr.reports_path(data, terminal) else nil end
+    report = Herdr.lines(function(line: string)
+      if reports ~= nil then local _, _ = Fs.append(reports, line, 0x180) end
+    end)
+  else
+    local program, _ = Proc.executable()
+    report = Herdr.direct({ put = function(text: string) local _, _ = put(text) end, token = r.io.env("OSC7577_TOKEN"),
+      pid = Proc.pid(), program = program or "cosmic", cwd = cwd(r) })
+  end
+  return Herdr.open({ env = r.io.env, report = report, dir = dir, clock = Clock.monotonic_ns,
+    write = function(path: string, data_text: string): boolean
+      local wrote, _ = Fs.write(path, data_text, 0x180)
+      return wrote == true
+    end })
+end
+
 function Session.chat(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
@@ -545,11 +578,14 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     local later: mut {string} = {}
     local steers: mut {string} = {}
     -- What a person types while the model works: /later waits for the turn to end.
+    -- The lines of a bracketed paste not yet ended ([`Herdr.joined`]): herdr's mod sends each prompt as one.
+    local pasting: mut {string} = {}
     local function poll(): boolean
       if not r.io.tty() then return false end
       while true do
-        local line = r.io.typed()
-        if line == nil then return false end
+        local typed = r.io.typed()
+        if typed == nil then return false end
+        local line = Herdr.joined(pasting, typed) or ""
         if line == "/exit" then
           later[#later + 1] = line
         elseif line:sub(1, 7) == "/later " then
@@ -560,15 +596,81 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         end
       end
     end
+    local here = Session.herdr(r)
+    local here_cwd = cwd(r)
+    -- What the herdr view shows besides the messages: the turn's state, why it failed, the words streaming in.
+    local state = "idle"
+    local failed = ""
+    local live: mut {string} = {}
+    local function show(now: boolean)
+      if here == nil then return end
+      here.show({ terminal = here.terminal, session = s.id, cwd = here_cwd, model = s.model, state = state,
+        error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
+        messages = s.messages }, now)
+    end
+    local on: function(event: Agent.Event) = events
+    if here ~= nil then
+      on = function(e: Agent.Event)
+        events(e)
+        if e.kind == "delta" then
+          live[#live + 1] = e.text
+          show(false)
+        elseif e.kind == "message" then
+          live = {}
+          show(true)
+        end
+      end
+      local id = s.id
+      if id ~= nil then here.report.resume(id) end
+      here.report.status("idle")
+      show(true)
+      -- Bracketed paste: a prompt of several lines that hc send pastes comes as one.
+      local _, _ = put("\27[?2004h")
+    end
+    -- A turn, told to herdr: working, then idle, or error and why.
+    local function turn(go: Go): boolean, string
+      if here ~= nil then
+        state, failed = "working", ""
+        live = {}
+        here.report.status("working")
+        show(true)
+      end
+      local ok, trouble = Session.turn(r, s, on, go, poll, steers)
+      if here ~= nil then
+        state = if ok then "idle" else "error" end
+        failed = if ok then "" else trouble end
+        live = {}
+        here.report.status(if ok then "idle" else "error" end, failed)
+        show(true)
+      end
+      if not ok then return false, trouble end
+      return true, ""
+    end
     if s:unfinished() then
-      local ok, trouble = Session.turn(r, s, events, Session.resuming, poll, steers)
+      local ok, trouble = turn(Session.resuming)
       if not ok then r.complain("chat: the unfinished turn: " .. trouble) end
     end
     while true do
       local line = table.remove(steers, 1) or table.remove(later, 1) or Session.next_line(r, s, "chat", "> ", keep)
-      if line == nil or line == "/exit" then return OK end
+      if line ~= nil then line = Herdr.joined(pasting, line) end
+      while line == nil and #pasting > 0 do
+        local more = r.io.read_line("")
+        if more == nil then break end
+        line = Herdr.joined(pasting, more)
+      end
+      if line == nil or line == "/exit" then
+        -- Ended by the person: herdr is not to start it again, and the mod shows it ended.
+        if here ~= nil then
+          here.report.forget()
+          here.report.status("clear")
+          local _, _ = put("\27[?2004l")
+          state = "ended"
+          show(true)
+        end
+        return OK
+      end
       if not line:match("^%s*$") then
-        local ok, trouble = Session.turn(r, s, events, Session.prompting(line), poll, steers)
+        local ok, trouble = turn(Session.prompting(line))
         if not ok then r.complain("chat: " .. trouble) end
       end
     end
