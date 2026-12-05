@@ -1,11 +1,21 @@
 // Cosmic: the whole chat with a cosmic agent, as one view and one line. The agent runs in a herdr-core
 // terminal that nothing shows: it writes its session to <data>/agent/herdr/<terminal>.json, which this
 // draws, and this sends what is typed with `hc send` (a bracketed paste the chat reads as one prompt).
+//
+// Layers: cosmic decides what a chat says and offers (entries as Markdown, run summaries, the context's share,
+// the place, the line's functions: Herdr.view in cmd/cosmic/agent/herdr.tl). This draws it and does what only
+// herdr can: watch the folder, send keys, start and show chats. Colors are theme() names only, so any herdr
+// theme restyles it; the layout picks one.
+//
+// Perf: each view says when cosmic wrote it and what the one before cost (perf). This keeps what reading,
+// parsing and drawing cost here, and the lag from cosmic's write to its draw, in
+// <data>/agent/herdr-perf/<terminal>.ui.json, beside cosmic's own lines (<terminal>.jsonl, one a turn).
+//
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
-import { View, div } from "gpui-kit";
+import { View, div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView } from "gpui-base";
-import { agents, focused, theme, home, props, run, hc, readTextFile, watchFolder, checking } from "herdr";
+import { agents, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking } from "herdr";
 
 const MONO = "IBM Plex Mono";
 const SANS = "IBM Plex Sans";
@@ -13,36 +23,47 @@ const SANS = "IBM Plex Sans";
 // lines that long want a line height near 1.45.
 const MEASURE = 600;
 const LEADING = 1.45;
+// The send button: a ring of RING px around the return glyph, filling as the context nears its target.
+const RING = 28;
+const STROKE = 2;
+// How often this writes what it measured, at most.
+const PERF_EVERY_MS = 10000;
+// Before any chat: starting one is all the line can do.
+const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" }];
 
-// A terminal's file name, as the chat names it.
-const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_") + ".json";
-const base = (path) => (path ?? "").replace(/\/+$/, "").split("/").pop() || path || "";
-const firstLine = (text) => (text ?? "").split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
-const fenced = (text) => "```\n" + text.replace(/```/g, "``​`") + "\n```";
+// "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const clock = (d) => `${DAYS[d.getDay()]} ${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 
-// The line's own functions; any other "/" line goes to the chat.
-const FUNCTIONS = [
-  ["new", "start a chat; the rest of the line is its first prompt"],
-  ["go", "show another chat: /go 2"],
-  ["stop", "stop the turn (Esc does too)"],
-];
+const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
+const now = () => Date.now();
+
+// A tally of milliseconds: how many, their sum and the most.
+const tally = () => ({ n: 0, ms: 0, most: 0 });
+const count = (t, ms) => { t.n += 1; t.ms += ms; t.most = Math.max(t.most, ms); };
+const summed = (t) => ({ n: t.n, avg_ms: t.n ? +(t.ms / t.n).toFixed(2) : 0, most_ms: +t.most.toFixed(2) });
 
 export default class Cosmic extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.dir = p.dir && p.dir !== "@VIEWS@" ? p.dir : `${home()}/.local/share/cosmic/agent/herdr`;
+    this.perfDir = `${this.dir}-perf`;
     this.argv = Array.isArray(p.argv) && p.argv[0] !== "@PROGRAM@" ? p.argv : ["cosmic", "agent", "chat", "--new"];
     this.views = {}; // terminal -> its view, null while none is read
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
-    this.open = {}; // terminal + entry index -> a run row shown open
+    this.open = {}; // terminal:index -> a run shown open
+    this.hovered = null; // the turn under the pointer, whose time shows
     this.shown = {};
     this.note = "";
     this.typed = "";
+    this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
     this.scroll = ScrollHandle.new();
     this.line = InputState.new({ placeholder: "Message cosmic, or / for functions" });
     this.line.on("change", (_e, cx) => { this.typed = this.line.value(); cx.notify(); });
     this.line.on("submit", (_e, cx) => this.submit(cx));
-    if (!checking()) cx.spawn(async (cx) => this.follow(cx));
+    if (checking()) return;
+    cx.spawn(async (cx) => this.follow(cx));
+    cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.writePerf()));
   }
 
   close() {
@@ -81,7 +102,7 @@ export default class Cosmic extends View {
       all = paths.length === 0 || paths.includes(this.dir);
       if (!all) {
         const named = new Set(paths.map((path) => path.split("/").pop()));
-        const changed = Object.keys(this.views).filter((t) => named.has(fileOf(t)));
+        const changed = Object.keys(this.views).filter((t) => named.has(`${fileOf(t)}.json`));
         if (changed.length > 0) {
           await this.reload(changed);
           cx.notify();
@@ -96,18 +117,43 @@ export default class Cosmic extends View {
 
   async load(terminal) {
     let text = null;
+    const started = now();
     try {
-      text = await readTextFile(`${this.dir}/${fileOf(terminal)}`);
+      text = await readTextFile(`${this.dir}/${fileOf(terminal)}.json`);
     } catch (_e) {
       text = null;
     }
+    count(this.perf.read, now() - started);
     if (text === this.texts[terminal] && this.views[terminal] !== undefined) return;
     this.texts[terminal] = text;
+    const parsing = now();
     try {
-      this.views[terminal] = text ? JSON.parse(text) : null;
+      const view = text ? JSON.parse(text) : null;
+      this.views[terminal] = view;
+      count(this.perf.parse, now() - parsing);
+      if (view?.perf?.at_ms) count(this.perf.lag, now() - view.perf.at_ms);
     } catch (_e) {
       // The chat replaces the file whole, so a read is never torn; a bad file keeps the last good view.
     }
+  }
+
+  // What this measured since it last wrote, for the chat shown; nothing where nothing happened.
+  async writePerf() {
+    const p = this.perf;
+    const terminal = this.target();
+    if (!terminal || p.read.n + p.render.n === 0) return;
+    const text = JSON.stringify({ v: 1, terminal, from_ms: p.since, to_ms: now(), read: summed(p.read),
+      parse: summed(p.parse), lag: summed(p.lag), render: summed(p.render),
+      entries: this.views[terminal]?.entries?.length ?? 0, bytes: this.texts[terminal]?.length ?? 0 });
+    const path = `${this.perfDir}/${fileOf(terminal)}.ui.json`;
+    try {
+      await writeTextFile(path, text, p.written[path] ?? null);
+      p.written[path] = text;
+    } catch (_e) {
+      // Another copy wrote it, or there is no folder yet: take what is there as the snapshot to replace next.
+      p.written[path] = await readTextFile(path).catch(() => null);
+    }
+    Object.assign(p, { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally() });
   }
 
   // The cosmic chats, in herdr's agent order.
@@ -147,24 +193,30 @@ export default class Cosmic extends View {
     if (terminal) cx.spawn(async () => hc(["interrupt", terminal]));
   }
 
+  functions(view) {
+    return view?.functions ?? START;
+  }
+
+  // What the line does with what was typed: a function's act where it names one, else it is the chat's.
   submit(cx) {
     const text = this.line.value();
     if (!text.trim()) return;
     this.setLine("");
-    const call = text.match(/^\/(\w+)\s*(.*)$/s);
-    const fn = call ? call[1] : null;
-    if (fn === "new") {
-      this.start(call[2].trim(), cx);
-    } else if (fn === "go") {
+    const view = this.views[this.target()] ?? null;
+    const word = text.match(/^(\/\w+)\s*(.*)$/s);
+    const fn = word ? this.functions(view).find((f) => f.call === word[1]) : null;
+    const rest = word ? word[2].trim() : "";
+    if (fn?.act === "new") {
+      this.start(rest, cx);
+    } else if (fn?.act === "go") {
       const chats = this.chats();
-      const n = Number(call[2]);
-      const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] : chats.find((a) => this.title(a).includes(call[2]));
+      const n = Number(rest);
+      const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] : chats.find((a) => this.title(a).includes(rest));
       if (chosen) run("agent.focus", { terminal: chosen.address });
-      else this.note = `no chat ${call[2]}`;
-    } else if (fn === "stop") {
+      else this.note = `no chat ${rest}`;
+    } else if (fn?.act === "stop") {
       this.interrupt(cx);
     } else {
-      // A prompt, or a "/" line the chat knows (/exit).
       cx.spawn(async (cx) => this.send(text, cx));
     }
     cx.notify();
@@ -176,6 +228,7 @@ export default class Cosmic extends View {
   }
 
   render(cx) {
+    const started = now();
     const t = theme();
     const terminal = this.target();
     if (terminal && this.views[terminal] === undefined) {
@@ -183,47 +236,44 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => { await this.load(terminal); cx.notify(); });
     }
     const view = terminal ? this.views[terminal] : null;
-    return v_flex().id("root").size_full().bg(t.background).font_family(SANS).text_color(t.foreground)
+    const tree = v_flex().id("root").size_full().bg(t.background).font_family(SANS).text_color(t.foreground)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && view?.state === "working") {
           this.interrupt(cx);
           cx.stop_propagation();
         }
       })
-      .child(this.header(t, view, terminal))
       .child(view ? this.log(t, view, terminal, cx) : this.empty(t))
-      .child(this.foot(t, view));
+      .child(this.foot(t, view, terminal));
+    count(this.perf.render, now() - started);
+    return tree;
   }
 
-  // A column of the measure's width, centred.
+  // A column of the measure's width; the log and the foot centre it.
   column() {
     return v_flex().w_full().max_w(MEASURE);
   }
 
-  header(t, v, terminal) {
-    const chats = this.chats();
-    const at = chats.findIndex((a) => a.address === terminal);
-    const crumbs = h_flex().w_full().max_w(MEASURE).h(40).gap(6).items_center().text_size(14).text_color(t.muted)
-      .child(div().child("cosmic"))
-      .when(!!v, (el) => el
-        .child(div().text_color(t.dim).child("/"))
-        .child(div().truncate().child(base(v.cwd)))
-        .child(div().text_color(t.dim).child("/"))
-        .child(div().text_color(t.foreground).truncate().child(v.name ?? (v.session ? `#${v.session}` : "new"))))
-      .child(div().flex_1())
-      .when(chats.length > 1, (el) => el.child(div().text_size(12).text_color(t.dim).child(`${at + 1} of ${chats.length}`)));
-    return v_flex().items_center().px(24).child(crumbs);
-  }
-
   log(t, v, terminal, cx) {
-    const rows = [];
-    if (v.dropped) rows.push(this.small(t, `${v.dropped} earlier entries not shown`));
-    (v.entries ?? []).forEach((e, i) => rows.push(this.entry(t, e, `${terminal}:${i}`)));
-    if (v.state === "working" && v.live) rows.push(this.prose(`${terminal}:live`, v.live));
-    if (v.state === "error" && v.error) rows.push(div().text_size(14).text_color(t.blocked).child(v.error));
-    if (v.state === "ended") rows.push(this.small(t, "This chat ended."));
+    const rows = []; // [turn, element]
+    if (v.dropped) rows.push([-1, this.small(t, `${v.dropped} earlier entries not shown`)]);
+    let turn = -1;
+    (v.entries ?? []).forEach((e, i) => {
+      if (e.kind === "you") {
+        turn += 1;
+        rows.push([turn, this.stamp(t, e.at, turn)]);
+      }
+      rows.push([turn, this.entry(t, e, `${terminal}:${i}`)]);
+    });
+    if (v.state === "working" && v.live) rows.push([turn, this.prose(`${terminal}:live`, v.live)]);
+    if (v.state === "error" && v.error) rows.push([turn, div().text_size(14).text_color(t.blocked).child(v.error)]);
+    if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v);
-    const children = rows.map((row) => this.column().child(row));
+    // Hovering any row of a turn shows its time; leaving the log hides it.
+    const children = rows.map(([n, row], i) => this.column().id(`row${i}`).child(row)
+      .on_hover((over, cx) => {
+        if (over && this.hovered !== n) { this.hovered = n; cx.notify(); }
+      }));
     children.push(div().h(0));
     if (this.end) {
       // Again a moment later: a markdown row can take its height a frame after it is first drawn.
@@ -233,7 +283,8 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => { await cx.sleep(120); this.scroll.scroll_to_item(mark); cx.notify(); });
     }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
-      .items_center().px(24).pt(16).pb(16).gap(16).children(children);
+      .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
+      .items_center().px(24).pt(24).pb(16).gap(16).children(children);
   }
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
@@ -248,6 +299,13 @@ export default class Cosmic extends View {
     if (was.terminal !== terminal || at_end) this.end = true;
   }
 
+  // A turn's time: always its line's height, drawn only while the turn is hovered, so nothing moves.
+  stamp(t, at, turn) {
+    const shown = this.hovered === turn && at;
+    const text = at ? clock(new Date(at * 1000)) : "";
+    return h_flex().h(16).text_size(12).text_color(shown ? t.dim : t.background).child(text);
+  }
+
   prose(key, text) {
     return TextView.markdown(key, text).selectable(true).text_size(16).line_height(LEADING);
   }
@@ -257,60 +315,95 @@ export default class Cosmic extends View {
   }
 
   entry(t, e, key) {
-    if (e.kind === "you") {
-      return div().px(16).py(10).rounded(8).bg(t.surface).child(this.prose(`you${key}`, e.text));
-    }
+    if (e.kind === "you") return div().pl(14).border_l(2).border_color(t.input).child(this.prose(`you${key}`, e.text));
     if (e.kind === "said") return this.prose(`said${key}`, e.text);
     if (e.kind === "run") return this.run(t, e, key);
     if (e.kind === "picture") return this.small(t, "(picture)");
     return div();
   }
 
-  // A tool call: one line, shut; a click shows its code and what it gave.
+  // A tool call: one line, shut; a click shows its code and what it gave, as cosmic wrote them.
   run(t, e, key) {
     const open = this.open[key] === true;
-    const line = h_flex().id(`run${key}`).gap(8).items_center().text_size(12).text_color(e.error ? t.blocked : t.dim)
+    const line = h_flex().id(`run${key}`).gap(8).items_center().text_size(12).text_color(e.failed ? t.blocked : t.dim)
       .hover((s) => s.text_color(t.muted))
       .on_click((_ev, cx) => { this.open[key] = !open; cx.notify(); })
       .child(div().child(open ? "▾" : "▸"))
-      .child(div().child(e.error ? "failed" : "ran"))
-      .child(div().font_family(MONO).truncate().child(firstLine(e.code) || e.name));
+      .child(div().child(e.failed ? "failed" : "ran"))
+      .child(div().font_family(MONO).truncate().child(e.summary ?? ""));
     if (!open) return line;
-    const box = (part, text) => TextView.markdown(`${part}${key}`, fenced(text)).selectable(true)
-      .font_family(MONO).text_size(12).text_color(t.muted);
     return v_flex().gap(6).child(line)
-      .child(v_flex().px(12).py(8).gap(8).rounded(8).bg(t.surface)
-        .child(box("code", e.code || ""))
-        .when(!!e.output, (el) => el.child(box("out", e.output))));
+      .child(div().px(12).py(8).rounded(8).bg(t.surface)
+        .child(TextView.markdown(`body${key}`, e.body ?? "").selectable(true).font_family(MONO).text_size(12).text_color(t.muted)));
   }
 
-  // Below the log: the rows "/" offers, the line, and one quiet line of state.
-  foot(t, v) {
-    const state = v ? ({ working: t.working, error: t.blocked, idle: t.idle }[v.state] ?? t.dim) : t.dim;
+  // Below the log: the rows "/" offers, the line with its send ring, then the model and where this is.
+  foot(t, v, terminal) {
+    const chats = this.chats();
+    const at = chats.findIndex((a) => a.address === terminal);
+    const state = v ? ({ working: t.working, error: t.blocked, idle: t.dim }[v.state] ?? t.dim) : t.dim;
+    const name = v ? (v.name ?? (v.session ? `#${v.session}` : "new")) : "";
+    const crumbs = h_flex().gap(6).text_size(12).text_color(t.dim)
+      .child(div().child("cosmic"))
+      .when(!!v, (el) => el.child(div().child("/")).child(div().truncate().child(v.place ?? ""))
+        .child(div().child("/")).child(div().text_color(t.muted).truncate().child(name)))
+      .when(chats.length > 1, (el) => el.child(div().pl(6).child(`${at + 1} of ${chats.length}`)));
+    const facts = h_flex().gap(8).text_size(12).text_color(t.muted)
+      .child(div().child(v?.model ?? ""))
+      .when(!!v && v.state !== "idle", (el) => el.child(div().text_color(state).child(v.state)))
+      .when(!!this.note, (el) => el.child(div().text_color(t.blocked).truncate().child(this.note)));
     return v_flex().items_center().px(24).pb(12)
       .child(this.column().gap(6)
-        .child(this.picker(t))
-        .child(div().px(16).py(10).rounded(12).border(1).border_color(t.input).bg(t.surface).text_size(16)
-          .child(Input.new(this.line)))
-        .child(h_flex().px(16).gap(12).text_size(12).text_color(t.dim)
-          .child(div().text_color(this.note ? t.blocked : t.dim).truncate().child(this.note))
-          .child(div().flex_1())
-          .when(!!v, (el) => el.child(div().child(v.model ?? "")).child(div().text_color(state).child(v.state ?? "")))));
+        .child(this.picker(t, v))
+        .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center().rounded(12).border(1).border_color(t.input).bg(t.surface)
+          .child(div().flex_1().text_size(16).child(Input.new(this.line)))
+          .child(this.ring(t, v)))
+        .child(v_flex().px(16).gap(2).child(facts).child(crumbs)));
   }
 
-  // The rows "/" shows above the line: the functions, and for /go the chats.
-  picker(t) {
+  // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns
+  // the blocked color past it.
+  ring(t, v) {
+    const share = Math.max(0, v?.context?.share ?? 0);
+    const c = RING / 2;
+    const r = c - STROKE;
+    const circle = PathBuilder.stroke(STROKE).move_to(c, STROKE).arc_to(r, r, 0, false, true, c, RING - STROKE)
+      .arc_to(r, r, 0, false, true, c, STROKE).build();
+    let fill = null;
+    if (share >= 1) {
+      fill = circle;
+    } else if (share > 0) {
+      const angle = 2 * Math.PI * share;
+      fill = PathBuilder.stroke(STROKE).move_to(c, STROKE)
+        .arc_to(r, r, 0, share > 0.5, true, c + r * Math.sin(angle), c - r * Math.cos(angle)).build();
+    }
+    const used = v?.context ? `context ${Math.round(share * 100)}% of ${Math.round(v.context.target / 1000)}k` : "";
+    // The return glyph, drawn: fonts without ↵ fall back to a color emoji.
+    const glyph = PathBuilder.stroke(1.5).move_to(c + 4, c - 4).line_to(c + 4, c + 1).line_to(c - 4, c + 1)
+      .move_to(c - 1, c - 2).line_to(c - 4, c + 1).line_to(c - 1, c + 4).build();
+    const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
+    return div().id("send").relative().size(RING).flex_none()
+      .tooltip(used || "send")
+      .on_hover((over, cx) => { this.overSend = over; cx.notify(); })
+      .on_click((_e, cx) => this.submit(cx))
+      .child(layer(circle, t.input))
+      .when(!!fill, (el) => el.child(layer(fill, share >= 1 ? t.blocked : t.accent)))
+      .child(layer(glyph, this.overSend ? t.foreground : t.muted));
+  }
+
+  // The rows "/" shows above the line: cosmic's functions, and for /go the chats.
+  picker(t, v) {
     const typed = this.typed;
     if (!typed.startsWith("/")) return div();
-    const word = typed.slice(1).split(/\s/)[0];
+    const word = typed.split(/\s/)[0];
     const rows = [];
-    if (word === "go") {
+    if (word === "/go") {
       this.chats().forEach((a, i) => rows.push(this.row(t, `go${i}`, `/go ${i + 1}`, this.title(a), a.status,
         () => { this.setLine(""); run("agent.focus", { terminal: a.address }); })));
     } else {
-      for (const [name, about] of FUNCTIONS) {
-        if (name.startsWith(word)) {
-          rows.push(this.row(t, `fn${name}`, `/${name}`, about, null, () => { this.setLine(`/${name} `); this.line.focus(); }));
+      for (const f of this.functions(v)) {
+        if (f.call.startsWith(word)) {
+          rows.push(this.row(t, `fn${f.call}`, f.call, f.about, null, () => { this.setLine(`${f.call} `); this.line.focus(); }));
         }
       }
     }

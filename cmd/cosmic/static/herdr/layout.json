@@ -2,7 +2,7 @@
   "id": "root",
   "type": "column",
   "title": "Cosmic",
-  "theme": "cosmic",
+  "theme": "pierre-dark-colorblind",
   "ui_font": "IBM Plex Sans",
   "children": [
     { "id": "chat", "type": "block", "size": { "weight": 1 },
