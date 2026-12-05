@@ -231,7 +231,10 @@ local function test_ask_and_chat()
     { "first", "", "second", "third", "/exit", "never" })
   assert(r.code == 0 and r.out == "one\nthree" and r.err:find("HTTP 500") ~= nil, r.out .. r.err)
   assert(#a.sent == 3)
-  assert(cli({ "chat", "words" }, KEYED, {}).code == Flags.REFUSED)
+  -- Words are the first prompt, as herdr starts an agent with its task.
+  r, a = cli({ "chat", "fix", "the", "build" }, KEYED, { text_reply("done") }, { "/exit" })
+  assert(r.code == 0 and r.out == "done" and #a.sent == 1 and assert(a.bodies[1]):find("fix the build", 1, true) ~= nil,
+    r.out .. r.err)
   assert(cli({ "chat" }, {}, {}).code == Flags.REFUSED)
 end
 

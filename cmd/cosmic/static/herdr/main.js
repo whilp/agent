@@ -3,8 +3,8 @@
 // draws, and this sends what is typed with `hc send` (a bracketed paste the chat reads as one prompt).
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
-import { View, div, TextView } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
+import { View, div } from "gpui-kit";
+import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView } from "gpui-base";
 import { agents, focused, theme, home, props, run, hc, readTextFile, watchFolder, checking } from "herdr";
 
 const MONO = "IBM Plex Mono";
@@ -98,8 +98,10 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
+  // A new chat in a tab of the space shown, or in a space of its own where none is open.
   start(task, cx) {
-    run("tab.new", task ? { argv: this.argv, task } : { argv: this.argv });
+    const args = task ? { argv: this.argv, task } : { argv: this.argv };
+    run(focused()?.space ? "tab.new" : "space.new", args);
     this.note = "";
     cx.notify();
   }

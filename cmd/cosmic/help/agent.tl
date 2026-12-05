@@ -25,7 +25,7 @@
 ---   `--audio path` sends a sound (WAV or MP3, up to 10 MiB) the same way,
 ---   to a model that hears it, with `--provider openrouter`: the Claude
 ---   API takes no audio.
---- - `chat` takes one prompt a line until `/exit`. A line typed at a
+--- - `chat` takes one prompt a line until `/exit`, the words given first. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
 ---   for the turn to end. A failed turn does not end the chat.
 --- - `resume` finishes the turn that a run left unfinished.
@@ -288,7 +288,8 @@ local command: Flags.Command = {
   subcommands = {
     ask = { about = "run one prompt to the end: the words, where `-` is standard input, or with none, standard input",
       usage = "[options] [prompt...]", spec = ask_spec },
-    chat = { about = "a conversation, a prompt a line, until /exit", spec = waiting_spec() },
+    chat = { about = "a conversation, a prompt a line, until /exit; words given are the first prompt",
+      usage = "[options] [prompt...]", spec = waiting_spec() },
     resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
     rpc = { about = "one session for another program, as JSON lines", spec = rpc_spec },
     serve = { about = "one session as a web page on this machine", spec = serve_spec() },

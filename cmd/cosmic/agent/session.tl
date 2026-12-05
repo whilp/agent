@@ -564,10 +564,8 @@ function Session.herdr(r: Run): Herdr.Here?
 end
 
 function Session.chat(r: Run, got: Flags.Parsed): integer
-  if #got.words > 0 then
-    r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
-    return REFUSED
-  end
+  -- Words are the first prompt, as herdr and hc start an agent with its task (`chat "fix the build"`).
+  local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
   local keep, keep_why = Session.warm_for(got)
   if keep == nil then
     r.complain("chat: " .. keep_why)
@@ -576,6 +574,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
   local events = Show.text(r.io.out, r.io.err)
   return Session.with_session(r, "chat", got, function(s: Agent.Session): integer
     local later: mut {string} = {}
+    if first ~= nil then later[1] = first end
     local steers: mut {string} = {}
     -- What a person types while the model works: /later waits for the turn to end.
     -- The lines of a bracketed paste not yet ended ([`Herdr.joined`]): herdr's mod sends each prompt as one.
