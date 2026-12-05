@@ -9,18 +9,22 @@ import { agents, focused, theme, home, props, run, hc, readTextFile, watchFolder
 
 const MONO = "IBM Plex Mono";
 const SANS = "IBM Plex Sans";
+// The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
+// lines that long want a line height near 1.45.
+const MEASURE = 600;
+const LEADING = 1.45;
 
 // A terminal's file name, as the chat names it.
 const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_") + ".json";
 const base = (path) => (path ?? "").replace(/\/+$/, "").split("/").pop() || path || "";
 const firstLine = (text) => (text ?? "").split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+const fenced = (text) => "```\n" + text.replace(/```/g, "``​`") + "\n```";
 
-// The line's functions: what each does, for the rows "/" shows.
+// The line's own functions; any other "/" line goes to the chat.
 const FUNCTIONS = [
-  ["new", "start a chat (the rest of the line is its first prompt)"],
+  ["new", "start a chat; the rest of the line is its first prompt"],
   ["go", "show another chat: /go 2"],
   ["stop", "stop the turn (Esc does too)"],
-  ["exit", "end this chat"],
 ];
 
 export default class Cosmic extends View {
@@ -28,36 +32,82 @@ export default class Cosmic extends View {
     const p = props() ?? {};
     this.dir = p.dir && p.dir !== "@VIEWS@" ? p.dir : `${home()}/.local/share/cosmic/agent/herdr`;
     this.argv = Array.isArray(p.argv) && p.argv[0] !== "@PROGRAM@" ? p.argv : ["cosmic", "agent", "chat", "--new"];
-    this.views = {};
-    this.open = {};
-    this.count = 0;
+    this.views = {}; // terminal -> its view, null while none is read
+    this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
+    this.open = {}; // terminal + entry index -> a run row shown open
+    this.shown = {};
     this.note = "";
     this.typed = "";
     this.scroll = ScrollHandle.new();
     this.line = InputState.new({ placeholder: "Message cosmic, or / for functions" });
     this.line.on("change", (_e, cx) => { this.typed = this.line.value(); cx.notify(); });
     this.line.on("submit", (_e, cx) => this.submit(cx));
-    if (checking()) return;
-    cx.spawn(async (cx) => {
-      for (;;) {
-        let watch;
-        try {
-          watch = watchFolder(this.dir);
-          this.watch = watch;
-          await watch;
-        } catch (_e) {
-          break;
-        }
-        await this.reload();
-        cx.notify();
-      }
-      // No watch (the folder is not there yet, or too many watches): read it every two seconds.
-      cx.timer.every(2000, (cx) => cx.spawn(async (cx) => { await this.reload(); cx.notify(); }));
-    });
+    if (!checking()) cx.spawn(async (cx) => this.follow(cx));
   }
 
   close() {
+    this.closed = true;
     this.watch?.cancel();
+  }
+
+  // Reads what the chats write as they write it. A watch reads only the files it names; a new watch, a
+  // batch naming the folder, and a released watch read them all (watches can be reclaimed). Where there
+  // is no watch (no folder yet, or no room), it looks again every two seconds.
+  async follow(cx) {
+    let all = true;
+    while (!this.closed) {
+      let watch = null;
+      try {
+        watch = watchFolder(this.dir);
+      } catch (_e) {
+        watch = null;
+      }
+      this.watch = watch;
+      if (all) {
+        await this.reload(Object.keys(this.views));
+        cx.notify();
+      }
+      if (!watch) {
+        await cx.sleep(2000);
+        all = true;
+        continue;
+      }
+      let paths = [];
+      try {
+        paths = await watch;
+      } catch (_e) {
+        paths = [];
+      }
+      all = paths.length === 0 || paths.includes(this.dir);
+      if (!all) {
+        const named = new Set(paths.map((path) => path.split("/").pop()));
+        const changed = Object.keys(this.views).filter((t) => named.has(fileOf(t)));
+        if (changed.length > 0) {
+          await this.reload(changed);
+          cx.notify();
+        }
+      }
+    }
+  }
+
+  async reload(terminals) {
+    for (const t of terminals) await this.load(t);
+  }
+
+  async load(terminal) {
+    let text = null;
+    try {
+      text = await readTextFile(`${this.dir}/${fileOf(terminal)}`);
+    } catch (_e) {
+      text = null;
+    }
+    if (text === this.texts[terminal] && this.views[terminal] !== undefined) return;
+    this.texts[terminal] = text;
+    try {
+      this.views[terminal] = text ? JSON.parse(text) : null;
+    } catch (_e) {
+      // The chat replaces the file whole, so a read is never torn; a bad file keeps the last good view.
+    }
   }
 
   // The cosmic chats, in herdr's agent order.
@@ -72,22 +122,9 @@ export default class Cosmic extends View {
     return chats.find((a) => a.address === shown)?.address ?? chats[0]?.address ?? null;
   }
 
-  async load(terminal) {
-    let text = null;
-    try {
-      text = await readTextFile(`${this.dir}/${fileOf(terminal)}`);
-    } catch (_e) {
-      text = null;
-    }
-    try {
-      this.views[terminal] = text ? JSON.parse(text) : null;
-    } catch (_e) {
-      // A file read while it was written whole is never torn; a bad one keeps the last good view.
-    }
-  }
-
-  async reload() {
-    for (const t of Object.keys(this.views)) await this.load(t);
+  title(agent) {
+    const v = this.views[agent.address];
+    return v?.name ?? (v?.session ? `#${v.session}` : agent.address);
   }
 
   async send(text, cx) {
@@ -100,43 +137,42 @@ export default class Cosmic extends View {
 
   // A new chat in a tab of the space shown, or in a space of its own where none is open.
   start(task, cx) {
-    const args = task ? { argv: this.argv, task } : { argv: this.argv };
-    run(focused()?.space ? "tab.new" : "space.new", args);
+    run(focused()?.space ? "tab.new" : "space.new", task ? { argv: this.argv, task } : { argv: this.argv });
     this.note = "";
     cx.notify();
+  }
+
+  interrupt(cx) {
+    const terminal = this.target();
+    if (terminal) cx.spawn(async () => hc(["interrupt", terminal]));
   }
 
   submit(cx) {
     const text = this.line.value();
     if (!text.trim()) return;
-    this.line.set_value("");
-    this.typed = "";
+    this.setLine("");
     const call = text.match(/^\/(\w+)\s*(.*)$/s);
-    const terminal = this.target();
-    if (!call) {
-      cx.spawn(async (cx) => this.send(text, cx));
-    } else if (call[1] === "new") {
+    const fn = call ? call[1] : null;
+    if (fn === "new") {
       this.start(call[2].trim(), cx);
-    } else if (call[1] === "go") {
+    } else if (fn === "go") {
       const chats = this.chats();
       const n = Number(call[2]);
-      const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] : chats.find((a) => (this.title(a) ?? "").includes(call[2]));
+      const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] : chats.find((a) => this.title(a).includes(call[2]));
       if (chosen) run("agent.focus", { terminal: chosen.address });
       else this.note = `no chat ${call[2]}`;
-    } else if (call[1] === "stop" && terminal) {
-      cx.spawn(async () => hc(["interrupt", terminal]));
-    } else if (call[1] === "exit" && terminal) {
-      cx.spawn(async (cx) => this.send("/exit", cx));
+    } else if (fn === "stop") {
+      this.interrupt(cx);
     } else {
-      // Not the line's own: the chat's (it ignores what it does not know as a prompt).
+      // A prompt, or a "/" line the chat knows (/exit).
       cx.spawn(async (cx) => this.send(text, cx));
     }
     cx.notify();
   }
 
-  title(agent) {
-    const v = this.views[agent.address];
-    return v?.name ?? (v?.session ? `#${v.session}` : agent.address);
+  setLine(text) {
+    this.line.set_value(text);
+    this.typed = text;
   }
 
   render(cx) {
@@ -147,81 +183,119 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => { await this.load(terminal); cx.notify(); });
     }
     const view = terminal ? this.views[terminal] : null;
-    return v_flex().id("root").size_full().bg(t.background).font_family(SANS)
+    return v_flex().id("root").size_full().bg(t.background).font_family(SANS).text_color(t.foreground)
       .on_key_down((e, cx) => {
-        if (e.key === "escape" && view?.state === "working" && terminal) {
-          cx.spawn(async () => hc(["interrupt", terminal]));
+        if (e.key === "escape" && view?.state === "working") {
+          this.interrupt(cx);
           cx.stop_propagation();
         }
       })
       .child(this.header(t, view, terminal))
-      .child(view ? this.log(t, view) : this.empty(t))
-      .child(this.picker(t))
-      .child(this.bar(t, view));
+      .child(view ? this.log(t, view, terminal, cx) : this.empty(t))
+      .child(this.foot(t, view));
+  }
+
+  // A column of the measure's width, centred.
+  column() {
+    return v_flex().w_full().max_w(MEASURE);
   }
 
   header(t, v, terminal) {
     const chats = this.chats();
     const at = chats.findIndex((a) => a.address === terminal);
-    const name = v ? (v.name ?? (v.session ? `#${v.session}` : "new")) : "";
-    return h_flex().h(32).px(20).gap(6).items_center().border_b(1).border_color(t.border).text_size(14)
-      .child(div().text_color(t.muted).child("cosmic"))
+    const crumbs = h_flex().w_full().max_w(MEASURE).h(40).gap(6).items_center().text_size(14).text_color(t.muted)
+      .child(div().child("cosmic"))
       .when(!!v, (el) => el
         .child(div().text_color(t.dim).child("/"))
-        .child(div().text_color(t.muted).truncate().child(base(v.cwd)))
+        .child(div().truncate().child(base(v.cwd)))
         .child(div().text_color(t.dim).child("/"))
-        .child(div().text_color(t.foreground).font_semibold().truncate().child(name)))
+        .child(div().text_color(t.foreground).truncate().child(v.name ?? (v.session ? `#${v.session}` : "new"))))
       .child(div().flex_1())
       .when(chats.length > 1, (el) => el.child(div().text_size(12).text_color(t.dim).child(`${at + 1} of ${chats.length}`)));
+    return v_flex().items_center().px(24).child(crumbs);
   }
 
-  log(t, v) {
+  log(t, v, terminal, cx) {
     const rows = [];
-    if (v.dropped) rows.push(div().text_size(12).text_color(t.dim).child(`${v.dropped} earlier entries not shown`));
-    (v.entries ?? []).forEach((e, i) => rows.push(this.entry(t, e, i)));
-    if (v.state === "working" && v.live) {
-      rows.push(TextView.markdown("live", v.live).selectable(true).text_size(16).text_color(t.foreground));
-    }
+    if (v.dropped) rows.push(this.small(t, `${v.dropped} earlier entries not shown`));
+    (v.entries ?? []).forEach((e, i) => rows.push(this.entry(t, e, `${terminal}:${i}`)));
+    if (v.state === "working" && v.live) rows.push(this.prose(`${terminal}:live`, v.live));
     if (v.state === "error" && v.error) rows.push(div().text_size(14).text_color(t.blocked).child(v.error));
-    if (v.state === "ended") rows.push(div().text_size(12).text_color(t.dim).child("This chat ended."));
-    if (rows.length !== this.count) {
-      this.count = rows.length;
-      if (rows.length > 0) this.scroll.scroll_to_item(rows.length - 1);
+    if (v.state === "ended") rows.push(this.small(t, "This chat ended."));
+    this.follow_tail(terminal, v);
+    const children = rows.map((row) => this.column().child(row));
+    children.push(div().h(0));
+    if (this.end) {
+      // Again a moment later: a markdown row can take its height a frame after it is first drawn.
+      this.end = false;
+      const mark = children.length - 1;
+      this.scroll.scroll_to_item(mark);
+      cx.spawn(async (cx) => { await cx.sleep(120); this.scroll.scroll_to_item(mark); cx.notify(); });
     }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
-      .px(20).py(16).gap(20).children(rows);
+      .items_center().px(24).pt(16).pb(16).gap(16).children(children);
   }
 
-  entry(t, e, i) {
+  // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
+  // its end. The last child is an empty mark, so revealing it shows the end of a row taller than the log.
+  follow_tail(terminal, v) {
+    const was = this.shown;
+    const now = { terminal, updated: v.updated, live: (v.live ?? "").length };
+    this.shown = now;
+    if (was.terminal === now.terminal && was.updated === now.updated && was.live === now.live) return;
+    const o = this.scroll.offset();
+    const at_end = o.y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
+    if (was.terminal !== terminal || at_end) this.end = true;
+  }
+
+  prose(key, text) {
+    return TextView.markdown(key, text).selectable(true).text_size(16).line_height(LEADING);
+  }
+
+  small(t, text) {
+    return div().text_size(12).text_color(t.dim).child(text);
+  }
+
+  entry(t, e, key) {
     if (e.kind === "you") {
-      return div().id(`e${i}`).px(12).py(8).rounded(6).bg(t.surface).text_size(16).text_color(t.foreground)
-        .child(TextView.markdown(`you${i}`, e.text).selectable(true));
+      return div().px(16).py(10).rounded(8).bg(t.surface).child(this.prose(`you${key}`, e.text));
     }
-    if (e.kind === "said") {
-      return div().id(`e${i}`).text_size(16).text_color(t.foreground)
-        .child(TextView.markdown(`said${i}`, e.text).selectable(true));
-    }
-    if (e.kind === "picture") return div().id(`e${i}`).text_size(12).text_color(t.dim).child("(picture)");
-    if (e.kind === "run") return this.run(t, e, i);
-    return div().id(`e${i}`);
+    if (e.kind === "said") return this.prose(`said${key}`, e.text);
+    if (e.kind === "run") return this.run(t, e, key);
+    if (e.kind === "picture") return this.small(t, "(picture)");
+    return div();
   }
 
   // A tool call: one line, shut; a click shows its code and what it gave.
-  run(t, e, i) {
-    const open = this.open[i] === true;
-    const line = h_flex().id(`run${i}`).gap(8).items_center().text_size(12).text_color(e.error ? t.blocked : t.dim)
+  run(t, e, key) {
+    const open = this.open[key] === true;
+    const line = h_flex().id(`run${key}`).gap(8).items_center().text_size(12).text_color(e.error ? t.blocked : t.dim)
       .hover((s) => s.text_color(t.muted))
-      .on_click((_ev, cx) => { this.open[i] = !open; cx.notify(); })
+      .on_click((_ev, cx) => { this.open[key] = !open; cx.notify(); })
       .child(div().child(open ? "▾" : "▸"))
       .child(div().child(e.error ? "failed" : "ran"))
       .child(div().font_family(MONO).truncate().child(firstLine(e.code) || e.name));
     if (!open) return line;
-    const box = (key, text) => div().font_family(MONO).text_size(12).text_color(t.muted)
-      .child(TextView.markdown(`${key}${i}`, "```\n" + text.replace(/```/g, "``​`") + "\n```").selectable(true));
-    return v_flex().id(`e${i}`).gap(6).child(line)
-      .child(v_flex().px(12).py(8).gap(8).rounded(6).bg(t.surface)
+    const box = (part, text) => TextView.markdown(`${part}${key}`, fenced(text)).selectable(true)
+      .font_family(MONO).text_size(12).text_color(t.muted);
+    return v_flex().gap(6).child(line)
+      .child(v_flex().px(12).py(8).gap(8).rounded(8).bg(t.surface)
         .child(box("code", e.code || ""))
         .when(!!e.output, (el) => el.child(box("out", e.output))));
+  }
+
+  // Below the log: the rows "/" offers, the line, and one quiet line of state.
+  foot(t, v) {
+    const state = v ? ({ working: t.working, error: t.blocked, idle: t.idle }[v.state] ?? t.dim) : t.dim;
+    return v_flex().items_center().px(24).pb(12)
+      .child(this.column().gap(6)
+        .child(this.picker(t))
+        .child(div().px(16).py(10).rounded(12).border(1).border_color(t.input).bg(t.surface).text_size(16)
+          .child(Input.new(this.line)))
+        .child(h_flex().px(16).gap(12).text_size(12).text_color(t.dim)
+          .child(div().text_color(this.note ? t.blocked : t.dim).truncate().child(this.note))
+          .child(div().flex_1())
+          .when(!!v, (el) => el.child(div().child(v.model ?? "")).child(div().text_color(state).child(v.state ?? "")))));
   }
 
   // The rows "/" shows above the line: the functions, and for /go the chats.
@@ -230,43 +304,31 @@ export default class Cosmic extends View {
     if (!typed.startsWith("/")) return div();
     const word = typed.slice(1).split(/\s/)[0];
     const rows = [];
-    if (word === "go" && typed.includes(" ") || typed === "/go") {
+    if (word === "go") {
       this.chats().forEach((a, i) => rows.push(this.row(t, `go${i}`, `/go ${i + 1}`, this.title(a), a.status,
-        () => { this.line.set_value(""); this.typed = ""; run("agent.focus", { terminal: a.address }); })));
+        () => { this.setLine(""); run("agent.focus", { terminal: a.address }); })));
     } else {
       for (const [name, about] of FUNCTIONS) {
-        if (!name.startsWith(word)) continue;
-        rows.push(this.row(t, `fn${name}`, `/${name}`, about, null, () => { this.line.set_value(`/${name} `); this.typed = `/${name} `; this.line.focus(); }));
+        if (name.startsWith(word)) {
+          rows.push(this.row(t, `fn${name}`, `/${name}`, about, null, () => { this.setLine(`/${name} `); this.line.focus(); }));
+        }
       }
     }
     if (rows.length === 0) return div();
-    return v_flex().px(12).py(6).gap(2).border_t(1).border_color(t.border).children(rows);
+    return v_flex().py(4).gap(2).children(rows);
   }
 
   row(t, id, call, about, status, pick) {
-    return h_flex().id(id).px(8).py(4).gap(12).rounded(6).items_center().text_size(14).hover((s) => s.bg(t.hover))
+    return h_flex().id(id).px(12).py(4).gap(12).rounded(8).items_center().text_size(14).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { pick(); cx.notify(); })
-      .child(div().font_family(MONO).text_color(t.foreground).child(call))
+      .child(div().w(64).font_family(MONO).child(call))
       .child(div().text_color(t.muted).truncate().child(about ?? ""))
       .when(!!status, (el) => el.child(div().flex_1()).child(div().text_size(12).text_color(t[status] ?? t.dim).child(status)));
   }
 
-  bar(t, v) {
-    const state = v ? ({ working: t.working, error: t.blocked, idle: t.idle, ended: t.dim }[v.state] ?? t.dim) : t.dim;
-    return v_flex().px(12).pb(10).pt(8).gap(6)
-      .child(div().px(12).py(8).rounded(12).border(1).border_color(t.input).bg(t.surface).text_size(16)
-        .child(Input.new(this.line)))
-      .child(h_flex().px(12).gap(10).text_size(12)
-        .child(div().text_color(this.note ? t.blocked : t.dim).truncate().child(this.note))
-        .child(div().flex_1())
-        .when(!!v, (el) => el
-          .child(div().text_color(t.dim).child(v.model ?? ""))
-          .child(div().text_color(state).child(v.state ?? ""))));
-  }
-
   empty(t) {
     return v_flex().flex_1().items_center().justify_center().gap(6)
-      .child(div().text_size(14).text_color(t.muted).child("No cosmic chat yet."))
-      .child(div().text_size(12).text_color(t.dim).child("Type a prompt to start one, or /new."));
+      .child(div().text_size(16).text_color(t.muted).child("No cosmic chat yet."))
+      .child(this.small(t, "Type a prompt to start one, or /new."));
   }
 }
