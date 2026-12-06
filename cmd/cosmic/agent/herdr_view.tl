@@ -109,6 +109,8 @@ local record HerdrView
   APP: string
   --- The title of a chat with no name yet.
   UNNAMED: string
+  --- The word the view's `doing` says while a turn waits on the model.
+  THINKING: string
   --- The most bytes of a view file: the mod reads at most 1 MiB.
   MOST_BYTES: integer
   --- The bytes of whole turns that go to a page together ([`HerdrView.next_page`]): the view keeps less than this
@@ -146,6 +148,7 @@ HerdrView.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
 HerdrView.MOST_BYTES = 900 * 1000
 HerdrView.PAGE_BYTES = 128 * 1000
 HerdrView.UNNAMED = "New chat"
+HerdrView.THINKING = "Thinking"
 
 --- `model` as people say it: "Opus 5.5" for claude-opus-5-5, also through OpenRouter (anthropic/claude-haiku-4.5)
 --- and in the older order (claude-3-5-sonnet-20241022); a dated id loses its date, a context mark ([1m]) its
@@ -410,6 +413,22 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
   if #pages > 0 then
     out["pages"] = Json.array(pages)
     earlier = #v.messages - sealed > Entries.MOST_MESSAGES
+  end
+  -- Waiting on the model, nothing else moves: the last message (not a waiting prompt) is the person's or a tool's,
+  -- and no runs at the end breathe "Running actions" already.
+  local last_entry = Json.object_of(entries[#entries]) or {}
+  if v.state == "working" and ask == nil and last_entry["running"] ~= true then
+    local ats = v.ats or {}
+    for i = #v.messages, 1, -1 do
+      local message = Json.object_of(v.messages[i]) or {}
+      if message["waiting"] ~= true then
+        if message["role"] == "user" then
+          local at = ats[i] or 0
+          out["doing"] = { word = HerdrView.THINKING, at = if at > 0 then at else time end }
+        end
+        break
+      end
+    end
   end
   -- Empty: nothing to show yet (no entries, no turn, nothing failed or waiting); a new chat's function then reuses it.
   local empty = #entries == 0 and #pages == 0 and v.state == "idle" and why == nil and note == nil and ask == nil

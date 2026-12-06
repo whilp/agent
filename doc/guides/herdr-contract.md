@@ -376,6 +376,25 @@ the chat reads of one.
           "type": "string",
           "description": "A quiet line that is no message or failure (\"stopped\")."
         },
+        "doing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "word",
+            "at"
+          ],
+          "description": "While the turn waits on the model with nothing else moving (no words streaming, no run going): the mod draws word at the log's end, softly breathing, with the seconds since at counting up.",
+          "properties": {
+            "word": {
+              "type": "string",
+              "description": "What the turn does, as the person reads it: Thinking."
+            },
+            "at": {
+              "type": "integer",
+              "description": "When it began, seconds since 1970."
+            }
+          }
+        },
         "ask": {
           "$ref": "#/$defs/ask"
         },

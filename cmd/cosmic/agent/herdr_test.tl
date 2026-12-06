@@ -31,6 +31,26 @@ local function test_a_resume_report_is_signed_as_herdr_core_checks_it()
   assert(Herdr.resume(TOKEN, 1, TIME, { "x" }, "rel"):find("cwd=", 1, true) == nil)
 end
 
+local function test_a_turn_waiting_on_the_model_says_so_and_prompts_typed_meanwhile_wait()
+  local function viewed(state: string, messages: {Json.Value}, ats: {integer}): {string: Json.Value}
+    return assert(Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", cwd = "/src", state = state,
+      messages = messages, ats = ats }, 50)))))
+  end
+  local asked: Json.Value = { role = "user", content = "hi" }
+  local doing = Json.object_of(viewed("working", { asked }, { 40 })["doing"])
+  assert(doing ~= nil and doing["word"] == HerdrView.THINKING and doing["at"] == 40)
+  -- A prompt typed during the turn shows waiting, and does not count as what the turn waits on.
+  local said: Json.Value = { role = "assistant", content = { { type = "text", text = "Hello" } } }
+  local typed: Json.Value = { role = "user", content = "also this", waiting = true }
+  local going = viewed("working", { asked, said, typed }, { 40, 41, 42 })
+  assert(going["doing"] == nil)
+  local entries = assert(Json.array_of(going["entries"]))
+  local last = assert(Json.object_of(entries[#entries]))
+  assert(last["kind"] == "you" and last["waiting"] == true)
+  -- Idle, nothing is done.
+  assert(viewed("idle", { asked }, { 40 })["doing"] == nil)
+end
+
 local function test_a_chats_shell_is_found_by_its_label_live_only()
   assert(HerdrView.shell_label("box/t3") == "cosmic.shell=box/t3")
   assert(HerdrView.live_address('{"terminals":[{"address":"t2","state":"finished"},{"address":"t5","state":"live"}]}') == "t5")

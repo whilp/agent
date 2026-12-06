@@ -628,6 +628,26 @@ function Session.herdr(r: Run, again?: {string}): Herdr.Here?
     end })
 end
 
+-- The prompts typed during a turn that it has not taken yet, as the herdr view shows them waiting: the steering
+-- lines, then those kept for after the turn but /exit, each without the lines that name files or comments
+-- (`[attach ...]`, `[point ...]`), which the chat reads only when it takes the prompt.
+local function waiting_prompts(steers: {string}, later: {string}): {string}
+  local out: mut {string} = {}
+  for _, list in ipairs({ steers, later }) do
+    for _, line in ipairs(list) do
+      if line ~= "/exit" then
+        local kept: mut {string} = {}
+        for each in (line .. "\n"):gmatch("(.-)\n") do
+          if each:sub(1, 8) ~= "[attach " and each:sub(1, 7) ~= "[point " then kept[#kept + 1] = each end
+        end
+        local text = table.concat(kept, "\n")
+        if not text:match("^%s*$") then out[#out + 1] = text end
+      end
+    end
+  end
+  return out
+end
+
 function Session.chat(r: Run, got: Flags.Parsed): integer
   -- Words are the first prompt, as herdr and hc start an agent with its task (`chat "fix the build"`).
   local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
@@ -685,8 +705,11 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       elseif Attach.carries(line) then
         -- Steering words go in as text: a prompt that carries files or comments waits for the turn to end.
         later[#later + 1] = line
+        show_now(true)
       elseif not line:match("^%s*$") then
         steers[#steers + 1] = line
+        -- The person sees it at once, waiting, until the turn takes it beside a tool result.
+        show_now(true)
       end
     end
     local function poll(): boolean
@@ -753,6 +776,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     end
     -- Messages kept with no time (older sessions) have none: 0.
     while #ats < #s.messages do ats[#ats + 1] = 0 end
+    -- When each waiting prompt was first shown, by its words.
+    local waited: mut {string: integer} = {}
     local function show(now: boolean)
       if here == nil then return end
       -- The words streaming in are joined only for a view that is written.
@@ -761,10 +786,27 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       while #ats > #s.messages do table.remove(ats) end
       local at = Clock.now_ns() // Clock.seconds(1)
       while #ats < #s.messages do ats[#ats + 1] = at end
+      -- Then the prompts typed during the turn that it has not taken yet, marked waiting.
+      local messages, shown_ats = s.messages, ats
+      local queued = waiting_prompts(steers, later)
+      if #queued > 0 then
+        local all: mut {Json.Value} = {}
+        local all_ats: mut {integer} = {}
+        for i, m in ipairs(s.messages) do
+          all[i], all_ats[i] = m, ats[i] or 0
+        end
+        for _, line in ipairs(queued) do
+          local first_at = waited[line] or at
+          waited[line] = first_at
+          all[#all + 1] = { role = "user", content = line, waiting = true }
+          all_ats[#all_ats + 1] = first_at
+        end
+        messages, shown_ats = all, all_ats
+      end
       here.show({ terminal = here.terminal, session = s.id, cwd = here_cwd, model = s.model, effort = s.effort,
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
-        messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program(),
+        messages = messages, ats = shown_ats, context = context, target = target, program = Base.tool_program(),
         title = chat_name, kind = HerdrView.COSMIC,
         note = told or (if halted then "Stopped." else nil end) }, now)
     end
