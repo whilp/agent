@@ -339,6 +339,8 @@ end
 --- (saying why for the server), and is refused otherwise.
 function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   if r.io.env("COSMIC_AGENT_HELD") == "1" or Sandbox.on_macos() then return nil end
+  -- A handoff named to this process (by the one it replaced) is not its own: it makes its own below.
+  local _, _ = Env.set(Upgrade.ENV, nil)
   local here = cwd(r)
   -- What an earlier run in this herdr terminal left is not this one's.
   local terminal = r.io.env("HC_TERMINAL_ID")
@@ -381,8 +383,10 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local function ended(code: integer): integer
     local h = handoff
     if h == nil then return code end
+    -- Not passed on: the new cosmic, held or not, has a handoff of its own or none.
+    local _, _ = Env.set(Upgrade.ENV, nil)
+    -- Ends the handoff, its folder too, before the exec.
     local finished = Upgrade.finish(h, code, program_again, Upgrade.carried(got))
-    close()
     local rerun = finished.hold
     if finished.why ~= "" then r.complain("upgrade: " .. finished.why) end
     if rerun == nil then return code end

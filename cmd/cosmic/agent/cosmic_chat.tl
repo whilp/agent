@@ -493,12 +493,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
         else
           -- The chat ends first, as /exit ends it, so the session closes (its worker and servers end with it);
           -- this process becomes the new cosmic after.
-          local again = Upgrade.again(program, assert(id), carried)
-          local run: mut {string} = { ready }
-          for i = 2, #again do
-            run[#run + 1] = again[i]
-          end
-          restart_with, restart_id = run, id
+          restart_with, restart_id = Upgrade.again(ready, assert(id), carried), id
           return Upgrade.CODE
         end
       end
@@ -575,9 +570,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
   if run == nil or again_id == nil then return code end
   r.complain("upgrade: " .. Upgrade.restart(run))
   -- It could not become the new cosmic: the chat goes on, in this process, on its session.
-  got.set["--new"], got.values["--continue"], got.values["--fork"] = nil, nil, nil
-  got.values["--session"] = tostring(again_id)
-  while #got.words > 0 do table.remove(got.words) end
+  Upgrade.resumed(got, again_id)
   return CosmicChat.run(r, got)
 end
 

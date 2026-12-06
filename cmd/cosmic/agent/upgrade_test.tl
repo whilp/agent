@@ -69,6 +69,23 @@ local function test_a_restart_keeps_the_options_but_those_that_pick_the_session(
   assert(again.values["--model"] == "-x")
 end
 
+local function test_a_chat_started_again_in_this_process_drops_what_picked_its_session()
+  local spec: {string: boolean | Flags.Option} = { ["--model"] = { value = "model" }, ["--fork"] = false,
+    ["--continue"] = false, ["--new"] = false, ["--session"] = { value = "id" }, ["--parent"] = { value = "id" },
+    ["--project"] = { value = "name" } }
+  for _, argv in ipairs({ { "--fork", "--session", "2" }, { "--continue" }, { "--new", "--parent", "3" },
+      { "--new", "--project", "p", "fix", "it" } }) do
+    local words: mut {string} = { table.unpack(argv) }
+    words[#words + 1] = "--model=haiku"
+    local got = assert(Flags.parse(words, 1, spec))
+    Upgrade.resumed(got, 9)
+    assert(got.values["--session"] == "9" and got.values["--model"] == "haiku" and #got.words == 0)
+    for _, name in ipairs({ "--fork", "--continue", "--new", "--parent", "--project" }) do
+      assert(got.set[name] == nil and got.values[name] == nil, name)
+    end
+  end
+end
+
 -- Outside: the relay's turns until the check of the new cosmic, run beside it, has answered (or five seconds pass).
 local function settle(h: Upgrade.Handoff, w: Upgrade.Watch?, path: string, from: integer)
   local at = from
@@ -155,19 +172,31 @@ end
 local function test_a_taken_ask_must_be_a_short_file_with_a_session_number(tmp: string)
   local h = Upgrade.handoff(tmp .. "/9")
   assert(Fs.write(tmp .. "/9.ask", "3 --sandbox off", 0x180))
-  assert(Fs.write(tmp .. "/9.due", "", 0x180))
   assert(Upgrade.taken(h) == nil)
-  assert(Fs.write(tmp .. "/9.due", "", 0x180))
   -- A link (here to a number) is not read: the sandbox may write the folder.
   assert(Fs.write(tmp .. "/n", "5", 0x180))
   assert(sys.symlink(tmp .. "/n", tmp .. "/9.ask"))
   assert(Upgrade.taken(h) == nil)
-  -- And an ask with no go starts nothing.
-  assert(Fs.write(tmp .. "/9.ask", "5", 0x180))
+  -- Nor a pipe, which would never end.
+  assert(sys.mkfifo(tmp .. "/9.ask", 384))
   assert(Upgrade.taken(h) == nil)
+  -- A go dropped after the chat took it (another install landed) still lets it go: the program is checked again.
   assert(Fs.write(tmp .. "/9.ask", "5", 0x180))
-  assert(Fs.write(tmp .. "/9.due", "", 0x180))
   assert(Upgrade.taken(h) == 5)
+end
+
+local function test_a_pipe_at_the_go_does_not_stop_the_relay(tmp: string)
+  local path = tmp .. "/cosmic"
+  assert(Fs.write(path, "#!/bin/sh\nexit 0\n", 0x1ed))
+  local h = Upgrade.handoff(tmp .. "/9")
+  -- The sandbox can make `.due` a pipe: read, it would wait for a writer that never comes.
+  assert(sys.mkfifo(tmp .. "/9.due", 384))
+  Upgrade.answer(h, nil, path, Clock.seconds(1))
+  -- Taken as no go: dropped, and checked anew, which says go.
+  settle(h, nil, path, Clock.seconds(1))
+  local st = assert(Fs.status(tmp .. "/9.due"))
+  assert(st.exists and assert(st.stat).kind == "file", "a go written in its place")
+  Upgrade.close(h)
 end
 
 local function test_a_go_older_than_the_file_now_there_is_checked_anew(tmp: string)
@@ -178,7 +207,7 @@ local function test_a_go_older_than_the_file_now_there_is_checked_anew(tmp: stri
   local code, _ = Upgrade.ask(h, 3)
   assert(code == nil)
   settle(h, w, path, Clock.seconds(1))
-  assert(Fs.read(tmp .. "/9.due") == Upgrade.mark(path))
+  assert(Upgrade.answered(h))
   -- While the chat finishes its turn, a broken cosmic lands: the go is dropped, and the check says why.
   assert(Fs.write(tmp .. "/cosmic.new", "#!/bin/sh\nexit 4\n#\n", 0x1ed))
   assert(Fs.rename(tmp .. "/cosmic.new", path))
@@ -232,22 +261,19 @@ end
 local function test_a_chat_that_did_not_ask_is_not_started_again(tmp: string)
   local h = Upgrade.handoff(tmp .. "/chat")
   local o, ran = finishing("/new/cosmic")
-  -- Exited 75 with no ask, or with an ask and no go: nothing runs, the chat ends as it exited.
+  -- Exited 75 with no ask: nothing runs, the chat ends as it exited.
   local unasked = Upgrade.finish(h, Upgrade.CODE, "cosmic", {}, o)
   assert(unasked.hold == nil and unasked.why ~= "" and #ran == 0)
-  assert(Fs.write(tmp .. "/chat.ask", "6", 0x180))
-  local no_go = Upgrade.finish(h, Upgrade.CODE, "cosmic", {}, o)
-  assert(no_go.hold == nil and #ran == 0)
   -- Any other exit says nothing.
   local other = Upgrade.finish(h, 0, "cosmic", {}, o)
   assert(other.hold == nil and other.why == "")
 end
 
 local function test_each_handoff_has_a_folder_of_its_own_and_dead_ones_go(tmp: string)
-  local _ = tmp
   local alive = function(pid: integer): boolean return pid ~= 999999 end
-  local old = assert(Fs.mkdtemp(Upgrade.PREFIX .. "999999-"))
-  local h = assert(Upgrade.made(42, alive))
+  local old = tmp .. "/" .. Upgrade.PREFIX .. "999999-abc"
+  assert(Fs.mkdirs(old, 0x1c0))
+  local h = assert(Upgrade.made(42, alive, tmp))
   -- The dead process's folder is gone; this one's is there, and goes when it closes.
   assert(Fs.status(old) ~= nil and not assert(Fs.status(old)).exists)
   local dir = assert(h.dir)
@@ -255,7 +281,7 @@ local function test_each_handoff_has_a_folder_of_its_own_and_dead_ones_go(tmp: s
   Upgrade.close(h)
   assert(not assert(Fs.status(dir)).exists)
   -- A finish ends it too, before any exec: the process id stays across one, so no sweep would.
-  local again = assert(Upgrade.made(42, alive))
+  local again = assert(Upgrade.made(42, alive, tmp))
   local again_dir = assert(again.dir)
   local _ = Upgrade.finish(again, 0, "cosmic", {})
   assert(not assert(Fs.status(again_dir)).exists)
