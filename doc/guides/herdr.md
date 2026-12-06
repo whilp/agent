@@ -60,9 +60,10 @@ This writes cosmic's kit into herdr-app's home:
 - `programs.json`: a Cosmic entry in herdr's + menu, which starts a new
   chat, and a `run` for herdr's own Claude Code entry, which starts
   bridge mode.
-- `keys.json`: a `layout:cosmic` section, so that herdr's palette keys
-  open cosmic's line. It is added only to a `keys.json` the app already
-  made, and only when the section is not there.
+- `keys.json`: a `layout:cosmic` section, so that herdr's keys that
+  would open a dialog open cosmic's line instead ("use the line" lists
+  them). It goes only into a `keys.json` the app already made. A later
+  install adds the keys the section lacks and keeps the ones you bound.
 
 A chat (or a bridge) in a herdr terminal does the same at its start, so a new cosmic
 updates the kit by itself. Each install rewrites only the files it wrote
@@ -82,20 +83,17 @@ focused space (a new space when there is none). From a shell in a herdr terminal
 The line takes prompts, cosmic's functions and herdr's commands:
 
 - A prompt goes to the chat. A prompt sent while the model works steers it.
+  Typing anywhere in the window types into the line.
 - `/` lists the functions: `/new` (a new chat), `/claude` (a new Claude
-  Code chat, in bridge mode), `/go` (switch chats), `/run` (another
-  agent from herdr's + menu, in a new tab), `/rename` and `/close` (this
-  tab), `/stop` (stop the turn), `/exit` (end the chat), `/theme` and
-  `/zoom` (the look) and `/settings` (herdr's Settings window).
-  `/theme ` and `/run ` list what they pick from as you type.
-- In the cosmic layout, herdr's keys that would open a dialog open the
-  line instead: the command palette, Settings and help at `/`, the
-  terminal picker at `/go `, new tab or space at `/new `, rename at
-  `/rename ` and close tab at `/close`. `cosmic agent herdr` adds these
-  keys to `keys.json` and keeps any you bound yourself. Type on and it
-  finds herdr's own commands too (`/layout.switch`). Up and Down pick,
-  Tab fills the line, Enter runs, Esc clears.
-- `/go ` lists the open chats.
+  Code chat, in bridge mode), `/go` (switch chats), `/tabs` and
+  `/spaces` (lists, below), `/run` (another agent from herdr's + menu,
+  in a new tab), `/rename` and `/close` (this tab), `/stop` (stop the
+  turn), `/exit` (end the chat), `/theme` and `/zoom` (the look) and
+  `/settings` (herdr's Settings window). Type on and it finds herdr's
+  own commands too (`/layout.switch`). Up and Down pick, Tab fills the
+  line, Enter runs, Esc clears.
+- `/go ` lists the open chats, `/theme ` herdr's themes and `/run ` the
+  agents herdr knows (installed ones first), each filtered as you type.
 - `/tabs` lists the tabs of the shown space, and `/spaces` the spaces,
   in place of the chat; the line stays. Type to filter, Up and Down
   pick, Enter opens (a space lists its tabs, a cosmic chat shows, another
@@ -107,9 +105,12 @@ The line takes prompts, cosmic's functions and herdr's commands:
   and settled tabs fold at the end. `agent.next` and `agent.prev` follow
   the list. A tab that holds one cosmic chat takes the chat's title as
   its name, unless you named it yourself.
-- Ctrl+Shift+P (Cmd+Shift+P) puts `/` in the line: it is herdr's command
-  palette. Ctrl+Shift+K (Cmd+Shift+K) puts `/go `: it is herdr's
-  terminal picker.
+- In the cosmic layout no herdr dialog opens from a key. The keys that
+  would open one open the line instead: the command palette
+  (Ctrl+Shift+P), Settings (Ctrl+,) and help at `/`, the terminal picker
+  (Ctrl+Shift+K) at `/go `, a new tab or space at `/new `, rename (F2)
+  at `/rename ` and close tab at `/close`. On macOS the same keys with
+  Cmd do the same.
 
 ## read a chat
 
@@ -128,6 +129,11 @@ The line takes prompts, cosmic's functions and herdr's commands:
   shooting star passes at each tenth of the target. A chat's stars are
   its own.
 - Below the line: the model and effort, then cosmic / folder / chat.
+  A notification (a chat done, an agent that needs you) takes the model's
+  line for six seconds, with a dot in its color; click it to go there.
+- In a narrow window (under 560 px, such as a split or a phone-sized
+  window) the column fills the width, and the lists leave out their
+  facts column.
 
 ## Bridge mode: Claude Code in the mod
 
@@ -188,20 +194,25 @@ no cosmic chat (or bridge) left.
 
 ## change the look
 
-The layout's `theme` names a file in `themes/`. Pick another theme in
-herdr's settings, or set `theme` in `layouts/cosmic.json` (an edited
-layout is yours from then on). The mod takes every color from the
-theme's names, and the code colors from its ANSI colors, so a theme
-changes all of it.
+The layout's `theme` names a file in `themes/`. Type `/theme ` in the
+line to pick another (herdr keeps your pick for this layout), or set
+`theme` in `layouts/cosmic.json` (an edited layout is yours from then
+on). The mod takes every color from the theme's names, and the code
+colors from its ANSI colors, so a theme changes all of it. `/zoom in`,
+`/zoom out` and `/zoom reset` change the size of everything.
 
 ## how it works
 
 ```text
 cosmic agent chat ──OSC 7501──▶ herdr-core: working, idle, error
                   ──OSC 7577──▶ herdr-core: how to start this chat again
-                  ──writes────▶ <data>/agent/herdr/<terminal>.json
-mod ──watches, reads──▶ that file, draws it
+                  ──writes────▶ <data>/agent/herdr/<terminal>.json (the view)
+                  ──writes────▶ <data>/agent/herdr/<terminal>.live.json (words streaming in)
+mod ──watches, reads──▶ those files, draws them
 mod ──hc send──▶ the chat's terminal (the line's prompts)
+
+held chat (Linux sandbox) ──lines──▶ <data>/agent/herdr-reports/<terminal>.{lines,calls}
+outer process ──reads──▶ them: signs the OSC reports, runs hc for the calls
 ```
 
 - **Status.** The chat writes OSC 7501 to its terminal: working while a
@@ -282,9 +293,12 @@ every 10 seconds, so the lag from write to screen can be read.
   a terminal there). Then type a line to start it again.
 - **The chat fails at once.** The terminal has no key: see "give the
   agent a key".
-- **The palette keys open herdr's palette.** `keys.json` has no
-  `layout:cosmic` section: run `cosmic agent herdr` once the app has
-  made `keys.json`.
+- **A key opens a herdr dialog in the cosmic layout.** `keys.json` lacks
+  that key in its `layout:cosmic` section: run `cosmic agent herdr` once
+  the app has made `keys.json`. A key you bound there yourself stays
+  yours.
+- **The text is not in Plex.** herdr loads the kit's fonts at start:
+  restart the app after the first `cosmic agent herdr`.
 - **The mod does not change after an update.** You edited a kit file, so
   it is yours. Delete it and run `cosmic agent herdr`.
 - **The mod shows an error.** `herdr-app check ~/.config/herdr-app/mods/cosmic`
