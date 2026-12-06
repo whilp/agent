@@ -441,6 +441,9 @@ Install a new cosmic by renaming it over the old file
 (`cp cosmic /opt/cosmic/cosmic.new && mv /opt/cosmic/cosmic.new
 /opt/cosmic/cosmic`), never by copying over it: a running chat reads its
 own file as it goes, and breaks when the file changes under it. A chat
+watches the `cosmic` its PATH finds (a link is followed to its target),
+the one it starts again with; it keeps the options it was started
+with, as herdr's restart after a reboot does. A chat
 first checks that the new cosmic starts (`--version`): where it does
 not, the chat stays on the old one and says why. Each chat watches the
 cosmic on its own machine, so chats on other machines upgrade when that

@@ -306,8 +306,10 @@ local function herdr_tick(r: Run, got: Flags.Parsed, argv: {string}, here: strin
   local reports, calls = follow(path), follow(calls_path)
   if reports == nil or calls == nil then return nil end
   local out: mut {string} = {}
+  -- herdr starts the chat again as an upgrade does: the tool by name where PATH finds it, with the options kept.
   local relay = Front.relay(Herdr.direct({ put = function(text: string) table.insert(out, text) end,
-    token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = program, cwd = here }))
+    token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = Base.tool_program(), cwd = here,
+    carried = Upgrade.carried(got) }))
   local answer = HostCalls.answering(Herdr.serving({ terminal = terminal, program = program, model = got.values["--model"],
     run = Herdr.hc, full = got.set["--commands"] == true }), function(id: string, text: string)
       local _, _ = Fs.write(HostCalls.answer_path(data, terminal, id), text, 0x180)
@@ -340,59 +342,40 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local terminal = r.io.env("HC_TERMINAL_ID")
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   if terminal ~= nil and terminal ~= "" and data ~= nil then herdr_reset(data, terminal) end
-  -- A chat that upgrades leaves the command line that starts it again here, for this process ([`Upgrade`]): named
-  -- before the policy, which passes the session this process's variables.
-  local restart_file: string? = nil
-  -- The sandbox shows the chat cosmic's file as it was: this process watches it, and flags a newer one to the chat.
+  -- A chat that upgrades hands it over to this process, which starts it again ([`Upgrade.Handoff`]): named before the
+  -- policy, which passes the session this process's variables.
+  local handoff: Upgrade.Handoff? = nil
+  local program_again = Base.tool_program()
   local watch: Upgrade.Watch? = nil
-  local flagged = false
   if argv[2] == "chat" and data ~= nil then
     local dir = data .. "/agent/upgrade"
     local made, _ = Fs.mkdirs(dir, 0x1c0)
     if made then
-      local file = dir .. "/" .. tostring(Proc.pid()) .. ".lines"
-      restart_file = file
-      local _, _ = Fs.remove(file)
-      local _, _ = Fs.remove(file .. Upgrade.DUE)
-      local _, _ = Fs.remove(file .. Upgrade.BAD)
-      local _, _ = Env.set(Upgrade.FILE_ENV, file)
-      watch = Upgrade.watch(Base.tool_program())
+      local h = Upgrade.handoff(dir .. "/" .. tostring(Proc.pid()))
+      Upgrade.clear(h)
+      handoff = h
+      local _, _ = Env.set(Upgrade.ENV, h.base)
+      watch = Upgrade.watch(program_again)
     end
   end
-  -- Flags a newer cosmic only once it starts: the chat exits for it, and this process cannot run the old one again.
-  -- One that does not start is said beside it (the chat then stays, /upgrade too), until another lands.
-  local function flag()
-    local file, w = restart_file, watch
-    if flagged or file == nil or w == nil or not Upgrade.due(w) then return end
-    local path = Upgrade.path(Base.tool_program())
-    local ok, why = false, "no cosmic found"
-    if path ~= nil then ok, why = Upgrade.runs(path) end
-    if ok then
-      flagged = true
-      local _, _ = Fs.remove(file .. Upgrade.BAD)
-      local _, _ = Fs.write(file .. Upgrade.DUE, "", 0x180)
-    else
-      Upgrade.seen(w)
-      local _, _ = Fs.write(file .. Upgrade.BAD, why, 0x180)
-    end
+  local function answer()
+    local h = handoff
+    if h ~= nil then Upgrade.answer(h, watch, program_again) end
   end
-  -- The session's exit code; where it asks to start again on a newer cosmic, this process becomes that.
+  -- The session's exit code; where it asked to start again on a newer cosmic and was told go, this process becomes
+  -- that, with the options it was given ([`Upgrade.carried`]).
   local function ended(code: integer): integer
-    local file = restart_file
-    if code ~= Upgrade.CODE or file == nil then return code end
-    local text, _ = Fs.read(file)
-    local _, _ = Fs.remove(file)
-    local _, _ = Fs.remove(file .. Upgrade.DUE)
-    local _, _ = Fs.remove(file .. Upgrade.BAD)
-    local again: mut {string} = {}
-    for word in (text or ""):gmatch("([^\n]+)\n") do
-      again[#again + 1] = word
-    end
-    if #again < 2 then
-      r.complain("upgrade: the chat left no command line to start again")
+    local h = handoff
+    if h == nil then return code end
+    local id = if code == Upgrade.CODE then Upgrade.taken(h) else nil end
+    Upgrade.clear(h)
+    if id == nil then
+      if code == Upgrade.CODE then
+        r.complain("upgrade: the chat asked to start again but was not told to")
+      end
       return code
     end
-    r.complain("upgrade: " .. Upgrade.restart(again))
+    r.complain("upgrade: " .. Upgrade.restart(Upgrade.again(program_again, id, Upgrade.carried(got))))
     return code
   end
   local holding = session_policy(r, got, here, argv[2])
@@ -431,7 +414,7 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local herdr = herdr_tick(r, got, argv, here)
     local result, trouble = TermRelay.run(command, options, { input = 0, output = 1, error = 2,
       tick = function(): string
-        flag()
+        answer()
         return if herdr ~= nil then herdr() else "" end
       end, cooked = cooked })
     unplumb(plumbing)
@@ -461,7 +444,7 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
       code = result.code or (128 + (result.signal or 0))
       break
     end
-    flag()
+    answer()
     local taken = if guard ~= nil then guard:take() else 0 end
     if taken ~= 0 then local _, _ = handle:stop(taken) end
     local _, _ = sys.nanosleep(HELD_POLL_NS)

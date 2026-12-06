@@ -22,6 +22,7 @@ local ChatView = require("cmd.cosmic.agent.chat_view")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
+local Upgrade = require("cmd.cosmic.agent.upgrade")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local type Tools = require("cosmic.agent.tools")
@@ -54,6 +55,8 @@ local record Herdr
     cwd: string
     --- The whole command line resume starts, where it is not `chat --session <id>` (bridge mode's).
     again?: {string}
+    --- The options `chat --session <id>` keeps ([`Upgrade.carried`]), as an upgrade starts it again too.
+    carried?: {string}
     --- The time in seconds since 1970; nil for the system's clock.
     time?: function(): integer
   end
@@ -201,7 +204,7 @@ function Herdr.direct(d: Herdr.Direct): Front
     end,
     resume = function(id: integer)
       if token == nil or token == "" then return end
-      d.put(Herdr.resume(token, d.pid, time(), d.again or { d.program, "agent", "chat", "--session", tostring(id) }, d.cwd))
+      d.put(Herdr.resume(token, d.pid, time(), d.again or Upgrade.again(d.program, id, d.carried or {}), d.cwd))
     end,
     forget = function()
       if token == nil or token == "" then return end

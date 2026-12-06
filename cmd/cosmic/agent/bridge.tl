@@ -918,6 +918,8 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   -- The helpers (namer, summarize) at work: an upgrade waits for them, so what they say is kept.
   local helping = 0
   while true do
+    -- The helpers of an earlier Claude Code were ended with it, uncounted.
+    helping = 0
     local resume = history ~= nil or Bridge.transcript(r.io.env, here, session) ~= nil
     local started, start_why = Child.start(Bridge.argv({ program = found, session = session, resume = resume,
       model = got.values["--model"], effort = got.values["--effort"] }), { timeout_ns = Child.FOREVER,
@@ -1070,7 +1072,8 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         if prompt ~= nil then deliver(prompt) end
         -- Whether the chat may upgrade now: nothing under way, asked or waiting, and no helper at work.
         local function settled(): boolean
-          return s.state == "idle" and #s.waiting == 0 and #s.asks == 0 and helping == 0 and first == nil
+          -- Nor a line the person is typing at a plain terminal (`held`): it would be lost.
+          return s.state == "idle" and #s.waiting == 0 and #s.asks == 0 and helping == 0 and first == nil and held == ""
         end
         while not ended do
           local input = next_input(function(): boolean
