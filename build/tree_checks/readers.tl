@@ -283,7 +283,7 @@ end
 --- the build does not see as an edge, so `require`, the one way the build follows, is the only way the rest load one.
 local packagers: {string: string} = {
   ["cmd/cosmic/dispatch.tl"] = "notes the modules loaded before `--overlay` replaces the process, which it cannot lay over",
-  ["build/overlay.tl"] = "lays a checkout's changed modules over the binary's through `package.preload`, for `--overlay`",
+  ["cmd/cosmic/overlay.tl"] = "lays a checkout's changed modules over the binary's through `package.preload`, for `--overlay`",
   ["build/link_resolve.tl"] = "refuses a step into `package.loaded` or `package.preload` when it resolves a name",
   ["build/removed_fix.tl"] = "reads the catalog from `package.loaded`",
   ["cmd/cosmic/sandbox.tl"] = "asks whether the core preloads a module",
@@ -335,7 +335,7 @@ local loaders: {string: string} = {
   ["build/child_policy_database_fixture.tl"] = "the main of a fixture program, a constant chunk of the test support",
   ["build/database_start_fixture.tl"] = "the modules of a fixture database, compiled by the build and loaded to test a start",
   ["cosmic/fuzz.tl"] = "the constant chunk `return __cosmic_tc`, the hook a checked run defines",
-  ["build/overlay.tl"] = "the Lua the checker compiled of a checkout's changed module, for `--overlay`, and the chunk that sets `package.preload`",
+  ["cmd/cosmic/overlay.tl"] = "the Lua the checker compiled of a checkout's changed module, for `--overlay`, and the chunk that sets `package.preload`",
   ["build/load_module.tl"] = "the named loader: the constant chunk `return require((...))`",
   ["build/lua_tail.tl"] = "the Lua the compiler wrote, loaded in an environment of its own to dump its bytecode or to probe its locals",
   ["cmd/cosmic/sandbox.tl"] = "the script the checker compiled ([`build.standalone`]'s `code`), as the main of a sealed program",

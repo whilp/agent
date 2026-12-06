@@ -333,7 +333,7 @@ function Overlay.install(directory: string): boolean, string
 end
 
 --- `cosmic --overlay <dir> [command ...]`: compiles the modules of the checkout here (this directory or one above it)
---- that differ from this binary's into a snapshot under `dir` ([`build.overlay`]), then replaces this process with this
+--- that differ from this binary's into a snapshot under `dir` ([`cmd.cosmic.overlay`]), then replaces this process with this
 --- program running the command, told to load them. The process keeps its id, so a supervisor's signal reaches it. With
 --- no command it compiles and reports alone: the check a reload makes before it stops what runs. 0 when it did what was
 --- asked, 1 where it cannot, 2 for a line it refuses, 4 where the change does not compile.

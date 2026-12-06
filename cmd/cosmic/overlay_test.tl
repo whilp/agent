@@ -1,10 +1,10 @@
---- `cosmic --overlay` (build/overlay.tl): what counts as changed, what a compile of the change refuses, and what
+--- `cosmic --overlay` (cmd/cosmic/overlay.tl): what counts as changed, what a compile of the change refuses, and what
 --- `require` loads once a snapshot is installed.
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
-local Overlay = require("build.overlay")
+local Overlay = require("cmd.cosmic.overlay")
 
 -- The compile types the files against the declarations the tool carries, which only a worker that holds the tool's
 -- database ("cosmic") has.

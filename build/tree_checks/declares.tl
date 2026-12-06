@@ -110,7 +110,7 @@ local requirers: {string: Restriction} = {
       "literal name, `require(\"cosmic.fs\")`, or picks from a table of such requires",
   },
   ["cosmic.internal.compiled"] = {
-    files = { "build.lua_tail", "build.overlay", "cmd.cosmic.sandbox", "build.standalone", "build.test_worker", "build.fact_hook_test",
+    files = { "build.lua_tail", "cmd.cosmic.overlay", "cmd.cosmic.sandbox", "build.standalone", "build.test_worker", "build.fact_hook_test",
       "core.class_form_test", "lang.check_programs", "lang.codegen_test", "build.lua_tail_test", "build.pipeline_test",
       "cosmic.coverage_test" },
     why = "only the modules that load the Lua the compiler wrote read the class forms of patch/lua/, whose `@v` " ..
@@ -118,7 +118,7 @@ local requirers: {string: Restriction} = {
       "(`load_binary`), which Lua does not check: any other module loads text with `load`, which refuses both",
   },
   ["cosmic.internal.globals"] = {
-    files = { "cosmic.fuzz", "build.load_module", "build.overlay",
+    files = { "cosmic.fuzz", "build.load_module", "cmd.cosmic.overlay",
       "cmd.cosmic.sandbox", "build.sealed_worker_test", "build.standalone",
       "build.test_closure_diagnostic_test", "build.test_closure_test", "build.test_worker_test", "build.type_watch", "core.load_env_test", "core.surface_test",
       "cosmic.coverage_test", "cosmic.flags_test", "test.coverage_cache_test" },

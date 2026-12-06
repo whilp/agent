@@ -176,7 +176,7 @@ local function alone_options(): Grammar.Standalone?, string
   }, ""
 end
 
---- Compiles `sources` together, each checked as this verb checks a file named with no `.d.tl`: what [`build.overlay`]
+--- Compiles `sources` together, each checked as this verb checks a file named with no `.d.tl`: what [`cmd.cosmic.overlay`]
 --- compiles a checkout's changed modules with.
 function verb.checked(sources: {Grammar.Source}): {Grammar.Compiled}?, string
   local alone, why = alone_options()
