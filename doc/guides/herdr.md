@@ -354,6 +354,15 @@ string), and the chat turns them into:
   window) the column fills the width, and the lists leave out their
   facts column.
 
+## the chat's own terminal
+
+Every chat also draws itself in its own terminal, as text: what herdr's
+phone app and its other layouts show. cmd-j (ctrl-shift-j) shows that
+terminal in place of the chat, with a bar under it; cmd-j again, or
+"Chat" on the bar, comes back. Both are the same chat: type or answer an
+ask in either one and the other follows. While the terminal shows,
+herdr counts the chat read and focused, as it does for any terminal.
+
 ## the chat's shell
 
 `/shell` (or ctrl-`) switches the column to the chat's shell: a real

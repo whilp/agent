@@ -306,7 +306,14 @@ for _, file in ipairs(names) do
 end
 ```
 
-The layout `cosmic agent herdr` installs gives the mod the contract's
+The layout `cosmic agent herdr` installs is a stack (`main`) of two
+children: the chat (`chat`, the mod's block), shown first, and the chat's
+own terminal (`term`): herdr's agent block, which shows the agent herdr
+focuses, over a bar, a second copy of the mod with props `{"role":
+"bar"}` and none of the contract's. cmd-j (ctrl-shift-j) switches between
+them (`cosmic.view`): the shown copy takes the key, as herdr gives a hidden
+copy no commands. While the terminal shows, herdr counts it seen and
+focused itself. The layout gives the mod the contract's
 props, and the mod's source names no path of cosmic's, no words herdr
 meant for the model, and no kind of agent:
 
@@ -315,10 +322,25 @@ local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local kit = "cmd/cosmic/static/herdr"
 local layout = Json.decode_object(HerdrView.layout(assert(Fs.read(kit .. "/layout.json")),
   "/home/me/.local/share/cosmic/agent/herdr", "cosmic"))!
-local block = assert(Json.object_of(assert(Json.array_of(layout["children"]))[1]))
-local content = assert(Json.object_of(block["content"]))
+-- The layout's blocks by id: the stack "main" holds the chat and the chat's own terminal with its bar.
+local blocks: mut {string: {string: Json.Value}} = {}
+local function walk(node: {string: Json.Value})
+  local id = Json.string_of(node["id"])
+  if id ~= nil then blocks[id] = node end
+  for _, child in ipairs(Json.array_of(node["children"]) or {}) do
+    walk(assert(Json.object_of(child)))
+  end
+end
+walk(layout)
+local function block(id: string): {string: Json.Value} return (assert(blocks[id], id)) end
+local function inside(id: string): {string: Json.Value} return (assert(Json.object_of(block(id)["content"]))) end
+assert(block("main")["type"] == "stack" and block("main")["active"] == "chat")
+local content = inside("chat")
 assert(content["mod"] == "cosmic")
 holds("layout_props", content["props"]!, "the layout's props")
+assert(inside("term-body")["agent"] == "focused")
+local bar = inside("term-bar")
+assert(bar["mod"] == "cosmic" and assert(Json.object_of(bar["props"]))["role"] == "bar")
 -- The mod is main.js and the parts it imports, read as one.
 local main = ""
 for _, name in ipairs({ "main.js", "reader.js", "ui.js", "sky.js" }) do
