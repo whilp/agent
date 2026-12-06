@@ -228,6 +228,9 @@ the prompt instead.
   with no box yet; the word slides down to where the line's box is; its
   stars drift apart to the sides and the box fades in. The first key
   you press cuts it short and lands in the line.
+- The box grows as you write, up to ten rows, then scrolls; long lines
+  wrap. Enter sends; shift-Enter starts a new line. Line breaks show in
+  the chat as written.
 - The ring around the send mark fills as the chat uses its context, up
   to `CONTEXT_TARGET`. Hover over it, and the line under the box says
   what it does and how much context the chat uses. Stars come in from the edges as it fills, and a

@@ -15,7 +15,7 @@
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
 import { View, div, image, PathBuilder, Background } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, TextareaState, Textarea, TextView, EditorState, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
@@ -53,6 +53,8 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
+// The most rows the line's box grows to before it scrolls.
+const LINE_ROWS = 10;
 // A list's sky, as a share of a chat's context (a chat's grows with it), and how long a new screen's sky fades in.
 const LIST_SKY = 0.35;
 const SKY_IN = 700;
@@ -201,7 +203,9 @@ export default class Cosmic extends View {
     this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
     this.scroll = ScrollHandle.new();
     // The line draws its own placeholder ([`hint`]), which says what Enter does here.
-    this.line = InputState.new({ placeholder: "" });
+    // A box that grows with what is written (Will), up to LINE_ROWS rows, then scrolls; long lines wrap.
+    this.line = TextareaState.new({ placeholder: "", rows: 1 });
+    this.line.set_auto_grow(1, LINE_ROWS);
     this.line.on("change", (_e, cx) => {
       const value = this.line.value();
       // A note answers what was last done: typing something else ends it (Will: it stayed).
@@ -209,7 +213,8 @@ export default class Cosmic extends View {
       this.typed = value;
       cx.notify();
     });
-    this.line.on("submit", (_e, cx) => this.submit(cx));
+    // Enter sends; shift-Enter starts a new line in the box (the box adds it, and tells of it as a shifted submit).
+    this.line.on("submit", (e, cx) => { if (!e?.shift) this.submit(cx); });
     // Typing anywhere in the pane types in the line: a click elsewhere leaves the keys with the root, which hands
     // the first printable key to the line. The root's handler also sees the keys the line takes (they bubble up),
     // so it acts only while the root itself holds them: InputState sends no focus or blur events (herdr-app 0.1.20),
@@ -1552,8 +1557,11 @@ export default class Cosmic extends View {
       .child(this.overTime === key ? fullDate(d) : clock(d));
   }
 
+  // A line break written is a line break shown (markdown would join the lines): a prompt of several lines, or a
+  // reply's short lines, keep their shape. Code comes in parts of its own, so no fence is touched.
   prose(key, text) {
-    return TextView.markdown(key, text).selectable(true).text_size(16).line_height(LEADING);
+    const kept = (text ?? "").replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
+    return TextView.markdown(key, kept).selectable(true).text_size(16).line_height(LEADING);
   }
 
   small(t, text) {
@@ -1807,7 +1815,8 @@ export default class Cosmic extends View {
           .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
-          .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
+          // The ring and the choices stay at the box's foot as it grows.
+          .child(h_flex().pl(16).pr(6).py(6).gap(8).items_end()
             // A click on the line is the line's: the root's own click handler would take the keys back.
             .child(this.lineEdits.reduce((el, name) => el.on_action(`cosmic-line.${name}`, (_e, cx) => this.edit(name, cx)),
               div().relative().flex_1().text_size(16).key_context(LINE_BOX)
@@ -1818,7 +1827,7 @@ export default class Cosmic extends View {
               // Under the line, so a click on it is the line's.
               .when(!this.typed, (el) => el.child(div().absolute().top(0).left(0).size_full().flex().items_center()
                 .text_color(t.muted).truncate().child(this.hint(v))))
-              .child(Input.new(this.line)))
+              .child(Textarea.new(this.line)))
             .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusing(v)))))
         // The lines under the box come last: hidden through the intro, in once the box is in.
