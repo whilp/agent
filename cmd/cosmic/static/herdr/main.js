@@ -1021,7 +1021,7 @@ export default class Cosmic extends View {
         .text_color(row.section ? t.dim : row.active ? t.foreground : depth > 0 ? t.muted : t.foreground)
         .child(row.name))
       .child(h_flex().flex_none().w(FACTS).min_w(0).overflow_hidden().gap(6).text_size(12).text_color(t.dim).children(slashed(facts)))
-      .child(div().flex_none().w(56).text_size(12).text_color(color(row.status))
+      .child(h_flex().flex_none().w(56).justify_end().text_size(12).text_color(color(row.status))
         .child(row.status && row.status !== "idle" ? row.status : ""));
     let indented = line;
     for (let d = 0; d < depth; d++) indented = div().ml(12).pl(4).border_l(1).border_color(t.border).child(indented);
