@@ -468,12 +468,18 @@ export default class Cosmic extends View {
     const named = (a) => a.app === "cosmic" ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
     const opens = (a) => a.app === "cosmic" ? { tab: tab.id, agent: a.address } : { tab: tab.id, terminal: a.address };
     const helpers = (a) => all.filter((x) => x.parent === a.address || x.parent === a.address.split("/").pop());
+    // When a terminal last changed: its status, else when it ended or began (herdr's changed_at and since start
+    // only at the app's start, or at an agent's first report).
+    const changed = (address) => {
+      const x = all.find((y) => y.address === address);
+      return x ? x.status_ms ?? x.finished_ms ?? x.created_ms ?? null : null;
+    };
     const folder = (cwd) => (cwd ?? "").replace(/\/+$/, "").split("/").pop() || "~";
     // An agent's own fields, and its helpers' fold.
     const agent = (a) => {
       const hs = helpers(a);
       const key = `helpers:${a.address}`;
-      return { name: named(a), status: a.status, since: a.since, active: a.address === this.target(), open: opens(a),
+      return { name: named(a), status: a.status, since: a.since ?? changed(a.address), active: a.address === this.target(), open: opens(a),
         about: [a.app === "cosmic" ? "" : a.program?.name].filter(Boolean),
         ...(hs.length > 0 ? { fold: key } : {}) };
     };
@@ -484,7 +490,7 @@ export default class Cosmic extends View {
       rows.push({ key: tab.id, depth: 0, status: tab.status, since: tab.changed_at, open: { tab: tab.id },
         name: tab.named ? tab.name : mine.map(named).join(" / "), about: [] });
     } else {
-      rows.push({ key: tab.id, depth: 0, status: null, since: tab.changed_at, open: { tab: tab.id, terminal: pane?.terminal ?? null },
+      rows.push({ key: tab.id, depth: 0, status: null, since: tab.changed_at ?? changed(pane?.terminal), open: { tab: tab.id, terminal: pane?.terminal ?? null },
         name: tab.named ? tab.name : pane?.program?.name ?? tab.name,
         about: [tab.named ? pane?.program?.name : "", folder(pane?.cwd)].filter(Boolean) });
     }
@@ -493,7 +499,7 @@ export default class Cosmic extends View {
       if (!this.open[key] && !words) return;
       for (const h of helpers(a)) {
         const name = h.name || h.program?.name || h.address;
-        rows.push({ key: `h:${h.address}`, depth, name, about: [h.program?.name && h.program.name !== name ? h.program.name : ""].filter(Boolean), status: h.status && h.status !== "none" ? h.status : null,
+        rows.push({ key: `h:${h.address}`, depth, name, since: changed(h.address), about: [h.program?.name && h.program.name !== name ? h.program.name : ""].filter(Boolean), status: h.status && h.status !== "none" ? h.status : null,
           open: { terminal: h.address } });
       }
     };
@@ -1016,8 +1022,7 @@ export default class Cosmic extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => this.toggle(row, cx)).child(open ? "▾" : "▸"));
     const facts = [row.branch ? div().truncate().font_family(MONO).child(row.branch) : null,
-      ...(row.about ?? []).map((text) => div().flex_none().child(text)),
-      row.since ? div().flex_none().child(ago(row.since)) : null].filter(Boolean);
+      ...(row.about ?? []).map((text) => div().flex_none().child(text))].filter(Boolean);
     const line = h_flex().id(`list-${row.key}`).h(row.section ? 32 : 36).pl(2).pr(12).gap(12).rounded(6).items_center()
       .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).cursor_pointer()
       .on_click((_e, cx) => this.openRow(row, cx))
@@ -1027,6 +1032,7 @@ export default class Cosmic extends View {
         .text_color(row.section ? t.dim : row.active ? t.foreground : depth > 0 ? t.muted : t.foreground)
         .child(row.name))
       .child(h_flex().flex_none().w(FACTS).min_w(0).overflow_hidden().gap(6).text_size(12).text_color(t.dim).children(slashed(facts)))
+      .child(h_flex().flex_none().w(32).justify_end().text_size(12).text_color(t.dim).child(row.since ? ago(row.since) : ""))
       .child(h_flex().flex_none().w(56).justify_end().text_size(12).text_color(color(row.status))
         .child(row.status && row.status !== "idle" ? row.status : ""));
     let indented = line;
