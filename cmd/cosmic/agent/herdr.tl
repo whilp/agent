@@ -108,7 +108,7 @@ local record Herdr
   GONE: {string}
 end
 
-Herdr.KIT_VERSION = 65
+Herdr.KIT_VERSION = 66
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -563,6 +563,9 @@ end
 --- The kit's files: each file the tool carries under `herdr/` (cmd/cosmic/static/herdr), and its path in herdr-app's home.
 local KIT <const>: {Herdr.File} = {
   { text = "main.js", path = "mods/cosmic/main.js" },
+  -- Its parts: the reader (a file popped out over the chat) and what the parts share.
+  { text = "reader.js", path = "mods/cosmic/reader.js" },
+  { text = "ui.js", path = "mods/cosmic/ui.js" },
   { text = "sky.js", path = "mods/cosmic/sky.js" },
   { text = "mod.json", path = "mods/cosmic/mod.json" },
   { text = "icon.svg", path = "mods/cosmic/icon.svg" },
