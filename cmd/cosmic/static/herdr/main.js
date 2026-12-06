@@ -181,8 +181,10 @@ const PIN = 20;
 const NOTE_W = 280;
 // Comments on images as the prompt's lines (doc/guides/herdr.md, comments): cosmic tells the model where each
 // points and gives it the image (Attach.expand). One line each: its words end at the line's end.
-const pointLines = (points) => points.map((pt) => pt.kind === "text"
-  ? `[note ${pt.file.path} ${pt.start} ${pt.stop}] ${pt.text}\n` : `[point ${pt.file.path} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
+const pointLines = (points) => points.map((pt) => pt.kind === "chat" ? `[quote ${pt.who} ${JSON.stringify(pt.quote)}] ${pt.text}\n`
+  : pt.kind === "text" ? `[note ${pt.file.path} ${pt.start} ${pt.stop}] ${pt.text}\n` : `[point ${pt.file.path} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
+// What a comment on the chat's own words names: whose words they are.
+const whose = (who) => who === "prompt" ? "your prompt" : "reply";
 // The UTF-8 bytes of `s`: cosmic counts a text comment's place in bytes, a selection comes in UTF-16 units.
 const utf8Bytes = (s) => { let n = 0; for (const ch of s) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
 // The reader's width, and how often it looks again at the file it shows (it may change as the model edits it).
@@ -1724,7 +1726,8 @@ export default class Cosmic extends View {
           .when(!shell, (el) => el.child(this.edge(t, "top")).child(this.edge(t, "bottom")))
           .when(this.mode === "chat" && !shell && !!this.unseen, (el) => el.child(this.newBelow(t))))
         .child(this.foot(t, view, terminal, rows)))
-      .when(!!this.popped, (el) => el.child(this.pop(t)));
+      .when(!!this.popped, (el) => el.child(this.pop(t)))
+      .when(!this.popped && this.marking?.kind === "chat", (el) => el.child(this.noteAt(t, this.marking, null, this.size.w, this.size.h)));
     count(this.perf.render, now() - started);
     return tree;
   }
@@ -1903,9 +1906,21 @@ export default class Cosmic extends View {
 
   // A line break written is a line break shown (markdown would join the lines): a prompt of several lines, or a
   // reply's short lines, keep their shape. Code comes in parts of its own, so no fence is touched.
-  prose(key, text) {
+  // Words selected in a reply or a prompt (`who`) open the comment box where the selection ended; the comments on
+  // them not yet sent are painted.
+  prose(key, text, who = null) {
     const kept = (text ?? "").replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
-    return TextView.markdown(key, kept).selectable(true).text_size(16).line_height(LEADING);
+    const view = TextView.markdown(key, kept).selectable(true).text_size(16).line_height(LEADING);
+    if (!who) return view;
+    const t = theme();
+    return this.points.filter((pt) => pt.kind === "chat" && pt.key === key && pt.from !== undefined)
+      .reduce((el, pt) => el.highlight_range(pt.from, pt.to, t.selected), view)
+      .on_selection_change((sel, cx) => {
+        const quote = (sel?.text ?? "").trim();
+        if (!quote || this.popped) return;
+        const range = sel.range ? { from: Math.min(sel.range.start, sel.range.end), to: Math.max(sel.range.start, sel.range.end) } : {};
+        this.mark({ kind: "chat", who, quote, key, ...range, x: sel.position?.x, y: sel.position?.y }, "", cx);
+      });
   }
 
   small(t, text) {
@@ -1944,8 +1959,9 @@ export default class Cosmic extends View {
 
   // An entry's parts: prose as Markdown, code in a code view.
   parts(t, e, key) {
+    const who = e.id === "live" ? null : e.kind === "said" ? "reply" : e.kind === "you" ? "prompt" : null;
     return v_flex().gap(12).children((e.parts ?? []).map((p, j) => {
-      if (p.kind !== "code") return this.prose(`${e.kind}${key}:${j}`, p.text);
+      if (p.kind !== "code") return this.prose(`${e.kind}${key}:${j}`, p.text, who);
       const state = this.editors.get(`${key}:${j}`)?.state;
       return state ? this.code(t, `${key}:${j}`, state, p.text) : this.prose(`${e.kind}${key}:${j}`, "```\n" + p.text + "\n```");
     }));
@@ -2331,7 +2347,7 @@ export default class Cosmic extends View {
       return px >= 0 && py >= 0 && px < p.width && py < p.height ? { x: px, y: py } : null;
     };
     // A sent prompt's comments show as pins too, to look at; the next prompt's open again on a click.
-    const pins = [...(p.pins ?? []).map((pt) => ({ ...pt, open: true, sent: true })), ...this.points.filter((pt) => pt.file.path === p.path)];
+    const pins = [...(p.pins ?? []).map((pt) => ({ ...pt, open: true, sent: true })), ...this.points.filter((pt) => pt.kind !== "chat" && pt.file.path === p.path)];
     const mark = this.marking;
     const shown = mark && mark.n === undefined ? [...pins, { n: this.points.length + 1, x: mark.x, y: mark.y, open: true }] : pins;
     const view = div().id("popview").absolute().left(POP_MARGIN).top(POP_MARGIN).w(vw).h(vh).overflow_hidden()
@@ -2434,7 +2450,7 @@ export default class Cosmic extends View {
   noteAt(t, mark, zm, vw, vh) {
     // On an image the box stands by its pin; on the reader's words, where the selection ended (in the window), or,
     // with no place known (a chip clicked), at the reader's top right.
-    const text = mark.kind === "text";
+    const text = mark.kind === "text" || mark.kind === "chat";
     const x = text ? (mark.x ?? vw - NOTE_W - 40) : zm.ox + mark.x * zm.z;
     const y = text ? (mark.y ?? 60) + (mark.x === undefined ? 0 : 12) : zm.oy + mark.y * zm.z;
     const w = Math.min(NOTE_W, vw - 16);
@@ -2459,10 +2475,10 @@ export default class Cosmic extends View {
   keepPoint(now, cx) {
     const mark = this.marking;
     const p = this.popped;
-    if (!mark || !p) return;
+    if (!mark || (!p && mark.kind !== "chat")) return;
     const text = this.noteBox.value().replace(/\s+/g, " ").trim();
     this.marking = null;
-    this.handle.focus();
+    if (p) this.handle.focus(); else this.line.focus();
     if (mark.n !== undefined) {
       const i = this.points.findIndex((pt) => pt.n === mark.n);
       if (i >= 0 && !text) this.points.splice(i, 1);
@@ -2474,7 +2490,9 @@ export default class Cosmic extends View {
       return this.sendPoints([one], cx);
     }
     if (!text) return cx.notify();
-    const point = mark.kind === "text" ? this.textPoint(p, mark, text) : { n: this.points.length + 1, file: p, x: mark.x, y: mark.y, text };
+    const point = mark.kind === "chat" ? { n: this.points.length + 1, kind: "chat", who: mark.who, quote: mark.quote, key: mark.key,
+        from: mark.from, to: mark.to, text }
+      : mark.kind === "text" ? this.textPoint(p, mark, text) : { n: this.points.length + 1, file: p, x: mark.x, y: mark.y, text };
     if (!point) return cx.notify();
     if (now) return this.sendPoints([{ ...point, n: 1 }], cx);
     this.points.push(point);
@@ -2538,7 +2556,7 @@ export default class Cosmic extends View {
     const left = Math.round((this.size.w - w) / 2);
     const top = Math.min(POP_MARGIN, 24);
     const h = Math.max(120, this.size.h - 2 * top);
-    const pending = this.points.filter((pt) => pt.kind === "text" && pt.file.path === p.path);
+    const pending = this.points.filter((pt) => pt.kind === "text" && pt.file?.path === p.path);
     const words = [data?.name ?? p.name ?? p.path.split("/").pop()];
     if (data?.lines !== undefined) words.push(`${data.lines} ${data.lines === 1 ? "line" : "lines"}`);
     if (!this.marking) words.push(pending.length > 0 ? "select words to comment again" : "select words to comment");
@@ -2605,7 +2623,7 @@ export default class Cosmic extends View {
   sentPoints(t, points, key) {
     return h_flex().flex_wrap().gap(6).children(points.map((pt, i) => {
       const opens = pt.kind === "text" || (!!pt.asset && pt.width > 0 && pt.height > 0);
-      const where = pt.kind === "text" ? `${pt.name} line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}, on "${pt.quote}"`
+      const where = pt.kind === "chat" ? `${whose(pt.who)}, on "${pt.quote}"` : pt.kind === "text" ? `${pt.name} line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}, on "${pt.quote}"`
         : `${pt.name} at ${pt.x}, ${pt.y}`;
       return h_flex().id(`sent-${key}-${i}`).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
         .border_color(t.input).text_size(14).max_w(360).tooltip(`${where}: ${pt.text}`)
@@ -2620,7 +2638,7 @@ export default class Cosmic extends View {
           }))
         .child(div().flex_none().size(16).rounded(8).bg(t.accent).flex().items_center().justify_center()
           .text_size(10).font_weight(600).text_color(t.canvas).child(String(pt.n)))
-        .child(div().flex_none().text_size(12).text_color(t.dim).child(pt.name))
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(pt.kind === "chat" ? whose(pt.who) : pt.name))
         .child(div().min_w(0).truncate().child(pt.text));
     }));
   }
@@ -2629,12 +2647,13 @@ export default class Cosmic extends View {
   // takes it back.
   pointChips(t) {
     return h_flex().flex_wrap().gap(6).children(this.points.map((pt, i) => {
-      const name = pt.file.name ?? String(pt.file.path).split("/").pop();
+      const name = pt.kind === "chat" ? whose(pt.who) : pt.file.name ?? String(pt.file.path).split("/").pop();
       return h_flex().id(`point-${i}`).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
         .border_color(t.input).text_size(14).max_w(360).cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip(pt.kind === "text" ? `${name}, on "${pt.quote}": ${pt.text}` : `${name} at ${pt.x}, ${pt.y}: ${pt.text}`)
+        .tooltip(pt.kind === "text" || pt.kind === "chat" ? `${name}, on "${pt.quote}": ${pt.text}` : `${name} at ${pt.x}, ${pt.y}: ${pt.text}`)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => {
+          if (pt.kind === "chat") return this.mark({ kind: "chat", n: pt.n }, pt.text, cx);
           if (pt.kind === "text") { this.show(pt.file, cx); return this.mark({ kind: "text", n: pt.n }, pt.text, cx); }
           this.popped = pt.file;
           this.mark({ x: pt.x, y: pt.y, n: pt.n }, pt.text, cx);
