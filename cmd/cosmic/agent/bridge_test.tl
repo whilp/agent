@@ -213,7 +213,8 @@ local function test_the_transcript_gives_the_conversation_back()
     line({ type = "queue-operation", operation = "enqueue" }),
     line({ type = "user", message = { role = "user", content = "TOOL run echo" } }),
     line({ type = "attachment" }),
-    line({ type = "assistant", message = { id = "m1", role = "assistant", content = { { type = "text", text = "ok" } } } }),
+    line({ type = "assistant", message = { id = "m1", role = "assistant", model = "claude-x",
+      content = { { type = "text", text = "ok" } } } }),
     line({ type = "assistant", message = { id = "m1", role = "assistant", content = { { type = "tool_use", id = "t1",
       name = "Bash", input = { command = "ls" } } } } }),
     line({ type = "assistant", isSidechain = true, message = { id = "m9", role = "assistant", content = "inner" } }),
@@ -222,6 +223,7 @@ local function test_the_transcript_gives_the_conversation_back()
   local s = Bridge.new(ID)
   Bridge.load_history(s, text)
   assert(#s.messages == 3 and #s.ats == 3, tostring(#s.messages))
+  assert(s.model == "claude-x")
 end
 
 local function test_a_long_chat_holds_only_the_newest_messages()

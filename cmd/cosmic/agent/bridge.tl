@@ -526,7 +526,12 @@ function Bridge.load_history(s: State, text: string)
       local message = Json.object_of(o["message"])
       local stamp = Json.string_of(o["timestamp"])
       local ns = if stamp ~= nil then (Time.parse_rfc3339(stamp)) else nil end
-      if message ~= nil then add(s, message, if ns ~= nil then ns // Clock.seconds(1) else 0 end) end
+      if message ~= nil then
+        add(s, message, if ns ~= nil then ns // Clock.seconds(1) else 0 end)
+        -- The model line shows the last model that answered, until Claude Code's start says which it runs.
+        local model = Json.string_of(message["model"])
+        if kind == "assistant" and model ~= nil and model:sub(1, 1) ~= "<" then s.model = model end
+      end
     end
   end
 end
