@@ -1,0 +1,88 @@
+local ChatTerm = require("cmd.cosmic.agent.chat_term")
+local Json = require("cosmic.json")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
+local Term = require("cmd.cosmic.agent.term")
+
+--- A bridge chat on a fake terminal a phone's width across: what it wrote, and the bytes to give it.
+local record Fake
+  written: mut {string}
+  typed: mut {string}
+  mut clock: integer
+end
+
+local function chat(): ChatTerm.Chat, Fake
+  local f: Fake = { written = {}, typed = {}, clock = 0 }
+  local io: Term.Io = {
+    write = function(text: string) f.written[#f.written + 1] = text end,
+    read = function(_: integer): string? return table.remove(f.typed, 1) or "" end,
+    size = function(): integer, integer return 46, 30 end,
+    now = function(): integer return f.clock end,
+    color = false,
+  }
+  return ChatTerm.new(Term.new(io, {}), Kinds.BRIDGE), f
+end
+
+--- How often `text` shows in all `f` wrote.
+local function count(f: Fake, text: string): integer
+  local all = table.concat(f.written)
+  local n, at = 0, 1
+  while true do
+    local found = all:find(text, at, true)
+    if found == nil then return n end
+    n, at = n + 1, found + #text
+  end
+end
+
+local PROMPT: Json.Value = { role = "user", content = "list the files" }
+local CALL: Json.Value = { role = "assistant", content = { { type = "tool_use", id = "u1", name = "Bash",
+  input = { command = "ls -la" } } } }
+local RESULT: Json.Value = { role = "user", content = { { type = "tool_result", tool_use_id = "u1",
+  content = "a.txt\nb.txt" } } }
+local REPLY: Json.Value = { role = "assistant", content = { { type = "text", text = "Two **files**." } } }
+
+local function test_each_entry_prints_once_and_a_run_waits_for_its_result()
+  local c, f = chat()
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "working", messages = { PROMPT } })
+  -- The first view prints the prompt, as no one typed it here.
+  assert(count(f, "> list the files") == 1)
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "working", messages = { PROMPT, CALL } })
+  assert(count(f, "▸ ") == 0, "a run prints once it ended")
+  assert(count(f, "running ") >= 1, "the live area says what runs")
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "working", messages = { PROMPT, CALL, RESULT } })
+  assert(count(f, "▸ ") == 1)
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "idle", messages = { PROMPT, CALL, RESULT, REPLY } })
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "idle", messages = { PROMPT, CALL, RESULT, REPLY } })
+  assert(count(f, "▸ ") == 1 and count(f, "Two **files**.") == 1, table.concat(f.written))
+  assert(count(f, "> list the files") == 1, "a prompt prints once")
+end
+
+local function test_a_number_answers_the_ask_on_screen()
+  local c, f = chat()
+  local ask: Json.Value = { n = 1, tool = "Bash", summary = "rm -rf build", code = { lang = "sh", text = "rm -rf build" },
+    choices = { { label = "Allow", call = "/allow 1" }, { label = "Always", call = "/always 1" },
+      { label = "Deny", call = "/deny 1" } }, typing = "Or type what to do instead" }
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "blocked", messages = { PROMPT, CALL }, ask = ask })
+  assert(count(f, "1 Allow · 2 Always · 3 Deny") >= 1, table.concat(f.written))
+  assert(ChatTerm.typed(c, "2") == "/always 1")
+  assert(ChatTerm.typed(c, "keep it") == "keep it")
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "working", messages = { PROMPT, CALL } })
+  assert(ChatTerm.typed(c, "2") == "2", "with no ask a number is a prompt")
+end
+
+local function test_a_turn_ends_with_its_line_and_an_error_says_why_once()
+  local c, f = chat()
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "working", messages = { PROMPT } })
+  f.clock = 3 * 1000000000
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "idle", messages = { PROMPT, REPLY }, model = "claude-opus-5-5" })
+  assert(count(f, "Opus 5.5 · 3s") == 1, table.concat(f.written))
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "error", messages = { PROMPT, REPLY }, error = "boom" })
+  ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "error", messages = { PROMPT, REPLY }, error = "boom" })
+  assert(count(f, "✗ ") == 1)
+end
+
+local function test_the_lines_typed_go_through_the_line_editor()
+  local c, f = chat()
+  f.typed[1] = "hi\127\127yo\r"
+  local sent = Term.read(c.term, 0)
+  assert(sent ~= nil and sent[1] == "yo", "backspace edits the line, as a phone's keyboard sends it")
+end

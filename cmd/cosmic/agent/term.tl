@@ -98,7 +98,7 @@ local record Term
     mut drawn_second: integer
     --- The last run, for /more, and the one running.
     mut last?: Run
-    functions: {Function}
+    mut functions: {Function}
     --- The sky drawn above the line, while an empty chat opens.
     mut sky?: Sky
     --- When a shooting star began to cross the live area ([`Term.comet`]); nil for none.
@@ -106,6 +106,12 @@ local record Term
     --- The functions a Tab listed, and the one the next Tab puts in the line, while the line is still what the
     --- last Tab left (`shown`): Tab after Tab goes through them, and wraps at the end.
     mut cycle?: Cycle
+    --- Lines drawn between the streaming line and what the turn does: an ask and its choices (bridge mode's).
+    mut above?: {string}
+    --- What /more does, where the chat's runs are not cosmic's ([`Term.more`] otherwise).
+    mut more?: function()
+    --- How a line sent shows above the live area, where not as typed (an ask's number as the choice it names).
+    mut echo?: function(text: string): string
   end
   record Cycle
     fits: {Function}
@@ -410,6 +416,9 @@ local function area(c: Term.Chat): {string}, integer, integer
     local styled, _ = Term.style(c.live, c.fence, c.io.color)
     lines[#lines + 1] = styled
   end
+  for _, l in ipairs(c.above or {}) do
+    lines[#lines + 1] = l
+  end
   local doing = c.doing
   if doing ~= nil then
     local seconds = (c.io.now() - c.since) // Clock.seconds(1)
@@ -708,10 +717,15 @@ function Term.read(c: Term.Chat, ns: integer): {string}?
     for _, i in ipairs(inputs) do
       if i.kind == "send" then
         local text = i.text or ""
-        local shown, _, _ = LineEdit.rows({ text = text, at = 0, history = {}, back = 0, draft = "", cut = "" }, c.prompt)
+        local echo = c.echo
+        local echoed = if echo ~= nil then echo(text) else text end
+        local shown, _, _ = LineEdit.rows({ text = echoed, at = 0, history = {}, back = 0, draft = "", cut = "" }, c.prompt)
         Term.print(c, shown)
         local word = text:match("^%s*(.-)%s*$")
-        if word == "/more" then
+        local more = c.more
+        if word == "/more" and more ~= nil then
+          more()
+        elseif word == "/more" then
           Term.more(c)
         elseif word == "/help" then
           Term.help(c)

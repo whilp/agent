@@ -33,6 +33,9 @@ local Usage = require("cmd.cosmic.agent.web.usage")
 local Upgrade = require("cmd.cosmic.agent.upgrade")
 local BridgeState = require("cmd.cosmic.agent.bridge_state")
 local TermInput = require("cmd.cosmic.agent.term_input")
+local ChatTerm = require("cmd.cosmic.agent.chat_term")
+local type ChatView = require("cmd.cosmic.agent.chat_view")
+local Term = require("cmd.cosmic.agent.term")
 
 --- The kind of agent this process hosts: what its helpers and asks are ([`Kinds.Kind`]).
 local KIND <const> = Kinds.BRIDGE
@@ -256,14 +259,30 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   local effort = named_effort or Bridge.effort(r.io.env)
   local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
+  -- The chat drawn in its own terminal too, where it is one: herdr's phone app and its other layouts show only the
+  -- terminal ([`ChatTerm`]).
+  local tty: ChatTerm.Chat? = nil
+  local keys_saved: string? = nil
+  if Term.wanted(r.io.env) then
+    keys_saved = Term.keys_at_once(Fs.stdin)
+    if keys_saved ~= nil then
+      tty = ChatTerm.new(Term.new(Term.standard(r.io.env), Term.prompts(s.messages)), Kinds.BRIDGE)
+    end
+  end
   local function show(now: boolean)
+    local c = tty
+    if not now and c ~= nil then
+      ChatTerm.live(c, if #s.live > 0 then table.concat(s.live) else "" end)
+    end
     local messages, ats = BridgeState.shown(s)
-    here_view.show({ terminal = here_view.name, cwd = here, model = s.model, effort = effort,
+    local shown: ChatView.View = { terminal = here_view.name, cwd = here, model = s.model, effort = effort,
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, summary = s.summary, context = s.context, target = target,
       ask = BridgeState.ask_view(s),
-      program = program, kind = Kinds.BRIDGE }, now)
+      program = program, kind = Kinds.BRIDGE }
+    here_view.show(shown, now)
+    if now and c ~= nil then ChatTerm.show(c, shown) end
   end
   local reported = ""
   local function status()
@@ -275,11 +294,46 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     end
   end
   here_view.front.resume(0)
-  local term = TermInput.open()
+  -- Drawn in the terminal, the chat reads keys itself (Term.read); else lines, as a frontend pastes them.
+  local term: TermInput.Reader = if tty == nil then TermInput.open() else { tty = true, held = "", pasting = {} } end
+  local function raw(on: boolean)
+    if tty == nil then
+      TermInput.raw(term, on)
+      return
+    end
+    local _, _ = Base.put(if on then "\27[?2004h" else "\27[?2004l" end)
+    if on then
+      keys_saved = Term.keys_at_once(Fs.stdin)
+    else
+      local kept = keys_saved
+      if kept ~= nil then Term.restore(Fs.stdin, kept) end
+    end
+  end
+  if tty ~= nil then local _, _ = Base.put("\27[?2004h") end
   status()
   show(true)
+  -- The lines typed in the terminal and not yet taken.
+  local queued: mut {string} = {}
   local function next_input(still: function(): boolean): string?
-    return TermInput.next(term, still)
+    local c = tty
+    if c == nil then return TermInput.next(term, still) end
+    while true do
+      if #queued > 0 then return table.remove(queued, 1) end
+      if not still() then return "" end
+      local lines = Term.read(c.term, Clock.ms(250))
+      if lines == nil then return nil end
+      for _, line in ipairs(lines) do
+        local sent = ChatTerm.typed(c, line)
+        queued[#queued + 1] = sent
+      end
+      Term.tick(c.term)
+    end
+  end
+  -- Whether the person is typing a line not yet sent: an upgrade waits, as it would lose it.
+  local function typing(): boolean
+    local c = tty
+    if c ~= nil then return c.term.line.text ~= "" or #queued > 0 end
+    return TermInput.typing(term)
   end
   -- Each turn of this loop runs one Claude Code. Only the person ends the chat for good (/exit, or the terminal's
   -- end): then herdr forgets it. A signal, or a terminal that fails, ends it for herdr to start again. Claude Code
@@ -435,7 +489,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         local function settled(): boolean
           -- Nor a line the person is typing at a plain terminal (TermInput.typing): it would be lost.
           return s.state == "idle" and #s.waiting == 0 and #s.asks == 0 and helping == 0 and first == nil and
-            not TermInput.typing(term)
+            not typing()
         end
         while not ended do
           local input = next_input(function(): boolean
@@ -503,13 +557,15 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       upgrading = false
       s.note = "upgrading cosmic"
       show(true)
-      TermInput.raw(term, false)
+      local c = tty
+      if c ~= nil then Term.close(c.term) end
+      raw(false)
       local run: mut {string} = { upgrade_path }
       for i = 2, #again_argv do
         run[#run + 1] = again_argv[i]
       end
       local why_not = Upgrade.restart(run, watch)
-      TermInput.raw(term, true)
+      raw(true)
       s.note = "could not upgrade: " .. why_not
       show(true)
     else
@@ -554,7 +610,10 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       s.error, s.note = nil, nil
     end
   end
-  TermInput.raw(term, false)
+  local c = tty
+  if c ~= nil then Term.close(c.term) end
+  raw(false)
+  tty = nil
   if by_person then
     here_view.front.forget()
     -- The chat is over: its answers go with it (Claude Code keeps its own transcript).
