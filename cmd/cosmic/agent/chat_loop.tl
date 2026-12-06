@@ -48,6 +48,17 @@ local record ChatLoop
     close: function(): string?
   end
 
+  --- How [`ChatLoop.run`] runs, beyond the backend.
+  record Options
+    --- The first prompt, where words were given.
+    first?: string
+    --- Where typed lines come from in place of standard input (a test): the next line, "" where `still` turned
+    --- false, nil at the input's end.
+    input?: function(still: function(): boolean): string?
+    --- False: no upgrade onto a newer cosmic, and no signals taken (a test).
+    process?: boolean
+  end
+
   --- A backend: one kind of agent under the bridge.
   record Backend
     kind: Kinds.Kind
@@ -93,8 +104,11 @@ function ChatLoop.line_of(said: string, most: integer): string?
 end
 
 --- Runs the chat of `b` for the frontend `chat` ([`Fronts.open`]) until it ends: OK. `again` is the command line
---- that starts it again (an upgrade runs it on the newer cosmic); `first` the first prompt, where words were given.
-function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {string}, first_words?: string): integer
+--- that starts it again (an upgrade runs it on the newer cosmic).
+function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {string}, opts?: ChatLoop.Options): integer
+  local o: ChatLoop.Options = opts or {}
+  local typed_in = o.input
+  local whole = o.process ~= false
   local s = b.state
   local kind = b.kind
   local here = Base.cwd(r)
@@ -103,7 +117,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   -- terminal ([`ChatTerm`]).
   local tty: ChatTerm.Chat? = nil
   local keys_saved: string? = nil
-  if Term.wanted(r.io.env) then
+  if typed_in == nil and Term.wanted(r.io.env) then
     keys_saved = Term.keys_at_once(Fs.stdin)
     if keys_saved ~= nil then
       tty = ChatTerm.new(Term.new(Term.standard(r.io.env), Term.prompts(s.messages)), kind)
@@ -144,8 +158,10 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   end
   chat.front.resume(0)
   -- Drawn in the terminal, the chat reads keys itself (Term.read); else lines, as a frontend pastes them.
-  local term: TermInput.Reader = if tty == nil then TermInput.open() else { tty = true, held = "", pasting = {} } end
+  local term: TermInput.Reader = if typed_in ~= nil then { tty = false, held = "", pasting = {} } elseif tty == nil then
+    TermInput.open() else { tty = true, held = "", pasting = {} } end
   local function raw(on: boolean)
+    if typed_in ~= nil then return end
     if tty == nil then
       TermInput.raw(term, on)
       return
@@ -164,6 +180,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   -- The lines typed in the terminal and not yet taken.
   local queued: mut {string} = {}
   local function next_input(still: function(): boolean): string?
+    if typed_in ~= nil then return typed_in(still) end
     local c = tty
     if c == nil then return TermInput.next(term, still) end
     while true do
@@ -180,6 +197,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   end
   -- Whether the person is typing a line not yet sent: an upgrade waits, as it would lose it.
   local function typing(): boolean
+    if typed_in ~= nil then return false end
     local c = tty
     if c ~= nil then return c.term.line.text ~= "" or #queued > 0 end
     return TermInput.typing(term)
@@ -187,11 +205,11 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   -- Each turn of this loop runs one link. Only the person ends the chat for good (/exit, or the terminal's end):
   -- then the frontend forgets it. A signal, or a terminal that fails, ends it for the frontend to start again. A
   -- link ending by itself leaves the chat open, saying why; the next line starts a link again, as its first prompt.
-  local first = first_words
+  local first = o.first
   local by_person = false
   local signalled = false
   -- A newer cosmic, or /upgrade: between turns, the link ends and the chat starts again on it ([`Upgrade`]).
-  local watch = Upgrade.watch(program)
+  local watch = if whole then Upgrade.watch(program) else nil end
   local upgrading = false
   -- The new cosmic as checked: the file run is the file checked.
   local upgrade_path = program
@@ -238,6 +256,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
         -- Ctrl-C stops the turn, not cosmic; SIGTERM ends the chat. A caught signal stays on its guard, failing
         -- each read and write of a child's streams, so each is taken on a guard of its own, closed once it has one.
         local signals = Poll.spawn(function()
+          if not whole then return end
           TermInput.signals(function(signal: integer)
             if signal == 15 then
               signalled = true
@@ -395,6 +414,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
       Poll.run(function()
         local waiting = typed == nil
         local watcher = Poll.spawn(function()
+          if not whole then return end
           TermInput.signals(function(signal: integer)
             if signal == 15 then
               signalled = true

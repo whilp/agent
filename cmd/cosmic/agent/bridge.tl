@@ -321,7 +321,8 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local b: ChatLoop.Backend = { kind = KIND, state = s, effort = effort,
     target = Usage.target(Base.env_of(r)("CONTEXT_TARGET")), restart_note = "type to start Claude Code again",
     connect = connect_of, helper = helper_of, save = save_of, ended = ended_of }
-  return ChatLoop.run(r, b, here_view, again_argv, if #got.words > 0 then table.concat(got.words, " ") else nil end)
+  return ChatLoop.run(r, b, here_view, again_argv,
+    { first = if #got.words > 0 then table.concat(got.words, " ") else nil end })
 end
 
 return Bridge

@@ -216,7 +216,8 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   local b: ChatLoop.Backend = { kind = Kinds.CLOUD, state = s, restart_note = "type to watch the session again",
     connect = connect_of }
-  return ChatLoop.run(r, b, chat, again_argv, if #got.words > 0 then table.concat(got.words, " ") else nil end)
+  return ChatLoop.run(r, b, chat, again_argv,
+    { first = if #got.words > 0 then table.concat(got.words, " ") else nil end })
 end
 
 return Cloud
