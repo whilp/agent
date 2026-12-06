@@ -110,6 +110,10 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
   assert(said["kind"] == "said")
   assert(now["at"] == 170 and now["took"] == nil)
   assert(now["title"] == "Running 1 action" and now["took"] == nil, tostring(now["title"]))
+  -- With no turn running, a call with no result was stopped: its process died.
+  local settled = Herdr.entries({ { role = "assistant", content = Json.array({ use("d") }) } }, nil, nil, nil, true)
+  local stopped = Json.object_of(settled[1]) or {}
+  assert(stopped["title"] == "Ran 1 action" and stopped["note"] == "1 stopped", tostring(stopped["note"]))
 end
 
 local function test_a_pasted_prompt_is_echoed_again_without_its_marks()

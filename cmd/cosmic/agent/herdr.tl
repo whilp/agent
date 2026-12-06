@@ -463,12 +463,13 @@ local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids
   local group: mut {Json.Value} = {}
   local function flush()
     if #group == 0 then return end
-    local running, failed = false, 0
+    local running, failed, stopped = false, 0, 0
     local first, last = 0, 0
     for _, r in ipairs(group) do
       local run = Json.object_of(r) or {}
       if run["status"] == "running" then running = true end
       if run["status"] == "failed" then failed = failed + 1 end
+      if run["status"] == "stopped" then stopped = stopped + 1 end
       local at = Json.integer_of(run["at"]) or 0
       if at > 0 and first == 0 then first = at end
       local done = ended[Json.string_of(run["id"]) or ""] or 0
@@ -479,7 +480,10 @@ local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids
     local runs = Json.array(group)
     local entry: mut {string: Json.Value} = { kind = "runs", id = "g" .. (Json.string_of(head["id"]) or ""),
       title = title, runs = runs }
-    if failed > 0 then entry["note"] = tostring(failed) .. " failed" end
+    local notes: mut {string} = {}
+    if failed > 0 then notes[#notes + 1] = tostring(failed) .. " failed" end
+    if stopped > 0 then notes[#notes + 1] = tostring(stopped) .. " stopped" end
+    if #notes > 0 then entry["note"] = table.concat(notes, ", ") end
     local answers: mut {string} = {}
     local seen: mut {string: boolean} = {}
     for _, r in ipairs(group) do
@@ -560,20 +564,21 @@ function Herdr.tool(name: string, input: {string: Json.Value}): string, string, 
   return name, "json", text or ""
 end
 
---- The entries the mod draws of the newest MOST_MESSAGES of `messages`, in order, and whether older ones were left
---- out: {kind = "you", parts, at}, {kind = "note", text, at} (herdr's note about a helper), {kind = "said", parts} (parts as [`Herdr.parts`] makes them, each text cut at
---- MOST_TEXT), {kind = "run", status (running, failed or ran), summary, code = {lang, text}, output, at, took} (a
---- tool call: its first line, its code, what it gave, when it began and how long it took, and `asked` ("you
---- allowed") where the person answered its permission ask), {kind = "picture"}. Words the person gave answering an
---- ask (`asked` {answer, said, at} by tool call id) follow its runs as {kind = "you", asked = the run's summary}. A
---- tool result joins its call; a run's reply is said after it. Runs side by side fold into {kind = "runs", title
---- ("Ran 2 actions"), note ("1 failed"), at, took, runs}. Each entry has an `id` that stays while the chat grows:
+--- The entries the mod draws of the newest MOST_MESSAGES of `messages`, in order, and whether older ones were left out:
+--- {kind = "you", parts, at}, {kind = "note", text, at} (herdr's note about a helper), {kind = "said", parts} (parts as
+--- [`Herdr.parts`] makes them, each text cut at MOST_TEXT), {kind = "run", status (running, failed, ran, or stopped
+--- where `settled` says no turn runs but no result came: the chat or its machine died), summary, code = {lang, text},
+--- output, at, took} (a tool call: its first line, its code, what it gave, when it began and how long it took, and
+--- `asked` ("you allowed") where the person answered its permission ask), {kind = "picture"}. Words the person gave
+--- answering an ask (`asked` {answer, said, at} by tool call id) follow its runs as {kind = "you", asked = the run's
+--- summary}. A tool result joins its call; a run's reply is said after it. Runs side by side fold into {kind = "runs",
+--- title ("Ran 2 actions"), note ("1 failed"), at, took, runs}. Each entry has an `id` that stays while the chat grows:
 --- its message's place in `messages` and its block's in the message.
 ---
 ---     local e = Herdr.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
-function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer):
-  {Json.Value}, boolean
+function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
+  settled?: boolean): {Json.Value}, boolean
   local offset = dropped or 0
   local out: mut {Json.Value} = {}
   local saids: mut {string: Json.Value} = {}
@@ -671,6 +676,12 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
       end
     end
   end
+  -- With no turn running, a call with no result never ends: the process running it died (a reboot, a crash).
+  if settled == true then
+    for _, call in pairs(calls) do
+      if call["status"] == "running" then call["status"] = "stopped" end
+    end
+  end
   return Json.array(group_runs(out, ended, saids)), first > 1 or offset > 0
 end
 
@@ -746,7 +757,8 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   end
   -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go,
   -- half of them at a time. Each text is cut at MOST_TEXT, so the newest entries always fit.
-  local entries, earlier = Herdr.entries(v.messages, v.ats, v.asked, v.dropped)
+  local entries, earlier = Herdr.entries(v.messages, v.ats, v.asked, v.dropped,
+    v.state ~= "working" and v.state ~= "blocked")
   local dropped = 0
   while true do
     local kept: mut {Json.Value} = {}
