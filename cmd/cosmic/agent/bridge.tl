@@ -19,7 +19,7 @@ local Image = require("cosmic.agent.image")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Herdr = require("cmd.cosmic.agent.herdr")
+local Paste = require("cmd.cosmic.agent.paste")
 local ChatFiles = require("cmd.cosmic.agent.chat_files")
 local Front = require("cmd.cosmic.agent.front")
 local Fronts = require("cmd.cosmic.agent.fronts")
@@ -708,7 +708,7 @@ function Bridge.split(held: string, pasting: mut {string}, quiet: boolean): stri
     if nl == nil then return rest, nil end
     local typed = rest:sub(1, nl - 1):gsub("\r$", "")
     rest = rest:sub(nl + 1)
-    local line = Herdr.joined(pasting, typed)
+    local line = Paste.joined(pasting, typed)
     if line ~= nil and not line:match("^%s*$") then return rest, line end
   end
   return rest, nil

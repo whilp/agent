@@ -11,6 +11,7 @@ local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local Paste = require("cmd.cosmic.agent.paste")
 local Fronts = require("cmd.cosmic.agent.fronts")
 local ChatView = require("cmd.cosmic.agent.chat_view")
 local Image = require("cosmic.agent.image")
@@ -620,7 +621,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     if first ~= nil then later[1] = first end
     local steers: mut {string} = {}
     -- What a person types while the model works: /later waits for the turn to end.
-    -- The lines of a bracketed paste not yet ended ([`Herdr.joined`]): herdr's mod sends each prompt as one.
+    -- The lines of a bracketed paste not yet ended ([`Paste.joined`]): a frontend pastes each prompt as one.
     local pasting: mut {string} = {}
     -- /stop typed while the model works stops the turn, as Ctrl-C does: herdr's mod sends it for Esc and /stop.
     -- It holds until the turn ends, as the steering poll may read it before the stopping one asks.
@@ -683,7 +684,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       while true do
         local typed = r.io.typed()
         if typed == nil then return stop_asked end
-        local line = Herdr.joined(pasting, typed)
+        local line = Paste.joined(pasting, typed)
         if line ~= nil then steer(line) end
       end
     end
@@ -947,16 +948,16 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       local line = queued or (if tty ~= nil then typed_line(tty) else Session.next_line(r, s, "chat", "> ", keep) end)
       local pasted = queued == nil and line ~= nil and line:sub(1, 6) == "\27[200~"
       local read = 1
-      if line ~= nil then line = Herdr.joined(pasting, line) end
+      if line ~= nil then line = Paste.joined(pasting, line) end
       while line == nil and #pasting > 0 do
         local more = r.io.read_line("")
         if more == nil then break end
         read = read + 1
-        line = Herdr.joined(pasting, more)
+        line = Paste.joined(pasting, more)
       end
       -- The terminal echoed the paste with its marks: write the prompt again without them.
       if pasted and line ~= nil and here ~= nil and r.io.tty() then
-        local _, _ = put(Herdr.reecho(read, "> ", line))
+        local _, _ = put(Paste.reecho(read, "> ", line))
       end
       if line == nil or line == "/exit" then
         if tty ~= nil then

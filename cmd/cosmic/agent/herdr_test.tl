@@ -4,6 +4,7 @@
 local Assets = require("cosmic.web.assets")
 local Attach = require("cmd.cosmic.agent.attach")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local Paste = require("cmd.cosmic.agent.paste")
 local ChatFiles = require("cmd.cosmic.agent.chat_files")
 local Front = require("cmd.cosmic.agent.front")
 local Entries = require("cmd.cosmic.agent.chat_entries")
@@ -177,8 +178,8 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
 end
 
 local function test_a_pasted_prompt_is_echoed_again_without_its_marks()
-  assert(Herdr.reecho(1, "> ", "hi") == "\27[1A\r\27[J> hi\n")
-  assert(Herdr.reecho(3, "> ", "a\nb\nc") == "\27[3A\r\27[J> a\nb\nc\n")
+  assert(Paste.reecho(1, "> ", "hi") == "\27[1A\r\27[J> hi\n")
+  assert(Paste.reecho(3, "> ", "a\nb\nc") == "\27[3A\r\27[J> a\nb\nc\n")
 end
 
 local function test_a_long_text_is_cut_and_a_view_names_its_chat()
@@ -438,14 +439,14 @@ end
 
 local function test_a_bracketed_paste_is_one_prompt()
   local held: mut {string} = {}
-  assert(Herdr.joined(held, "plain") == "plain")
+  assert(Paste.joined(held, "plain") == "plain")
   -- A stray Esc before a paste, as an Esc key typed while idle, is dropped with the marks.
-  assert(Herdr.joined(held, "\27\27\27[200~Write it.\27[201~") == "Write it." and #held == 0)
-  assert(Herdr.joined(held, "\27[200~a\27b\7\27[201~") == "ab")
-  assert(Herdr.joined(held, "\27[200~one") == nil and #held == 1)
-  assert(Herdr.joined(held, "") == nil)
-  assert(Herdr.joined(held, "three\27[201~") == "one\n\nthree" and #held == 0)
-  assert(Herdr.joined(held, "\27[200~all\27[201~") == "all")
+  assert(Paste.joined(held, "\27\27\27[200~Write it.\27[201~") == "Write it." and #held == 0)
+  assert(Paste.joined(held, "\27[200~a\27b\7\27[201~") == "ab")
+  assert(Paste.joined(held, "\27[200~one") == nil and #held == 1)
+  assert(Paste.joined(held, "") == nil)
+  assert(Paste.joined(held, "three\27[201~") == "one\n\nthree" and #held == 0)
+  assert(Paste.joined(held, "\27[200~all\27[201~") == "all")
 end
 
 local function test_a_view_past_its_bytes_drops_the_oldest_entries()
