@@ -89,7 +89,9 @@ The line takes prompts, cosmic's functions and herdr's commands:
   `/spaces` (lists, below), `/run` (another agent from herdr's + menu,
   in a new tab), `/rename` and `/close` (this tab), `/stop` (stop the
   turn), `/exit` (end the chat), `/theme` and `/zoom` (the look) and
-  `/settings` (herdr's Settings window). Type on and it finds herdr's
+  `/settings` (herdr's Settings window), and `/help`: a new chat that
+  has read this guide and answers your questions (`/help how do I resume
+  a chat?`), or shows you around when you ask nothing. Type on and it finds herdr's
   own commands too (`/layout.switch`). Up and Down pick, Tab fills the
   line, Enter runs, Esc clears.
 - `/go ` lists the open chats, `/theme ` herdr's themes and `/run ` the
@@ -108,7 +110,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   as its name, unless you named it yourself.
 - In the cosmic layout no herdr dialog opens from a key. The keys that
   would open one open the line instead: the command palette
-  (Ctrl+Shift+P), Settings (Ctrl+,) and help at `/`, the terminal picker
+  (Ctrl+Shift+P) and Settings (Ctrl+,) at `/`, help at `/help `, the terminal picker
   (Ctrl+Shift+K) at `/go `, a new tab or space at `/new `, rename (F2)
   at `/rename ` and close tab at `/close`. On macOS the same keys with
   Cmd do the same.

@@ -80,7 +80,9 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local context = if timed ~= nil then Json.object_of(timed["context"]) else nil end
   assert(context ~= nil and context["label"] == "context 1% of 250k" and context["target"] == 250000 and
       context["share"] == 0.005, tostring(context and context["label"]))
-  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #Herdr.FUNCTIONS + 1)
+  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #Herdr.FUNCTIONS + 2)
+  -- What the session is about, for the lists: the person's last prompt.
+  assert(timed["about"] == "list the files", tostring(timed["about"]))
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
 end
 
@@ -349,6 +351,11 @@ local function test_install_writes_its_own_files_and_leaves_the_persons()
   for _, path in ipairs(fifth.written) do
     assert(path ~= "keys.json")
   end
+  -- A chat of an older cosmic leaves a newer kit alone; `cosmic agent herdr` installs its own all the same.
+  disk["/h/mods/cosmic/.installed"] = "{\"@version\":" .. tostring(Herdr.KIT_VERSION + 1) .. "}"
+  disk["/h/mods/cosmic/main.js"] = nil
+  assert(#Herdr.install("/h", files, entry, read, write, true).written == 0 and disk["/h/mods/cosmic/main.js"] == nil)
+  assert(#Herdr.install("/h", files, entry, read, write).written > 0 and disk["/h/mods/cosmic/main.js"] == "one")
   -- A section from an older kit gets the keys it lacks; a key the person bound stays theirs.
   disk["/h/keys.json"] = "{\"layout:cosmic\":{\"f2\":\"tab.rename\",\"ctrl-shift-p\":\"cosmic.palette\"}}"
   local _ = Herdr.install("/h", files, entry, read, write)
@@ -413,9 +420,12 @@ local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   assert(decoded["dir"] == "/home/a \"b\"/v", text)
   local argv = Json.array_of(decoded["argv"]) or {}
   assert(argv[1] == "cosmic")
-  -- The line's functions before any chat are cosmic's, /claude among them.
+  -- The line's functions before any chat are cosmic's, /help (a chat of the help role) and /claude among them.
   local functions = Json.array_of(decoded["functions"]) or {}
-  assert(#functions == #Herdr.FUNCTIONS + 1 and (Json.object_of(functions[#functions]) or {})["call"] == "/claude")
+  assert(#functions == #Herdr.FUNCTIONS + 2 and (Json.object_of(functions[#functions]) or {})["call"] == "/claude")
+  local help = Json.object_of(functions[#functions - 1]) or {}
+  local help_argv = Json.array_of(help["argv"]) or {}
+  assert(help["call"] == "/help" and help_argv[#help_argv] == Herdr.HELP_ROLE and help["first"] == Herdr.HELP_FIRST)
   local missing, why = Herdr.kit(Assets.memory({}), "/v", "cosmic")
   assert(missing == nil and why:find("main.js", 1, true) ~= nil)
 end

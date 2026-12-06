@@ -198,8 +198,16 @@ local record Herdr
 
   --- The line's functions, in the order the mod lists them.
   FUNCTIONS: {Herdr.Function}
+  --- The kit's version: one more each time a change to the kit (cmd/cosmic/static/herdr, KIT, KEYS, FUNCTIONS) lands,
+  --- so a chat started by an older cosmic leaves a newer kit alone ([`Herdr.install`]).
+  KIT_VERSION: integer
+  --- The role of a chat /help starts (`--role herdr-help`), the brief that follows its system prompt, and its first
+  --- prompt where /help is given none.
+  HELP_ROLE: string
+  HELP_BRIEF: string
+  HELP_FIRST: string
   --- The keys.json section of the cosmic layout, and its keys: herdr's keys that open a dialog open the mod's line
-  --- instead: the command palette, settings and help at "/", the terminal picker at "/go ", a new tab or space at
+  --- instead: the command palette and settings at "/", help at "/help ", the terminal picker at "/go ", a new tab or space at
   --- "/new ", rename at "/rename ", close at "/close".
   KEYS_SECTION: string
   KEYS: {string: string}
@@ -229,13 +237,27 @@ Herdr.FUNCTIONS = {
   { call = "/zoom", act = "zoom", about = "make everything bigger or smaller: /zoom in, out or reset" },
   { call = "/settings", act = "settings", about = "open herdr's Settings window" },
 }
+Herdr.KIT_VERSION = 2
+Herdr.HELP_ROLE = "herdr-help"
+Herdr.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
+Herdr.HELP_BRIEF = [[
+# Your role: help with cosmic in herdr
+
+This chat helps the person use cosmic in herdr: the cosmic layout, its line, chats, bridge mode (Claude Code), the lists, the keys, and herdr itself as far as cosmic touches it. They started it with /help, and its first message is their question.
+
+- Before your first answer, read the guide: run `print(Host.docs("doc.guides.herdr"))`. Answer from it. For cosmic itself, `Host.docs` takes a module, a function or words. Where you are in herdr, `Host.terminals()` shows the terminals around you.
+- Say only what the guide or the docs say is true. Where they do not cover it, say so, and say where to look (`herdr-app --skill`, `hc --skill`, herdr's Settings).
+- Keep each answer short: one or two sentences, then the exact thing to type in the line or the key to press, in backticks. One step at a time, never a long list.
+- For "show me around", give the first thing to try (send a prompt in the line), then, as they go, one more each reply: `/` and the functions, `/tabs` and `/spaces`, `/go`, `/claude`, `/theme`.
+- They type in this chat's own line, so a function they run (`/tabs`) shows its list in place of this chat; `/go` or Esc comes back.
+]]
 Herdr.KEYS_SECTION = "layout:cosmic"
 Herdr.KEYS = {
   ["ctrl-shift-p"] = "cosmic.palette", ["cmd-shift-p"] = "cosmic.palette",
   ["ctrl-shift-k"] = "cosmic.picker", ["cmd-shift-k"] = "cosmic.picker", ["cmd-p"] = "cosmic.picker",
   ["ctrl-,"] = "cosmic.palette", ["cmd-,"] = "cosmic.palette",
-  ["ctrl-?"] = "cosmic.palette", ["ctrl-shift-/"] = "cosmic.palette", ["ctrl-shift-?"] = "cosmic.palette",
-  ["cmd-/"] = "cosmic.palette", ["cmd-shift-/"] = "cosmic.palette",
+  ["ctrl-?"] = "cosmic.help", ["ctrl-shift-/"] = "cosmic.help", ["ctrl-shift-?"] = "cosmic.help",
+  ["cmd-/"] = "cosmic.help", ["cmd-shift-/"] = "cosmic.help",
   ["ctrl-shift-n"] = "cosmic.new", ["ctrl-shift-t"] = "cosmic.new", ["cmd-n"] = "cosmic.new", ["cmd-t"] = "cosmic.new",
   ["f2"] = "cosmic.rename", ["shift-f2"] = "cosmic.rename",
   ["ctrl-shift-w"] = "cosmic.close", ["cmd-w"] = "cosmic.close",
@@ -730,6 +752,9 @@ function Herdr.functions(program: string, asking?: boolean): Json.Value
   for _, f in ipairs(Herdr.FUNCTIONS) do
     out[#out + 1] = { call = f.call, act = f.act, about = f.about }
   end
+  out[#out + 1] = { call = "/help", act = "help",
+    about = "ask a new chat about cosmic and herdr; the rest of the line is your question",
+    argv = Json.array({ program, "agent", "chat", "--new", "--role", Herdr.HELP_ROLE }), first = Herdr.HELP_FIRST }
   out[#out + 1] = { call = "/claude", act = "new",
     about = "start a Claude Code chat (bridge mode); the rest of the line is its first prompt",
     argv = Json.array({ program, "agent", "bridge" }) }
@@ -1235,17 +1260,23 @@ end
 --- Installs `files` (paths under `home`) as cosmic's own: a file is written where it is not there, or where it holds
 --- what an earlier install wrote (its digest is in `<home>/mods/cosmic/.installed`); a file the person changed is
 --- left. `read` and `write` reach the files; `entries` are the + menu's entries by key ([`Herdr.programs`]), each
---- added to programs.json where it has none. Returns the paths written and left.
+--- added to programs.json where it has none. Returns the paths written and left. The stamp keeps the kit's
+--- version ([`Herdr.KIT_VERSION`]): where `newer_only` (a chat's own install at its start), a kit an older cosmic
+--- carries leaves a newer one alone, so two cosmics on one machine (one on PATH, one being built) do not undo
+--- each other.
 function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {string: Json.Value}},
-                       read: function(path: string): string?, write: function(path: string, data: string): boolean):
-    Herdr.Installed
+                       read: function(path: string): string?, write: function(path: string, data: string): boolean,
+                       newer_only?: boolean): Herdr.Installed
   local done: Herdr.Installed = { written = {}, left = {} }
   local stamp_path = home .. "/mods/cosmic/.installed"
   local stamp = Json.object_of((Json.decode(read(stamp_path) or "{}"))) or {}
+  local had = stamp["@version"]
+  if newer_only == true and had is number and had > Herdr.KIT_VERSION then return done end
   local stamps: mut {string: Json.Value} = {}
   for k, v in pairs(stamp) do
     stamps[k] = v
   end
+  stamps["@version"] = Herdr.KIT_VERSION
   for _, file in ipairs(files) do
     local at = home .. "/" .. file.path
     local there = read(at)
@@ -1295,7 +1326,8 @@ function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {str
   end
   -- The cosmic layout's keys: herdr's keys that open a dialog (palette, picker, settings, help, new tab or space,
   -- rename, close) open the mod's line instead. Only into a keys.json that is there: a file herdr has not written
-  -- yet holds its defaults, which one written here would drop. A key the section binds already stays the person's.
+  -- yet holds its defaults, which one written here would drop. A key the section binds to anything but the mod's
+  -- commands stays the person's.
   local keys_path = home .. "/keys.json"
   local keys_text = read(keys_path)
   local keys = if keys_text ~= nil then Json.object_of((Json.decode(keys_text))) else nil end
@@ -1306,7 +1338,9 @@ function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {str
     end
     local added = false
     for k, v in pairs(Herdr.KEYS) do
-      if section[k] == nil then
+      -- A key bound to one of the mod's commands is an earlier kit's, and follows this one.
+      local bound = section[k]
+      if bound == nil or (bound is string and bound:match("^cosmic%.") ~= nil and bound ~= v) then
         section[k] = v
         added = true
       end

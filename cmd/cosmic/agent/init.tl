@@ -140,7 +140,8 @@ local held = Held.held
 local serve = ServeCli.serve
 
 --- Puts cosmic's herdr kit ([`Herdr.kit`]) and its + menu entry in herdr-app's home ([`Herdr.install`]): 0, or 1
---- where it could not; each file written, or left as the person's, is said unless `quiet`.
+--- where it could not; each file written, or left as the person's, is said unless `quiet` (a chat's own install at
+--- its start, which leaves a newer kit alone).
 local function herdr_install(r: Run, quiet: boolean): integer
   local home = Herdr.app_home(r.io.env)
   local data, data_why = Fs.data_dir("cosmic", { environment = r.environment })
@@ -166,7 +167,7 @@ local function herdr_install(r: Run, quiet: boolean): integer
     if not made then return false end
     local wrote, _ = Fs.write(path, text)
     return wrote == true
-  end)
+  end, quiet)
   if not quiet then
     for _, path in ipairs(done.written) do
       r.io.out("wrote " .. home .. "/" .. path)

@@ -236,10 +236,12 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   -- A role's brief follows the system prompt, so the model knows the job it was started for.
   local role, role_brief = got.values["--role"], ""
   if role ~= nil then
-    if role ~= Tutorial.NAME and role ~= Meta.NAME then
-      return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME .. ", " .. Meta.NAME)
+    if role ~= Tutorial.NAME and role ~= Meta.NAME and role ~= Herdr.HELP_ROLE then
+      return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME .. ", " .. Meta.NAME .. ", "
+        .. Herdr.HELP_ROLE)
     end
-    role_brief = "\n\n" .. (if role == Meta.NAME then Meta.BRIEF else Tutorial.BRIEF end)
+    role_brief = "\n\n" .. (if role == Meta.NAME then Meta.BRIEF elseif role == Herdr.HELP_ROLE then Herdr.HELP_BRIEF
+      else Tutorial.BRIEF end)
     -- The meta session is found by its role ([`Sessions.meta`]), so its config keeps it.
     if role == Meta.NAME then
       local kept, kept_why = Sessions.config(db, id)

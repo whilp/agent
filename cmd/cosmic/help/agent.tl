@@ -235,7 +235,7 @@ local modules: Flags.Option = { value = "list",
 local budget: Flags.Option = { value = "limits",
   about = "the most each turn may spend, such as tokens=200000,cost=0.50,turns=20,time=10m; the first reached ends it" }
 local role: Flags.Option = { value = "name",
-  about = "a role whose brief follows the system prompt: tutorial (teach the web page, one step at a time)" }
+  about = "a role whose brief follows the system prompt: tutorial (teach the web page, one step at a time), herdr-help (answer questions about cosmic in herdr, from its guide)" }
 local mcp: Flags.Option = { value = "file",
   about = "the MCP servers snippets may call (default ~/.config/cosmic/mcp.json; see cosmic.agent.mcp)" }
 

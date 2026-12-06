@@ -101,7 +101,6 @@ export default class Cosmic extends View {
     this.dir = p.dir ?? `${home()}/.local/share/cosmic/agent/herdr`;
     this.perfDir = `${this.dir}-perf`;
     this.argv = Array.isArray(p.argv) ? p.argv : ["cosmic", "agent", "chat", "--new"];
-    this.offered = Array.isArray(p.functions) ? p.functions : START; // the line's functions before any view (the layout's)
     this.views = {}; // terminal -> its view, null while none is read
     this.dirs = {}; // machine -> its views folder, as its cosmic says (`cosmic agent herdr wait`)
     this.polling = new Set(); // the machines whose views a long poll follows
@@ -145,7 +144,7 @@ export default class Cosmic extends View {
       for (;;) {
         const c = await nextCommand();
         // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
-        const at = { palette: "/", picker: "/go ", new: "/new ", rename: "/rename ", close: "/close" }[c];
+        const at = { palette: "/", help: "/help ", picker: "/go ", new: "/new ", rename: "/rename ", close: "/close" }[c];
         if (at !== undefined) this.setLine(at);
         else if (c !== "focus") continue; // focus: the line takes the keys
         this.line.focus();
@@ -469,9 +468,12 @@ export default class Cosmic extends View {
     if (terminal) cx.spawn(async () => hc(["interrupt", terminal]));
   }
 
-  // The line's functions: the chat's, else the layout's.
+  // The line's functions: the chat's, then the layout's it lacks (a chat started before the kit was updated).
   functions(view) {
-    return view?.functions ?? this.offered;
+    const own = view?.functions ?? [];
+    const layout = props()?.functions;
+    const offered = Array.isArray(layout) ? layout : START;
+    return [...own, ...offered.filter((f) => !own.some((o) => o.call === f.call))];
   }
 
   // What the line does with what was typed: a function's act where it names one, else it is the chat's.
@@ -498,6 +500,9 @@ export default class Cosmic extends View {
     const rest = word ? word[2].trim() : "";
     if (fn?.act === "new") {
       this.start(rest, cx, fn.argv);
+    } else if (fn?.act === "help") {
+      // A chat whose role is to help, its first prompt the question (or a tour where there is none).
+      this.start(rest || fn.first, cx, fn.argv);
     } else if (fn?.act === "go") {
       const chats = this.chats();
       const n = Number(rest);
