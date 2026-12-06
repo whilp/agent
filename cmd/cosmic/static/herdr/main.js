@@ -567,6 +567,8 @@ export default class Cosmic extends View {
     run(focused()?.space ? "tab.new" : "space.new", task ? { argv: using, task } : { argv: using });
     this.note = "";
     this.toEnd();
+    // herdr focuses the new tab's terminal; the keys come back to the line once it has, so typing goes on.
+    cx.spawn(async (cx) => { await cx.sleep(400); this.line.focus(); cx.notify(); });
     cx.notify();
   }
 
