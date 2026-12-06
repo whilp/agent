@@ -143,12 +143,13 @@ The line takes prompts, cosmic's functions and herdr's commands:
 - `/agents` lists the agents of the shown space, one row each (herdr's
   tabs and panes are layout; a tab with no agent, a shell, stays in
   herdr's tab bar), and `/spaces` the spaces, in place of the chat; the
-  line stays. Each row has its title, how long
-  it has been in its state, and a lighter line on what it works on (a
-  cosmic chat's last prompt). Rows come in groups by herdr's status, most
-  done first: Ready for review (finished while you were away), Waiting
-  for you, Needs an answer, Working, Not started; agents of settled tabs
-  fold at the end. A space goes in the group of its most done tab. Type
+  line stays. Each row has how long since its last action finished
+  ("now", "3m"), its title, and under the title a lighter line on what
+  it does now (a cosmic chat's summary by the namer, else its last
+  prompt). Rows come in groups by herdr's status, most done first, each
+  named in one word: Ready (finished while you were away), Idle (waits
+  for the next prompt), Asking (needs an answer), Working, New; in a
+  group, newest activity first. Agents of settled tabs fold at the end. A space goes in the group of its most done tab. Type
   to filter, Up and Down pick, Enter opens (a space lists its agents, a
   cosmic chat shows, another agent is peeked at), Esc goes back. One
   line under the box says where this is (cosmic / space / chat, each

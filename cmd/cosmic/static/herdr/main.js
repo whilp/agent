@@ -97,10 +97,10 @@ const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, 
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 // The lists' groups, most done first, by herdr's status: finished and not looked at, waiting for the next prompt,
-// waiting on an answer mid-turn, working, and no status yet (nothing reported, or no agent).
-const GROUPS = [{ status: "done", name: "Ready for review" }, { status: "idle", name: "Waiting for you" },
-  { status: "blocked", name: "Needs an answer" }, { status: "working", name: "Working" },
-  { status: null, name: "Not started" }];
+// waiting on an answer mid-turn, working, and no status yet (nothing reported, or no agent). One word each (Will).
+const GROUPS = [{ status: "done", name: "Ready" }, { status: "idle", name: "Idle" },
+  { status: "blocked", name: "Asking" }, { status: "working", name: "Working" },
+  { status: null, name: "New" }];
 // A window narrower than this (a phone, a split) is narrow: the column keeps room at its sides for the rule and the
 // input box that hang left of the text.
 const NARROW = 560;
@@ -3048,12 +3048,9 @@ export default class Cosmic extends View {
     this.pickedKey = rows[this.at]?.key;
     // agent.next and agent.prev follow the list, as herdr asks of a mod that lists agents.
     if (this.mode === "agents") setAgentOrder(rows.flatMap((r) => r.agents ?? []));
-    const space = spaces().find((sp) => sp.active);
-    const heading = this.mode === "spaces" ? "Spaces" : `Agents of ${space?.name ?? "this space"}`;
+    // No line above the rows (Will): the line's placeholder says what typing does, the footer where the list is.
     return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(this.side()).pt(SHADE).pb(SHADE)
       .child(this.measure()
-        .child(h_flex().pb(12).gap(6).text_size(12).text_color(t.dim).children(slashed([div().child(heading),
-          div().child(rows.length === 0 ? "none" : "type to filter / Enter opens / /rename names the space / Esc goes back")])))
         .children(rows.map((row, i) => this.listRow(t, row, i === this.at))));
   }
 
@@ -3063,7 +3060,8 @@ export default class Cosmic extends View {
   listRow(t, row, picked, open = (cx) => this.openRow(row, cx), key = `list-${row.key}`) {
     if (row.heading) {
       const unfolded = !!this.open[row.fold];
-      return div().id(key).mx(-PAD).pt(16).pb(4).px(PAD).text_size(12).text_color(t.dim).rounded(RADIUS)
+      // A group's name stands out a little from the rows' dim times (Will): muted, not dim, and 600.
+      return div().id(key).mx(-PAD).pt(16).pb(4).px(PAD).text_size(12).font_weight(600).text_color(t.muted).rounded(RADIUS)
         .when(!!row.fold, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
           .when(picked, (e) => e.bg(t.selected)).on_click((_e, cx) => this.toggle(row, cx)))
         .child(row.fold ? `${unfolded ? "▾" : "▸"} ${row.name}` : row.name);
