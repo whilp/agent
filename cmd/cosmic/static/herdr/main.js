@@ -20,6 +20,15 @@ import { shared, window as shown_window, agents, spaces, panes, focused, theme, 
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
+// One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
+// text still starts there. Fold marks (▸) and rules hang in the margin left of it.
+const PAD = 12; const EDITOR_INSET = 6;
+// Two corners: RADIUS for rows, code, buttons and chips; the line's box, which holds them, takes RADIUS_BOX.
+const RADIUS = 8;
+const RADIUS_BOX = 12;
+// Where a fold mark hangs, left of the edge, and where the rule beside open runs stands (as the prompt's does).
+const MARK = 12;
+const RULE = 16;
 // The most lines of an ask's code shown above the line.
 const ASK_LINES = 6;
 // How long a notification shows in place of the line under the input box, unless it says.
@@ -209,7 +218,6 @@ export default class Cosmic extends View {
         const key = `${terminal}:${r.id}`;
         if (!this.open[key]) return;
         keep(`${key}:code`, r.code?.lang ?? "lua", r.code?.text ?? "");
-        if (r.output) keep(`${key}:out`, "", r.output);
       });
     }
     for (const [key, kept] of this.editors) {
@@ -1142,7 +1150,7 @@ export default class Cosmic extends View {
     const all = this.open[`${key}:all`] === true;
     const lines = all ? total : Math.min(CODE_LINES, total);
     const selecting = this.selecting === key;
-    const box = div().id(`code${key}`).relative().px(12).py(8).rounded(8).bg(t.surface)
+    const box = div().id(`code${key}`).relative().mx(-PAD).pl(PAD - EDITOR_INSET).pr(PAD).py(8).rounded(RADIUS).bg(t.surface)
       .on_hover((over, cx) => {
         if (over && this.overCode !== key) { this.overCode = key; cx.notify(); }
         else if (!over && (this.overCode === key || this.selecting === key)) {
@@ -1158,7 +1166,7 @@ export default class Cosmic extends View {
         .when(!selecting, (el) => el.child(div().id(`cover${key}`).absolute().top(0).left(0).size_full().cursor_text()
           .on_mouse_down("left", (_e, cx) => { this.selecting = key; cx.notify(); }))))
       .when(this.overCode === key || this.copied === key,
-        (el) => el.child(div().absolute().top(6).right(8).px(6).rounded(4).bg(t.surface).child(this.copy(t, key, () => state.value()))));
+        (el) => el.child(div().absolute().top(6).right(8).px(6).rounded(RADIUS).bg(t.surface).child(this.copy(t, key, () => state.value()))));
     if (total <= CODE_LINES) return box;
     // Longer code shows its first CODE_LINES; a line under it shows the rest, as a run line opens its run.
     return v_flex().gap(6).child(box)
@@ -1193,22 +1201,46 @@ export default class Cosmic extends View {
     if (e.asked) cells.push(div().child(e.asked));
     const line = this.fold(t, terminal, key, open, cells, e);
     if (!open) return line;
+    // The runs keep the column's edge: their marks hang in the margin, and their lines are mono, as code is.
     return v_flex().gap(6).child(line)
-      .child(v_flex().gap(6).pl(16).children((e.runs ?? []).map((r) => this.run(t, r, terminal))));
+      .children((e.runs ?? []).map((r) => this.run(t, r, terminal)));
   }
 
   // One run: its first line, shut; open, its code and what it gave.
   run(t, r, terminal) {
     const key = `${terminal}:${r.id}`;
     const open = this.open[key] === true;
-    const line = this.fold(t, terminal, key, open, [h_flex().gap(6).min_w(0).child(div().flex_none().child(r.status ?? ""))
-      .child(div().font_family(MONO).truncate().min_w(0).child(r.summary ?? ""))
-      .when(!!r.asked, (el) => el.child(div().flex_none().child(r.asked)))], r);
+    // What it did, as cosmic words it; then, only where it did not simply run, how it went (why it failed).
+    const status = r.status && r.status !== "ran" ? (r.status === "failed" && r.reason ? `failed: ${r.reason}` : r.status) : "";
+    const cells = [div().font_family(MONO).truncate().min_w(0).child(r.summary ?? "")];
+    if (status) cells.push(div().truncate().min_w(0).child(status));
+    if (r.asked) cells.push(div().flex_none().child(r.asked));
+    const line = this.fold(t, terminal, key, open, cells, r);
     const code = this.editors.get(`${key}:code`)?.state;
-    const out = this.editors.get(`${key}:out`)?.state;
     if (!open || !code) return line;
     return v_flex().gap(6).child(line).child(this.code(t, `${key}:code`, code, r.code?.text ?? ""))
-      .when(!!out, (el) => el.child(this.code(t, `${key}:out`, out, r.output ?? "")));
+      .when(!!r.output, (el) => el.child(this.output(t, `${key}:out`, r.output)));
+  }
+
+  // What a run gave: plain mono that wraps, under a quiet "output" with Copy on hover (why it failed is on its line); past CODE_LINES
+  // lines, a line under it shows the rest, as under code.
+  output(t, key, text) {
+    const lines = text.split("\n");
+    const all = this.open[`${key}:all`] === true;
+    const shown = all ? lines : lines.slice(0, CODE_LINES);
+    const box = v_flex().id(`out${key}`).mx(-PAD).px(PAD).py(8).gap(4).rounded(RADIUS).bg(t.surface)
+      .on_hover((over, cx) => {
+        if (over && this.overCode !== key) { this.overCode = key; cx.notify(); }
+        else if (!over && this.overCode === key) { this.overCode = null; cx.notify(); }
+      })
+      .child(h_flex().h(16).text_size(12).text_color(t.dim).child("output")
+        .when(this.overCode === key || this.copied === key, (el) => el.child(div().ml_auto().child(this.copy(t, key, () => text)))))
+      .child(div().font_family(MONO).text_size(CODE_SIZE).line_height(`${CODE_LINE}px`).text_color(t.muted).child(shown.join("\n")));
+    if (lines.length <= CODE_LINES) return box;
+    return v_flex().gap(6).child(box)
+      .child(h_flex().id(`all${key}`).text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.muted))
+        .on_click((_e, cx) => { this.open[`${key}:all`] = !all; cx.notify(); })
+        .child(all ? "Show fewer lines" : `Show all ${lines.length} lines`));
   }
 
   // A line that opens and shuts what is under it: ▸/▾, then `cells` and how long `e` took; when it began and Copy
@@ -1219,7 +1251,7 @@ export default class Cosmic extends View {
     const ends = [];
     if (shown && e.at) ends.push(div().child(clock(new Date(e.at * 1000))));
     if (open && (shown || this.copied === key)) ends.push(this.copy(t, key, () => e.kind === "runs" ? this.copied_text(e) : e.code?.text ?? ""));
-    return h_flex().id(`fold${key}`).gap(6).items_center().text_size(12).text_color(t.dim)
+    return h_flex().id(`fold${key}`).relative().gap(6).items_center().text_size(12).text_color(t.dim)
       .on_hover((over, cx) => {
         if (over && this.overFold !== key) { this.overFold = key; cx.notify(); }
         else if (!over && this.overFold === key) { this.overFold = null; cx.notify(); }
@@ -1230,7 +1262,8 @@ export default class Cosmic extends View {
         this.keepEditors(terminal, this.views[terminal]);
         cx.notify();
       })
-      .child(div().pr(2).child(open ? "▾" : "▸"))
+      // The mark hangs in the margin, so the line's words start at the column's edge.
+      .child(div().absolute().left(-MARK).child(open ? "▾" : "▸"))
       .children(slashed(facts))
       .child(h_flex().gap(6).flex_none().ml_auto().children(slashed(ends)));
   }
@@ -1264,7 +1297,7 @@ export default class Cosmic extends View {
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
         // The box hangs out by its border and padding, so what is typed starts where the replies do.
-        .child(v_flex().ml(-this.hang()).rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
+        .child(v_flex().ml(-this.hang()).rounded(RADIUS_BOX).border(1).border_color(v?.ask ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
           .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
@@ -1298,9 +1331,9 @@ export default class Cosmic extends View {
         this.toastGone = n.at;
       })
       .child(div().flex_none().size(6).rounded(3).bg(dot))
-      .child(div().flex_none().text_color(t.foreground).child(n.title))
-      .when(!!n.body, (el) => el.child(div().text_color(t.dim).child("/")).child(div().truncate().text_color(t.muted)
-        .child(String(n.body).split("\n", 1)[0])));
+      .text_color(t.dim)
+      .children(slashed([div().flex_none().text_color(t.foreground).child(n.title),
+        ...(n.body ? [div().truncate().text_color(t.muted).child(String(n.body).split("\n", 1)[0])] : [])]));
   }
 
   // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary
@@ -1326,7 +1359,7 @@ export default class Cosmic extends View {
   // marked, as Enter on an empty line takes it.
   choices(t, ask) {
     return h_flex().flex_none().gap(6).children((ask.choices ?? []).map((c, i) => div().id(`choice-${i}`).px(10)
-      .h(RING).flex().items_center().rounded(8).border(1).border_color(i === 0 ? t.accent : t.input).text_size(14)
+      .h(RING).flex().items_center().rounded(RADIUS).border(1).border_color(i === 0 ? t.accent : t.input).text_size(14)
       .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(i === 0 ? `${c.call} (Enter)` : c.call)
       .on_click((_e, cx) => cx.spawn(async (cx) => this.send(c.call, cx)))
       .child(c.label)));
@@ -1342,7 +1375,7 @@ export default class Cosmic extends View {
       // An image cosmic copied pops out over the chat on a click ([`pop`]).
       const opens = file.kind === "image" && file.width > 0 && file.height > 0 && !!imageAsset(file.path);
       const popped = this.popped?.path === file.path;
-      return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(8).border(1)
+      return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(RADIUS).border(1)
         .border_color(file.why ? t.blocked : popped ? t.accent : t.input).text_size(14).max_w(280)
         .tooltip(about ? `${file.path} (${about})` : file.path)
         .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
@@ -1375,7 +1408,7 @@ export default class Cosmic extends View {
       .on_click((_e, cx) => { this.popped = null; cx.notify(); })
       .child(div().absolute().top(0).left(0).size_full().bg(t.canvas).opacity(0.85))
       .child(v_flex().relative().gap(8).items_center()
-        .child(div().w(Math.round(p.width * scale)).h(Math.round(p.height * scale)).rounded(8).overflow_hidden()
+        .child(div().w(Math.round(p.width * scale)).h(Math.round(p.height * scale)).rounded(RADIUS).overflow_hidden()
           .shadow_xl().child(image(asset).size_full()))
         .child(div().text_size(12).text_color(t.muted).child(`${p.path.split("/").pop()} · ${p.width}×${p.height}`)));
   }
@@ -1415,10 +1448,10 @@ export default class Cosmic extends View {
   // The rows above the line, the one Enter and Tab take marked.
   picker(t, rows) {
     if (rows.length === 0) return div();
-    return v_flex().gap(2).children(rows.map((row, i) => h_flex().id(`row-${row.call}`).px(12).py(4).gap(12).rounded(8)
+    return v_flex().gap(2).children(rows.map((row, i) => h_flex().id(`row-${row.call}`).mx(-PAD).px(PAD).py(4).gap(12).rounded(RADIUS)
       .items_center().text_size(14).when(i === this.pick, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.take(row, cx))
-      .child(div().min_w(64).font_family(MONO).child(row.call))
+      .child(div().min_w(88).font_family(MONO).child(row.call))
       .child(div().flex_1().text_color(t.muted).truncate().child(row.about ?? ""))
       .when(!!row.status, (el) => el.child(div().text_size(12).text_color(t[row.status] ?? t.dim).child(row.status)))));
   }
@@ -1453,12 +1486,12 @@ export default class Cosmic extends View {
   listRow(t, row, picked) {
     if (row.heading) {
       const open = !!this.open[row.fold];
-      return div().id(`list-${row.key}`).pt(16).pb(4).px(12).text_size(12).text_color(t.dim).rounded(6)
+      return div().id(`list-${row.key}`).mx(-PAD).pt(16).pb(4).px(PAD).text_size(12).text_color(t.dim).rounded(RADIUS)
         .when(!!row.fold, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
           .when(picked, (e) => e.bg(t.selected)).on_click((_e, cx) => this.toggle(row, cx)))
         .child(row.fold ? `${open ? "▾" : "▸"} ${row.name}` : row.name);
     }
-    return v_flex().id(`list-${row.key}`).px(12).py(8).gap(2).rounded(6).cursor_pointer()
+    return v_flex().id(`list-${row.key}`).mx(-PAD).px(PAD).py(8).gap(2).rounded(RADIUS).cursor_pointer()
       .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.openRow(row, cx))
       .child(h_flex().gap(12).items_baseline()
