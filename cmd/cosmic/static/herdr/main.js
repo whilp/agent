@@ -431,14 +431,14 @@ export default class Cosmic extends View {
   // order under a space: each tab (a piece of work), its agents under it when it has more than one, and each
   // agent's helpers (terminals it started, without a pane) folded under it; settled tabs fold at the end.
   // A row: {key, depth, name, branch, about: [facts], since (ms), status, active, open: what Enter does, fold: the key it folds,
-  // folds: what it folds ("2 helpers"), section: a heading row}.
+  // section: a heading row}.
   listRows() {
     const words = this.typed.startsWith("/") ? "" : this.typed.trim().toLowerCase();
     let rows = [];
     if (this.mode === "spaces") {
       rows = spaces().map((sp) => ({ key: sp.id, depth: 0, name: sp.name, status: sp.status, active: sp.active,
         since: Math.max(0, ...sp.tabs.map((tab) => tab.changed_at ?? 0)) || null,
-        branch: sp.branch, about: [`${sp.tabs.length} ${sp.tabs.length === 1 ? "tab" : "tabs"}`],
+        branch: sp.branch, about: [],
         open: { space: sp.id } }));
     } else if (this.mode === "tabs") {
       const space = spaces().find((sp) => sp.active) ?? spaces()[0];
@@ -470,19 +470,18 @@ export default class Cosmic extends View {
       const key = `helpers:${a.address}`;
       return { name: named(a), status: a.status, since: a.since, active: a.address === this.target(), open: opens(a),
         about: [a.app === "cosmic" ? "" : a.program?.name].filter(Boolean),
-        ...(hs.length > 0 ? { fold: key, folds: `${hs.length} ${hs.length === 1 ? "helper" : "helpers"}` } : {}) };
+        ...(hs.length > 0 ? { fold: key } : {}) };
     };
     const lead = mine.length === 1 ? mine[0] : null; // a tab with one agent is that agent's row
     const rows = [];
     if (lead) rows.push({ key: tab.id, depth: 0, ...agent(lead), name: tab.named ? tab.name : named(lead) });
     else if (mine.length > 1) {
       rows.push({ key: tab.id, depth: 0, status: tab.status, since: tab.changed_at, open: { tab: tab.id },
-        name: tab.named ? tab.name : mine.map(named).join(" / "), about: [`${mine.length} agents`] });
+        name: tab.named ? tab.name : mine.map(named).join(" / "), about: [] });
     } else {
       rows.push({ key: tab.id, depth: 0, status: null, since: tab.changed_at, open: { tab: tab.id, terminal: pane?.terminal ?? null },
         name: tab.named ? tab.name : pane?.program?.name ?? tab.name,
-        about: [tab.named ? pane?.program?.name : "", folder(pane?.cwd), tab.panes > 1 ? `${tab.panes} panes` : ""]
-          .filter(Boolean) });
+        about: [tab.named ? pane?.program?.name : "", folder(pane?.cwd)].filter(Boolean) });
     }
     const under = (a, depth) => {
       const key = `helpers:${a.address}`;
@@ -999,7 +998,7 @@ export default class Cosmic extends View {
         .children(rows.map((row, i) => this.listRow(t, row, i === this.at, color))));
   }
 
-  // One list row, the same height at each level: its name, then (dim, at the right) what it folds, what it is and
+  // One list row, the same height at each level: its name, then (dim, at the right) what it is and
   // how long ago it changed, then its status in a fixed column. Rows under another sit on a left rule.
   listRow(t, row, picked, color) {
     const depth = row.depth ?? 0;
@@ -1009,7 +1008,7 @@ export default class Cosmic extends View {
       .when(!!row.fold, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => this.toggle(row, cx)).child(open ? "▾" : "▸"));
-    const facts = [row.folds ? div().flex_none().child(row.folds) : null, row.branch ? div().truncate().font_family(MONO).child(row.branch) : null,
+    const facts = [row.branch ? div().truncate().font_family(MONO).child(row.branch) : null,
       ...(row.about ?? []).map((text) => div().flex_none().child(text)),
       row.since ? div().flex_none().child(ago(row.since)) : null].filter(Boolean);
     const line = h_flex().id(`list-${row.key}`).h(row.section ? 32 : 36).pl(2).pr(12).gap(12).rounded(6).items_center()
