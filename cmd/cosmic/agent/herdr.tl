@@ -1259,6 +1259,9 @@ local KIT <const>: {Herdr.File} = {
   { text = "sky.js", path = "mods/cosmic/sky.js" },
   { text = "mod.json", path = "mods/cosmic/mod.json" },
   { text = "icon.svg", path = "mods/cosmic/icon.svg" },
+  -- The layout's notifications go to the mod's line ("toast": "cosmic-toast").
+  { text = "toast.js", path = "mods/cosmic-toast/main.js" },
+  { text = "toast.json", path = "mods/cosmic-toast/mod.json" },
   { text = "layout.json", path = "layouts/cosmic.json" },
   -- The layout names a theme; any herdr theme's colors serve, as the mod draws with theme() names only.
   { text = "pierre-dark-colorblind.json", path = "themes/pierre-dark-colorblind.json" },

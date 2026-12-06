@@ -375,6 +375,7 @@ end
 
 local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   local source = Assets.memory({ ["main.js"] = "js", ["sky.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>",
+    ["toast.js"] = "js", ["toast.json"] = "{}",
     ["pierre-dark-colorblind.json"] = "{}", ["github-dark-colorblind.json"] = "{}",
     ["layout.json"] = "{\"dir\": \"@VIEWS@\", \"argv\": [\"@PROGRAM@\"]}" })
   local files = assert(Herdr.kit(source, "/home/a \"b\"/v", "cosmic"))

@@ -4,6 +4,7 @@
   "title": "Cosmic",
   "theme": "pierre-dark-colorblind",
   "ui_font": "IBM Plex Sans",
+  "toast": "cosmic-toast",
   "children": [
     { "id": "chat", "type": "block", "size": { "weight": 1 },
       "content": { "mod": "cosmic", "props": { "dir": "@VIEWS@", "argv": ["@PROGRAM@", "agent", "chat", "--new"] } } }
