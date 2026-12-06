@@ -342,15 +342,22 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local terminal = r.io.env("HC_TERMINAL_ID")
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   if terminal ~= nil and terminal ~= "" and data ~= nil then herdr_reset(data, terminal) end
-  -- A chat that upgrades hands it over to this process, which starts it again ([`Upgrade.Handoff`]): named before the
-  -- policy, which passes the session this process's variables.
+  -- A chat a frontend draws hands an upgrade over to this process, which starts it again ([`Upgrade.Handoff`]):
+  -- named before the policy, which passes the session this process's variables, and taken back where it runs unheld.
   local handoff: Upgrade.Handoff? = nil
   local program_again = Base.tool_program()
   local watch: Upgrade.Watch? = nil
-  if argv[2] == "chat" and data ~= nil then
+  local chat_dir = r.io.env("COSMIC_CHAT_DIR")
+  local drawn = (terminal ~= nil and terminal ~= "") or (chat_dir ~= nil and chat_dir ~= "")
+  if argv[2] == "chat" and drawn and data ~= nil then
     local dir = data .. "/agent/upgrade"
     local made, _ = Fs.mkdirs(dir, 0x1c0)
     if made then
+      -- What an outer process killed (herdr closing its terminal) left.
+      Upgrade.sweep(dir, function(pid: integer): boolean
+        local st, _ = Fs.status("/proc/" .. tostring(pid))
+        return st ~= nil and st.exists
+      end)
       local h = Upgrade.handoff(dir .. "/" .. tostring(Proc.pid()))
       Upgrade.clear(h)
       handoff = h
@@ -368,19 +375,26 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local h = handoff
     if h == nil then return code end
     local id = if code == Upgrade.CODE then Upgrade.taken(h) else nil end
-    Upgrade.clear(h)
     if id == nil then
+      Upgrade.clear(h)
       if code == Upgrade.CODE then
         r.complain("upgrade: the chat asked to start again but was not told to")
       end
       return code
     end
-    r.complain("upgrade: " .. Upgrade.restart(Upgrade.again(program_again, id, Upgrade.carried(got))))
-    return code
+    local again = Upgrade.again(program_again, id, Upgrade.carried(got))
+    r.complain("upgrade: " .. Upgrade.restart(again))
+    -- The new cosmic does not start after all: the chat goes on here, held again, rather than end.
+    return Held.held(r, got, { table.unpack(again, 2) }) or code
   end
   local holding = session_policy(r, got, here, argv[2])
   local held_to = holding.policy
   if held_to == nil then
+    local h = handoff
+    if h ~= nil then
+      Upgrade.clear(h)
+      local _, _ = Env.set(Upgrade.ENV, nil)
+    end
     if holding.unheld then
       if holding.why ~= "" then r.complain("the session runs unheld: " .. holding.why) end
       return nil

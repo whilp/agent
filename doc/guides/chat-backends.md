@@ -91,10 +91,12 @@ same process. Its loop:
 6. **Upgrade between turns.** Take `Upgrade.watch(program)` at start.
    While idle (no turn, no ask, no prompt waiting, no helper at work),
    once `Upgrade.due(watch)` is true, or the person typed `/upgrade`
-   (set `watch.asked`), end the agent cleanly and call
+   (set `watch.asked`), check the new cosmic with
+   `Upgrade.ready(program)` (where it does not start, show why in `note`
+   and call `Upgrade.seen(watch)`), end the agent cleanly and call
    `Upgrade.restart(again, watch)`. It replaces the process with
    `again` on the newest cosmic, which resumes the chat. It returns
-   only where the new cosmic does not start: show why in `note` and go
+   only where the exec fails: show why in `note` and go
    on.
 
 Keep the steps apart from the process, as [`Bridge.take`] (one line from

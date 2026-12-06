@@ -442,10 +442,13 @@ Install a new cosmic by renaming it over the old file
 /opt/cosmic/cosmic`), never by copying over it: a running chat reads its
 own file as it goes, and breaks when the file changes under it. A chat
 watches the `cosmic` its PATH finds (a link is followed to its target),
-the one it starts again with; it keeps the options it was started
-with, as herdr's restart after a reboot does. A chat
-first checks that the new cosmic starts (`--version`): where it does
-not, the chat stays on the old one and says why. Each chat watches the
+the one it starts again with. Cosmic's chat keeps the options it was
+started with but those that pick its session, and so does herdr's
+restart after a reboot, `--sandbox off` and `--commands` among them;
+a Claude Code chat keeps its `--effort`, and Claude Code its model. A chat
+first checks that the new cosmic starts (`--version`), before it ends
+its agent: where it does not, the chat stays on the old one and says
+why. Each chat watches the
 cosmic on its own machine, so chats on other machines upgrade when that
 machine gets the new cosmic. Chats started before upgrades existed must
 be started again once.

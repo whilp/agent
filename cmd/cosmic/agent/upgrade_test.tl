@@ -5,6 +5,7 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 local Upgrade = require("cmd.cosmic.agent.upgrade")
 
 Test.policy{ grants = { { path = "/bin/sh", letters = "r" } } }
@@ -59,9 +60,24 @@ local function test_a_restart_keeps_the_options_but_those_that_pick_the_session(
   local got = assert(Flags.parse({ "--new", "--model", "haiku", "--grant", "/a", "--commands", "--grant", "/b",
     "fix", "it" }, 1, spec))
   local kept = Upgrade.carried(got)
-  assert(table.concat(kept, " ") == "--model haiku --grant /a --grant /b --commands", table.concat(kept, " "))
+  assert(table.concat(kept, " ") == "--model=haiku --grant=/a --grant=/b --commands", table.concat(kept, " "))
   assert(table.concat(Upgrade.again("cosmic", 7, kept), " ") ==
-      "cosmic agent chat --session 7 --model haiku --grant /a --grant /b --commands")
+      "cosmic agent chat --session 7 --model=haiku --grant=/a --grant=/b --commands")
+  -- A value that begins with "-" stays one word, which the restarted command line reads back.
+  local dashed = assert(Flags.parse({ "--model=-x" }, 1, spec))
+  local again = assert(Flags.parse(Upgrade.carried(dashed), 1, spec))
+  assert(again.values["--model"] == "-x")
+end
+
+-- Outside: the relay's turns until the check of the new cosmic, run beside it, has answered (or five seconds pass).
+local function settle(h: Upgrade.Handoff, w: Upgrade.Watch?, path: string, from: integer)
+  local at = from
+  for _ = 1, 200 do
+    Upgrade.answer(h, w, path, at)
+    if Upgrade.answered(h) then return end
+    at = at + Clock.seconds(1)
+    local _, _ = sys.nanosleep(Clock.ms(25))
+  end
 end
 
 local function test_a_held_chat_goes_only_once_told_go(tmp: string)
@@ -73,7 +89,7 @@ local function test_a_held_chat_goes_only_once_told_go(tmp: string)
   -- The chat asks (/upgrade); nothing answered yet: it waits.
   local code, why = Upgrade.ask(h, 3)
   assert(code == nil and why == "" and not Upgrade.answered(h))
-  Upgrade.answer(h, w, path, Clock.seconds(1))
+  settle(h, w, path, Clock.seconds(1))
   assert(Upgrade.answered(h))
   local go, _ = Upgrade.ask(h, 3)
   assert(go == Upgrade.CODE)
@@ -92,7 +108,7 @@ local function test_a_held_chat_stays_where_the_new_cosmic_does_not_start(tmp: s
   assert(not Upgrade.answered(h))
   assert(Fs.write(tmp .. "/cosmic.new", "#!/bin/sh\nexit 3\n", 0x1ed))
   assert(Fs.rename(tmp .. "/cosmic.new", path))
-  Upgrade.answer(h, w, path, Clock.seconds(6))
+  settle(h, w, path, Clock.seconds(6))
   assert(Upgrade.answered(h))
   local code, why = Upgrade.ask(h, 3)
   assert(code == nil and why:find("exited 3", 1, true) ~= nil, why)
@@ -100,14 +116,54 @@ local function test_a_held_chat_stays_where_the_new_cosmic_does_not_start(tmp: s
   assert(not Upgrade.answered(h))
   Upgrade.answer(h, w, path, Clock.seconds(9))
   assert(not Upgrade.answered(h))
-  -- An ask with no go starts nothing.
-  assert(Fs.write(tmp .. "/9.ask", "3", 0x180))
-  assert(Upgrade.taken(h) == nil)
 end
 
-local function test_a_taken_ask_must_be_a_session_number(tmp: string)
+local function test_a_newer_cosmic_is_flagged_to_a_held_chat_unasked(tmp: string)
+  local path = tmp .. "/cosmic"
+  assert(Fs.write(path, "#!/bin/sh\nexit 0\n", 0x1ed))
+  local w = assert(Upgrade.watch(path, 0))
+  local h = Upgrade.handoff(tmp .. "/9")
+  assert(Fs.write(tmp .. "/cosmic.new", "#!/bin/sh\nexit 0\n\n", 0x1ed))
+  assert(Fs.rename(tmp .. "/cosmic.new", path))
+  settle(h, w, path, Clock.seconds(3))
+  -- Go: the chat asks with its number and exits for it at once.
+  assert(Upgrade.answered(h))
+  local go, _ = Upgrade.ask(h, 4)
+  assert(go == Upgrade.CODE and Upgrade.taken(h) == 4)
+end
+
+local function test_a_restart_runs_the_program_path_finds_with_the_words_given(tmp: string)
+  local path = tmp .. "/cosmic"
+  assert(Fs.write(path, "#!/bin/sh\nexit 0\n", 0x1ed))
+  local ran = ""
+  local why = Upgrade.restart({ path, "agent", "chat", "--session", "2" }, nil, function(argv: {string}): string
+    ran = table.concat(argv, " ")
+    return "not this time"
+  end)
+  assert(why == "not this time" and ran == path .. " agent chat --session 2", ran)
+end
+
+local function test_old_handoffs_are_swept(tmp: string)
+  assert(Fs.write(tmp .. "/11.ask", "1", 0x180))
+  assert(Fs.write(tmp .. "/12.due", "", 0x180))
+  Upgrade.sweep(tmp, function(pid: integer): boolean return pid == 12 end)
+  assert(Fs.read(tmp .. "/11.ask") == nil and Fs.read(tmp .. "/12.due") == "")
+end
+
+local function test_a_taken_ask_must_be_a_short_file_with_a_session_number(tmp: string)
   local h = Upgrade.handoff(tmp .. "/9")
   assert(Fs.write(tmp .. "/9.ask", "3 --sandbox off", 0x180))
   assert(Fs.write(tmp .. "/9.due", "", 0x180))
   assert(Upgrade.taken(h) == nil)
+  assert(Fs.write(tmp .. "/9.due", "", 0x180))
+  -- A link (here to a number) is not read: the sandbox may write the folder.
+  assert(Fs.write(tmp .. "/n", "5", 0x180))
+  assert(sys.symlink(tmp .. "/n", tmp .. "/9.ask"))
+  assert(Upgrade.taken(h) == nil)
+  -- And an ask with no go starts nothing.
+  assert(Fs.write(tmp .. "/9.ask", "5", 0x180))
+  assert(Upgrade.taken(h) == nil)
+  assert(Fs.write(tmp .. "/9.ask", "5", 0x180))
+  assert(Fs.write(tmp .. "/9.due", "", 0x180))
+  assert(Upgrade.taken(h) == 5)
 end

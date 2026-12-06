@@ -14,13 +14,14 @@ local Clock = require("cosmic.clock")
 local type Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local sys = require("cosmic.sys")
 
 local record Upgrade
   --- What [`Upgrade.watch`] returns: the file a chat's restart runs and what it was when the chat started.
   record Watch
     --- The file's path.
     path: string
-    --- The file as it was: device, inode, size and time, joined ([`Upgrade.mark`]).
+    --- The file as it was: device, inode and size, joined ([`Upgrade.mark`]).
     mut was: string
     --- When it was last looked at ([`Clock.monotonic_ns`]).
     mut looked: integer
@@ -36,6 +37,8 @@ local record Upgrade
     base: string
     --- When the process outside last looked for an ask.
     mut looked: integer
+    --- The check under way of the newest cosmic (`--version`), run beside the relay so its output never waits.
+    mut checking?: Child.Handle
   end
   --- The exit code of a held chat that asks the process outside to start it again on the newest cosmic.
   CODE: integer
@@ -56,12 +59,13 @@ Upgrade.ENV = "COSMIC_AGENT_UPGRADE"
 local PICKS: {string: boolean} = { ["--continue"] = true, ["--session"] = true, ["--new"] = true,
   ["--fork"] = true, ["--parent"] = true, ["--project"] = true }
 
---- The file at `path` as one string that changes when another file is put there or it changes; nil where there is none.
+--- The file at `path` as one string that changes when another file is put there; nil where there is none.
 function Upgrade.mark(path: string): string?
   local st, _ = Fs.stat(path)
   if st == nil then return nil end
-  return table.concat({ tostring(st.dev), tostring(st.ino), tostring(st.size), tostring(st.mtime),
-    tostring(st.mtime_ns) }, ":")
+  -- No time: a touch is no new cosmic. A rename gives another inode; a copy over the file (which breaks the chats
+  -- that run it anyway) most often another size.
+  return table.concat({ tostring(st.dev), tostring(st.ino), tostring(st.size) }, ":")
 end
 
 --- Where a command line's program `program` ("cosmic", or a path) is: the path; nil where PATH has none, or no
@@ -112,9 +116,9 @@ function Upgrade.carried(got: Flags.Parsed): {string}
       if got.set[name] == true then
         out[#out + 1] = name
       else
+        -- As one word: a value that begins with "-" is read as a value only so.
         for _, value in ipairs(got.all[name] or (if one ~= nil then { one } else {} end)) do
-          out[#out + 1] = name
-          out[#out + 1] = value
+          out[#out + 1] = name .. "=" .. value
         end
       end
     end
@@ -144,26 +148,31 @@ function Upgrade.runs(path: string): boolean, string
   return true, ""
 end
 
---- Replaces this process with `argv` (its program found on PATH), once the program starts ([`Upgrade.runs`]). Returns
---- only where it cannot, with why; the watch, given, then takes the file as it is, so the chat does not try again
---- until another lands.
-function Upgrade.restart(argv: {string}, w?: Upgrade.Watch): string
+--- The file `program` names (a path, or a name PATH finds), once it starts ([`Upgrade.runs`]): checked before a chat
+--- ends its agent for it. Else nil and why not.
+function Upgrade.ready(program: string): (string?, string)
+  local path = Upgrade.path(program)
+  if path == nil then return nil, "no " .. program .. " found" end
+  local ok, why = Upgrade.runs(path)
+  if not ok then return nil, why end
+  return path, ""
+end
+
+--- Replaces this process with `argv`, its program found on PATH ([`Proc.exec`], or `exec` where a test gives one).
+--- Returns only where it cannot, with why; the watch, given, then takes the file as it is, so the chat does not try
+--- again until another lands. Check the program first ([`Upgrade.ready`]).
+function Upgrade.restart(argv: {string}, w?: Upgrade.Watch, exec?: function(argv: {string}): string): string
   local program = argv[1]
   local path = if program ~= nil then Upgrade.path(program) else nil end
   local why: string
   if path == nil then
     why = "no " .. tostring(program) .. " found"
   else
-    local ok, not_ok = Upgrade.runs(path)
-    if ok then
-      local command: mut {string} = { path }
-      for i = 2, #argv do
-        command[#command + 1] = argv[i]
-      end
-      why = tostring(Proc.exec(command))
-    else
-      why = not_ok
+    local command: mut {string} = { path }
+    for i = 2, #argv do
+      command[#command + 1] = argv[i]
     end
+    why = if exec ~= nil then exec(command) else tostring(Proc.exec(command)) end
   end
   if w ~= nil then Upgrade.seen(w) end
   return why
@@ -186,19 +195,51 @@ function Upgrade.clear(h: Upgrade.Handoff)
   end
 end
 
---- Outside, each turn of the relay: once `w`'s file is another or the chat asks, and nothing is answered yet, checks
---- that `program` (the restart's) starts and says so: `.due`, else `.bad` with why, taking the file as seen.
+--- Outside, each turn of the relay: once `w`'s file is another or the chat asks, and nothing is answered yet, starts
+--- a check that `program` (the restart's) starts, taking the file as seen; once the check ends, says so: `.due`, else
+--- `.bad` with why.
 function Upgrade.answer(h: Upgrade.Handoff, w: Upgrade.Watch?, program: string, now?: integer)
+  local checking = h.checking
+  if checking ~= nil then
+    local state, trouble = checking:try_wait()
+    if state ~= nil and not state.finished then return end
+    h.checking = nil
+    local result = if state ~= nil then state.result else nil end
+    local why = if result == nil then tostring(trouble) elseif result.code ~= nil then
+      program .. " --version exited " .. tostring(result.code) else program .. " --version ended" end
+    local ok = result ~= nil and result.ok
+    local _, _ = Fs.write(h.base .. (if ok then ".due" else ".bad" end), if ok then "" else why end, 0x180)
+    return
+  end
   local at = now or Clock.monotonic_ns()
   if at - h.looked < Upgrade.EVERY // 8 then return end
   h.looked = at
   if there(h.base .. ".due") or there(h.base .. ".bad") then return end
   if not Upgrade.due(w, at) and not there(h.base .. ".ask") then return end
-  local path = Upgrade.path(program)
-  local ok, why = false, "no " .. program .. " found"
-  if path ~= nil then ok, why = Upgrade.runs(path) end
   if w ~= nil then Upgrade.seen(w) end
-  local _, _ = Fs.write(h.base .. (if ok then ".due" else ".bad" end), if ok then "" else why end, 0x180)
+  local path = Upgrade.path(program)
+  local started: Child.Handle? = nil
+  local why = "no " .. program .. " found"
+  if path ~= nil then
+    local handle, trouble = Child.start({ path, "--version" }, { timeout_ns = Clock.seconds(5), stdout = "null",
+      stderr = "null" })
+    started, why = handle, tostring(trouble)
+  end
+  if started == nil then
+    local _, _ = Fs.write(h.base .. ".bad", why, 0x180)
+  else
+    h.checking = started
+  end
+end
+
+--- Outside, at the start: removes the handoffs in `dir` of processes no longer `alive` (by their process id).
+function Upgrade.sweep(dir: string, alive: function(pid: integer): boolean)
+  local names, _ = Fs.list(dir)
+  for _, name in ipairs(names or {}) do
+    local digits = name:match("^(%d+)%.")
+    local pid = if digits ~= nil then math.tointeger(tonumber(digits)) else nil end
+    if pid ~= nil and not alive(pid) then local _, _ = Fs.remove(dir .. "/" .. name) end
+  end
 end
 
 --- Inside: whether the process outside answered (go, or why not): then the chat asks ([`Upgrade.ask`]).
@@ -221,10 +262,13 @@ function Upgrade.ask(h: Upgrade.Handoff, id: integer): (integer?, string)
   return nil, ""
 end
 
---- Outside, once the chat exited [`Upgrade.CODE`]: the number of the session it asked to start again, where it asked
---- and was told go; nil else. Clears the handoff.
+--- Outside, once the chat exited [`Upgrade.CODE`]: the number of the session it asked to start again; nil else.
+--- Clears the handoff. The sandbox can write these files, `.due` too: what keeps the boundary is that the process
+--- outside builds the command line itself, from its own options and this number alone, and checks the program again.
 function Upgrade.taken(h: Upgrade.Handoff): integer?
-  local text, _ = Fs.read(h.base .. ".ask")
+  -- The sandbox may write this folder: only a short regular file is read, never a link, a pipe or a device.
+  local st, _ = sys.lstat(h.base .. ".ask")
+  local text = if st ~= nil and st.kind == "file" and st.size <= 32 then (Fs.read(h.base .. ".ask", 32)) else nil end
   local go = there(h.base .. ".due")
   Upgrade.clear(h)
   local digits = if text ~= nil then text:match("^(%d+)$") else nil end

@@ -9,6 +9,7 @@ local ChatView = require("cmd.cosmic.agent.chat_view")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Clock = require("cosmic.clock")
 local Defaults = require("cmd.cosmic.agent.defaults")
+local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fronts = require("cmd.cosmic.agent.fronts")
 local Fs = require("cosmic.fs")
@@ -112,7 +113,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
     local wanted = false
     local function upgrade_due(): boolean
       local h = handoff
-      return wanted or Upgrade.due(watch) or (h ~= nil and Upgrade.answered(h))
+      return Upgrade.due(watch) or (h ~= nil and Upgrade.answered(h))
     end
     -- A line typed while the model works.
     local function steer(line: string)
@@ -455,6 +456,8 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       if held_here then
         local base = r.io.env(Upgrade.ENV)
         if base ~= nil and base ~= "" then handoff = Upgrade.handoff(base) end
+        -- Not for the tools: a chat a run starts would take it for its own.
+        local _, _ = Env.set(Upgrade.ENV, nil)
       else
         watch = Upgrade.watch(program)
       end
@@ -479,16 +482,23 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       elseif w == nil then
         why = "no " .. program .. " found to start again"
       else
-        -- The terminal as the person had it, as /exit leaves it: the new process sets it up again.
-        local saved = keys_saved
-        if tty ~= nil then
-          Term.close(tty)
-          if saved ~= nil then Term.restore(Fs.stdin, saved) end
+        -- Checked before the terminal is given back: one that does not start costs nothing.
+        local ready, not_ready = Upgrade.ready(program)
+        if ready == nil then
+          Upgrade.seen(w)
+          why = not_ready
+        else
+          -- The terminal as the person had it, as /exit leaves it: the new process sets it up again.
+          local saved = keys_saved
+          if tty ~= nil then
+            Term.close(tty)
+            if saved ~= nil then Term.restore(Fs.stdin, saved) end
+          end
+          local _, _ = put("\27[?2004l")
+          why = Upgrade.restart(Upgrade.again(program, assert(id), carried), w)
+          local _, _ = put("\27[?2004h")
+          if tty ~= nil then local _ = Term.keys_at_once(Fs.stdin) end
         end
-        local _, _ = put("\27[?2004l")
-        why = Upgrade.restart(Upgrade.again(program, assert(id), carried), w)
-        local _, _ = put("\27[?2004h")
-        if tty ~= nil then local _ = Term.keys_at_once(Fs.stdin) end
       end
       told = "could not upgrade: " .. why
       show(true)
@@ -498,7 +508,8 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       return if upgrade_due() then Upgrade.LINE else nil end
     end
     while true do
-      local queued = table.remove(steers, 1) or table.remove(later, 1)
+      -- A /upgrade typed during the turn comes first, now the turn is over.
+      local queued = (if wanted then Upgrade.LINE else nil end) or table.remove(steers, 1) or table.remove(later, 1)
       local line = queued or (if tty ~= nil then typed_line(tty) else Session.next_line(r, s, "chat", "> ", keep, nil,
         if watch ~= nil or handoff ~= nil then cut else nil end) end)
       local pasted = queued == nil and line ~= nil and line:sub(1, 6) == "\27[200~"
@@ -534,7 +545,15 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
         rename(name)
       elseif line == Upgrade.LINE then
         local code = upgrade()
-        if code ~= nil then return code end
+        if code ~= nil then
+          -- The process outside starts the chat again: the terminal as /exit leaves it, in case it cannot.
+          if tty ~= nil then
+            Term.close(tty)
+            if keys_saved ~= nil then Term.restore(Fs.stdin, keys_saved) end
+          end
+          local _, _ = put("\27[?2004l")
+          return code
+        end
       elseif Login.is(line) or Defaults.is(line) then
         login(line)
       -- A /stop that came after its turn ended has nothing to stop.

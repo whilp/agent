@@ -1073,11 +1073,23 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         -- Whether the chat may upgrade now: nothing under way, asked or waiting, and no helper at work.
         local function settled(): boolean
           -- Nor a line the person is typing at a plain terminal (`held`): it would be lost.
-          return s.state == "idle" and #s.waiting == 0 and #s.asks == 0 and helping == 0 and first == nil and held == ""
+          return s.state == "idle" and #s.waiting == 0 and #s.asks == 0 and helping == 0 and first == nil and held == "" and
+            #pasting == 0
         end
         while not ended do
           local input = next_input(function(): boolean
-            if not ended and settled() and Upgrade.due(watch) then upgrading = true end
+            local w = watch
+            if not ended and w ~= nil and settled() and Upgrade.due(w) then
+              -- The new cosmic is checked before Claude Code ends for it: one that does not start costs nothing.
+              local ready, why = Upgrade.ready(program)
+              if ready ~= nil then
+                upgrading = true
+              else
+                Upgrade.seen(w)
+                s.note = "could not upgrade: " .. why
+                show(true)
+              end
+            end
             return not ended and not upgrading
           end)
           if upgrading then
