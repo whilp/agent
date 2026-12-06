@@ -93,8 +93,8 @@ The line takes prompts, cosmic's functions and herdr's commands:
   line says how long it took; hover over it for its start time.
 - Code is highlighted by herdr's editor. Teal is shown as Lua.
 - Copy shows on hover: beside a turn's time (your prompt's Markdown),
-  under a reply's right edge (its Markdown), at the corner of a code
-  block (its code), and on a run line (its code).
+  as "Copy reply" on the turn's last line (the replies' Markdown), at the
+  corner of a code block (its code), and on an open run line (its code).
   The clipboard gets plain text.
 - The ring around the send mark fills as the chat uses its context, up
   to `CONTEXT_TARGET`. Stars come in from the edges as it fills, and a

@@ -79,7 +79,6 @@ export default class Cosmic extends View {
     this.overCode = null; // the code view under the pointer, whose Copy shows
     this.copied = null; // the code view just copied, which says so for a moment
     this.overFold = null; // the run line under the pointer, whose start time and Copy show
-    this.overRow = null; // the log row under the pointer, whose Copy shows
     this.shown = {};
     this.note = "";
     this.typed = "";
@@ -490,25 +489,31 @@ export default class Cosmic extends View {
     const rows = []; // [turn, element]
     if (v.dropped) rows.push([-1, this.small(t, `${v.dropped} earlier entries not shown`)]);
     let turn = -1;
+    let said = []; // the turn's replies, which its last line copies
+    const close = () => {
+      if (said.length > 0) rows.push([turn, this.turnEnd(t, said, turn, `end${terminal}:${turn}`)]);
+      said = [];
+    };
     (v.entries ?? []).forEach((e, i) => {
       if (e.kind === "you") {
+        close();
         turn += 1;
         rows.push([turn, this.stamp(t, e, turn, `row${terminal}:${i}`)]);
       }
-      rows.push([turn, this.entry(t, e, `${terminal}:${i}`), e.kind === "said" ? e : null]);
+      if (e.kind === "said") said.push(e);
+      rows.push([turn, this.entry(t, e, `${terminal}:${i}`)]);
     });
+    if (v.state !== "working") close();
     if (v.state === "working" && v.live) rows.push([turn, this.prose(`${terminal}:live`, v.live)]);
     if (v.state === "error" && v.error) rows.push([turn, div().text_size(14).text_color(t.blocked).child(v.error)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v);
     // Hovering any row of a turn shows its time; leaving the log hides it.
-    // A reply's Copy shows under its right edge, in the gap to the next row, while it is hovered, so nothing moves.
-    const children = rows.map(([n, row, e], i) => this.measure().id(`row${i}`).relative().child(row)
+    // Hovering any row of a turn shows its time and Copy lines; leaving the log hides them.
+    const children = rows.map(([n, row], i) => this.measure().id(`row${i}`).child(row)
       .on_hover((over, cx) => {
-        if (over && (this.hovered !== n || this.overRow !== i)) { this.hovered = n; this.overRow = i; cx.notify(); }
-      })
-      .when(!!e && (this.overRow === i || this.copied === `row${terminal}:${i}`),
-        (el) => el.child(div().absolute().bottom(-16).right(0).h(16).flex().items_center().child(this.copy(t, `row${terminal}:${i}`, () => this.copied_text(e))))));
+        if (over && this.hovered !== n) { this.hovered = n; cx.notify(); }
+      }));
     children.push(div().h(0));
     if (this.end) {
       // Again a moment later: a markdown row can take its height a frame after it is first drawn.
@@ -518,7 +523,7 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => { await cx.sleep(120); this.scroll.scroll_to_item(mark); cx.notify(); });
     }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
-      .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; this.overRow = null; cx.notify(); } })
+      .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
       .items_center().px(24).pt(SHADE).pb(SHADE).gap(16).children(children);
   }
 
@@ -532,6 +537,13 @@ export default class Cosmic extends View {
     const o = this.scroll.offset();
     const at_end = o.y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
     if (was.terminal !== terminal || at_end) this.end = true;
+  }
+
+  // A turn's last line, with Copy for its replies: always its height, drawn only while the turn is hovered.
+  turnEnd(t, said, turn, key) {
+    const shown = this.hovered === turn || this.copied === key;
+    return h_flex().h(16).text_size(12)
+      .when(shown, (el) => el.child(this.copy(t, key, () => said.map((e) => this.copied_text(e)).join("\n\n"), "Copy reply")));
   }
 
   // A turn's time, with Copy for its prompt: always its line's height, drawn only while the turn is hovered.
@@ -591,7 +603,7 @@ export default class Cosmic extends View {
 
   // Copy: one look for every block; a click writes `text()` (plain text, or the Markdown it was written in) to the
   // clipboard, and it says Copied for a moment.
-  copy(t, key, text) {
+  copy(t, key, text, label = "Copy") {
     const copied = this.copied === key;
     return div().id(`copy${key}`).text_size(12).text_color(copied ? t.accent : t.dim).cursor_pointer()
       .hover((s) => s.text_color(t.foreground))
@@ -602,7 +614,7 @@ export default class Cosmic extends View {
         cx.notify();
         cx.spawn(async (cx) => { await cx.sleep(1500); if (this.copied === key) { this.copied = null; cx.notify(); } });
       })
-      .child(copied ? "Copied" : "Copy");
+      .child(copied ? "Copied" : label);
   }
 
   // Runs side by side: one line ("Ran 3 actions"), shut; a click lists them, and each run opens the same way.
@@ -637,7 +649,7 @@ export default class Cosmic extends View {
     const facts = e.took ? [...cells, div().flex_none().child(e.took)] : cells;
     const ends = [];
     if (shown && e.at) ends.push(div().child(clock(new Date(e.at * 1000))));
-    if (shown || this.copied === key) ends.push(this.copy(t, key, () => e.kind === "runs" ? this.copied_text(e) : e.code?.text ?? ""));
+    if (open && (shown || this.copied === key)) ends.push(this.copy(t, key, () => e.kind === "runs" ? this.copied_text(e) : e.code?.text ?? ""));
     return h_flex().id(`fold${key}`).gap(6).items_center().text_size(12).text_color(t.dim)
       .on_hover((over, cx) => {
         if (over && this.overFold !== key) { this.overFold = key; cx.notify(); }
