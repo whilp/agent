@@ -251,6 +251,14 @@ function Base.cwd(r: Run): string
   return here or r.io.env("PWD") or "."
 end
 
+--- The tool as a command line that starts it again names it (herdr's resume, a + menu entry): bare where PATH finds
+--- it, so an update in place is what starts; else this executable's path.
+function Base.tool_program(): string
+  local on_path, _ = Proc.find("cosmic")
+  if on_path ~= nil then return "cosmic" end
+  return (Proc.executable()) or "cosmic"
+end
+
 --- The sessions database, or nil and why.
 function Base.store(r: Run): Sqlite.Handle?, string
   local dir, why = Fs.data_dir("cosmic", { environment = r.environment })

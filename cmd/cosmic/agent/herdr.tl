@@ -65,12 +65,12 @@ local record Herdr
     context?: integer
     --- The session length to aim for, in tokens (the CONTEXT_TARGET setting).
     target?: integer
-    --- What runs the chat where it is not cosmic's own model loop: "claude" for Claude Code ([`cmd.cosmic.agent.bridge`]).
-    agent?: string
-    --- What waits for the person: a permission request, as {n, tool, summary, code = {lang, text}, choices = {{label,
-    --- call}}}; the mod sends a choice's call to the chat.
+    --- A quiet line for the person that is no message or failure ("stopped", "nothing waits for /allow").
+    note?: string
+    --- What waits for the person (bridge mode: a permission Claude Code asks for), as {n, tool, summary, code = {lang,
+    --- text}, choices = {{label, call}}, waiting, typing} ([`cmd.cosmic.agent.bridge`]); the mod sends a choice's call.
     ask?: Json.Value
-    --- The tool, the first word of a command line that starts a chat: where given, /claude starts Claude Code with it.
+    --- The tool, the first word of the command line /claude starts bridge mode with; "cosmic" where nil.
     program?: string
   end
 
@@ -97,6 +97,8 @@ local record Herdr
     program: string
     --- The directory resume starts it in.
     cwd: string
+    --- The whole command line resume starts, where it is not `chat --session <id>` (bridge mode's).
+    again?: {string}
     --- The time in seconds since 1970; nil for the system's clock.
     time?: function(): integer
   end
@@ -671,12 +673,6 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
   return Json.array(group_runs(out, ended, saids)), first > 1 or offset > 0
 end
 
---- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
---- state, error, context = {target, share, label}, functions, perf, updated, entries, earlier} (the words streaming
---- in go to the live file instead: [`Herdr.live`]); `title` is the
---- first prompt's first words (else `#<session>`, else "new"), `place` the last name of `cwd`, `share` the context's
---- share of its target (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and
---- `earlier` whether older entries are left out. `perf` ([`Herdr.open`]) goes in as given.
 --- A chat's title: the first words of its first prompt that make a name ([`Name.from_prompt`]), or nil.
 function Herdr.named(messages: {Json.Value}): string?
   for _, m in ipairs(messages) do
@@ -692,6 +688,12 @@ function Herdr.named(messages: {Json.Value}): string?
   return nil
 end
 
+--- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
+--- state, error, note, ask, context = {target, share, label}, functions, perf, updated, entries, earlier} (the words
+--- streaming in go to the live file instead: [`Herdr.live`]); `title` is `v.title`, else the first prompt's first
+--- words (else `#<session>`, else "new"), `place` the last name of `cwd`, `share` the context's share of its target
+--- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
+--- entries are left out. `perf` ([`Herdr.open`]) goes in as given. The functions are [`Herdr.FUNCTIONS`] and /claude.
 function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): string
   local name = v.title or Herdr.named(v.messages)
   local session = v.session
@@ -700,12 +702,9 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   for _, f in ipairs(Herdr.FUNCTIONS) do
     functions[#functions + 1] = { call = f.call, act = f.act, about = f.about }
   end
-  local program = v.program
-  if program ~= nil then
-    functions[#functions + 1] = { call = "/claude", act = "new",
-      about = "start a Claude Code chat; the rest of the line is its first prompt",
-      argv = Json.array({ program, "agent", "bridge" }) }
-  end
+  functions[#functions + 1] = { call = "/claude", act = "new",
+    about = "start a Claude Code chat (bridge mode); the rest of the line is its first prompt",
+    argv = Json.array({ v.program or "cosmic", "agent", "bridge" }) }
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
   if perf ~= nil then out["perf"] = perf end
@@ -713,8 +712,8 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   if model ~= nil then out["model"] = model end
   if effort ~= nil and effort ~= "" then out["effort"] = effort end
   if why ~= nil then out["error"] = why end
-  local agent, ask = v.agent, v.ask
-  if agent ~= nil then out["agent"] = agent end
+  local note, ask = v.note, v.ask
+  if note ~= nil then out["note"] = note end
   if ask ~= nil then out["ask"] = ask end
   local context, target = v.context, v.target
   if session ~= nil then out["session"] = session end
@@ -785,7 +784,7 @@ function Herdr.direct(d: Herdr.Direct): Herdr.Reporter
     end,
     resume = function(id: integer)
       if token == nil or token == "" then return end
-      d.put(Herdr.resume(token, d.pid, time(), { d.program, "agent", "chat", "--session", tostring(id) }, d.cwd))
+      d.put(Herdr.resume(token, d.pid, time(), d.again or { d.program, "agent", "chat", "--session", tostring(id) }, d.cwd))
     end,
     forget = function()
       if token == nil or token == "" then return end

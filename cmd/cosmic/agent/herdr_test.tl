@@ -80,7 +80,7 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local context = if timed ~= nil then Json.object_of(timed["context"]) else nil end
   assert(context ~= nil and context["label"] == "context 1% of 250k" and context["target"] == 250000 and
       context["share"] == 0.005, tostring(context and context["label"]))
-  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #Herdr.FUNCTIONS)
+  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #Herdr.FUNCTIONS + 1)
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
 end
 

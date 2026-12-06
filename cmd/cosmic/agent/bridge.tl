@@ -1,9 +1,11 @@
 --- `cosmic agent bridge` (bridge mode): Claude Code in a herdr terminal, drawn by cosmic's mod. Cosmic runs `claude -p` as its child
 --- in stream-json mode and speaks its control protocol: the prompts typed in the terminal (the mod sends them with `hc
 --- send`) go to it as user messages, its messages and streamed words come back as JSON, and each permission it asks
---- for waits in the view as an ask the person answers with /allow, /always or /deny. Cosmic writes the same view as
+--- for waits in the view as an ask the person answers ([`Bridge.typed`]). Cosmic writes the same view as
 --- `chat` does ([`Herdr.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent bridge
---- --resume <id>` again after a reboot. A resumed chat reads its earlier messages from Claude Code's transcript once.
+--- --resume <id>` again after a reboot; it forgets that only when the person ends the chat. A resumed chat reads its
+--- earlier messages from Claude Code's transcript once, and the answers to its asks from cosmic's own record of them.
+--- Outside herdr it refuses: nothing would draw it.
 ---
 --- The steps are kept apart from the process, so a test drives them with lines: [`Bridge.take`] takes one line Claude
 --- Code wrote and [`Bridge.typed`] one line the person typed; each returns the lines to write to Claude Code.
@@ -23,7 +25,9 @@ local Proc = require("cosmic.proc")
 local Rand = require("cosmic.rand")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
+local Time = require("cosmic.time")
 local Base = require("cmd.cosmic.agent.base")
+local Session = require("cmd.cosmic.agent.session")
 local Usage = require("cmd.cosmic.agent.web.usage")
 
 local record Bridge
@@ -64,8 +68,6 @@ local record Bridge
     mut model?: string
     --- The input tokens of the last request, cache reads and writes too.
     mut context: integer
-    --- What the chat cost so far, in dollars, as Claude Code counts it.
-    mut cost: number
     --- A line for the person that is no message (an answer to an ask that is not waiting).
     mut note?: string
     --- Whether the person stopped the turn under way: its end is no failure.
@@ -73,8 +75,10 @@ local record Bridge
     --- How the person answered each ask, by the tool call's id: {answer (allowed, always allowed, denied, answered
     --- or stopped), said (the words they gave, if any), at}. The view shows it on the run.
     mut asked: mut {string: Json.Value}
-    --- The records of `asked` not yet saved, as JSON lines {use, answer, said, at}.
-    mut unsaved: mut {string}
+    --- Whether `asked` changed since it was last saved ([`Bridge.asked_text`]).
+    mut asked_changed: boolean
+    --- The prompts sent whose turns have not ended: Claude Code queues a prompt sent during a turn.
+    mut turns: integer
     --- How many of the oldest messages were let go: cosmic holds only the newest the view draws, as Claude Code
     --- holds the conversation itself.
     mut dropped: integer
@@ -109,8 +113,8 @@ local MAX_LINE <const> = 16 * 1024 * 1024
 --- A new chat of Claude Code session `session`, with no messages.
 function Bridge.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
-    state = "idle", context = 0, cost = 0, stopping = false, asked = {}, unsaved = {},
-    dropped = 0 }
+    state = "idle", context = 0, stopping = false, asked = {}, asked_changed = false,
+    dropped = 0, turns = 0 }
 end
 
 --- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, and its
@@ -167,7 +171,10 @@ function Bridge.trim(s: State)
   s.messages, s.ats = messages, ats
   s.dropped = s.dropped + gone
   for use in pairs(uses) do
-    s.asked[use] = nil
+    if s.asked[use] ~= nil then
+      s.asked[use] = nil
+      s.asked_changed = true
+    end
   end
 end
 
@@ -280,21 +287,23 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
     if #s.asks == 0 and s.state == "blocked" then s.state = "working" end
     return {}, "view"
   elseif kind == "result" then
+    -- One turn ended; a prompt queued during it starts the next, so the chat stays working until none is left.
     s.live = {}
     s.asks = {}
-    local cost = Json.number_of(o["total_cost_usd"])
-    if cost ~= nil then s.cost = cost end
+    s.turns = math.max(0, s.turns - 1)
     if s.stopping then
-      s.stopping = false
-      s.state = "idle"
       s.error = nil
       s.note = "stopped"
     elseif o["is_error"] == true then
-      s.state = "error"
       s.error = Json.string_of(o["result"]) or Json.string_of(o["subtype"]) or "the turn failed"
     else
-      s.state = "idle"
       s.error = nil
+    end
+    if s.turns > 0 then
+      s.state = "working"
+    else
+      s.stopping = false
+      s.state = if s.error ~= nil then "error" else "idle" end
     end
     return {}, "view"
   end
@@ -321,7 +330,6 @@ local function question_of(ask: Ask): string?, {string}
   return Json.string_of(first["question"]), labels
 end
 
---- Answers `ask`, which is at place `i`: `response` goes to Claude Code.
 --- Keeps how the person answered `ask`: `word` (allowed, always allowed, denied, answered, stopped) and the words
 --- they gave.
 local function record(s: State, ask: Ask, word: string, said?: string, at?: integer)
@@ -331,15 +339,29 @@ local function record(s: State, ask: Ask, word: string, said?: string, at?: inte
   local kept: mut {string: Json.Value} = { answer = word, at = when }
   if said ~= nil and said:match("%S") ~= nil then kept["said"] = said end
   s.asked[use] = kept
-  local line: mut {string: Json.Value} = { use = use }
-  for k, v in pairs(kept) do
-    line[k] = v
-  end
-  local text, _ = Json.encode(line)
-  if text ~= nil then s.unsaved[#s.unsaved + 1] = text end
+  s.asked_changed = true
 end
 
---- Takes the records saved of earlier answers (JSON lines {use, answer, said, at}) into `s`.
+--- The answers kept in `s.asked`, as the file cosmic saves them in: a JSON line {use, answer, said, at} each, sorted.
+--- Only the answers to asks of the messages held are kept ([`Bridge.trim`]), so the file stays small.
+function Bridge.asked_text(s: State): string
+  local uses: mut {string} = {}
+  for use in pairs(s.asked) do
+    uses[#uses + 1] = use
+  end
+  table.sort(uses)
+  local lines: mut {string} = {}
+  for _, use in ipairs(uses) do
+    local line: mut {string: Json.Value} = { use = use }
+    for k, v in pairs(Json.object_of(s.asked[use]) or {}) do
+      line[k] = v
+    end
+    lines[#lines + 1] = encoded(line)
+  end
+  return table.concat(lines, "\n") .. (if #lines > 0 then "\n" else "" end)
+end
+
+--- Takes the answers saved ([`Bridge.asked_text`]) into `s`, keeping only those to asks of the messages it holds.
 function Bridge.load_asked(s: State, text: string)
   for line in text:gmatch("[^\n]+") do
     local o = Json.object_of((Json.decode(line)))
@@ -350,6 +372,21 @@ function Bridge.load_asked(s: State, text: string)
       local said = Json.string_of(o["said"])
       if said ~= nil then kept["said"] = said end
       s.asked[use] = kept
+    end
+  end
+  local held: mut {string: boolean} = {}
+  for _, m in ipairs(s.messages) do
+    for _, one in ipairs(Json.array_of((Json.object_of(m) or {})["content"]) or {}) do
+      local block = Json.object_of(one) or {}
+      local use = Json.string_of(block["id"])
+      if block["type"] == "tool_use" and use ~= nil then held[use] = true end
+    end
+  end
+  if #s.messages == 0 then return end
+  for use in pairs(s.asked) do
+    if held[use] == nil then
+      s.asked[use] = nil
+      s.asked_changed = true
     end
   end
 end
@@ -364,9 +401,10 @@ local function answer(s: State, ask: Ask, i: integer, response: {string: Json.Va
 end
 
 --- Takes one line the person typed (the mod sends each with `hc send`): the lines to write to Claude Code. /allow,
---- /always and /deny answer the ask they number, or the oldest; /answer picks an option of a question; /stop
---- interrupts the turn; any other line denies the oldest waiting ask with the line as the reason (or answers its
---- question), else is a prompt.
+--- /always and /deny [why] answer the ask they number, or the oldest; /answer picks an option of a question; /stop
+--- interrupts the turn, denying each ask first. Any other line, a slash command for Claude Code too, answers the
+--- oldest waiting ask, as Claude Code's own "tell Claude what to do differently" does: it denies it with the line as
+--- the reason, or answers a question with it. With no ask waiting, it is a prompt.
 function Bridge.typed(s: State, line: string, at?: integer): {string}
   local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
   if word == "/allow" or word == "/always" or word == "/deny" or word == "/answer" then
@@ -399,10 +437,9 @@ function Bridge.typed(s: State, line: string, at?: integer): {string}
     end
     local response: mut {string: Json.Value} = { behavior = "allow", updatedInput = input }
     local suggestions = ask.suggestions
-    if word == "/always" and suggestions ~= nil then
-      response["updatedPermissions"] = suggestions
-    end
-    return answer(s, ask, i, response, if word == "/always" then "always allowed" else "allowed" end, nil, at)
+    local always = word == "/always" and suggestions ~= nil
+    if always and suggestions ~= nil then response["updatedPermissions"] = suggestions end
+    return answer(s, ask, i, response, if always then "always allowed" else "allowed" end, nil, at)
   elseif word == "/stop" then
     -- Claude Code waits for an answer to each permission it asked for, so each is denied first, stopping the turn.
     local out: mut {string} = {}
@@ -419,9 +456,7 @@ function Bridge.typed(s: State, line: string, at?: integer): {string}
     return out
   end
   local waiting = s.asks[1]
-  if word == nil and waiting ~= nil then
-    -- A line typed while an ask waits answers it, as Claude Code's own "tell Claude what to do differently" does: it
-    -- denies the oldest ask with the line as the reason, or answers a question with it as a free-form option.
+  if waiting ~= nil then
     local ask = waiting
     local question = question_of(ask)
     if ask.tool == "AskUserQuestion" and question ~= nil then
@@ -438,15 +473,15 @@ function Bridge.typed(s: State, line: string, at?: integer): {string}
   s.messages[#s.messages + 1] = { role = "user", content = line }
   s.ats[#s.ats + 1] = when
   Bridge.trim(s)
+  s.turns = s.turns + 1
   s.state = "working"
   s.error = nil
   s.note = nil
   return { encoded({ type = "user", session_id = s.session, message = { role = "user", content = line } }) }
 end
 
---- What the view shows of the oldest ask: {n, tool, summary, code = {lang, text}, choices = {{label, call}}, typing =
---- what a typed line does}; nil
---- where none waits.
+--- What the view shows of the oldest ask: {n, tool, summary, code = {lang, text}, choices = {{label, call}}, waiting =
+--- how many asks wait, typing = what a typed line does}; nil where none waits.
 function Bridge.ask_view(s: State): Json.Value?
   local ask = s.asks[1]
   if ask == nil then return nil end
@@ -462,7 +497,7 @@ function Bridge.ask_view(s: State): Json.Value?
     choices[#choices + 1] = { label = "Deny", call = "/deny " .. n }
   else
     choices[#choices + 1] = { label = "Allow", call = "/allow " .. n }
-    if Json.array_of(ask.suggestions) ~= nil and #(Json.array_of(ask.suggestions) or {}) > 0 then
+    if #(Json.array_of(ask.suggestions) or {}) > 0 then
       choices[#choices + 1] = { label = "Always", call = "/always " .. n }
     end
     choices[#choices + 1] = { label = "Deny", call = "/deny " .. n }
@@ -473,20 +508,19 @@ function Bridge.ask_view(s: State): Json.Value?
   return view
 end
 
---- The conversation of a Claude Code transcript (its session JSONL): its prompts and replies in order, a reply's blocks
---- joined, a subagent's left out, and when each came; the newest only ([`Bridge.trim`]), with how many older ones were
---- let go and the chat's title.
-function Bridge.history(text: string): {Json.Value}, {integer}, integer, string?
-  local s = Bridge.new("")
+--- Takes the conversation of a Claude Code transcript (its session JSONL) into `s`: its prompts and replies in order,
+--- a reply's blocks joined, a subagent's left out, each at its record's timestamp; the newest only ([`Bridge.trim`]).
+function Bridge.load_history(s: State, text: string)
   for line in text:gmatch("[^\n]+") do
     local o = Json.object_of((Json.decode(line)))
     local kind = if o ~= nil then o["type"] else nil end
     if o ~= nil and (kind == "user" or kind == "assistant") and o["isSidechain"] ~= true and o["isMeta"] ~= true then
       local message = Json.object_of(o["message"])
-      if message ~= nil then add(s, message, 0) end
+      local stamp = Json.string_of(o["timestamp"])
+      local ns = if stamp ~= nil then (Time.parse_rfc3339(stamp)) else nil end
+      if message ~= nil then add(s, message, if ns ~= nil then ns // Clock.seconds(1) else 0 end) end
     end
   end
-  return s.messages, s.ats, s.dropped, s.title
 end
 
 --- Where Claude Code keeps session `id`'s transcript: under its config directory (CLAUDE_CONFIG_DIR, else
@@ -512,95 +546,61 @@ function Bridge.transcript(env: function(name: string): string?, here: string, i
   return nil
 end
 
---- The tool as a new chat's command line names it: bare where PATH finds it, so an update in place is what starts.
-local function tool_program(): string
-  local on_path, _ = Proc.find("cosmic")
-  if on_path ~= nil then return "cosmic" end
-  return (Proc.executable()) or "cosmic"
-end
+--- The last lines Claude Code wrote to standard error, kept to say why it failed.
+local MOST_STDERR <const> = 20
 
---- `cosmic agent bridge [--resume id] [--model m] [--effort e] [prompt...]`: Claude Code in this terminal, drawn by
---- cosmic's herdr mod. Words given are the first prompt.
+--- `cosmic agent bridge [--resume id] [--model m] [--effort e] [prompt...]`: Claude Code in this herdr terminal,
+--- drawn by cosmic's herdr mod. Words given are the first prompt. A resume of a session with no transcript yet (it
+--- never took a prompt) starts it anew under the same id.
 function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local found, _ = Proc.find("claude")
   if found == nil then
-    r.complain("claude: no claude program on PATH")
+    r.complain("bridge: no claude program on PATH")
     return REFUSED
   end
-  local resuming = got.values["--resume"]
-  local session = resuming
-  if session == nil then
+  local terminal = r.io.env("HC_TERMINAL_ID")
+  if terminal == nil or terminal == "" then
+    r.complain("bridge: runs in a herdr terminal, which draws it with cosmic's mod; in a plain terminal run claude")
+    return REFUSED
+  end
+  local id = got.values["--resume"]
+  if id == nil then
     local made, why = Rand.uuid()
     if made == nil then
-      r.complain("claude: " .. tostring(why))
+      r.complain("bridge: " .. tostring(why))
       return FAILED
     end
-    session = made
+    id = made
   end
-  local id: string = session
+  local session: string = id
   local here = cwd(r)
-  local s = Bridge.new(id)
+  local s = Bridge.new(session)
+  local transcript = Bridge.transcript(r.io.env, here, session)
+  local history = if transcript ~= nil then (Fs.read(transcript)) else nil end
+  if history ~= nil then Bridge.load_history(s, history) end
   -- How the person answered each ask is kept beside cosmic's other data, as Claude Code's transcript has no record
   -- of it, so a resumed chat shows it again.
   local asked_path: string? = nil
-  local base, _ = Fs.data_dir("cosmic", { environment = r.environment })
-  if base ~= nil then
-    local made, _ = Fs.mkdirs(base .. "/agent/claude", 0x1c0)
-    if made then asked_path = base .. "/agent/claude/" .. id .. ".asked.jsonl" end
+  local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
+  if data ~= nil then
+    local made, _ = Fs.mkdirs(data .. "/agent/claude", 0x1c0)
+    if made then asked_path = data .. "/agent/claude/" .. session .. ".asked.jsonl" end
   end
-  if resuming ~= nil and asked_path ~= nil then
-    local text = Fs.read(asked_path)
-    if text ~= nil then Bridge.load_asked(s, text) end
+  local saved = if asked_path ~= nil and history ~= nil then (Fs.read(asked_path)) else nil end
+  if saved ~= nil then Bridge.load_asked(s, saved) end
+  local program = Base.tool_program()
+  local view = Session.herdr(r, { program, "agent", "bridge", "--resume", session })
+  if view == nil then
+    r.complain("bridge: no herdr terminal")
+    return FAILED
   end
-  if resuming ~= nil then
-    local path = Bridge.transcript(r.io.env, here, id)
-    local text = if path ~= nil then (Fs.read(path)) else nil end
-    if text ~= nil then
-      local messages, ats, dropped, title = Bridge.history(text)
-      for i, m in ipairs(messages) do
-        s.messages[#s.messages + 1] = m
-        s.ats[#s.ats + 1] = ats[i] or 0
-      end
-      s.dropped, s.title = dropped, title
-    end
-  end
-  local program = tool_program()
-  local terminal = r.io.env("HC_TERMINAL_ID")
-  local token = r.io.env("OSC7577_TOKEN")
-  local here_view: Herdr.Here? = nil
-  local function report(state: Herdr.State, msg?: string)
-    local _, _ = put(Herdr.status({ state = state, app = "cosmic", msg = msg }))
-  end
-  local function resume_me()
-    if token == nil or token == "" then return end
-    local _, _ = put(Herdr.resume(token, Proc.pid(), now_seconds(), { program, "agent", "bridge", "--resume", id }, here))
-  end
-  local function forget()
-    if token == nil or token == "" then return end
-    local _, _ = put(Herdr.forget(token, Proc.pid(), now_seconds()))
-  end
-  if terminal ~= nil and terminal ~= "" then
-    local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
-    local dir: string? = nil
-    if data ~= nil then
-      local made, _ = Fs.mkdirs(data .. "/agent/herdr", 0x1c0)
-      if made then dir = data .. "/agent/herdr" end
-    end
-    here_view = Herdr.open({ env = r.io.env, dir = dir, clock = Clock.monotonic_ns,
-      report = { status = report, resume = function(_n: integer) end, forget = forget },
-      write = function(path: string, text: string): boolean
-        local wrote, _ = Fs.write(path, text, 0x180)
-        return wrote == true
-      end })
-  end
+  local here_view: Herdr.Here = view
   local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
   local function show(now: boolean)
-    local v = here_view
-    if v == nil then return end
-    local state = if s.state == "blocked" then "working" else s.state end
-    v.show({ terminal = v.terminal, cwd = here, model = s.model, effort = got.values["--effort"], state = state,
-      error = s.error or s.note, live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages,
-      ats = s.ats, asked = s.asked, dropped = s.dropped, title = s.title, context = s.context, target = target, agent = "claude", ask = Bridge.ask_view(s),
+    here_view.show({ terminal = here_view.terminal, cwd = here, model = s.model, effort = got.values["--effort"],
+      state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
+      live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages, ats = s.ats, asked = s.asked,
+      dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),
       program = program }, now)
   end
   local reported = ""
@@ -609,34 +609,12 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       s.state == "working" then "working" elseif s.state == "error" then "error" else "idle" end
     if state ~= reported then
       reported = state
-      if here_view ~= nil then report(state, if state == "error" then s.error else nil end) end
+      here_view.report.status(state, if state == "error" then s.error else nil end)
     end
   end
-  local started, start_why = Child.start(Bridge.argv({ program = found, session = id, resume = resuming ~= nil,
-    model = got.values["--model"], effort = got.values["--effort"] }), { timeout_ns = Child.FOREVER, stdin = "stream",
-      stdout = "stream", cwd = here })
-  if started == nil then
-    r.complain("claude: " .. tostring(start_why))
-    return FAILED
-  end
-  local child = started
-  local function send(lines: {string})
-    for _, line in ipairs(lines) do
-      local _, _ = assert(child.stdin_stream):write(line .. "\n")
-    end
-    local path = asked_path
-    if path ~= nil and #s.unsaved > 0 then
-      local _, _ = Fs.append(path, table.concat(s.unsaved, "\n") .. "\n", 0x180)
-    end
-    s.unsaved = {}
-  end
-  if here_view ~= nil then
-    resume_me()
-    -- Bracketed paste: a prompt of several lines that hc send pastes comes as one.
-    local _, _ = put("\27[?2004h")
-  end
-  status()
-  show(true)
+  here_view.report.resume(0)
+  -- Bracketed paste: a prompt of several lines that hc send pastes comes as one.
+  local _, _ = put("\27[?2004h")
   local tty = Proc.is_tty(Fs.stdin)
   local function stty(mode: string)
     local program_stty, _ = Proc.find("stty")
@@ -645,105 +623,183 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     local _, _ = Child.run({ program_stty, mode }, { timeout_ns = Clock.seconds(5), process_group = false })
   end
   stty("-icanon")
-  local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
-  local ended = false
-  Poll.run(function()
-    -- Ctrl-C (and `hc interrupt`) stops the turn, not cosmic. A caught signal stays on its guard, failing each read
-    -- of the child's streams, so each is taken on a guard of its own, closed once it has one.
-    local guard: Signal.Guard? = (Signal.guard())
-    local signals = Poll.spawn(function()
-      while not ended do
-        local g = guard
-        if g == nil then break end
-        local signal, _ = g:wait(Clock.seconds(1))
-        if signal ~= nil then
-          local _, _ = g:release()
-          guard = (Signal.guard())
-          if signal == 15 then
-            ended = true
-            local stdin = child.stdin_stream
-            if stdin ~= nil then local _, _ = stdin:close() end
-          else
-            send(Bridge.typed(s, "/stop"))
-          end
+  status()
+  show(true)
+  -- The terminal reads a byte at a time (stty -icanon), so Esc, which herdr's stop key (`hc interrupt`) presses,
+  -- comes at once; a line comes at its Enter, a bracketed paste's marks begin with Esc [. `next_input` waits for the
+  -- next: a line (paste joined), "\27" for a lone Esc, or nil at the end of input; `still` says whether to go on.
+  local held = ""
+  local pasting: mut {string} = {}
+  local function next_input(still: function(): boolean): string?
+    while true do
+      while held ~= "" do
+        if held:sub(1, 1) == "\27" and held:sub(2, 2) ~= "[" then
+          held = held:sub(2)
+          return "\27"
         end
+        local nl = held:find("\n", 1, true)
+        if nl == nil then break end
+        local typed = held:sub(1, nl - 1):gsub("\r$", "")
+        held = held:sub(nl + 1)
+        local line = Herdr.joined(pasting, typed)
+        if line ~= nil and not line:match("^%s*$") then return line end
       end
-    end)
-    local pump = Poll.spawn(function()
-      local lines = Stream.lines(assert(child.stdout_stream), MAX_LINE)
-      while true do
-        local line, why = lines:read()
-        if line == false then break end
-        if line == nil then
-          if why.kind ~= "cancelled" then break end
-          local _, _ = Clock.sleep(Clock.seconds(1) // 50)
-        else
-          local back, changed = Bridge.take(s, line)
-          send(back)
-          status()
-          if changed ~= "" then show(changed ~= "live") end
-        end
-      end
-      ended = true
-    end)
-    if first ~= nil then
-      send(Bridge.typed(s, first))
-      status()
-      show(true)
-    end
-    local pasting: mut {string} = {}
-    -- The terminal reads a byte at a time (stty -icanon), so Esc, which herdr's stop key (`hc interrupt`) presses,
-    -- comes at once and stops the turn; a line comes at its Enter, a bracketed paste's marks begin with Esc [.
-    local held = ""
-    local function take_line(typed: string): boolean
-      local line = Herdr.joined(pasting, typed)
-      if line == "/exit" then return false end
-      if line ~= nil and not line:match("^%s*$") then
-        send(Bridge.typed(s, line))
-        status()
-        show(true)
-      end
-      return true
-    end
-    while not ended do
+      if not still() then return "" end
       local ready, _ = Poll.readable(Fs.stdin, Clock.seconds(1) // 4)
       if ready then
         local chunk, _ = Fs.take(Fs.stdin, 4096)
-        if chunk == nil or chunk == "" then break end
+        if chunk == nil or chunk == "" then return nil end
         held = held .. chunk
-        local going = true
-        while going and held ~= "" do
-          if held:sub(1, 1) == "\27" and held:sub(2, 2) ~= "[" then
-            held = held:sub(2)
-            send(Bridge.typed(s, "/stop"))
-          else
-            local nl = held:find("\n", 1, true)
-            if nl == nil then break end
-            local typed = held:sub(1, nl - 1):gsub("\r$", "")
-            held = held:sub(nl + 1)
-            going = take_line(typed)
-          end
-        end
-        if not going then break end
       end
     end
-    ended = true
-    local stdin = child.stdin_stream
-    if stdin ~= nil then local _, _ = stdin:close() end
-    local _, _ = pump:join()
-    local _, _ = signals:join()
-    local g = guard
-    if g ~= nil then local _, _ = g:release() end
-  end)
-  local _, _ = child:wait()
-  stty("icanon")
-  if here_view ~= nil then
-    forget()
-    s.state = "ended"
-    status()
-    local _, _ = put("\27[?2004l")
-    show(true)
   end
+  local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
+  -- Only the person ends the chat for good (/exit, or the end of what they type): then herdr forgets it. A signal
+  -- ends it for herdr to start again. Claude Code failing leaves the chat open, saying why; the next line starts
+  -- Claude Code again, the line its first prompt.
+  local by_person = false
+  local signalled = false
+  while true do
+    local resume = history ~= nil or Bridge.transcript(r.io.env, here, session) ~= nil
+    local started, start_why = Child.start(Bridge.argv({ program = found, session = session, resume = resume,
+      model = got.values["--model"], effort = got.values["--effort"] }), { timeout_ns = Child.FOREVER,
+        stdin = "stream", stdout = "stream", stderr = "stream", cwd = here })
+    local failed: string? = if started == nil then "starting Claude Code: " .. tostring(start_why) else nil end
+    if started ~= nil then
+      local child = started
+      local ended = false
+      local stderr: mut {string} = {}
+      local function send(lines: {string})
+        local stdin = child.stdin_stream
+        if ended or stdin == nil then return end
+        for _, line in ipairs(lines) do
+          local _, _ = stdin:write(line .. "\n")
+        end
+        local path = asked_path
+        if path ~= nil and s.asked_changed then
+          s.asked_changed = false
+          local _, _ = Fs.write(path, Bridge.asked_text(s), 0x180)
+        end
+      end
+      Poll.run(function()
+        -- Ctrl-C (and `hc interrupt`) stops the turn, not cosmic. A caught signal stays on its guard, failing each
+        -- read of the child's streams, so each is taken on a guard of its own, closed once it has one.
+        local guard: Signal.Guard? = (Signal.guard())
+        local signals = Poll.spawn(function()
+          while not ended do
+            local g = guard
+            if g == nil then break end
+            local signal, _ = g:wait(Clock.seconds(1))
+            if signal ~= nil then
+              local _, _ = g:release()
+              guard = (Signal.guard())
+              if signal == 15 then
+                signalled = true
+                ended = true
+                local stdin = child.stdin_stream
+                if stdin ~= nil then local _, _ = stdin:close() end
+              else
+                send(Bridge.typed(s, "/stop"))
+              end
+            end
+          end
+        end)
+        local errors = Poll.spawn(function()
+          local lines = Stream.lines(assert(child.stderr_stream), MAX_LINE)
+          while true do
+            local line, why = lines:read()
+            if line == false then break end
+            if line == nil then
+              if why.kind ~= "cancelled" then break end
+              local _, _ = Clock.sleep(Clock.seconds(1) // 50)
+            else
+              stderr[#stderr + 1] = line
+              if #stderr > MOST_STDERR then table.remove(stderr, 1) end
+            end
+          end
+        end)
+        local pump = Poll.spawn(function()
+          local lines = Stream.lines(assert(child.stdout_stream), MAX_LINE)
+          while true do
+            local line, why = lines:read()
+            if line == false then break end
+            if line == nil then
+              if why.kind ~= "cancelled" then
+                failed = "reading Claude Code: " .. tostring(why)
+                break
+              end
+              local _, _ = Clock.sleep(Clock.seconds(1) // 50)
+            else
+              local back, changed = Bridge.take(s, line)
+              send(back)
+              status()
+              if changed ~= "" then show(changed ~= "live") end
+            end
+          end
+          ended = true
+        end)
+        local prompt = first
+        first = nil
+        if prompt ~= nil then
+          send(Bridge.typed(s, prompt))
+          status()
+          show(true)
+        end
+        while not ended do
+          local input = next_input(function(): boolean return not ended end)
+          if input == nil or input == "/exit" then
+            by_person = true
+            break
+          elseif input == "\27" then
+            send(Bridge.typed(s, "/stop"))
+          elseif input ~= "" then
+            send(Bridge.typed(s, input))
+            status()
+            show(true)
+          end
+        end
+        ended = true
+        local stdin = child.stdin_stream
+        if stdin ~= nil then local _, _ = stdin:close() end
+        local _, _ = pump:join()
+        local _, _ = errors:join()
+        local _, _ = signals:join()
+        local g = guard
+        if g ~= nil then local _, _ = g:release() end
+      end)
+      local result, _ = child:wait()
+      if not by_person and not signalled and failed == nil and (result == nil or not result.ok) then
+        local how = if result == nil then "ended" elseif result.signal ~= nil then "ended by signal " ..
+          tostring(result.signal) else "exited " .. tostring(result.code) end
+        failed = "Claude Code " .. how .. (if #stderr > 0 then ": " .. table.concat(stderr, "\n") else "" end)
+      end
+    end
+    local why = failed
+    if by_person or signalled or why == nil then break end
+    s.state, s.error, s.note = "error", why, "type to start Claude Code again"
+    s.asks, s.turns, s.stopping, s.live = {}, 0, false, {}
+    status()
+    show(true)
+    local again: string? = nil
+    Poll.run(function()
+      repeat
+        again = next_input(function(): boolean return true end)
+      until again ~= "\27"
+    end)
+    local line = again
+    if line == nil or line == "/exit" then
+      by_person = true
+      break
+    end
+    first = line
+    s.error, s.note = nil, nil
+  end
+  stty("icanon")
+  local _, _ = put("\27[?2004l")
+  if by_person then here_view.report.forget() end
+  s.state = "ended"
+  status()
+  show(true)
   return OK
 end
 

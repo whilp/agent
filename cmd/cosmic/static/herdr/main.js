@@ -47,7 +47,8 @@ const PERF_EVERY_MS = 10000;
 const MOST_ROWS = 8;
 // Before any chat, when no view says what the line offers: starting one is all it can do (Herdr.FUNCTIONS[1]).
 const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" },
-  { call: "/tabs", act: "tabs", about: "list the tabs of this space" }, { call: "/spaces", act: "spaces", about: "list the spaces" }];
+  { call: "/tabs", act: "tabs", about: "list the tabs of this space" }, { call: "/spaces", act: "spaces", about: "list the spaces" },
+  { call: "/claude", act: "new", argv: ["cosmic", "agent", "bridge"], about: "start a Claude Code chat (bridge mode); the rest of the line is its first prompt" }];
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -278,13 +279,15 @@ export default class Cosmic extends View {
   }
 
   // Follows the views on another machine, where watchFolder cannot: its cosmic answers when one changed (or after
-  // 50 s), naming the files, and those are read with readTextFile there. The first answer gives the folder.
+  // 50 s), naming the files, and those are read with readTextFile there. The first answer gives the folder. Where
+  // cosmic there cannot answer (missing, or too old for `herdr wait`), it asks again every 5 s.
   poll(on, cx) {
     if (this.polling.has(on)) return;
     this.polling.add(on);
     cx.spawn(async (cx) => {
       let since = null;
-      while (!this.closed) {
+      // It ends once no chat is left on that machine; a new one starts it again.
+      while (!this.closed && agents().some((a) => machineOf(a.address) === on)) {
         let r = null;
         try {
           const args = ["agent", "herdr", "wait", ...(since === null ? [] : ["--since", String(since)])];
@@ -305,6 +308,8 @@ export default class Cosmic extends View {
         if (changed.length > 0) await this.reload(changed);
         if (changed.length + streamed.length > 0) cx.notify();
       }
+      this.polling.delete(on);
+      delete this.dirs[on];
     });
   }
 
@@ -813,6 +818,7 @@ export default class Cosmic extends View {
     if (live?.parts?.length) rows.push([turn, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
     if (live?.holding) rows.push([turn, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
     if (v.state === "error" && v.error) rows.push([turn, div().text_size(14).text_color(t.blocked).child(v.error)]);
+    if (v.note) rows.push([turn, this.small(t, v.note)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v, live);
     // Hovering any row of a turn shows its time and Copy lines; leaving the log hides them.
@@ -839,9 +845,10 @@ export default class Cosmic extends View {
   // its end. The last child is an empty mark, so revealing it shows the end of a row taller than the log.
   follow_tail(terminal, v, live) {
     const was = this.shown;
-    const seen = { terminal, updated: v.updated, live: live?.seq ?? 0, ask: v.ask?.n ?? 0 };
+    // perf.seq counts the views written; updated is whole seconds, so two views in a second would look the same.
+    const seen = { terminal, seq: v.perf?.seq ?? v.updated, live: live?.seq ?? 0, ask: v.ask?.n ?? 0 };
     this.shown = seen;
-    if (was.terminal === seen.terminal && was.updated === seen.updated && was.live === seen.live) return;
+    if (was.terminal === seen.terminal && was.seq === seen.seq && was.live === seen.live) return;
     const o = this.scroll.offset();
     const at_end = o.y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
     // An ask grows the line's box, so the log shrinks under it: show the end, the run it asks about.

@@ -573,8 +573,9 @@ function Session.ask(r: Run, got: Flags.Parsed): integer
 end
 
 --- The chat's herdr terminal ([`Herdr.open`]): nil outside herdr. It reports to the terminal on standard output, and
---- writes its view beside sessions.db, in `<data>/agent/herdr/`, where the held session may write.
-function Session.herdr(r: Run): Herdr.Here?
+--- writes its view beside sessions.db, in `<data>/agent/herdr/`, where the held session may write. `again` is the
+--- command line resume starts, where it is not `chat --session <id>` (bridge mode's).
+function Session.herdr(r: Run, again?: {string}): Herdr.Here?
   local terminal = r.io.env("HC_TERMINAL_ID")
   if terminal == nil or terminal == "" then return nil end
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
@@ -596,7 +597,7 @@ function Session.herdr(r: Run): Herdr.Here?
   else
     local program, _ = Proc.executable()
     report = Herdr.direct({ put = function(text: string) local _, _ = put(text) end, token = r.io.env("OSC7577_TOKEN"),
-      pid = Proc.pid(), program = program or "cosmic", cwd = cwd(r) })
+      pid = Proc.pid(), program = program or "cosmic", cwd = cwd(r), again = again })
   end
   return Herdr.open({ env = r.io.env, report = report, dir = dir, clock = Clock.monotonic_ns,
     log = function(line: string)
@@ -674,7 +675,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       here.show({ terminal = here.terminal, session = s.id, cwd = here_cwd, model = s.model, effort = s.effort,
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
-        messages = s.messages, ats = ats, context = context, target = target }, now)
+        messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program() }, now)
     end
     local on: function(event: Agent.Event) = events
     if here ~= nil then

@@ -107,7 +107,6 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Held = require("cmd.cosmic.agent.held")
 local Herdr = require("cmd.cosmic.agent.herdr")
-local Proc = require("cosmic.proc")
 local Rpc = require("cmd.cosmic.agent.rpc")
 local ServeCli = require("cmd.cosmic.agent.serve")
 local Session = require("cmd.cosmic.agent.session")
@@ -153,9 +152,7 @@ local function herdr_install(r: Run, quiet: boolean): integer
   local found, _ = carried:get("main.js")
   local source = if found ~= nil then carried else Assets.directory("cmd/cosmic/static/herdr") end
   local views = data .. "/agent/herdr"
-  -- New chats start the tool by name where PATH finds it, so an update in place is the one they start.
-  local on_path, _ = Proc.find("cosmic")
-  local program = if on_path ~= nil then "cosmic" else (Proc.executable()) or "cosmic" end
+  local program = Base.tool_program()
   local files, why = Herdr.kit(source, views, program)
   if files == nil then
     r.complain("herdr: the kit: " .. why)
@@ -224,6 +221,7 @@ local function herdr(r: Run, got: Flags.Parsed): integer
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
+  -- claude: bridge's first name, which herdr may still start again; TODO remove with it in help/agent.tl.
   herdr = herdr, bridge = Bridge.chat, claude = Bridge.chat, ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker,
 }

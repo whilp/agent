@@ -1,4 +1,4 @@
---- cmd.cosmic.agent.claude: the stream-json lines Claude Code writes, as cosmic takes them, and what the person types,
+--- cmd.cosmic.agent.bridge: the stream-json lines Claude Code writes, as cosmic takes them, and what the person types,
 --- as cosmic answers Claude Code. The lines are the shapes Claude Code 2.1.337 wrote in print mode.
 
 local Bridge = require("cmd.cosmic.agent.bridge")
@@ -52,9 +52,17 @@ local function test_usage_fills_the_context_and_a_result_ends_the_turn()
       cache_creation_input_tokens = 0 } } } }))
   assert(s.context == 4200 and s.model == "claude-haiku-5-5")
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false, total_cost_usd = 0.5 }))
-  assert(s.state == "idle" and s.cost == 0.5)
+  assert(s.state == "idle" and s.turns == 0)
+  local _ = Bridge.typed(s, "again")
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "error_during_execution", is_error = true }))
   assert(s.state == "error" and s.error == "error_during_execution")
+  -- A prompt sent during a turn is queued: the chat stays working until its turn ends too.
+  local _ = Bridge.typed(s, "one")
+  local _ = Bridge.typed(s, "two")
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false }))
+  assert(s.state == "working" and s.turns == 1)
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false }))
+  assert(s.state == "idle" and s.turns == 0)
 end
 
 local function test_a_permission_waits_and_the_person_answers_it()
@@ -102,10 +110,15 @@ local function test_a_line_typed_while_an_ask_waits_answers_it()
   -- The answer is kept, by the tool call's id, and waits to be saved; a resumed chat takes it back.
   local kept = Json.object_of(s.asked["toolu_1"]) or {}
   assert(kept["answer"] == "denied" and kept["said"] == "use make clean" and kept["at"] == 50)
-  assert(#s.unsaved == 1)
+  assert(s.asked_changed)
   local back = Bridge.new(ID)
-  Bridge.load_asked(back, table.concat(s.unsaved, "\n"))
+  Bridge.load_asked(back, Bridge.asked_text(s))
   assert((Json.object_of(back.asked["toolu_1"]) or {})["said"] == "use make clean")
+  -- Once the chat holds messages, only answers to their asks are taken back.
+  local held = Bridge.new(ID)
+  held.messages = { { role = "assistant", content = { { type = "tool_use", id = "toolu_2", name = "Bash", input = Json.array() } } } }
+  Bridge.load_asked(held, Bridge.asked_text(s))
+  assert(held.asked["toolu_1"] == nil)
   local denied = Json.object_of((Json.object_of(decoded(out[1])["response"]) or {})["response"]) or {}
   assert(#out == 1 and #s.asks == 0 and #s.messages == 0)
   assert(denied["behavior"] == "deny" and denied["message"] == "The person denied this: use make clean")
@@ -117,6 +130,11 @@ local function test_a_line_typed_while_an_ask_waits_answers_it()
   assert((Json.object_of((Json.object_of(answered["updatedInput"]) or {})["answers"]) or {})["Which?"] == "green")
   -- With nothing waiting, a line is a prompt again.
   assert(decoded(Bridge.typed(s, "hello")[1])["type"] == "user")
+  -- A line starting with a slash Claude Code knows (or a path) answers a waiting ask too.
+  local _, _ = Bridge.take(s, line({ type = "control_request", request_id = "c", request = { subtype = "can_use_tool",
+    tool_name = "Bash", input = { command = "ls /usr" }, tool_use_id = "toolu_3" } }))
+  local slashed = Json.object_of((Json.object_of(decoded(Bridge.typed(s, "/usr is wrong")[1])["response"]) or {})["response"]) or {}
+  assert(slashed["behavior"] == "deny" and #s.asks == 0)
 end
 
 local function test_stop_interrupts_and_other_requests_are_refused()
@@ -144,8 +162,9 @@ local function test_the_transcript_gives_the_conversation_back()
     line({ type = "assistant", isSidechain = true, message = { id = "m9", role = "assistant", content = "inner" } }),
     line({ type = "user", message = { role = "user", content = { { type = "tool_result", tool_use_id = "t1", content = "a" } } } }),
   }, "\n")
-  local messages, ats = Bridge.history(text)
-  assert(#messages == 3 and #ats == 3, tostring(#messages))
+  local s = Bridge.new(ID)
+  Bridge.load_history(s, text)
+  assert(#s.messages == 3 and #s.ats == 3, tostring(#s.messages))
 end
 
 local function test_a_long_chat_holds_only_the_newest_messages()
