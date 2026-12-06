@@ -115,9 +115,9 @@ do
       own[#own + 1] = { call = f.call, about = f.about }
     end
   end
-  own[#own + 1] = { call = "/later", about = "send the rest of the line once the turn ends" }
-  own[#own + 1] = { call = "/more", about = "show the last run whole: its code and what it printed" }
-  own[#own + 1] = { call = "/help", about = "list these functions and the keys" }
+  own[#own + 1] = { call = "/later", about = "Send the rest of the line once the turn ends" }
+  own[#own + 1] = { call = "/more", about = "Show the last run whole: its code and what it printed" }
+  own[#own + 1] = { call = "/help", about = "List these functions and the keys" }
   Term.FUNCTIONS = own
 end
 

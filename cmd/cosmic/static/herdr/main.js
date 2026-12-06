@@ -57,7 +57,7 @@ const PERF_EVERY_MS = 10000;
 const MOST_ROWS = 8;
 // Before any chat, where no view says what the line offers and the layout names nothing (a layout copied by hand):
 // starting one is all it can do. The layout carries cosmic's list (Herdr.functions).
-const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" }];
+const START = [{ call: "/new", act: "new", about: "Start a chat; the rest of the line is its first prompt", word: "may" }];
 
 // A name as one word of the line: "Claude Code" -> "claude-code".
 const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -927,6 +927,10 @@ export default class Cosmic extends View {
     } else if (row.herdr && !row.herdr.args.some((a) => a.required)) {
       this.setLine("");
       run(row.herdr.name, {});
+    } else if (row.act && row.word !== "must") {
+      // A function that needs no words runs at once, as herdr's own do: Enter on /ta runs /tabs.
+      this.setLine(row.call);
+      return this.submit(cx);
     } else {
       this.setLine(`${row.call} `);
       this.line.focus();

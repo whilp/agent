@@ -159,6 +159,13 @@ person had typed it.
         "about": {
           "type": "string"
         },
+        "word": {
+          "description": "Whether words follow the call: must (Enter on the bare call waits for them), may, or none where absent (Enter on its row runs it).",
+          "enum": [
+            "may",
+            "must"
+          ]
+        },
         "argv": {
           "$ref": "#/$defs/argv"
         },
@@ -861,7 +868,8 @@ A chat's view, its state idle:
     {
       "call": "/new",
       "act": "new",
-      "about": "start a chat; the rest of the line is its first prompt"
+      "about": "Start a chat; the rest of the line is its first prompt",
+      "word": "may"
     },
     {
       "call": "/help",
@@ -1084,7 +1092,8 @@ The layout's props:
     {
       "call": "/new",
       "act": "new",
-      "about": "start a chat; the rest of the line is its first prompt"
+      "about": "Start a chat; the rest of the line is its first prompt",
+      "word": "may"
     }
   ]
 }

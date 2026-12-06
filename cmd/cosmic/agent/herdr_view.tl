@@ -61,6 +61,9 @@ local record HerdrView
     call: string
     act: string
     about: string
+    --- Whether words follow the call: "must" (Enter on the bare call waits for them), "may", or nil for none
+    --- (Enter on a row runs it).
+    word?: string
   end
 
   --- The line's functions, in the order the mod lists them.
@@ -73,18 +76,18 @@ local record HerdrView
 end
 
 HerdrView.FUNCTIONS = {
-  { call = "/new", act = "new", about = "start a chat; the rest of the line is its first prompt" },
-  { call = "/go", act = "go", about = "show another chat: /go 2" },
-  { call = "/tabs", act = "tabs", about = "list the tabs of this space" },
-  { call = "/spaces", act = "spaces", about = "list the spaces" },
-  { call = "/run", act = "run", about = "start another agent in a new tab: /run codex" },
-  { call = "/rename", act = "rename", about = "name this tab: /rename fix login" },
-  { call = "/close", act = "close", about = "close this tab and end its terminals" },
-  { call = "/stop", act = "stop", about = "stop the turn (Esc does too)" },
-  { call = "/exit", act = "send", about = "end this chat" },
-  { call = "/theme", act = "theme", about = "use another theme: /theme atom-one-dark" },
-  { call = "/zoom", act = "zoom", about = "make everything bigger or smaller: /zoom in, out or reset" },
-  { call = "/settings", act = "settings", about = "open herdr's Settings window" },
+  { call = "/new", act = "new", about = "Start a chat; the rest of the line is its first prompt", word = "may" },
+  { call = "/go", act = "go", about = "Show another chat: /go 2", word = "must" },
+  { call = "/tabs", act = "tabs", about = "List the tabs of this space" },
+  { call = "/spaces", act = "spaces", about = "List the spaces" },
+  { call = "/run", act = "run", about = "Start another agent in a new tab: /run codex", word = "must" },
+  { call = "/rename", act = "rename", about = "Name this tab: /rename fix login", word = "must" },
+  { call = "/close", act = "close", about = "Close this tab and end its terminals" },
+  { call = "/stop", act = "stop", about = "Stop the turn (Esc does too)" },
+  { call = "/exit", act = "send", about = "End this chat" },
+  { call = "/theme", act = "theme", about = "Use another theme: /theme atom-one-dark", word = "must" },
+  { call = "/zoom", act = "zoom", about = "Make everything bigger or smaller: /zoom in, out or reset", word = "must" },
+  { call = "/settings", act = "settings", about = "Open herdr's Settings window" },
 }
 HerdrView.HELP_ROLE = "herdr-help"
 HerdrView.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
@@ -105,29 +108,37 @@ end
 
 --- The answers to an ask, as functions ([`HerdrView.view`] lists them while one waits).
 local ASK_FUNCTIONS <const>: {HerdrView.Function} = {
-  { call = "/allow", act = "send", about = "allow the ask (or ask N)" },
-  { call = "/always", act = "send", about = "allow it, and keep the rule Claude Code suggests" },
-  { call = "/deny", act = "send", about = "deny it; words after say why" },
-  { call = "/answer", act = "send", about = "answer a question: the ask's number, then an option" },
+  { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },
+  { call = "/always", act = "send", about = "Allow it, and keep the rule Claude Code suggests" },
+  { call = "/deny", act = "send", about = "Deny it; words after say why", word = "may" },
+  { call = "/answer", act = "send", about = "Answer a question: the ask's number, then an option", word = "must" },
 }
+
+--- Function `f` as the mod takes it.
+local function function_json(f: HerdrView.Function): Json.Value
+  local out: mut {string: Json.Value} = { call = f.call, act = f.act, about = f.about }
+  local word = f.word
+  if word ~= nil then out["word"] = word end
+  return out
+end
 
 --- The line's functions as the mod takes them: [`HerdrView.FUNCTIONS`], and /claude, which starts bridge mode with
 --- `program`, and the answers to an ask where `asking`.
 function HerdrView.functions(program: string, asking?: boolean): Json.Value
   local out: mut {Json.Value} = {}
   for _, f in ipairs(HerdrView.FUNCTIONS) do
-    out[#out + 1] = { call = f.call, act = f.act, about = f.about }
+    out[#out + 1] = function_json(f)
   end
   out[#out + 1] = { call = "/help", act = "help",
-    about = "ask a new chat about cosmic and herdr; the rest of the line is your question",
+    about = "Ask a new chat about cosmic and herdr; the rest of the line is your question", word = "may",
     argv = Json.array({ program, "agent", "chat", "--new", "--role", HerdrView.HELP_ROLE }), first = HerdrView.HELP_FIRST }
   out[#out + 1] = { call = "/claude", act = "new",
-    about = "start a Claude Code chat (bridge mode); the rest of the line is its first prompt",
+    about = "Start a Claude Code chat (bridge mode); the rest of the line is its first prompt", word = "may",
     argv = Json.array({ program, "agent", "bridge" }) }
   -- While an ask waits, its answers are functions too, so "/" lists them and a picked row never runs another.
   if asking == true then
     for _, f in ipairs(ASK_FUNCTIONS) do
-      out[#out + 1] = { call = f.call, act = f.act, about = f.about }
+      out[#out + 1] = function_json(f)
     end
   end
   return Json.array(out)
