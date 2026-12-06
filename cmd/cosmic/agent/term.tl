@@ -102,6 +102,14 @@ local record Term
     mut sky?: Sky
     --- When a shooting star began to cross the live area ([`Term.comet`]); nil for none.
     mut comet?: integer
+    --- The functions a Tab listed, and the one the next Tab puts in the line, while the line is still what the
+    --- last Tab left (`shown`): Tab after Tab goes through them, and wraps at the end.
+    mut cycle?: Cycle
+  end
+  record Cycle
+    fits: {Function}
+    mut at: integer
+    mut shown: string
   end
 
   --- The functions the terminal's line offers: the chat's own from the mod's list, and /later, /more and /help.
@@ -622,7 +630,7 @@ function Term.help(c: Term.Chat)
     lines[#lines + 1] = sgr(c.io.color, BOLD, f.call, NORMAL) .. string.rep(" ", wide - #f.call + 2) ..
       sgr(c.io.color, DIM, f.about, NORMAL)
   end
-  lines[#lines + 1] = sgr(c.io.color, DIM, "Enter sends · Alt-Enter or \\ Enter: new line · ↑↓ history · Tab completes" ..
+  lines[#lines + 1] = sgr(c.io.color, DIM, "Enter sends · Alt-Enter or \\ Enter: new line · ↑↓ history · Tab completes, again goes through them" ..
       " · Esc clears, then stops the turn · Ctrl-D ends", NORMAL)
   Term.print(c, lines)
 end
@@ -630,6 +638,15 @@ end
 --- Completes the function the line begins: one that fits takes its place, several print.
 local function complete(c: Term.Chat)
   local text = c.line.text
+  local cycle = c.cycle
+  if cycle ~= nil and cycle.shown == text then
+    cycle.at = cycle.at % #cycle.fits + 1
+    cycle.shown = cycle.fits[cycle.at]!.call
+    LineEdit.set(c.line, cycle.shown)
+    Term.draw(c)
+    return
+  end
+  c.cycle = nil
   if text:match("^/%S*$") == nil then return end
   local fits: mut {Term.Function} = {}
   for _, f in ipairs(c.functions) do
@@ -656,6 +673,7 @@ local function complete(c: Term.Chat)
     lines[#lines + 1] = sgr(c.io.color, DIM, f.call .. "  " .. f.about, NORMAL)
   end
   Term.print(c, lines)
+  c.cycle = { fits = fits, at = 0, shown = text }
 end
 
 --- Reads what is typed, waiting at most `ns` for it, edits the line by it and draws it: the lines sent (each printed

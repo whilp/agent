@@ -116,6 +116,26 @@ local function test_tab_completes_before_the_keys_after_it()
   assert(#got == 1 and got[1] == "/exit ", got[1])
 end
 
+local function test_tab_after_tab_goes_through_the_functions_that_fit()
+  -- /l fits /later and /login: the first Tab lists them, each next one puts the next in the line, then wraps.
+  local c, f = chat({ "/l\t" })
+  local function tab()
+    f.typed[#f.typed + 1] = "\t"
+    local _ = Term.read(c, 0)
+  end
+  local _ = Term.read(c, 0)
+  local fits = c.cycle!.fits
+  assert(#fits >= 2 and c.line.text == "/l", c.line.text)
+  tab()
+  assert(c.line.text == fits[1]!.call, c.line.text)
+  tab()
+  assert(c.line.text == fits[2]!.call, c.line.text)
+  for _ = 3, #fits + 1 do
+    tab()
+  end
+  assert(c.line.text == fits[1]!.call, c.line.text)
+end
+
 local function test_ctrl_d_on_an_empty_line_ends()
   local c, _ = chat({ "\4" })
   assert(Term.read(c, 0) == nil)
