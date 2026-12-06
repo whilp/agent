@@ -3,6 +3,8 @@
 
 local Assets = require("cosmic.web.assets")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local Entries = require("cmd.cosmic.agent.herdr_entries")
+local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 
 -- herdr-core's own test vectors (crates/herdr-core/src/resume/protocol.rs), so a report here is one it takes.
@@ -34,7 +36,7 @@ local function test_the_app_home_is_herdr_apps()
   assert(Herdr.app_home(env_of({ HOME = "/h", XDG_CONFIG_HOME = "/x" })) == "/x/herdr-app")
   assert(Herdr.app_home(env_of({ HOME = "/h", HERDR_APP_HOME = "/a" })) == "/a")
   assert(Herdr.app_home(env_of({})) == nil)
-  assert(Herdr.file_name("vps/t7") == "vps_t7.json")
+  assert(HerdrView.file_name("vps/t7") == "vps_t7.json")
 end
 
 local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
@@ -49,7 +51,7 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
     }) },
     { role = "user", content = "[begin]" },
   }
-  local e = Herdr.entries(messages)
+  local e = Entries.entries(messages)
   assert(#e == 4, tostring(#e))
   local you, said, group, reply = Json.object_of(e[1]), Json.object_of(e[2]), Json.object_of(e[3]), Json.object_of(e[4])
   assert(group ~= nil and group["kind"] == "runs" and group["title"] == "Ran 1 action" and group["id"] == "g2.2" and
@@ -67,12 +69,12 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(run ~= nil and run["kind"] == "run" and run["summary"] == "print(1)" and run["status"] == "ran" and
       run["id"] == "2.2" and code ~= nil and code["lang"] == "lua" and code["text"] == "print(1)" and run["output"] == "1")
   assert(reply ~= nil and reply["kind"] == "said" and prose(reply) == "Done: **1**.")
-  local view = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
+  local view = Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
     messages = messages }, 9))))
   assert(view ~= nil and view["title"] == "list the files" and view["session"] == 3 and view["updated"] == 9)
   assert(view["error"] == nil and view["live"] == nil and view["context"] == nil)
   -- A "you" entry carries its message's time, and the view the context and its target.
-  local timed = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", cwd = "/src", state = "idle",
+  local timed = Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", cwd = "/src", state = "idle",
     messages = messages, ats = { 100, 0, 0, 0 }, context = 1200, target = 250000 }, 9))))
   local entries = if timed ~= nil then Json.array_of(timed["entries"]) else nil end
   local first = if entries ~= nil then Json.object_of(entries[1]) else nil end
@@ -80,7 +82,7 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local context = if timed ~= nil then Json.object_of(timed["context"]) else nil end
   assert(context ~= nil and context["label"] == "context 1% of 250k" and context["target"] == 250000 and
       context["share"] == 0.005, tostring(context and context["label"]))
-  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #Herdr.FUNCTIONS + 2)
+  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #HerdrView.FUNCTIONS + 2)
   -- What the session is about, for the lists: the person's last prompt.
   assert(timed["about"] == "list the files", tostring(timed["about"]))
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
@@ -88,7 +90,7 @@ end
 
 local function test_herdrs_note_about_a_helper_is_a_note()
   local messages: {Json.Value} = { { role = "user", content = "<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>" } }
-  local entries = Herdr.entries(messages)
+  local entries = Entries.entries(messages)
   local note = Json.object_of(entries[1]) or {}
   assert(note["kind"] == "note" and note["text"] == "t9 fixer exited (exit 0).", tostring(note["kind"]))
 end
@@ -97,7 +99,7 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
   local function use(id: string): Json.Value
     return { type = "tool_use", id = id, name = "run", input = { code = id } }
   end
-  local e = Herdr.entries({
+  local e = Entries.entries({
     { role = "assistant", content = Json.array({ use("a"), use("b") }) },
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = "no", is_error = true },
       { type = "tool_result", tool_use_id = "b", content = "ok" } }) },
@@ -113,7 +115,7 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
   assert(now["at"] == 170 and now["took"] == nil)
   assert(now["title"] == "Running 1 action" and now["took"] == nil, tostring(now["title"]))
   -- With no turn running, a call with no result was stopped: its process died.
-  local settled = Herdr.entries({ { role = "assistant", content = Json.array({ use("d") }) } }, nil, nil, nil, true)
+  local settled = Entries.entries({ { role = "assistant", content = Json.array({ use("d") }) } }, nil, nil, nil, true)
   local stopped = Json.object_of(settled[1]) or {}
   assert(stopped["title"] == "Ran 1 action" and stopped["note"] == "1 stopped", tostring(stopped["note"]))
 end
@@ -124,22 +126,22 @@ local function test_a_pasted_prompt_is_echoed_again_without_its_marks()
 end
 
 local function test_a_long_text_is_cut_and_a_view_names_its_chat()
-  local long = string.rep("y", Herdr.MOST_TEXT * 2)
-  local e = Herdr.entries({ { role = "user", content = long } })
+  local long = string.rep("y", Entries.MOST_TEXT * 2)
+  local e = Entries.entries({ { role = "user", content = long } })
   local you = Json.object_of(e[1]) or {}
   local part = Json.object_of((Json.array_of(you["parts"]) or {})[1]) or {}
-  assert(#(Json.string_of(part["text"]) or "") < Herdr.MOST_TEXT + 8 and you["id"] == "1")
-  local view = Json.object_of((Json.decode(Herdr.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
+  assert(#(Json.string_of(part["text"]) or "") < Entries.MOST_TEXT + 8 and you["id"] == "1")
+  local view = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
     messages = { { role = "user", content = Json.array({ { type = "text", text = "fix the build" } }) } } }, 1)))) or {}
   assert(view["title"] == "fix the build", tostring(view["title"]))
-  local unnamed = Json.object_of((Json.decode(Herdr.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
+  local unnamed = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
     messages = {} }, 1)))) or {}
   assert(unnamed["title"] == "#4" and unnamed["earlier"] == false)
 end
 
 local function test_a_long_output_is_cut()
-  local long = string.rep("é", Herdr.MOST_OUTPUT)
-  local e = Herdr.entries({
+  local long = string.rep("é", Entries.MOST_OUTPUT)
+  local e = Entries.entries({
     { role = "assistant", content = Json.array({ { type = "tool_use", id = "a", name = "run", input = { code = "x" } } }) },
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = long } }) },
   })
@@ -150,7 +152,7 @@ local function test_a_long_output_is_cut()
 end
 
 local function test_an_answered_ask_is_kept_on_its_run_and_its_words_follow_as_yours()
-  local e = Herdr.entries({
+  local e = Entries.entries({
     { role = "assistant", content = Json.array({ { type = "tool_use", id = "a", name = "Bash",
       input = { command = "rm -rf build", description = "Clear the build" } } }) },
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", is_error = true,
@@ -168,11 +170,11 @@ end
 
 local function test_a_wait_names_the_files_changed_at_or_after_its_since()
   local files = { ["t3.json"] = 20, ["t3.live.json"] = 10, ["t4.json"] = 5 }
-  local all = Herdr.changes("/d", files, 30)
+  local all = HerdrView.changes("/d", files, 30)
   assert(#(Json.array_of(all["changed"]) or {}) == 3 and all["dir"] == "/d" and all["now"] == 30)
-  local some = Json.array_of(Herdr.changes("/d", files, 30, 10)["changed"]) or {}
+  local some = Json.array_of(HerdrView.changes("/d", files, 30, 10)["changed"]) or {}
   assert(#some == 2 and some[1] == "t3.json" and some[2] == "t3.live.json")
-  assert(#(Json.array_of(Herdr.changes("/d", files, 30, 21)["changed"]) or {}) == 0)
+  assert(#(Json.array_of(HerdrView.changes("/d", files, 30, 21)["changed"]) or {}) == 0)
 end
 
 local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view()
@@ -193,7 +195,7 @@ local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view
   env = { HC_TERMINAL_ID = "t7" }
   local here = assert(Herdr.open(options()))
   assert(here.path == "/v/t7.json")
-  local view: Herdr.View = { terminal = "t7", cwd = "/", state = "working", messages = {} }
+  local view: HerdrView.View = { terminal = "t7", cwd = "/", state = "working", messages = {} }
   here.show(view)
   here.show(view)
   now = Herdr.EVERY_NS
@@ -229,7 +231,7 @@ local function test_streaming_words_go_to_the_live_file_and_a_view_empties_it()
   -- Once empty, later views leave it alone.
   here.show({ terminal = "t7", cwd = "/", state = "idle", messages = {} }, true)
   assert(#paths == 4)
-  local closed = Json.object_of((Json.decode(Herdr.live("a\n```sh\nls\n```\n", 2, 9)))) or {}
+  local closed = Json.object_of((Json.decode(HerdrView.live("a\n```sh\nls\n```\n", 2, 9)))) or {}
   assert(closed["holding"] == 0 and #(Json.array_of(closed["parts"]) or {}) == 2 and closed["seq"] == 2)
 end
 
@@ -368,16 +370,16 @@ local function test_markdown_parts_split_prose_from_fenced_code()
   local function at(parts: {Json.Value}, i: integer): {string: Json.Value}
     return Json.object_of(parts[i]) or {}
   end
-  local p = Herdr.parts("Look:\n```teal\nlocal x: integer = 1\n```\nThen ~~~\n~~~~\nraw ```\n~~~~\nend")
+  local p = Entries.parts("Look:\n```teal\nlocal x: integer = 1\n```\nThen ~~~\n~~~~\nraw ```\n~~~~\nend")
   assert(#p == 5, tostring(#p))
   assert(at(p, 1)["kind"] == "text" and at(p, 1)["text"] == "Look:")
   assert(at(p, 2)["kind"] == "code" and at(p, 2)["lang"] == "lua" and at(p, 2)["text"] == "local x: integer = 1")
   assert(at(p, 3)["text"] == "Then ~~~" and at(p, 4)["lang"] == "" and at(p, 4)["text"] == "raw ```" and at(p, 5)["text"] == "end")
   -- A fence left open runs to the end; prose alone is one part.
-  local open = Herdr.parts("a\n```sh\nls")
+  local open = Entries.parts("a\n```sh\nls")
   assert(#open == 2 and at(open, 2)["lang"] == "sh" and at(open, 2)["text"] == "ls" and at(open, 2)["open"] == true)
   assert(at(p, 2)["open"] == nil)
-  assert(#Herdr.parts("just **words**") == 1)
+  assert(#Entries.parts("just **words**") == 1)
 end
 
 local function test_a_bracketed_paste_is_one_prompt()
@@ -395,8 +397,8 @@ local function test_a_view_past_its_bytes_drops_the_oldest_entries()
   for i = 1, 30 do
     messages[i] = { role = "user", content = tostring(i) .. big }
   end
-  local text = Herdr.view({ terminal = "t", cwd = "/", state = "idle", messages = messages }, 1)
-  assert(#text <= Herdr.MOST_BYTES, tostring(#text))
+  local text = HerdrView.view({ terminal = "t", cwd = "/", state = "idle", messages = messages }, 1)
+  assert(#text <= HerdrView.MOST_BYTES, tostring(#text))
   local view = Json.object_of((Json.decode(text))) or {}
   local entries = Json.array_of(view["entries"]) or {}
   assert(view["earlier"] == true and #entries > 0 and #entries < 30)
@@ -423,10 +425,10 @@ local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   assert(argv[1] == "cosmic")
   -- The line's functions before any chat are cosmic's, /help (a chat of the help role) and /claude among them.
   local functions = Json.array_of(decoded["functions"]) or {}
-  assert(#functions == #Herdr.FUNCTIONS + 2 and (Json.object_of(functions[#functions]) or {})["call"] == "/claude")
+  assert(#functions == #HerdrView.FUNCTIONS + 2 and (Json.object_of(functions[#functions]) or {})["call"] == "/claude")
   local help = Json.object_of(functions[#functions - 1]) or {}
   local help_argv = Json.array_of(help["argv"]) or {}
-  assert(help["call"] == "/help" and help_argv[#help_argv] == Herdr.HELP_ROLE and help["first"] == Herdr.HELP_FIRST)
+  assert(help["call"] == "/help" and help_argv[#help_argv] == HerdrView.HELP_ROLE and help["first"] == HerdrView.HELP_FIRST)
   local missing, why = Herdr.kit(Assets.memory({}), "/v", "cosmic")
   assert(missing == nil and why:find("main.js", 1, true) ~= nil)
 end
@@ -434,7 +436,7 @@ end
 local function test_a_prompts_files_are_chips_not_pictures()
   local text = "[attached image /a/shot.png (PNG, 4 KB)]\n[attached text /a/n.md (1 KB)]\n<attached path=\"/a/n.md\">\n# x\n" ..
     "</attached>\nwhat is this?"
-  local e = Herdr.entries({ { role = "user", content = { { type = "text", text = text },
+  local e = Entries.entries({ { role = "user", content = { { type = "text", text = text },
     { type = "image", source = { type = "base64", media_type = "image/png", data = "AAAA" } } } } })
   assert(#e == 1)
   local you = assert(Json.object_of(e[1]))
@@ -444,28 +446,28 @@ local function test_a_prompts_files_are_chips_not_pictures()
   assert(assert(Json.object_of(files[2]))["kind"] == "text")
   local parts = assert(Json.array_of(you["parts"]))
   assert(#parts == 1 and assert(Json.object_of(parts[1]))["text"] == "what is this?")
-  assert(Herdr.named({ { role = "user", content = text } }) == "what is this?")
+  assert(Entries.named({ { role = "user", content = text } }) == "what is this?")
 end
 
 local function test_a_run_line_says_what_it_does_and_why_it_failed()
   local code = 'for _, f in ipairs(Host.find(".")) do print(f) end\nprint(Host.read_range("money.tl", 1, 40))\n' ..
-      'print(Host.read("nope.txt"))'
-  assert(Herdr.lua_summary(code) == "find ., read_range money.tl, read nope.txt")
-  assert(Herdr.lua_summary('Host.a("1") Host.b() Host.c("3") Host.d("4") Host.e("5")') == "a 1, b, c 3 and 2 more")
-  assert(Herdr.lua_summary("print(1)") == nil)
-  assert(Herdr.failure("catalog.tl\nError: run.tl:5: host: read: nope.txt: No such file or directory") ==
+    'print(Host.read("nope.txt"))'
+  assert(Entries.lua_summary(code) == "find ., read_range money.tl, read nope.txt")
+  assert(Entries.lua_summary('Host.a("1") Host.b() Host.c("3") Host.d("4") Host.e("5")') == "a 1, b, c 3 and 2 more")
+  assert(Entries.lua_summary("print(1)") == nil)
+  assert(Entries.failure("catalog.tl\nError: run.tl:5: host: read: nope.txt: No such file or directory") ==
       "read: nope.txt: No such file or directory")
-  assert(Herdr.failure("The checker refused the snippet, so it did not run:\nrun.tl:5:34: x") == "checker refused it")
-  assert(Herdr.failure("") == nil)
+  assert(Entries.failure("The checker refused the snippet, so it did not run:\nrun.tl:5:34: x") == "checker refused it")
+  assert(Entries.failure("") == nil)
 end
 
 local function test_an_error_is_one_sentence_with_the_rest_folded()
-  local said, detail = Herdr.error_sentence('HTTP 400: {"type":"error","error":{"type":"invalid_request_error",' ..
-    '"message":"adaptive thinking is not supported on this model"}}')
+  local said, detail = Entries.error_sentence('HTTP 400: {"type":"error","error":{"type":"invalid_request_error",' ..
+      '"message":"adaptive thinking is not supported on this model"}}')
   assert(said == "The API refused the request (HTTP 400): adaptive thinking is not supported on this model.", said)
   assert(detail ~= nil and detail:find("invalid_request_error", 1, true) ~= nil)
-  local plain, none = Herdr.error_sentence("stopped by the user")
+  local plain, none = Entries.error_sentence("stopped by the user")
   assert(plain == "Stopped by the user." and none == nil, plain)
-  local first, rest = Herdr.error_sentence("no key: set ANTHROPIC_API_KEY\nmore lines")
+  local first, rest = Entries.error_sentence("no key: set ANTHROPIC_API_KEY\nmore lines")
   assert(first == "No key: set ANTHROPIC_API_KEY." and rest ~= nil, first)
 end

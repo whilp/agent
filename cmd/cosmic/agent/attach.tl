@@ -269,23 +269,4 @@ function Attach.json(files: {Attach.File}): Json.Value
   return Json.array(out)
 end
 
---- What `cosmic agent herdr attach` prints for the `copies` [`stage`] made, `read` reading each: {paths, files},
---- `paths` the copies (the prompt's `[attach]` lines) and `files` each as the line's chip takes it, {path, kind =
---- "image", width, height, asset} where it is an image, else {path}.
-function Attach.staged(copies: {string}, read: Attach.Read): {string: Json.Value}
-  local files: mut {Json.Value} = {}
-  for _, copy in ipairs(copies) do
-    local head, _ = read(copy, 256 * 1024)
-    local w, h = Attach.dimensions(head or "")
-    local one: mut {string: Json.Value} = { path = copy }
-    local asset = Attach.asset(copy)
-    if w ~= nil and h ~= nil then
-      one["kind"], one["width"], one["height"] = "image", w, h
-      if asset ~= nil then one["asset"] = asset end
-    end
-    files[#files + 1] = one
-  end
-  return { paths = Json.array(copies), files = Json.array(files) }
-end
-
 return Attach

@@ -2,7 +2,7 @@
 --- as cosmic answers Claude Code. The lines are the shapes Claude Code 2.1.337 wrote in print mode.
 
 local Bridge = require("cmd.cosmic.agent.bridge")
-local Herdr = require("cmd.cosmic.agent.herdr")
+local Entries = require("cmd.cosmic.agent.herdr_entries")
 local Json = require("cosmic.json")
 
 local ID <const> = "2f1c0e7a-0000-4000-8000-000000000000"
@@ -228,7 +228,7 @@ end
 
 local function test_a_long_chat_holds_only_the_newest_messages()
   local s = Bridge.new(ID)
-  local keep = Herdr.MOST_MESSAGES
+  local keep = Entries.MOST_MESSAGES
   local _ = Bridge.typed(s, "fix the build", 1)
   local _, _ = Bridge.take(s, line({ type = "assistant", message = { id = "m1", role = "assistant", content = {
     { type = "tool_use", id = "toolu_old", name = "Bash", input = { command = "ls" } } } } }))
@@ -240,7 +240,7 @@ local function test_a_long_chat_holds_only_the_newest_messages()
   assert(s.dropped == keep + 1 and s.title == "fix the build" and s.asked["toolu_old"] == nil)
   assert(s.ats[#s.ats] == 2 * keep + 1)
   -- The view's ids still count from the chat's first message.
-  local e = Herdr.entries(s.messages, s.ats, s.asked, s.dropped)
+  local e = Entries.entries(s.messages, s.ats, s.asked, s.dropped)
   assert((Json.object_of(e[#e]) or {})["id"] == tostring(2 * keep + 1))
 end
 

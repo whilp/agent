@@ -2,7 +2,7 @@
 --- in stream-json mode and speaks its control protocol: the prompts typed in the terminal (the mod sends them with `hc
 --- send`) go to it as user messages, its messages and streamed words come back as JSON, and each permission it asks
 --- for waits in the view as an ask the person answers ([`Bridge.typed`]). Cosmic writes the same view as
---- `chat` does ([`Herdr.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent bridge
+--- `chat` does ([`HerdrView.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent bridge
 --- --resume <id>` again after a reboot; it forgets that only when the person ends the chat. A resumed chat reads its
 --- earlier messages from Claude Code's transcript once, and the answers to its asks from cosmic's own record of them.
 --- Outside herdr it refuses: nothing would draw it.
@@ -20,6 +20,8 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local Entries = require("cmd.cosmic.agent.herdr_entries")
+local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -147,12 +149,12 @@ local function now_seconds(): integer
   return Clock.now_ns() // Clock.seconds(1)
 end
 
---- Lets the oldest messages go once `s` holds twice what the view draws (Herdr.MOST_MESSAGES), down to that many;
+--- Lets the oldest messages go once `s` holds twice what the view draws (Entries.MOST_MESSAGES), down to that many;
 --- the title and the count of messages let go stay, and so do the answers to asks of the messages kept.
 function Bridge.trim(s: State)
-  local keep = Herdr.MOST_MESSAGES
+  local keep = Entries.MOST_MESSAGES
   if #s.messages <= 2 * keep then return end
-  if s.title == nil then s.title = Herdr.named(s.messages) end
+  if s.title == nil then s.title = Entries.named(s.messages) end
   local gone = #s.messages - keep
   local uses: mut {string: boolean} = {}
   for i = 1, gone do
@@ -330,14 +332,7 @@ end
 
 --- The question of an AskUserQuestion call, and its options' labels.
 local function question_of(ask: Ask): string?, {string}
-  local first = Json.object_of((Json.array_of(ask.input["questions"]) or {})[1])
-  if first == nil then return nil, {} end
-  local labels: mut {string} = {}
-  for _, option in ipairs(Json.array_of(first["options"]) or {}) do
-    local label = Json.string_of((Json.object_of(option) or {})["label"])
-    if label ~= nil then labels[#labels + 1] = label end
-  end
-  return Json.string_of(first["question"]), labels
+  return Entries.question(ask.input)
 end
 
 --- Keeps how the person answered `ask`: `word` (allowed, always allowed, denied, answered, stopped) and the words
@@ -510,27 +505,7 @@ end
 function Bridge.ask_view(s: State): Json.Value?
   local ask = s.asks[1]
   if ask == nil then return nil end
-  local summary, lang, code = Herdr.tool(ask.tool, ask.input)
-  local n = tostring(ask.n)
-  local choices: mut {Json.Value} = {}
-  local question, labels = question_of(ask)
-  if ask.tool == "AskUserQuestion" and question ~= nil then
-    summary = question
-    for i, label in ipairs(labels) do
-      choices[#choices + 1] = { label = label, call = "/answer " .. n .. " " .. tostring(i) }
-    end
-    choices[#choices + 1] = { label = "Deny", call = "/deny " .. n }
-  else
-    choices[#choices + 1] = { label = "Allow", call = "/allow " .. n }
-    if #(Json.array_of(ask.suggestions) or {}) > 0 then
-      choices[#choices + 1] = { label = "Always", call = "/always " .. n }
-    end
-    choices[#choices + 1] = { label = "Deny", call = "/deny " .. n }
-  end
-  local view: {string: Json.Value} = { n = ask.n, tool = ask.tool, summary = summary, code = { lang = lang, text = code },
-    choices = Json.array(choices), waiting = #s.asks,
-    typing = if ask.tool == "AskUserQuestion" then "Or type an answer" else "Or type what to do instead" end }
-  return view
+  return HerdrView.ask(ask.tool, ask.input, ask.n, #(Json.array_of(ask.suggestions) or {}) > 0, #s.asks)
 end
 
 --- Takes the conversation of a Claude Code transcript (its session JSONL) into `s`: its prompts and replies in order,

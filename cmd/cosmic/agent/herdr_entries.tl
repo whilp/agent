@@ -1,0 +1,503 @@
+--- How a conversation becomes the entries of a herdr view ([`cmd.cosmic.agent.herdr_view`]): a message's text as
+--- prose and code parts, tool calls joined to their results and folded into groups, what each run does and why it
+--- failed, and a chat's title. Private to cmd/cosmic/agent; the view module is the contract's public face.
+
+local Attach = require("cmd.cosmic.agent.attach")
+local Json = require("cosmic.json")
+local Name = require("cmd.cosmic.agent.name")
+
+local record Entries
+  --- The most messages a view holds: the newest.
+  MOST_MESSAGES: integer
+  --- The most bytes of one tool output a view holds.
+  MOST_OUTPUT: integer
+  --- The most bytes of one text a view holds: a prompt, a reply, a run's code, the words streaming in.
+  MOST_TEXT: integer
+end
+
+Entries.MOST_MESSAGES = 400
+Entries.MOST_OUTPUT = 4000
+Entries.MOST_TEXT = 64 * 1024
+
+--- `text` cut to `most` bytes at a character's edge, "…" marking the cut.
+function Entries.cut(text: string, most: integer): string
+  if #text <= most then return text end
+  local i = most
+  while i > 0 do
+    local byte = text:byte(i + 1) or 0
+    if byte < 0x80 or byte >= 0xc0 then break end
+    i = i - 1
+  end
+  return text:sub(1, i) .. "\n…"
+end
+
+--- The first line of `text` that is not blank, trimmed; nil where there is none.
+function Entries.first_line(text: string): string?
+  for line in text:gmatch("[^\n]+") do
+    local trimmed = line:match("^%s*(.-)%s*$")
+    if trimmed ~= "" then return trimmed end
+  end
+  return nil
+end
+
+--- The language the mod's code view knows `lang` by: Teal as Lua, which its highlighter has and Teal reads like.
+local function code_language(lang: string): string
+  local l = lang:lower()
+  if l == "teal" or l == "tl" then return "lua" end
+  return l
+end
+
+--- `text` (Markdown) as the parts the mod draws: {kind = "text", text} for prose and {kind = "code", lang, text} for
+--- each fenced code block (``` or ~~~), its language as [`code_language`] names it. A fence left open runs to the end,
+--- and its part says `open = true`.
+---
+---     local p = Entries.parts("Look:\n```lua\nprint(1)\n```\nDone.")
+---     assert(#p == 3 and Json.object_of(p[2])["lang"] == "lua" and Json.object_of(p[2])["text"] == "print(1)")
+function Entries.parts(text: string): {Json.Value}
+  local out: mut {Json.Value} = {}
+  local prose: mut {string} = {}
+  local code: mut {string} = {}
+  local fence: string? = nil
+  local lang = ""
+  local function flush_prose()
+    local joined = table.concat(prose, "\n")
+    if joined:match("%S") ~= nil then out[#out + 1] = { kind = "text", text = joined } end
+    for i = #prose, 1, -1 do
+      table.remove(prose, i)
+    end
+  end
+  local function flush_code(open?: boolean)
+    local block: mut {string: Json.Value} = { kind = "code", lang = code_language(lang), text = table.concat(code, "\n") }
+    if open == true then block["open"] = true end
+    out[#out + 1] = block
+    for i = #code, 1, -1 do
+      table.remove(code, i)
+    end
+  end
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    local open = fence
+    if open == nil then
+      local marks, info = line:match("^ ? ? ?(```+)%s*([^`%s]*)")
+      if marks == nil then marks, info = line:match("^ ? ? ?(~~~+)%s*(%S*)") end
+      if marks ~= nil then
+        flush_prose()
+        fence, lang = marks, info or ""
+      else
+        prose[#prose + 1] = line
+      end
+    else
+      local closing = line:match("^ ? ? ?([`~]+)%s*$")
+      if closing ~= nil and closing:sub(1, 1) == open:sub(1, 1) and #closing >= #open then
+        flush_code()
+        fence = nil
+      else
+        code[#code + 1] = line
+      end
+    end
+  end
+  if fence ~= nil then flush_code(true) else flush_prose() end
+  return Json.array(out)
+end
+
+--- The text of a tool result's content: a string, or the text of its blocks.
+local function result_text(content?: Json.Value): string
+  if content is string then return content end
+  local out: mut {string} = {}
+  for _, one in ipairs(Json.array_of(content) or {}) do
+    local block = Json.object_of(one)
+    local text = if block ~= nil then Json.string_of(block["text"]) else nil end
+    if text ~= nil then out[#out + 1] = text end
+  end
+  return table.concat(out, "\n")
+end
+
+--- A prompt as the person wrote it: without the lines programs add before ("[you ran ...]") and after it ("[sent
+--- ...]"); nil for one that is all such lines ("[begin]").
+local function said_by_person(text: string): string?
+  local left = text
+  while true do
+    local after = left:match("^%[[^\n]*%]\n(.*)$")
+    if after == nil then break end
+    left = after
+  end
+  while true do
+    local before = left:match("^(.-)%s*\n%[[^\n]*%]%s*$")
+    if before == nil then break end
+    left = before
+  end
+  if left:match("^%[[^\n]*%]$") ~= nil or left:match("^%s*$") ~= nil then return nil end
+  return left
+end
+
+--- `seconds` in words: "<1s", "4s", "1m 5s", "2h 3m".
+local function took_text(seconds: integer): string
+  if seconds < 1 then return "<1s" end
+  if seconds < 60 then return tostring(seconds) .. "s" end
+  if seconds < 3600 then return string.format("%dm %ds", seconds // 60, seconds % 60) end
+  return string.format("%dh %dm", seconds // 3600, seconds % 3600 // 60)
+end
+
+--- "Ran 3 actions": the title of a group of runs.
+local function runs_title(n: integer, running: boolean): string
+  local verb = if running then "Running " else "Ran " end
+  local noun = if n == 1 then " action" else " actions" end
+  return verb .. tostring(n) .. noun
+end
+
+--- `entries` with each stretch of runs side by side folded into one {kind = "runs", id, title, note, at, took, runs};
+--- `note` ("1 failed") is there when a run failed; `at` is when the first began and `took` ("4s") how long they all
+--- took, once none runs. `ended` gives when each run's result came.
+local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids: {string: Json.Value}): {Json.Value}
+  local out: mut {Json.Value} = {}
+  local group: mut {Json.Value} = {}
+  local function flush()
+    if #group == 0 then return end
+    local running, failed, stopped = false, 0, 0
+    local first, last = 0, 0
+    for _, r in ipairs(group) do
+      local run = Json.object_of(r) or {}
+      if run["status"] == "running" then running = true end
+      if run["status"] == "failed" then failed = failed + 1 end
+      if run["status"] == "stopped" then stopped = stopped + 1 end
+      local at = Json.integer_of(run["at"]) or 0
+      if at > 0 and first == 0 then first = at end
+      local done = ended[Json.string_of(run["id"]) or ""] or 0
+      if done > last then last = done end
+    end
+    local head = Json.object_of(group[1]) or {}
+    local title = runs_title(#group, running)
+    local runs = Json.array(group)
+    local entry: mut {string: Json.Value} = { kind = "runs", id = "g" .. (Json.string_of(head["id"]) or ""),
+      title = title, runs = runs }
+    local notes: mut {string} = {}
+    if failed > 0 then notes[#notes + 1] = tostring(failed) .. " failed" end
+    if stopped > 0 then notes[#notes + 1] = tostring(stopped) .. " stopped" end
+    if #notes > 0 then entry["note"] = table.concat(notes, ", ") end
+    local answers: mut {string} = {}
+    local seen: mut {string: boolean} = {}
+    for _, r in ipairs(group) do
+      local said = Json.string_of((Json.object_of(r) or {})["asked"])
+      if said ~= nil and seen[said] == nil then
+        seen[said] = true
+        answers[#answers + 1] = said
+      end
+    end
+    if #answers > 0 then entry["asked"] = table.concat(answers, ", ") end
+    if first > 0 then entry["at"] = first end
+    if first > 0 and last >= first and not running then entry["took"] = took_text(last - first) end
+    out[#out + 1] = entry
+    -- The words the person gave answering a run's ask follow its runs, as their own message.
+    for _, r in ipairs(group) do
+      local said = saids[Json.string_of((Json.object_of(r) or {})["id"]) or ""]
+      if said ~= nil then out[#out + 1] = said end
+    end
+    group = {}
+  end
+  for _, entry in ipairs(entries) do
+    local e = Json.object_of(entry)
+    if e ~= nil and e["kind"] == "run" then
+      group[#group + 1] = entry
+    else
+      flush()
+      out[#out + 1] = entry
+    end
+  end
+  flush()
+  return out
+end
+
+--- `text` with `mark` before each line: Edit's old and new strings as a diff.
+local function marked(mark: string, text: string): string
+  local out: mut {string} = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    out[#out + 1] = mark .. line
+  end
+  return table.concat(out, "\n")
+end
+
+--- What a cosmic run does, from the Host functions it calls, in order, each with its first string argument:
+--- "find ., read_range money.tl, read nope.txt". Past three, "and N more". Nil when it calls none.
+---
+---     assert(Entries.lua_summary('print(Host.read("a.tl"))\nHost.write("b", "x")') == "read a.tl, write b")
+---     assert(Entries.lua_summary("print(1)") == nil)
+function Entries.lua_summary(code: string): string?
+  local calls: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for name, rest in code:gmatch("Host%.([%a_][%w_]*)%s*(%b())") do
+    local first = rest:match('^%(%s*"([^"\n]*)"') or rest:match("^%(%s*'([^'\n]*)'")
+    local one = if first ~= nil and first ~= "" then name .. " " .. first else name end
+    if seen[one] == nil then
+      seen[one] = true
+      calls[#calls + 1] = one
+    end
+  end
+  if #calls == 0 then return nil end
+  if #calls <= 3 then return table.concat(calls, ", ") end
+  return table.concat({ calls[1], calls[2], calls[3] }, ", ") .. " and " .. tostring(#calls - 3) .. " more"
+end
+
+--- Why a run failed, in a few words, from its `output`: the checker's refusal, else the output's last line, cut.
+---
+---     assert(Entries.failure("The checker refused the snippet, so it did not run:\nrun.tl:5: bad") == "checker refused it")
+---     assert(Entries.failure("x\nError: run.tl:2: host: read: nope.txt: No such file") == "read: nope.txt: No such file")
+function Entries.failure(output: string): string?
+  if output:match("^The checker refused") ~= nil then return "checker refused it" end
+  local last: string? = nil
+  for line in output:gmatch("[^\n]+") do
+    local trimmed = line:match("^%s*(.-)%s*$")
+    if trimmed ~= "" then last = trimmed end
+  end
+  if last == nil then return nil end
+  -- Where the error rose (run.tl:5:, host:) says nothing to the person: what failed and why stays.
+  last = last:gsub("^Error:%s*", ""):gsub("^[%w_./-]+%.tl:%d+:%s*", ""):gsub("^host:%s*", "")
+  if #last > 72 then last = last:sub(1, 71) .. "…" end
+  return last
+end
+
+--- A turn's error as one sentence the person reads, and the whole of it where that says more (the mod folds it).
+--- An API answer (HTTP 400: {"error": {"message": ...}}) gives its message and what the status means.
+---
+---     local said, detail = Entries.error_sentence('HTTP 529: {"error":{"type":"overloaded_error","message":"Overloaded"}}')
+---     assert(said == "The API is overloaded (HTTP 529): Overloaded." and detail ~= nil)
+function Entries.error_sentence(why: string): string, string?
+  local status, rest = why:match("^HTTP (%d+):%s*(.*)$")
+  local message: string? = nil
+  if rest ~= nil then
+    local body = Json.decode_object(rest)
+    local inner = if body ~= nil then Json.object_of(body["error"]) else nil end
+    message = if inner ~= nil then Json.string_of(inner["message"]) else nil end
+    message = message or Entries.first_line(rest)
+  end
+  local said: string
+  if status ~= nil then
+    local what = ({
+      ["400"] = "The API refused the request", ["401"] = "The API key was refused",
+      ["403"] = "The API key may not do this", ["404"] = "The API does not know this model or path",
+      ["413"] = "The request is too large for the API", ["429"] = "The API limits this key's rate for now",
+      ["500"] = "The API failed", ["529"] = "The API is overloaded",
+    })[status] or "The API answered with an error"
+    said = what .. " (HTTP " .. status .. ")" .. (if message ~= nil and message ~= "" then ": " .. message else "" end)
+  else
+    said = Entries.first_line(why) or why
+  end
+  local long = #said > 160
+  if long then said = said:sub(1, 159) .. "…" end
+  said = said:gsub("^%l", string.upper)
+  if said:match("[.!?…]$") == nil then said = said .. "." end
+  -- The whole is folded under the sentence only where it says more: an API body, more lines, or words cut.
+  local whole = why:gsub("%s+$", "")
+  if status == nil and not long and whole:find("\n", 1, true) == nil then return said, nil end
+  return said, whole
+end
+
+--- How the mod shows a call of tool `name` with `input`: its one line, the language of its code, and its code.
+--- Cosmic's run (`code`) is Lua; Claude Code's tools (Bash, Read, Edit, Write, Grep, Glob, WebFetch, WebSearch, Task)
+--- show what they act on; any other tool, its input as JSON.
+---
+---     local summary, lang, code = Entries.tool("Bash", { command = "make test", description = "Run the tests" })
+---     assert(summary == "Run the tests" and lang == "sh" and code == "make test")
+function Entries.tool(name: string, input: {string: Json.Value}): string, string, string
+  local function field(key: string): string
+    return Json.string_of(input[key]) or ""
+  end
+  local code = Json.string_of(input["code"])
+  if code ~= nil then
+    return Entries.lua_summary(code) or Entries.first_line(code) or name, "lua", code
+  end
+  local path = field("file_path")
+  if name == "Bash" then
+    local command = field("command")
+    local about = field("description")
+    return (if about ~= "" then about else Entries.first_line(command) or name end), "sh", command
+  elseif name == "Read" then
+    return "Read " .. path, "text", path
+  elseif name == "Edit" then
+    return "Edit " .. path, "diff", marked("-", field("old_string")) .. "\n" .. marked("+", field("new_string"))
+  elseif name == "Write" then
+    return "Write " .. path, "text", field("content")
+  elseif name == "Grep" or name == "Glob" then
+    local where = field("path")
+    return name .. " " .. field("pattern"), "text", field("pattern") .. (if where ~= "" then " in " .. where else "" end)
+  elseif name == "WebFetch" then
+    return "Fetch " .. field("url"), "text", field("url") .. "\n" .. field("prompt")
+  elseif name == "WebSearch" then
+    return "Search " .. field("query"), "text", field("query")
+  elseif name == "Task" or name == "Agent" then
+    local about = field("description")
+    return (if about ~= "" then about else name end), "markdown", field("prompt")
+  end
+  local text, _ = Json.encode(input)
+  return name, "json", text or ""
+end
+
+--- The entries the mod draws of the newest MOST_MESSAGES of `messages`, in order, and whether older ones were left out:
+--- {kind = "you", parts, at}, {kind = "note", text, at} (herdr's note about a helper), {kind = "said", parts} (parts as
+--- [`Entries.parts`] makes them, each text cut at MOST_TEXT), {kind = "run", status (running, failed, ran, or stopped
+--- where `settled` says no turn runs but no result came: the chat or its machine died), summary, code = {lang, text},
+--- output, at, took} (a tool call: its first line, its code, what it gave, when it began and how long it took, and
+--- `asked` ("you allowed") where the person answered its permission ask), {kind = "picture"}. Words the person gave
+--- answering an ask (`asked` {answer, said, at} by tool call id) follow its runs as {kind = "you", asked = the run's
+--- summary}. A tool result joins its call; a run's reply is said after it. Runs side by side fold into {kind = "runs",
+--- title ("Ran 2 actions"), note ("1 failed"), at, took, runs}. Each entry has an `id` that stays while the chat grows:
+--- its message's place in `messages` and its block's in the message.
+---
+---     local e = Entries.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
+---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
+function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
+                         settled?: boolean): {Json.Value}, boolean
+  local offset = dropped or 0
+  local out: mut {Json.Value} = {}
+  local saids: mut {string: Json.Value} = {}
+  local calls: mut {string: mut {string: Json.Value}} = {}
+  local ended: mut {string: integer} = {}
+  local first = math.max(1, #messages - Entries.MOST_MESSAGES + 1)
+  local function id_of(call: {string: Json.Value}): string
+    return Json.string_of(call["id"]) or ""
+  end
+  local function parts_of(text: string): {Json.Value}
+    return Entries.parts(Entries.cut(text, Entries.MOST_TEXT))
+  end
+  for i = first, #messages do
+    local message = Json.object_of(messages[i])
+    local role = if message ~= nil then message["role"] else nil end
+    local content = if message ~= nil then message["content"] else nil end
+    local at = if ats ~= nil then ats[i] or 0 else 0 end
+    local function you(id: string, text: string)
+      -- herdr types notes about a chat's helpers into it, as `<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>`:
+      -- herdr's words, not the person's, so they show as a note, without the command meant for the model.
+      local note = text:match("^%s*<hc>(.-)</hc>%s*$")
+      if note ~= nil then
+        note = note:gsub("%s*Read: hc read %S+%s*$", "")
+        local entry: mut {string: Json.Value} = { kind = "note", id = id, text = Entries.cut(note, Entries.MOST_TEXT) }
+        if at > 0 then entry["at"] = at end
+        out[#out + 1] = entry
+        return
+      end
+      local parts = parts_of(text)
+      local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts }
+      if at > 0 then entry["at"] = at end
+      out[#out + 1] = entry
+    end
+    -- A prompt's files show as chips above its words, never their bytes: the person's words follow them.
+    local function prompt(id: string, text: string)
+      local files, words = Attach.shown(text)
+      local mine = said_by_person(words)
+      if #files == 0 then
+        if mine ~= nil then you(id, mine) end
+        return
+      end
+      local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts_of(mine or ""),
+        files = Attach.json(files) }
+      if mine == nil then entry["parts"] = Json.array({}) end
+      if at > 0 then entry["at"] = at end
+      out[#out + 1] = entry
+    end
+    local has_files = false
+    if role == "user" and content is string then
+      prompt(tostring(i + offset), content)
+    elseif role == "user" or role == "assistant" then
+      for b, one in ipairs(Json.array_of(content) or {}) do
+        local id = tostring(i + offset) .. "." .. tostring(b)
+        local block = Json.object_of(one) or {}
+        local kind = block["type"]
+        local text = Json.string_of(block["text"])
+        if kind == "text" and text ~= nil then
+          if role == "assistant" then
+            local parts = parts_of(text)
+            out[#out + 1] = { kind = "said", id = id, parts = parts }
+          else
+            if text:match("^%[attached %a+ ") ~= nil then has_files = true end
+            prompt(id, text)
+          end
+        elseif kind == "image" then
+          -- A file the prompt carries is a chip of its prompt already.
+          if not (role == "user" and has_files) then
+            out[#out + 1] = { kind = "picture", id = id }
+          end
+        elseif kind == "tool_use" then
+          local input = Json.object_of(block["input"]) or {}
+          local name = Json.string_of(block["name"]) or "run"
+          local summary, lang, code = Entries.tool(name, input)
+          local shown = Entries.cut(code, Entries.MOST_TEXT):gsub("\n+$", "")
+          local call: mut {string: Json.Value} = { kind = "run", id = id, status = "running",
+            summary = summary, code = { lang = lang, text = shown } }
+          if at > 0 then call["at"] = at end
+          out[#out + 1] = call
+          local use = Json.string_of(block["id"])
+          if use ~= nil then calls[use] = call end
+          local answered = if use ~= nil and asked ~= nil then Json.object_of(asked[use]) else nil end
+          if answered ~= nil then
+            local word = Json.string_of(answered["answer"]) or "answered"
+            call["asked"] = "you " .. word
+            local said = Json.string_of(answered["said"])
+            if said ~= nil then
+              local you_said: mut {string: Json.Value} = { kind = "you", id = id .. "y", parts = parts_of(said),
+                asked = summary }
+              local when = Json.integer_of(answered["at"])
+              if when ~= nil and when > 0 then you_said["at"] = when end
+              saids[id] = you_said
+            end
+          end
+          local reply = Json.string_of(input["reply"])
+          if reply ~= nil and reply:match("^%s*$") == nil then
+            local parts = parts_of(reply)
+            out[#out + 1] = { kind = "said", id = id .. "r", parts = parts }
+          end
+        elseif kind == "tool_result" then
+          local use = Json.string_of(block["tool_use_id"])
+          local call = if use ~= nil then calls[use] else nil end
+          if call ~= nil then
+            local output = Entries.cut(result_text(block["content"]), Entries.MOST_OUTPUT)
+            if output ~= "" then call["output"] = output:gsub("\n+$", "") end
+            call["status"] = if block["is_error"] == true then "failed" else "ran" end
+            local reason = if block["is_error"] == true then Entries.failure(output) else nil end
+            if reason ~= nil then call["reason"] = reason end
+            local started = Json.integer_of(call["at"]) or 0
+            if at > 0 and started > 0 and at >= started then
+              ended[id_of(call)] = at
+              call["took"] = took_text(at - started)
+            end
+          end
+        end
+      end
+    end
+  end
+  -- With no turn running, a call with no result never ends: the process running it died (a reboot, a crash).
+  if settled == true then
+    for _, call in pairs(calls) do
+      if call["status"] == "running" then call["status"] = "stopped" end
+    end
+  end
+  return Json.array(group_runs(out, ended, saids)), first > 1 or offset > 0
+end
+
+--- A chat's title: the first words of its first prompt that make a name ([`Name.from_prompt`]), or nil.
+function Entries.named(messages: {Json.Value}): string?
+  for _, m in ipairs(messages) do
+    local message = Json.object_of(m)
+    local content = if message ~= nil and message["role"] == "user" then message["content"] else nil end
+    local first = Json.object_of((Json.array_of(content) or {})[1])
+    local text = if content is string then content elseif first ~= nil then Json.string_of(first["text"]) else nil end
+    if text ~= nil then
+      local _, words = Attach.shown(text)
+      local name = Name.from_prompt(words)
+      if name ~= nil then return name end
+    end
+  end
+  return nil
+end
+
+--- The question of an AskUserQuestion `input` (its first; Claude Code is asked one at a time) and its options'
+--- labels; nil and none where it holds none.
+function Entries.question(input: {string: Json.Value}): string?, {string}
+  local first = Json.object_of((Json.array_of(input["questions"]) or {})[1])
+  if first == nil then return nil, {} end
+  local labels: mut {string} = {}
+  for _, option in ipairs(Json.array_of(first["options"]) or {}) do
+    local label = Json.string_of((Json.object_of(option) or {})["label"])
+    if label ~= nil then labels[#labels + 1] = label end
+  end
+  return Json.string_of(first["question"]), labels
+end
+
+return Entries

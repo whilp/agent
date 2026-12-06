@@ -1,5 +1,7 @@
 # the herdr contract
 
+<!-- policy: grants = { { path = "cmd/cosmic/static/herdr", letters = "r" } } -->
+
 What cosmic gives the herdr kit: the cosmic mod (`mods/cosmic`), the
 toast mod (`mods/cosmic-toast`) and the cosmic layout
 (`layouts/cosmic.json`). A chat (`cosmic agent chat`) and a bridge
@@ -15,13 +17,13 @@ mod also uses herdr's own API (`agents()`, `spaces()`, `hc send`, and the
 rest), which is herdr's contract, not cosmic's.
 
 This page enforces itself. Its schema and examples are files of one
-doctest, and the code at the end holds each example to its part.
-[`cmd/cosmic/agent/herdr_contract_test.tl`] reads the same schema from
-this page and holds to it what cosmic itself makes: views of a chat and
-of a bridge, the live file, the layout's props, and what `wait` and
-`attach` print. It also fails where the mod's source names a path of
+doctest. The code at the end holds each example to its part, then
+builds with [`cmd.cosmic.agent.herdr_view`] (the one module that makes
+all of it) views of a chat and of a bridge, the live file, the layout's
+props, and what `wait` and `attach` print, and holds each of those to
+the schema too. It also fails where the mod's source names a path of
 cosmic's (`/agent/`). Each object is closed: a field cosmic adds must be
-added here first, or a test fails.
+added here first, or the doctest fails.
 
 ## the parts
 
@@ -1150,12 +1152,16 @@ local schema = Json.decode_object(assert(Fs.read(tmp .. "/contract/schema.json")
 local defs = assert(Json.object_of(schema["$defs"]))
 assert(JsonSchema.compile(schema))
 
--- Holds the JSON `text` to part `name`, a null kept as one so a null the part does not allow fails.
-local function holds(name: string, text: string, what: string)
+-- Holds `value` to part `name`: JSON text (a null kept as one, so a null the part does not allow fails) or a value.
+local function holds(name: string, value: Json.Value, what: string)
   local part = assert(JsonSchema.compile({ ["$ref"] = "#/$defs/" .. name, ["$defs"] = defs }))
-  local value, bad = Json.decode(text, { null_value = Json.null })
-  assert(value ~= nil, what .. ": " .. tostring(bad))
-  local ok, why = part:check(value)
+  local checked = value
+  if value is string then
+    local decoded, bad = Json.decode(value, { null_value = Json.null })
+    assert(decoded ~= nil, what .. ": " .. tostring(bad))
+    checked = decoded
+  end
+  local ok, why = part:check(checked)
   assert(ok, what .. " is no " .. name .. ": " .. tostring(why and why.path) .. " " .. tostring(why and why.message))
 end
 
@@ -1173,6 +1179,95 @@ for _, file in ipairs(names) do
 end
 ```
 
+Then it holds to the schema what cosmic itself makes, with
+[`cmd.cosmic.agent.herdr_view`], the module that makes all of it. A
+chat's view, in each state, with each kind of entry: a prompt with
+files, prose and code, runs that pass and fail, a picture, herdr's note
+about a helper, a permission answered in words, and a run still going:
+
+```teal continue
+local HerdrView = require("cmd.cosmic.agent.herdr_view")
+local copy = "/home/me/.local/share/cosmic/agent/herdr-files/1-1/shot.png"
+local function use(id: string, name: string, input: {string: Json.Value}): Json.Value
+  return { type = "tool_use", id = id, name = name, input = input }
+end
+local function image(): Json.Value
+  return { type = "image", source = { type = "base64", media_type = "image/png", data = "AAAA" } }
+end
+local messages: {Json.Value} = {
+  { role = "user", content = Json.array({ { type = "text", text = "[attached image " .. copy ..
+    " (PNG, 1280x800, 20 KB)]\n[attached file /a/b.bin (2 MB, not text)]\nfix the cookie" }, image() }) },
+  { role = "assistant", content = Json.array({ { type = "text", text = "Looking:\n```lua\nlocal x = 1\n```" },
+    use("a", "run", { code = "print(1)", reply = "Done." }), use("b", "run", { code = "error('x')" }) }) },
+  { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = "1\n" },
+    { type = "tool_result", tool_use_id = "b", content = "x", is_error = true } }) },
+  { role = "assistant", content = Json.array({ image() }) },
+  { role = "user", content = "<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>" },
+  { role = "assistant", content = Json.array({ use("c", "Bash", { command = "rm -rf build",
+    description = "Clear the build" }) }) },
+  { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "c", is_error = true,
+    content = "The person denied this: use make clean" } }) },
+  { role = "assistant", content = Json.array({ use("d", "run", { code = "os.exit(0)" }) }) },
+}
+local asked: {string: Json.Value} = { c = { answer = "denied", said = "use make clean", at = 9 } }
+local perf: {string: Json.Value} = { seq = 2, at_ms = 1796528000123, before_bytes = 5120, before_ms = 0.21 }
+for _, state in ipairs({ "working", "idle", "error", "ended" }) do
+  holds("view", HerdrView.view({ terminal = "box/t7", session = 4, cwd = "/src/shop", model = "claude-sonnet-4-5",
+    effort = "high", state = state, error = "no key", note = "stopped", messages = messages,
+    ats = { 100, 101, 102, 103, 104, 105, 106, 107 }, asked = asked, dropped = 2, context = 52000,
+    target = 250000 }, 1796528000, perf), state)
+end
+holds("view", HerdrView.view({ terminal = "t1", cwd = "/", state = "idle", messages = {} }, 1), "a new chat")
+holds("live", HerdrView.live("Here:\n```sh\nls", 3, 1796528000300), "a live file")
+print("chat views")
+```
+
+A bridge's view, with a permission and then a question waiting:
+
+```teal continue
+local bash = HerdrView.ask("Bash", { command = "echo hi > f.txt", description = "Write f.txt" }, 1, true, 2)
+local question = HerdrView.ask("AskUserQuestion", { questions = { { question = "Which?",
+  options = { { label = "Red" }, { label = "Blue" } } } } }, 2, false, 1)
+for _, ask in ipairs({ bash, question }) do
+  holds("view", HerdrView.view({ terminal = "t4", cwd = "/src", state = "working", messages = messages,
+    ask = ask, agent = "Claude Code" }, 1), "a bridge")
+end
+print("bridge views")
+```
+
+The layout `cosmic agent herdr` installs gives the mod the contract's
+props, and the mod's source names no path of cosmic's and no words
+herdr meant for the model:
+
+```teal continue
+local kit = "cmd/cosmic/static/herdr"
+local layout = Json.decode_object(HerdrView.layout(assert(Fs.read(kit .. "/layout.json")),
+  "/home/me/.local/share/cosmic/agent/herdr", "cosmic"))!
+local block = assert(Json.object_of(assert(Json.array_of(layout["children"]))[1]))
+local content = assert(Json.object_of(block["content"]))
+assert(content["mod"] == "cosmic")
+holds("layout_props", content["props"]!, "the layout's props")
+local main = assert(Fs.read(kit .. "/main.js"))
+for _, below in ipairs({ "/agent/", ".local/share", "hc read" }) do
+  assert(main:find(below, 1, true) == nil, "main.js reaches below the contract: " .. below)
+end
+print("layout")
+```
+
+What `cosmic agent herdr wait` and `cosmic agent herdr attach` print:
+
+```teal continue
+holds("wait", HerdrView.changes("/d", { ["t3.json"] = 20, ["t3.live.json"] = 10 }, 30, 10), "wait")
+local png = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\5\0\0\0\3\32"
+local attached = HerdrView.attached({ copy, "/a/n.md" }, function(path: string, _: integer): string?, string
+  return if path == copy then png else "words" end, ""
+end)
+holds("attach", attached, "attach")
+local first = assert(Json.object_of(assert(Json.array_of(attached["files"]))[1]))
+assert(first["width"] == 1280 and first["asset"] == "cosmic-files/1-1/shot.png")
+print("commands")
+```
+
 ```output
 01-view.json
 02-view.json
@@ -1181,7 +1276,11 @@ end
 05-wait.json
 06-attach.json
 07-toast.json
+chat views
+bridge views
+layout
+commands
 ```
 
-[`cmd/cosmic/agent/herdr_contract_test.tl`]: ../../cmd/cosmic/agent/herdr_contract_test.tl
+[`cmd.cosmic.agent.herdr_view`]: ../../cmd/cosmic/agent/herdr_view.tl
 [`Herdr.KIT_VERSION`]: ../../cmd/cosmic/agent/herdr.tl

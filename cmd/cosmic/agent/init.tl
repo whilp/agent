@@ -108,6 +108,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Held = require("cmd.cosmic.agent.held")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Rpc = require("cmd.cosmic.agent.rpc")
 local ServeCli = require("cmd.cosmic.agent.serve")
 local Session = require("cmd.cosmic.agent.session")
@@ -182,7 +183,7 @@ local function herdr_install(r: Run, quiet: boolean): integer
 end
 
 --- `cosmic agent herdr wait [--since ms] [--timeout s]`: for the mod on another machine, which cannot watch the
---- views folder there. Prints [`Herdr.changes`] as JSON once a view or live file changed at or after --since, or
+--- views folder there. Prints [`HerdrView.changes`] as JSON once a view or live file changed at or after --since, or
 --- when --timeout (default 50) seconds pass; with no --since, at once, naming every file (and the folder).
 local function herdr_wait(r: Run, got: Flags.Parsed): integer
   local data, why = Fs.data_dir("cosmic", { environment = r.environment })
@@ -203,7 +204,7 @@ local function herdr_wait(r: Run, got: Flags.Parsed): integer
         if st ~= nil then files[name] = st.mtime * 1000 + st.mtime_ns // 1000000 end
       end
     end
-    local out = Herdr.changes(dir, files, now, since)
+    local out = HerdrView.changes(dir, files, now, since)
     if since == nil or #(Json.array_of(out["changed"]) or {}) > 0 or Clock.monotonic_ns() >= deadline then
       local text, _ = Json.encode(out)
       r.io.out(text or "{}")
@@ -215,7 +216,7 @@ end
 
 --- `cosmic agent herdr attach PATH...`: for the mod's + glyph and drops. Copies the files into
 --- <data>/agent/herdr-files ([`Attach.stage`]), where a chat held in its sandbox can read them, and prints
---- [`Attach.staged`] as JSON (doc/guides/herdr-contract.md, `attach`). A link in herdr-app's home ([`Attach.LINK`])
+--- [`HerdrView.attached`] as JSON (doc/guides/herdr-contract.md, `attach`). A link in herdr-app's home ([`Attach.LINK`])
 --- points at the copies, so the mod can draw an image.
 local function herdr_attach(r: Run, paths: {string}): integer
   local data, why = Fs.data_dir("cosmic", { environment = r.environment })
@@ -233,7 +234,7 @@ local function herdr_attach(r: Run, paths: {string}): integer
   if link ~= nil and there ~= nil and there.exists and Fs.readlink(link) == nil then
     local _, _ = Fs.symlink(dir, link)
   end
-  local text, _ = Json.encode(Attach.staged(copies, Attach.read))
+  local text, _ = Json.encode(HerdrView.attached(copies, Attach.read))
   r.io.out(text or "{}")
   return Base.OK
 end

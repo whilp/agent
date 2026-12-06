@@ -11,6 +11,7 @@ local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
 local Meta = require("cmd.cosmic.agent.meta")
@@ -237,11 +238,11 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   -- A role's brief follows the system prompt, so the model knows the job it was started for.
   local role, role_brief = got.values["--role"], ""
   if role ~= nil then
-    if role ~= Tutorial.NAME and role ~= Meta.NAME and role ~= Herdr.HELP_ROLE then
+    if role ~= Tutorial.NAME and role ~= Meta.NAME and role ~= HerdrView.HELP_ROLE then
       return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME .. ", " .. Meta.NAME .. ", " ..
-          Herdr.HELP_ROLE)
+          HerdrView.HELP_ROLE)
     end
-    role_brief = "\n\n" .. (if role == Meta.NAME then Meta.BRIEF elseif role == Herdr.HELP_ROLE then Herdr.HELP_BRIEF
+    role_brief = "\n\n" .. (if role == Meta.NAME then Meta.BRIEF elseif role == HerdrView.HELP_ROLE then Herdr.HELP_BRIEF
       else Tutorial.BRIEF end)
     -- The meta session is found by its role ([`Sessions.meta`]), so its config keeps it.
     if role == Meta.NAME then
