@@ -31,7 +31,8 @@ added to the schema first, or the doctest fails.
   reads at most 1 MiB), dropping the oldest entries (`earlier` says
   so). Its `entries` are the log since its pages; its `functions` the
   chat's own; `ask` what waits for the person; `context` how full the
-  context is; `perf` when it was written.
+  context is; `link` the link to the agent where it is not up (a
+  remote service's stream that broke); `perf` when it was written.
 - **The pages** (`page`): a long chat's older turns, whole turns about
   128 KB at a time, oldest first, as the view's `pages` lists them. Each
   is written once, before the view that lists it, and never changes, so
@@ -573,6 +574,9 @@ for _, state in ipairs({ "working", "idle", "error", "ended" }) do
     target = 250000 }, 1796528000, perf), state)
 end
 holds("view", ChatView.view({ terminal = "t1", cwd = "/", state = "idle", messages = {} }, 1), "a new chat")
+holds("view", ChatView.view({ terminal = "t2", cwd = "/", state = "idle", messages = {},
+  link = { state = "reconnecting", said = "Reconnecting to the service (try 2): connection refused", since = 1796528000 } },
+  1796528004), "a stream that broke")
 -- With pictures: a picture's copy, the image and text files a reply names and a run's output names, as chips.
 local seen = "/home/me/.local/share/cosmic/agent/herdr-files/seen/ab12/shot.png"
 local function kept(name: string): ChatView.File

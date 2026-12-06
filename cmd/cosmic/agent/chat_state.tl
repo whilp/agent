@@ -90,6 +90,8 @@ local record ChatState
     mut summary?: string
     --- Whether a turn ended and the summary helper is to sum it up.
     mut summing: boolean
+    --- The link to the agent where it is not up (a stream that broke): the view's `link`.
+    mut link?: ChatView.Link
   end
 
   --- A chat with no backend fields: for tests, and backends that need none.

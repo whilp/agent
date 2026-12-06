@@ -2554,6 +2554,7 @@ export default class Cosmic extends View {
     if (!live && v.doing && v.state === "working" && later === 0) rows.push([turn, this.doing(t, v.doing, terminal, cx), "doing"]);
     if (v.state === "error" && v.error) rows.push([turn, this.failed(t, v, terminal)]);
     if (v.note) rows.push([turn, this.small(t, v.note)]);
+    if (v.link) rows.push([turn, this.small(t, v.link.said)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v, live);
     // Hovering a block shows its time and Copy line; leaving its row (for a gap, the room under the end) hides them.

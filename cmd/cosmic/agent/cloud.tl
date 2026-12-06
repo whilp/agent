@@ -153,9 +153,8 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
             local before = s.seq
             local ended_with = CloudClient.watch(client, sid, s.seq, function(e: CloudWire.Event): boolean
               local changed = CloudState.take(s, e)
-              local note = s.note
-              if note ~= nil and note:match("^reconnecting") ~= nil then
-                s.note = nil
+              if s.link ~= nil then
+                s.link = nil
                 if changed == "" then changed = "view" end
               end
               io.changed(changed)
@@ -164,11 +163,15 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
             if closed then break end
             if FINAL[ended_with.code] == true then
               refused = "the service refused the stream: " .. ended_with.message
+              s.link = nil
               break
             end
             if s.seq > before then tries = 0 end
             tries = tries + 1
-            s.note = "reconnecting: " .. ended_with.message
+            local lost = s.link
+            s.link = { state = "reconnecting", since = if lost ~= nil then lost.since else Clock.now_ns() // Clock.seconds(1) end,
+              said = "Reconnecting to the service" .. (if tries > 1 then " (try " .. tostring(tries) .. ")" else "" end) ..
+                ": " .. ended_with.message }
             io.changed("view")
             local _, _ = Clock.sleep(Cloud.backoff(tries))
           end

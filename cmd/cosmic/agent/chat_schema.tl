@@ -122,6 +122,15 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
         S.may("note", S.text(nil,
           "A quiet line that is no message or failure: Stopping… while a stop takes effect, Stopped. once " ..
             "it has.")),
+        S.may("link", S.object({
+          S.must("state", S.word({ "reconnecting", "down" })),
+          S.must("said", S.text(nil,
+            "What cosmic says of it, whole: Reconnecting to the service (try 3): connection refused.")),
+          S.may("since", S.count(nil, "When the link was lost, seconds since 1970.")),
+        },
+          "The chat's link to its agent where it is not up (a remote service's stream that broke): " ..
+            "reconnecting while cosmic tries again by itself, down once it waits for the person. None while " ..
+            "the link is up. A frontend draws said as a quiet line at the log's end.")),
         S.may("doing", S.object({
           S.must("word", S.text(nil,
             "What the turn does, as the person reads it: Thinking, or Writing an action while the model " ..

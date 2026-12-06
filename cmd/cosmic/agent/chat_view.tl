@@ -54,6 +54,8 @@ local record ChatView
     target?: integer
     --- A quiet line for the person that is no message or failure ("stopped", "nothing waits for /allow").
     note?: string
+    --- The link to the agent where it is not up ([`ChatView.Link`]).
+    link?: ChatView.Link
     --- Whether the model writes an action now: its doing says so rather than Thinking.
     writing?: boolean
     --- What waits for the person (bridge mode: a permission Claude Code asks for), as the kind's `ask` makes it
@@ -63,6 +65,14 @@ local record ChatView
     program?: string
     --- The kind of agent that answers ([`Kinds.ALL`]; cosmic's own where nil).
     kind?: ChatView.Kind
+  end
+
+  --- A chat's link to its agent where it is not up: "reconnecting" (cosmic tries again) or "down" (it waits for
+  --- the person), with cosmic's words for it and since when.
+  record Link
+    state: string
+    said: string
+    since?: integer
   end
 
   --- A page of a chat ([`ChatView.next_page`]): the last message it holds (an index into the view's messages),
@@ -485,6 +495,12 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
   end
   local note, ask = v.note, v.ask
   if note ~= nil then out["note"] = note end
+  local link = v.link
+  if link ~= nil then
+    local o: mut {string: Json.Value} = { state = link.state, said = link.said }
+    if link.since ~= nil then o["since"] = link.since end
+    out["link"] = o
+  end
   if ask ~= nil then out["ask"] = ask end
   local context, target = v.context, v.target
   if session ~= nil then out["session"] = session end

@@ -33,6 +33,8 @@ local record ChatTerm
     mut state: string
     mut began: integer
     mut note?: string
+    --- The link's words last drawn, so a change prints once.
+    mut link?: string
     mut error?: string
     --- The choices of the ask on screen, by number: what each sends.
     mut choices: mut {string}
@@ -274,6 +276,10 @@ function ChatTerm.show(c: ChatTerm.Chat, v: ChatView.View)
   local note = v.note
   if note ~= nil and note ~= c.note then add(sgr(c, DIM, plain(note), NORMAL)) end
   c.note = note
+  local link = v.link
+  local link_said = if link ~= nil then link.said else nil end
+  if link_said ~= nil and link_said ~= c.link then add(sgr(c, DIM, plain(link_said), NORMAL)) end
+  c.link = link_said
   if ended then
     local seconds = (t.io.now() - c.began) // Clock.seconds(1)
     add(sgr(c, DIM, Term.after(v.model, v.effort, v.context or 0, v.target or 0, seconds), NORMAL))
