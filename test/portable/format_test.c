@@ -261,8 +261,17 @@ static int structural_cases (void) {
   memcpy(first + COSMIC_PORTABLE_ENTRY_LENGTH, first, COSMIC_PORTABLE_ENTRY_LENGTH);
   result = decode_as(multiple, length, COSMIC_ARTIFACT_HOST, 1, 0, 0, &decoded, &error);
   if (result != 0 || !all_zero(&decoded, sizeof decoded) || error == NULL ||
-      strcmp(error, "a host program carries exactly one core") != 0) {
+      strcmp(error, "a host program's second entry is its kept prefix, after its core") != 0) {
     fprintf(stderr, "host inspection accepted multiple cores\n");
+    ok = 0;
+  }
+  /* A third entry: a host program keeps one prefix at most. */
+  put32(multiple + manifest + 24, 3);
+  memcpy(first + 2 * COSMIC_PORTABLE_ENTRY_LENGTH, first, COSMIC_PORTABLE_ENTRY_LENGTH);
+  result = decode_as(multiple, length, COSMIC_ARTIFACT_HOST, 1, 0, 0, &decoded, &error);
+  if (result != 0 || !all_zero(&decoded, sizeof decoded) || error == NULL ||
+      strcmp(error, "a host program carries one core and at most a kept prefix") != 0) {
+    fprintf(stderr, "host inspection accepted three entries\n");
     ok = 0;
   }
   free(multiple);
