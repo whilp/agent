@@ -117,6 +117,8 @@ const ago = (at) => {
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago`
     : `${Math.floor(s / 86400)}d ago`;
 };
+// How many rows a list group shows at first, and how many more each "Show more" adds (Will: up to about 5).
+const LIST_PAGE = 5;
 // The lists' short form of [`ago`] (Will): "now", "4m", "2h", "3d".
 const short = (at) => ago(at).replace(/ ago$/, "");
 // The lists' time column, before the title (Will: time, a tab, the title): wide enough for "59m" at 14 px.
@@ -273,6 +275,7 @@ export default class Cosmic extends View {
     this.liveTexts = {}; // terminal -> the live text last parsed
     this.renamed = {}; // tab id -> the name last asked for (nameTabs)
     this.open = {}; // terminal:entry id -> a run group or run shown open; also folds in the lists
+    this.paged = {}; // a list group's key -> how many of its rows show (LIST_PAGE more at each "Show more")
     this.hovered = null; // the block under the pointer (a prompt, a reply), whose time and Copy show
     this.overTime = null; // the time under the pointer, which shows its whole date
     this.overCode = null; // the code view under the pointer, whose Copy shows
@@ -1475,17 +1478,20 @@ export default class Cosmic extends View {
     }
     const match = (r) => !words || [r.name, r.about].join(" ").toLowerCase().includes(words);
     const out = [];
-    for (const g of GROUPS) {
-      const these = ordered(rows.filter((r) => r.status === g.status && match(r)));
-      if (these.length === 0) continue;
-      out.push({ key: `group:${g.status}`, heading: true, name: g.name }, ...these);
-    }
-    const put = settled.filter(match);
-    if (put.length > 0) {
-      const key = `settled:${space?.id}`;
-      out.push({ key, heading: true, name: `Settled / ${put.length}`, fold: key });
-      if (this.open[key] || words) out.push(...put);
-    }
+    // Each group (Will): "Name / count" and its fold mark, which folds or unfolds it; open, it shows LIST_PAGE rows,
+    // then a row that shows LIST_PAGE more. Settled tabs start folded. Typing to filter shows every match.
+    const group = (key, name, these, open) => {
+      if (these.length === 0) return;
+      const unfolded = !!words || (this.open[key] ?? open);
+      out.push({ key, heading: true, name, count: these.length, fold: key, unfolded });
+      if (!unfolded) return;
+      const most = words ? these.length : this.paged[key] ?? LIST_PAGE;
+      out.push(...these.slice(0, most));
+      const left = these.length - most;
+      if (left > 0) out.push({ key: `more:${key}`, more: key, name: `Show ${Math.min(left, LIST_PAGE)} more`, agents: [] });
+    };
+    for (const g of GROUPS) group(`group:${g.status}`, g.name, ordered(rows.filter((r) => r.status === g.status && match(r))), true);
+    group(`settled:${space?.id}`, "Settled", ordered(settled.filter(match)), false);
     return out;
   }
 
@@ -1573,7 +1579,7 @@ export default class Cosmic extends View {
   // Folds or unfolds what `row` folds (the settled tabs).
   toggle(row, cx) {
     if (!row?.fold) return;
-    this.open[row.fold] = !this.open[row.fold];
+    this.open[row.fold] = !row.unfolded;
     // The picked row stays the one it was, as rows come and go above or below it.
     const at = this.listRows().findIndex((r) => r.key === this.pickedKey);
     if (at >= 0) this.at = at;
@@ -1584,6 +1590,11 @@ export default class Cosmic extends View {
   openRow(row, cx) {
     if (!row) return;
     if (row.heading) return this.toggle(row, cx);
+    // "Show N more": the group's next page; the pick stays on the row that took this one's place.
+    if (row.more) {
+      this.paged[row.more] = (this.paged[row.more] ?? LIST_PAGE) + LIST_PAGE;
+      return cx.notify();
+    }
     this.setLine("");
     if (row.open.space) {
       run("space.select", { id: row.open.space });
@@ -3059,12 +3070,18 @@ export default class Cosmic extends View {
   // settled one folds (▸/▾). `open` is what a click does (the list opens the row; /go's picker takes it), `key` its id.
   listRow(t, row, picked, open = (cx) => this.openRow(row, cx), key = `list-${row.key}`) {
     if (row.heading) {
-      const unfolded = !!this.open[row.fold];
-      // A group's name stands out a little from the rows' dim times (Will): muted, not dim, and 600.
-      return div().id(key).mx(-PAD).pt(16).pb(4).px(PAD).text_size(12).font_weight(600).text_color(t.muted).rounded(RADIUS)
-        .when(!!row.fold, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
-          .when(picked, (e) => e.bg(t.selected)).on_click((_e, cx) => this.toggle(row, cx)))
-        .child(row.fold ? `${unfolded ? "▾" : "▸"} ${row.name}` : row.name);
+      // A group's name stands out a little from the rows' dim times (Will): muted, not dim, and 600; then its count
+      // and the mark that folds it (Will: "Ready / 6 ▾").
+      return h_flex().id(key).mx(-PAD).mt(12).py(4).px(PAD).gap(6).items_center().text_size(12).text_color(t.muted)
+        .rounded(RADIUS).cursor_pointer().hover((s) => s.text_color(t.foreground)).when(picked, (e) => e.bg(t.selected))
+        .on_click((_e, cx) => this.toggle(row, cx))
+        .children(slashed([div().font_weight(600).child(row.name), div().child(String(row.count))]))
+        .child(div().text_color(t.dim).child(row.unfolded ? "▾" : "▸"));
+    }
+    if (row.more) {
+      return div().id(key).mx(-PAD).px(PAD).py(4).pl(PAD + TIME_COL).rounded(RADIUS).cursor_pointer()
+        .text_size(14).text_color(t.dim).hover((s) => s.text_color(t.foreground).bg(t.hover))
+        .when(picked, (el) => el.bg(t.selected)).on_click((_e, cx) => open(cx)).child(row.name);
     }
     // Working, the time is "now", in the working color; else how long ago, dim (blank, never run). Too narrow for the hover's full date.
     const when = row.done ? short(row.done) : row.status === "working" ? "now" : "";
