@@ -479,8 +479,8 @@ end
 --- What a chat reads of a prompt the mod types (doc/guides/herdr-contract.md, "what the mod types"): {attach = the
 --- paths of its `[attach /path]` lines, comments = its comment lines in order, text = the rest, the person's own
 --- words}. A comment is {kind = "point", path, x, y, text} (`[point /path x y] words`, on an image), {kind = "note",
---- path, start, stop, quote?, text} (`[note /path start stop "words"] words`, on a text file's bytes) or {kind = "quote", who,
---- quote, text} (`[quote reply|prompt "words"] words`, on the chat's own words).
+--- path, start, stop, quote, text} (`[note /path start stop "words"] words`, on a text file's bytes) or {kind =
+--- "quote", who, quote, text} (`[quote reply|prompt "words"] words`, on the chat's own words).
 ---
 ---     local got = ChatView.input("[attach /a.png]\n[point /a.png 3 4] here\nfix it")
 ---     assert(got["text"] == "fix it" and #Json.array_of(got["comments"])! == 1)
@@ -496,10 +496,8 @@ function ChatView.input(line: string): {string: Json.Value}
     if pt.kind == "chat" then
       comments[#comments + 1] = { kind = "quote", who = pt.who or "", quote = pt.quote or "", text = pt.text }
     elseif pt.kind == "text" then
-      local note: mut {string: Json.Value} = { kind = "note", path = pt.path, start = pt.start or 0, stop = pt.stop or 0,
-        text = pt.text }
-      if pt.quote ~= nil then note["quote"] = pt.quote end
-      comments[#comments + 1] = note
+      comments[#comments + 1] = { kind = "note", path = pt.path, start = pt.start or 0, stop = pt.stop or 0,
+        quote = pt.quote or "", text = pt.text }
     else
       comments[#comments + 1] = { kind = "point", path = pt.path, x = pt.x, y = pt.y, text = pt.text }
     end

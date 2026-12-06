@@ -61,7 +61,8 @@
 ---   chips of a chat on another machine.
 --- - `herdr doc PATH` prints the text file at PATH as JSON, with its kind
 ---   (Markdown, code and its language, or text) and when it changed: the
----   mod runs it to open a file's chip in its reader.
+---   mod runs it to open a file's chip in its reader. With `--since
+---   MTIME`, a file not changed since prints only that it is the same.
 --- - `herdr shell CHAT` prints the address of the shell of the chat in
 ---   terminal CHAT, starting one in the chat's folder where none is live:
 ---   the mod runs it for /shell.
@@ -358,7 +359,8 @@ local command: Flags.Command = {
     herdr = { about = "put cosmic's mod, layout and + menu entry in herdr-app's home (chat in a herdr terminal does at its start); " ..
         "wait prints the views that changed, for the mod on another machine",
       usage = "[wait [--since ms] [--timeout s]]",
-      spec = { ["--since"] = { value = "ms", about = "wait: name the views changed at or after this time (the last wait's now)" },
+      spec = { ["--since"] = { value = "ms",
+        about = "wait: name the views changed at or after this time (the last wait's now); doc: say only same where the file has this mtime" },
         ["--to"] = { value = "chat", about = "attach: the chat the files go to; on another machine (box/t3), they are sent there" },
         ["--on"] = { value = "machine", about = "fetch: the machine the image is on" },
         ["--timeout"] = { value = "s", about = "wait: return after this many seconds with nothing changed (default 50)" } } },

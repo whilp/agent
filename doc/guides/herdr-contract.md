@@ -219,7 +219,7 @@ PATH]` lines name what `cosmic agent herdr attach` printed (its
       }
     },
     "doc": {
-      "description": "`cosmic agent herdr doc PATH`: the text file the reader opens, as it is now (mtime in ms, to tell a change). kind markdown is drawn as Markdown; code is highlighted as lang; text is plain. A file that cannot be opened gives error instead.",
+      "description": "`cosmic agent herdr doc [--since MTIME] PATH`: the text file the reader opens, as it is now (mtime in ms, to tell a change). kind markdown is drawn as Markdown; code is highlighted as lang; text is plain. A file that cannot be opened gives error instead. Where the file still has the mtime --since names, only path, mtime and same (true) come: the reader keeps what it shows.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -250,6 +250,9 @@ PATH]` lines name what `cosmic agent herdr attach` printed (its
         },
         "mtime": {
           "type": "integer"
+        },
+        "same": {
+          "const": true
         },
         "error": {
           "type": "string"
@@ -693,6 +696,7 @@ What the commands print:
 holds("doc", HerdrView.doc("/src/plan.md", "# Plan\n\nship it\n", "", 1796528000123), "a Markdown file")
 holds("doc", HerdrView.doc("/src/a.tl", "local x = 1\n", "", 1), "a code file")
 holds("doc", HerdrView.doc("/src/gone.md", nil, "no such file", 0), "a file not there")
+holds("doc", HerdrView.doc_same("/src/plan.md", 1796528000123), "a file not changed since")
 local copy = "/home/me/.local/share/cosmic/agent/herdr-files/1-1/shot.png"
 holds("wait", HerdrView.changes("/d", { ["t3.json"] = 20, ["t3.live.json"] = 10 }, 30, 10), "wait")
 local png = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\5\0\0\0\3\32"

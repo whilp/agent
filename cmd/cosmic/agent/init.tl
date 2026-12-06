@@ -299,6 +299,7 @@ local function herdr_fetch(r: Run, machine: string, path: string): integer
   end
   local home = Herdr.app_home(r.io.env)
   if home ~= nil then link_files(home, data) end
+  Attach.prune(data .. "/agent/" .. Attach.FOLDER, Clock.now_ns() // 1000000)
   local bytes, fetch_why = Herdr.hc_out({ "exec", "--on", machine, "--timeout", "60", "cat", path }, 70)
   local copy: string? = nil
   if bytes ~= nil and #bytes > 0 then
@@ -314,12 +315,18 @@ local function herdr_fetch(r: Run, machine: string, path: string): integer
   return if out["error"] == nil then Base.OK else Base.FAILED end
 end
 
---- `cosmic agent herdr doc PATH`: for the mod's reader. Prints [`HerdrView.doc`]: the text file at PATH as it is
---- now, and when it changed, or why it cannot be read.
-local function herdr_doc(r: Run, path: string): integer
-  local text, why = Fs.read(path, Attach.DOC_MOST + 1)
+--- `cosmic agent herdr doc [--since MTIME] PATH`: for the mod's reader. Prints [`HerdrView.doc`]: the text file at
+--- PATH as it is now, and when it changed, or why it cannot be read; only [`HerdrView.doc_same`] where it still has
+--- the mtime `since` names (the reader reloads it often, from another machine too).
+local function herdr_doc(r: Run, path: string, since?: string): integer
   local st, _ = Fs.stat(path)
   local mtime = if st ~= nil then st.mtime * 1000 + st.mtime_ns // 1000000 else 0 end
+  if st ~= nil and since ~= nil and since == tostring(mtime) then
+    local same, _ = Json.encode(HerdrView.doc_same(path, mtime))
+    r.io.out(same or "{}")
+    return Base.OK
+  end
+  local text, why = Fs.read(path, Attach.DOC_MOST + 1)
   local out, _ = Json.encode(HerdrView.doc(path, text, tostring(why), mtime))
   r.io.out(out or "{}")
   return Base.OK
@@ -374,7 +381,7 @@ local function herdr(r: Run, got: Flags.Parsed): integer
     return herdr_folder(r, table.concat(got.words, " ", 2))
   end
   if #got.words == 2 and got.words[1] == "doc" then
-    return herdr_doc(r, got.words[2])
+    return herdr_doc(r, got.words[2], got.values["--since"])
   end
   if #got.words > 1 and got.words[1] == "attach" then
     return herdr_attach(r, { table.unpack(got.words, 2) }, got.values["--to"])

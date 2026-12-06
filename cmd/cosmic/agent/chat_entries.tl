@@ -36,6 +36,9 @@ Entries.MOST_OUTPUT = 4000
 Entries.MOST_TEXT = 64 * 1024
 Entries.MOST_PICTURES = 8
 
+-- The most bytes of words beside a reply-only call that are left out as an aside about it.
+local ASIDE_MOST <const> = 300
+
 --- `text` cut to `most` bytes at a character's edge, "…" marking the cut.
 function Entries.cut(text: string, most: integer): string
   if #text <= most then return text end
@@ -458,13 +461,14 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
       flagged(entry)
       out[#out + 1] = entry
     end
-    -- A prompt's files show as chips above its words, never their bytes: the person's words follow them.
-    local function prompt(id: string, text: string)
+    -- A prompt's files show as chips above its words, never their bytes: the person's words follow them. Whether
+    -- it had any.
+    local function prompt(id: string, text: string): boolean
       local files, words, points = Attach.shown(text)
       local mine = said_by_person(words)
       if #files == 0 and #points == 0 then
         if mine ~= nil then you(id, mine) end
-        return
+        return false
       end
       local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts_of(mine or "") }
       if #files > 0 then entry["files"] = Attach.json(files) end
@@ -473,19 +477,23 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
       if at > 0 then entry["at"] = at end
       flagged(entry)
       out[#out + 1] = entry
+      return true
     end
     local has_files = false
     if role == "user" and content is string then
-      prompt(tostring(i + offset), content)
+      local _ = prompt(tostring(i + offset), content)
     elseif role == "user" or role == "assistant" then
-      -- Words beside a call that is only a reply (its kind says it is quiet: cosmic's run with no code) are the model's aside about it ("Host.reply ends
-      -- this"), not words for the person: the reply says all of it.
+      -- Short words beside a call that is only a reply (its kind says it is quiet: cosmic's run with no code) are the
+      -- model's aside about it ("Host.reply ends this"), not words for the person: the reply says all of it. Longer
+      -- words show. Each call is described once.
       local aside = false
+      local described_at: mut {integer: Entries.Call} = {}
       local none: {Json.Value} = {}
-      for _, one in ipairs(if role == "assistant" then Json.array_of(content) or none else none end) do
+      for b, one in ipairs(if role == "assistant" then Json.array_of(content) or none else none end) do
         local block = Json.object_of(one) or {}
         if block["type"] == "tool_use" then
           local described = say_call(Json.string_of(block["name"]) or "tool", Json.object_of(block["input"]) or {})
+          described_at[b] = described
           local reply = described.reply
           if described.quiet == true and reply ~= nil and reply:match("^%s*$") == nil then
             aside = true
@@ -500,7 +508,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
         if kind == "text" and text ~= nil then
           if role == "assistant" and text == replied then
             replied = nil
-          elseif role == "assistant" and aside then
+          elseif role == "assistant" and aside and #text <= ASIDE_MOST then
             -- Left out (above).
           elseif role == "assistant" then
             replied = nil
@@ -510,9 +518,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
             if #files > 0 then said["files"] = Json.array(files) end
             out[#out + 1] = said
           else
-            local files, _, points = Attach.shown(text)
-            if #files + #points > 0 then has_files = true end
-            prompt(id, text)
+            if prompt(id, text) then has_files = true end
           end
         elseif kind == "image" then
           -- A file the prompt carries is a chip of its prompt already.
@@ -525,7 +531,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
         elseif kind == "tool_use" then
           local input = Json.object_of(block["input"]) or {}
           local name = Json.string_of(block["name"]) or "tool"
-          local described = say_call(name, input)
+          local described = described_at[b] or say_call(name, input)
           local summary = described.summary
           local shown = Entries.cut(described.code, Entries.MOST_TEXT):gsub("\n+$", "")
           local call: mut {string: Json.Value} = { kind = "run", id = id, status = "running",

@@ -178,6 +178,12 @@ local function test_a_line_typed_while_an_ask_waits_answers_it()
     tool_name = "Bash", input = { command = "ls /usr" }, tool_use_id = "toolu_3" } }))
   local slashed = Json.object_of((Json.object_of(decoded(Bridge.typed(s, "/usr is wrong")[1])["response"]) or {})["response"]) or {}
   assert(slashed["behavior"] == "deny" and #s.asks == 0)
+  -- A prompt with comments is a prompt: the ask still waits, and so does the chat.
+  local _, _ = Bridge.take(s, line({ type = "control_request", request_id = "d", request = { subtype = "can_use_tool",
+    tool_name = "Bash", input = { command = "ls" }, tool_use_id = "toolu_4" } }))
+  local state = s.state
+  local queued = Bridge.typed(s, '[quote reply "ls"] why ls?')
+  assert(decoded(queued[1])["type"] == "user" and #s.asks == 1 and s.state == state)
 end
 
 local function test_stop_interrupts_and_other_requests_are_refused()

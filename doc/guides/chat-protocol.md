@@ -83,8 +83,7 @@ line for each comment they make, in this order:
 - `[note PATH START STOP "QUOTE"] WORDS`: a comment on bytes START
   (from 0) to STOP (not included) of the text file at PATH, which held
   QUOTE (a JSON string) when the person chose it: the chat finds QUOTE
-  again where the file has changed since. A line without QUOTE is
-  older and still read.
+  again, nearest START, where the file has changed since.
 - `[quote WHO "WORDS"] WORDS`: a comment on words of the chat's own
   (WHO is `reply` or `prompt`; the quoted words a JSON string).
 
@@ -209,6 +208,7 @@ what the chat reads of one.
                   "path",
                   "start",
                   "stop",
+                  "quote",
                   "text"
                 ],
                 "properties": {
@@ -831,7 +831,7 @@ what the chat reads of one.
             },
             "points": {
               "type": "array",
-              "description": "The prompt's comments on images, in order: chips that pop their image out with its pins.",
+              "description": "The prompt's comments on images, text files and the chat's own words, in order: chips that open their image (with its pins) or file, or are the chat's words.",
               "items": {
                 "$ref": "#/$defs/point"
               }
@@ -1472,8 +1472,7 @@ What a chat reads of a prompt a frontend types:
 ```teal continue
 local typed = ChatView.input("[attach /home/me/shot.png]\n[point /home/me/shot.png 640 200] bluer here\n" ..
   '[quote reply "the banner"] which banner?\nfix the colors')
-holds("input", ChatView.input("[note /home/me/plan.md 3 9] why?\nok"), "a note")
-holds("input", ChatView.input('[note /home/me/plan.md 3 9 "ship it"] why?\nok'), "a note with its words")
+holds("input", ChatView.input('[note /home/me/plan.md 3 9 "ship it"] why?\nok'), "a note")
 holds("input", typed, "input")
 local example = Json.decode_object(assert(Fs.read(tmp .. "/contract/06-input.json")))!
 assert(Json.encode(typed) == Json.encode(example), "the input example is what the chat reads of its line")

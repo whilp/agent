@@ -162,17 +162,10 @@ end
 function HerdrView.doc(path: string, text: string?, why: string, mtime: integer): {string: Json.Value}
   if text == nil then return { path = path, error = why } end
   if #text > Attach.DOC_MOST then return { path = path, error = "it is more than 1 MB" } end
-  if text:find("\0", 1, true) ~= nil or utf8.len(text) == nil then
-    return { path = path, error = "it is not text" }
-  end
+  if not Attach.is_text(text) then return { path = path, error = "it is not text" } end
   local ending = (path:match("%.(%w+)$") or ""):lower()
-  local lines = 0
-  for _ in text:gmatch("\n") do
-    lines = lines + 1
-  end
-  if text ~= "" and text:sub(-1) ~= "\n" then lines = lines + 1 end
   local out: mut {string: Json.Value} = { path = path, name = path:match("([^/]+)/*$") or path, text = text,
-    lines = lines, mtime = mtime, kind = "text" }
+    lines = Attach.lines(text), mtime = mtime, kind = "text" }
   local shown = Attach.TEXT_ENDINGS[ending] or "text"
   if shown == "markdown" or shown == "text" then
     out["kind"] = shown
@@ -180,6 +173,11 @@ function HerdrView.doc(path: string, text: string?, why: string, mtime: integer)
     out["kind"], out["lang"] = "code", shown
   end
   return out
+end
+
+--- What `cosmic agent herdr doc --since MTIME PATH` prints where the file at `path` still has that `mtime`.
+function HerdrView.doc_same(path: string, mtime: integer): {string: Json.Value}
+  return { path = path, mtime = mtime, same = true }
 end
 
 --- What `cosmic agent herdr attach` prints for the `copies` [`Attach.stage`] made, `read` reading each: {paths, files},

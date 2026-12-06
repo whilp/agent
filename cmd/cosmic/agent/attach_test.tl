@@ -3,6 +3,7 @@
 
 local Attach = require("cmd.cosmic.agent.attach")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 
 local PNG <const> = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\0\32\0\0\0\16" .. string.rep("x", 84)
 
@@ -165,8 +166,9 @@ local function test_comments_on_a_text_file_name_its_lines_and_words()
   local read = reader({ ["/d/plan.md"] = doc, ["/d/shot.png"] = PNG })
   local s = doc:find("ship", 1, true)! - 1
   local e = doc:find("more", 1, true)! + 3
+  local quote = Json.encode(doc:sub(s + 1, e))
   local text, images = Attach.expand("[point /d/shot.png 1 2] here\n[note /d/plan.md " .. tostring(s) .. " " .. tostring(e) ..
-      "] why so long?\nplease", read)
+      " " .. tostring(quote) .. "] why so long?\nplease", read)
   assert(#images == 1)
   local want = "[comments on image /d/shot.png (32x16)]\n1. at x=1, y=2 (3% across, 13% down): here\n" ..
     "[comments on file /d/plan.md (4 lines)]\n2. lines 3-4, on \"ship it 'soon'. Then more\": why so long?\nplease"
@@ -184,6 +186,10 @@ local function test_comments_on_a_text_file_name_its_lines_and_words()
   local moved, _ = Attach.expand('[note /d/plan.md 0 4 "Then more"] a\n[note /d/plan.md 0 4 "gone words"] b', read)
   assert(moved == "[comments on file /d/plan.md (4 lines)]\n1. line 4, on \"Then more\": a\n" ..
     "2. bytes 0-4, on \"gone words\": b", moved)
+  -- Words the file holds twice are found at the place nearest their old one.
+  local twice = reader({ ["/d/two.md"] = "go\nstop\ngo\nstop\n" })
+  local near, _ = Attach.expand('[note /d/two.md 12 16 "go"] a', twice)
+  assert(near == "[comments on file /d/two.md (4 lines)]\n1. line 3, on \"go\": a", near)
   assert(Attach.carries('[note /d/plan.md 0 4 "x"] a') and Attach.carries('[quote prompt "x"] a') and
     Attach.carries("[point /d/shot.png 1 2] a") and not Attach.carries("[note] a"))
   assert(#Attach.named_files("see /d/plan.md and /d/x.tl and /d/a.png", 8) == 3)

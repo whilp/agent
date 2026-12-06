@@ -531,7 +531,8 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
     return out
   end
   local waiting = s.asks[1]
-  if waiting ~= nil then
+  -- A prompt with files or comments is a prompt, never an answer to what waits: it goes to the queue.
+  if waiting ~= nil and not Attach.carries(line) then
     local ask = waiting
     local question = question_of(ask)
     if ask.tool == "AskUserQuestion" and question ~= nil then
@@ -560,7 +561,8 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
     end
   end
   s.waiting[#s.waiting + 1] = { content = content, at = when }
-  s.state = "working"
+  -- Behind an ask still open, the chat still waits on the person.
+  if s.asks[1] == nil then s.state = "working" end
   s.error = nil
   s.note = nil
   return { Bridge.prompt_line(s, content) }

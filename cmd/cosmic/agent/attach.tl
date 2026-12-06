@@ -80,14 +80,17 @@ local record Attach
   --- Copies the files at `paths` into a folder of their own under `dir` (named by `now`, in milliseconds), where a
   --- held chat can read them, as the chat's own sandbox reaches its data folder and not the person's files: the copies'
   --- paths, in order; a path that cannot be copied stays as it is (the chat says why it cannot read it). Copies older
-  --- than STAGE_KEEP go.
+  --- than STAGE_KEEP go ([`prune`]).
   stage: function(dir: string, paths: {string}, now: integer): {string}
+  --- Takes away what is older than STAGE_KEEP under `dir` (`now` in milliseconds): staged copies, and the image copies
+  --- in its seen and fetched folders. A chat drawing an image it copied earlier copies it again when it starts.
+  prune: function(dir: string, now: integer)
 
   --- The paths of the `[attach /path]` lines that start `line`, and the rest of it.
   split: function(line: string): {string}, string
   --- The comments that start `line` (after its `[attach]` lines, which [`split`] took), numbered in order, and the
   --- rest of it: `[point /path x y] words` on an image; `[note /path start stop "words"] words` on a text file's
-  --- bytes from `start` to `stop`, which held the quoted words (a JSON string; older lines leave it out); and
+  --- bytes from `start` to `stop`, which held the quoted words (a JSON string); and
   --- `[quote reply|prompt "words"] words` on words of the chat itself, a reply's or the person's own prompt's.
   split_points: function(line: string): {Attach.Point}, string
   --- Whether `line` starts with an `[attach]`, `[point]`, `[note]` or `[quote]` line: a prompt [`expand`] changes.
@@ -108,6 +111,9 @@ local record Attach
   say_quotes: function(out: mut {string}, list: {Attach.Point})
   --- The comments of [`shown`] as the view's JSON.
   points_json: function(points: {Attach.Point}): Json.Value
+  --- Where herdr's image() finds the copy at `path`: its path under herdr-app's home, through the [`LINK`] to the
+  --- [`FOLDER`]; nil for a file that is no copy [`stage`] made. The mod draws an image only where this is given.
+  asset: function(path: string): string?
   --- An image's pixels across and down, read from its header (PNG, GIF, WebP, JPEG); nil where it says none.
   dimensions: function(data: string): integer?, integer?
   --- The files of [`shown`] as the view's JSON.
@@ -115,8 +121,8 @@ local record Attach
   --- One file of [`json`].
   file_json: function(f: Attach.File): Json.Value
   --- The [`Pictures`] that copy each image once into `dir`/seen (under the [`FOLDER`], so herdr draws it), in a
-  --- folder named by its bytes' hash, through `write` (which makes the folders); `read` reads a named file. Each answer is kept, so a
-  --- view drawn again reads and writes nothing.
+  --- folder named by its bytes' hash, through `write` (which makes the folders); `read` reads a named file. Each
+  --- answer is kept, so a view drawn again reads and writes nothing.
   pictures: function(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean): Attach.Pictures
   --- The paths `text` names that end in one of `endings`, each once, at most `most`.
   named_paths: function(text: string, most: integer, endings: {string: boolean}): {string}
@@ -126,6 +132,10 @@ local record Attach
   --- The file endings of the text files a reply or run names that show as chips the reader opens, each with how the
   --- reader shows it: "markdown", "text", or the language its code is highlighted as.
   TEXT_ENDINGS: {string: string}
+  --- How many lines `text` has: a last line without its line end counts.
+  lines: function(text: string): integer
+  --- Whether `data` is text: UTF-8 with no zero byte.
+  is_text: function(data: string): boolean
   --- The most bytes of a text file the reader opens, and a comment on one reads.
   DOC_MOST: integer
 end
@@ -159,13 +169,27 @@ local function name_of(path: string): string
   return path:match("([^/]+)/*$") or path
 end
 
-function Attach.stage(dir: string, paths: {string}, now: integer): {string}
+function Attach.prune(dir: string, now: integer)
   for _, name in ipairs((Fs.list(dir)) or {}) do
     local made = math.tointeger(tonumber(name:match("^(%d+)%-") or ""))
     if made ~= nil and made < now - Attach.STAGE_KEEP * 1000 then
       local _, _ = Fs.remove_tree(dir .. "/" .. name)
     end
   end
+  -- Copies named by their bytes: gone a STAGE_KEEP after their folder was made.
+  for _, under in ipairs({ "seen", "fetched" }) do
+    local folder = dir .. "/" .. under
+    for _, name in ipairs((Fs.list(folder)) or {}) do
+      local st, _ = Fs.stat(folder .. "/" .. name)
+      if st ~= nil and st.mtime < now // 1000 - Attach.STAGE_KEEP then
+        local _, _ = Fs.remove_tree(folder .. "/" .. name)
+      end
+    end
+  end
+end
+
+function Attach.stage(dir: string, paths: {string}, now: integer): {string}
+  Attach.prune(dir, now)
   local out: mut {string} = {}
   for i, path in ipairs(paths) do
     local copy = path
@@ -275,15 +299,10 @@ function Attach.split_points(line: string): {Attach.Point}, string
       rest = after_quote
       continue
     end
-    local word, path, a, b, text, after = rest:match("^%[(%a+) (/[^\n]-) (%d+) (%d+)%] ?([^\n]*)\n?(.*)$")
-    if (word ~= "point" and word ~= "note") or path == nil or after == nil then break end
-    local first, second = int(a), int(b)
-    local pt: Attach.Point = if word == "point" then
-      { n = #points + 1, path = path, width = 0, height = 0, x = first, y = second, text = text or "" }
-      else
-      { n = #points + 1, path = path, width = 0, height = 0, x = 0, y = 0, text = text or "", kind = "text",
-        start = math.min(first, second), stop = math.max(first, second) }
-      end
+    local path, a, b, text, after = rest:match("^%[point (/[^\n]-) (%d+) (%d+)%] ?([^\n]*)\n?(.*)$")
+    if path == nil or after == nil then break end
+    local pt: Attach.Point = { n = #points + 1, path = path, width = 0, height = 0, x = int(a), y = int(b),
+      text = text or "" }
     points[#points + 1] = pt
     rest = after
   end
@@ -305,6 +324,28 @@ local function line_at(data: string, at: integer): integer
   return n
 end
 
+function Attach.lines(text: string): integer
+  return line_at(text, #text) - (if text == "" or text:sub(-1) == "\n" then 1 else 0 end)
+end
+
+function Attach.is_text(data: string): boolean
+  return data:find("\0", 1, true) == nil and utf8.len(data) ~= nil
+end
+
+-- Where `words` are in `data` nearest the byte `near` (both from 0); nil where they are not there.
+local function nearest(data: string, words: string, near: integer): integer?
+  local best: integer? = nil
+  local from = 1
+  while true do
+    local at = data:find(words, from, true)
+    if at == nil then break end
+    if best == nil or math.abs(at - 1 - near) < math.abs(best - near) then best = at - 1 end
+    if at - 1 >= near then break end
+    from = at + 1
+  end
+  return best
+end
+
 -- `text` on one line, without double quotes, cut at `most` characters ("…").
 local function quoted(text: string, most: integer): string
   local one = text:gsub("%s+", " "):gsub('"', "'"):gsub("^ ", ""):gsub(" $", "")
@@ -321,18 +362,18 @@ function Attach.say_notes(out: mut {string}, path: string, list: {Attach.Point},
     local head = "[comments on file " .. path .. " (not readable: " .. why:gsub("[()%[%]]", "") .. ")]"
     out[#out + 1] = head
   else
-    local lines = line_at(data, #data) - (if data:sub(-1) == "\n" then 1 else 0 end)
-    local head = "[comments on file " .. path .. " (" .. String.counted(lines, "line") .. ")]"
+    local head = "[comments on file " .. path .. " (" .. String.counted(Attach.lines(data), "line") .. ")]"
     out[#out + 1] = head
   end
   for _, pt in ipairs(list) do
     local start, stop = pt.start or 0, pt.stop or 0
     local words = pt.quote or ""
-    -- The words the person chose, where the file still holds them: at their place, else where they are now.
+    -- The words the person chose, where the file still holds them: at their place, else where they are now (the
+    -- place nearest the old one).
     local here = data
     if here ~= nil and words ~= "" and here:sub(start + 1, stop) ~= words then
-      local at = here:find(words, 1, true)
-      if at ~= nil then start, stop = at - 1, at - 1 + #words else here = nil end
+      local at = nearest(here, words, start)
+      if at ~= nil then start, stop = at, at + #words else here = nil end
     end
     local where: string
     if here == nil then
@@ -394,7 +435,7 @@ function Attach.expand(line: string, read: Attach.Read): string, {Image.Picture}
         local w, h = Attach.dimensions(data)
         local dims = if w ~= nil and h ~= nil then tostring(w) .. "x" .. tostring(h) .. ", " else "" end
         named("image", format:upper() .. ", " .. dims .. size)
-      elseif data:find("\0", 1, true) ~= nil or utf8.len(data) == nil then
+      elseif not Attach.is_text(data) then
         named("file", size .. ", not text: read it at its path")
       elseif #data > Attach.TEXT_MOST then
         named("file", size .. ", too long to include: read it at its path")
@@ -607,8 +648,6 @@ function Attach.points_json(points: {Attach.Point}): Json.Value
   return Json.array(out)
 end
 
---- Where herdr's image() finds the copy at `path`: its path under herdr-app's home, through the [`LINK`] to the
---- [`FOLDER`]; nil for a file that is no copy [`stage`] made. The mod draws an image only where this is given.
 function Attach.asset(path: string): string?
   local mark = "/agent/" .. Attach.FOLDER .. "/"
   local _, ends = path:find(mark, 1, true)
@@ -645,8 +684,8 @@ end
 local SEEN_MOST <const> = 512
 
 function Attach.pictures(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean): Attach.Pictures
-  -- What each block (by its base64) and each path came to: a file, or false for a block that holds none. A path
-  -- that gave none is asked again (the model may write it later). Past SEEN_MOST answers, all are forgotten.
+  -- What each block (by a hash of its base64) and each path came to: a file, or false for a block that holds none. A
+  -- path that gave none is asked again (the model may write it later). Past SEEN_MOST answers, all are forgotten.
   local seen: mut {string: Attach.File | boolean} = {}
   local kept = 0
   local function remember(key: string, got: Attach.File | boolean)
@@ -669,12 +708,13 @@ function Attach.pictures(dir: string, read: Attach.Read, write: function(path: s
   end
   return {
     block = function(media_type: string, data: string): Attach.File?
-      local known = seen[data]
+      local key = Hash.hex_sha256(data)
+      local known = seen[key]
       if known ~= nil then return answer(known) end
       local bytes = if media_type:match("^image/") ~= nil then Codec.unbase64(data) else nil end
       local got: Attach.File | boolean = false
       if bytes ~= nil then got = keep(bytes, "") end
-      remember(data, got)
+      remember(key, got)
       return answer(got)
     end,
     path = function(path: string): Attach.File?
@@ -684,7 +724,7 @@ function Attach.pictures(dir: string, read: Attach.Read, write: function(path: s
       -- A text file stays where it is: the reader opens it there (`cosmic agent herdr doc`), as it is now.
       if Attach.TEXT_ENDINGS[(path:match("%.(%w+)$") or ""):lower()] ~= nil then
         local text, _ = read(path, Attach.DOC_MOST + 1)
-        if text ~= nil and #text <= Attach.DOC_MOST and text:find("\0", 1, true) == nil and utf8.len(text) ~= nil then
+        if text ~= nil and #text <= Attach.DOC_MOST and Attach.is_text(text) then
           got = { name = name_of(path), path = path, kind = "text", size = size_of(#text), why = "", width = 0, height = 0 }
           remember(path, got)
         end
