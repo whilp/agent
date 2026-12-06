@@ -14,6 +14,8 @@ local Tools = require("cosmic.agent.tools")
 local Types = require("cosmic.agent.types")
 
 local record Request
+  --- What the namer is told: answer with the name alone.
+  TITLE_SYSTEM: string
 end
 
 local MAX_TOKENS <const> = 32000
@@ -502,7 +504,7 @@ function Request.warm(s: Types.Session): boolean, string
   return true, ""
 end
 
-local TITLE_SYSTEM <const> = "You name coding sessions. Read the conversation and answer with its name alone: " ..
+Request.TITLE_SYSTEM = "You name coding sessions. Read the conversation and answer with its name alone: " ..
   "2 to 4 plain words that say what the work is (\"fix flaky retry test\", \"htmx session palette\"), " ..
   "lower case, no quotes, no final period."
 --- The most bytes of a conversation's words the namer reads.
@@ -513,10 +515,13 @@ local TITLE_TOKENS <const> = 60
 local TITLE_DROPS <const>: {string: boolean} = { tools = true, thinking = true, fallbacks = true, diagnostics = true,
   cache_control = true, context_management = true }
 
-function Request.title(s: Types.Session): string?, string
+--- What the namer reads of `messages` (a conversation as the API takes it): each prompt's and reply's words,
+--- "role: words", at most TITLE_READS bytes in all; nil where it has no words yet. A program that names a chat with
+--- another model (bridge mode asks Claude Code) reads the same.
+function Request.title_words(messages: {Json.Value}): string?
   local parts: mut {string} = {}
   local size = 0
-  for _, m in ipairs(s.messages) do
+  for _, m in ipairs(messages) do
     local message, _ = Json.to_object(m)
     if message ~= nil and size < TITLE_READS then
       local role, content = message["role"], message["content"]
@@ -541,12 +546,18 @@ function Request.title(s: Types.Session): string?, string
       end
     end
   end
-  if #parts == 0 then return nil, "the conversation has no words yet" end
+  if #parts == 0 then return nil end
+  return table.concat(parts, "\n\n")
+end
+
+function Request.title(s: Types.Session): string?, string
+  local words = Request.title_words(s.messages)
+  if words == nil then return nil, "the conversation has no words yet" end
   local namer = s.namer
   if namer == nil then return nil, "the session has no namer" end
   local provider = namer.provider
-  local body = provider.body({ model = namer.model, effort = Types.effort(namer.model), system = TITLE_SYSTEM,
-    where = "", tools = Json.array({}), messages = { { role = "user", content = table.concat(parts, "\n\n") } },
+  local body = provider.body({ model = namer.model, effort = Types.effort(namer.model), system = Request.TITLE_SYSTEM,
+    where = "", tools = Json.array({}), messages = { { role = "user", content = words } },
     max_tokens = TITLE_TOKENS, stream = true })
   -- What a turn asks for and a name does not: tools, thinking, a fallback to another model, a cache to
   -- diagnose or mark, and the server's compaction.

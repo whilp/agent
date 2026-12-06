@@ -81,6 +81,7 @@
 
 local Json = require("cosmic.json")
 local Loop = require("cosmic.agent.loop")
+local Request = require("cosmic.agent.request")
 local Types = require("cosmic.agent.types")
 
 local record Agent
@@ -152,6 +153,11 @@ local record Agent
   cost: function(model: string, usage: {string: Json.Value}): number?
   --- What `usage` is billed on its models, the declined attempts too: nil where an attempt's model has no price.
   billed: function(model: string, usage: {string: Json.Value}): number?
+  --- What a session's namer is told ([`Agent.Session.title`]): answer with the name alone.
+  TITLE_SYSTEM: string
+  --- What a session's namer reads of `messages` (a conversation as the API takes it), so another program (bridge
+  --- mode asks Claude Code) names a chat as a session is named; nil where it has no words yet.
+  title_words: function(messages: {Json.Value}): string?
 end
 
 Agent.MODELS = Types.MODELS
@@ -161,6 +167,8 @@ Agent.effort = Types.effort
 Agent.BUDGET_SPENT = Types.BUDGET_SPENT
 Agent.cost = Types.cost
 Agent.billed = Types.billed
+Agent.TITLE_SYSTEM = Request.TITLE_SYSTEM
+Agent.title_words = Request.title_words
 
 --- A new agent, from `options`: a session kept where `options.db` is, or
 --- nowhere. A kept session's tool calls left without results are not settled
