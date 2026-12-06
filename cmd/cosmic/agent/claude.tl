@@ -66,6 +66,8 @@ local record Claude
     mut cost: number
     --- A line for the person that is no message (an answer to an ask that is not waiting).
     mut note?: string
+    --- Whether the person stopped the turn under way: its end is no failure.
+    mut stopping: boolean
   end
 
   --- What [`Claude.argv`] starts Claude Code with.
@@ -95,7 +97,7 @@ local MAX_LINE <const> = 16 * 1024 * 1024
 --- A new chat of Claude Code session `session`, with no messages.
 function Claude.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
-    state = "idle", context = 0, cost = 0 }
+    state = "idle", context = 0, cost = 0, stopping = false }
 end
 
 --- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, and its
@@ -237,7 +239,12 @@ function Claude.take(s: State, line: string, at?: integer): {string}, string
     s.asks = {}
     local cost = Json.number_of(o["total_cost_usd"])
     if cost ~= nil then s.cost = cost end
-    if o["is_error"] == true then
+    if s.stopping then
+      s.stopping = false
+      s.state = "idle"
+      s.error = nil
+      s.note = "stopped"
+    elseif o["is_error"] == true then
       s.state = "error"
       s.error = Json.string_of(o["result"]) or Json.string_of(o["subtype"]) or "the turn failed"
     else
@@ -316,9 +323,18 @@ function Claude.typed(s: State, line: string, at?: integer): {string}
     end
     return answer(s, ask, i, response)
   elseif word == "/stop" then
+    -- Claude Code waits for an answer to each permission it asked for, so each is denied first, stopping the turn.
+    local out: mut {string} = {}
+    for _, ask in ipairs(s.asks) do
+      out[#out + 1] = control_response(ask.request, { behavior = "deny", message = "The person stopped the turn.",
+        interrupt = true })
+    end
+    s.asks = {}
+    if s.state == "working" or s.state == "blocked" then s.stopping = true end
     local id = "cosmic-" .. tostring(s.next_request)
     s.next_request = s.next_request + 1
-    return { encoded({ type = "control_request", request_id = id, request = { subtype = "interrupt" } }) }
+    out[#out + 1] = encoded({ type = "control_request", request_id = id, request = { subtype = "interrupt" } })
+    return out
   end
   local when = at or now_seconds()
   s.messages[#s.messages + 1] = { role = "user", content = line }
@@ -501,6 +517,14 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   status()
   show(true)
+  local tty = Proc.is_tty(Fs.stdin)
+  local function stty(mode: string)
+    local program_stty, _ = Proc.find("stty")
+    if not tty or program_stty == nil then return end
+    -- In a group of its own it would be a background job, stopped (SIGTTOU) as it sets the terminal.
+    local _, _ = Child.run({ program_stty, mode }, { timeout_ns = Clock.seconds(5), process_group = false })
+  end
+  stty("-icanon")
   local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
   local ended = false
   Poll.run(function()
@@ -548,19 +572,39 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
       show(true)
     end
     local pasting: mut {string} = {}
+    -- The terminal reads a byte at a time (stty -icanon), so Esc, which herdr's stop key (`hc interrupt`) presses,
+    -- comes at once and stops the turn; a line comes at its Enter, a bracketed paste's marks begin with Esc [.
+    local held = ""
+    local function take_line(typed: string): boolean
+      local line = Herdr.joined(pasting, typed)
+      if line == "/exit" then return false end
+      if line ~= nil and not line:match("^%s*$") then
+        send(Claude.typed(s, line))
+        status()
+        show(true)
+      end
+      return true
+    end
     while not ended do
-      local waits = r.io.wait
-      local ready = if waits ~= nil then waits(Clock.seconds(1) // 4) else true end
+      local ready, _ = Poll.readable(Fs.stdin, Clock.seconds(1) // 4)
       if ready then
-        local typed = r.io.read_line("")
-        if typed == nil then break end
-        local line = Herdr.joined(pasting, typed)
-        if line == "/exit" then break end
-        if line ~= nil and not line:match("^%s*$") then
-          send(Claude.typed(s, line))
-          status()
-          show(true)
+        local chunk, _ = Fs.take(Fs.stdin, 4096)
+        if chunk == nil or chunk == "" then break end
+        held = held .. chunk
+        local going = true
+        while going and held ~= "" do
+          if held:sub(1, 1) == "\27" and held:sub(2, 2) ~= "[" then
+            held = held:sub(2)
+            send(Claude.typed(s, "/stop"))
+          else
+            local nl = held:find("\n", 1, true)
+            if nl == nil then break end
+            local typed = held:sub(1, nl - 1):gsub("\r$", "")
+            held = held:sub(nl + 1)
+            going = take_line(typed)
+          end
         end
+        if not going then break end
       end
     end
     ended = true
@@ -572,6 +616,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
     if g ~= nil then local _, _ = g:release() end
   end)
   local _, _ = child:wait()
+  stty("icanon")
   if here_view ~= nil then
     forget()
     s.state = "ended"

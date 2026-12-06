@@ -97,6 +97,11 @@ local function test_stop_interrupts_and_other_requests_are_refused()
   local s = Claude.new(ID)
   local stop = decoded(Claude.typed(s, "/stop")[1])
   assert(stop["type"] == "control_request" and (Json.object_of(stop["request"]) or {})["subtype"] == "interrupt")
+  -- A permission waiting is denied first, so Claude Code stops waiting for it.
+  local _, _ = Claude.take(s, line({ type = "control_request", request_id = "p", request = { subtype = "can_use_tool",
+    tool_name = "Bash", input = { command = "ls" } } }))
+  local both = Claude.typed(s, "/stop")
+  assert(#both == 2 and #s.asks == 0 and decoded(both[1])["type"] == "control_response")
   local back, _ = Claude.take(s, line({ type = "control_request", request_id = "h", request = { subtype = "hook_callback" } }))
   local refused = Json.object_of(decoded(back[1])["response"]) or {}
   assert(refused["subtype"] == "error" and refused["request_id"] == "h")
