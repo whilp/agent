@@ -15,7 +15,7 @@
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
 import { View, div, image, PathBuilder, Background } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, TextareaState, Textarea, TextView, EditorState, Editor } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, TextareaState, Textarea, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles, openOverlay, closeOverlay,
   terminalRows, setShared } from "herdr";
@@ -429,6 +429,16 @@ export default class Cosmic extends View {
     });
     // Enter sends; shift-Enter starts a new line in the box (the box adds it, and tells of it as a shifted submit).
     this.line.on("submit", (e, cx) => { if (!e?.shift) this.submit(cx); });
+    // Where a form asks for a secret (an API key), a one-line box that draws dots takes the line's place (a
+    // textarea cannot mask): what is typed never shows.
+    this.secret = InputState.new({ placeholder: "" });
+    this.secret.set_masked(true);
+    this.secret.on("change", (_e, cx) => { this.typed = this.secret.value(); cx.notify(); });
+    this.secret.on("submit", (_e, cx) => {
+      const value = this.secret.value();
+      this.secret.set_value("");
+      if (this.secretAsked()) this.answer(value, cx);
+    });
     // A comment on the popped image: Enter keeps it for the next prompt (a chip in the line), cmd-Enter sends it now.
     this.noteBox = TextareaState.new({ placeholder: "", rows: 1 });
     this.noteBox.set_auto_grow(1, 4);
@@ -496,7 +506,7 @@ export default class Cosmic extends View {
         if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.begin(fn, [], true, cx); }
         else if (at !== undefined) this.setLine(at);
         else if (c !== "focus") continue; // focus: the line takes the keys
-        this.line.focus();
+        this.focusLine();
         cx.notify();
       }
     });
@@ -550,7 +560,7 @@ export default class Cosmic extends View {
     if (this.shell?.window) closeOverlay(this.shell.window);
     setShared(SHELL_WINDOW, null);
     this.shell = null;
-    this.line.focus();
+    this.focusLine();
     cx.notify();
   }
 
@@ -1037,7 +1047,7 @@ export default class Cosmic extends View {
     if (given.length === 0) return;
     const to = this.mode === "chat" ? this.target() : null;
     if (this.files.length > 0 && this.filesFor !== to) { this.note = "the files attached are another chat's: send or take them off first"; return cx.notify(); }
-    this.line.focus();
+    this.focusLine();
     cx.spawn(async (cx) => {
       let copies = machineOf(to ?? "") ? [] : given.map((path) => ({ path }));
       try {
@@ -1134,10 +1144,10 @@ export default class Cosmic extends View {
   refocus(cx) {
     cx?.spawn(async (cx) => {
       await cx.sleep(400);
-      this.line.focus();
+      this.focusLine();
       cx.notify();
       await cx.sleep(600);
-      this.line.focus();
+      this.focusLine();
       cx.notify();
     });
   }
@@ -1429,8 +1439,18 @@ export default class Cosmic extends View {
     }
     this.form = { fn, values: [...given], at: given.length };
     this.setLine("");
-    this.line.focus();
+    this.focusLine();
     cx.notify();
+  }
+
+  // Whether the form asks for a secret now, so the masked box stands in for the line.
+  secretAsked() {
+    return !!this.form?.fn.args[this.form.at]?.secret;
+  }
+
+  // The keys go to the line, or to the masked box while the form asks for a secret.
+  focusLine() {
+    if (this.secretAsked()) this.secret.focus(); else this.line.focus();
   }
 
   // The form's answer to the argument it asks (typed, or a choice picked): the next is asked, or after the last the
@@ -1448,10 +1468,12 @@ export default class Cosmic extends View {
     f.values[f.at] = v;
     f.at += 1;
     this.setLine("");
+    this.secret.set_value("");
     if (f.at >= f.fn.args.length) {
       this.form = null;
       this.runFn(f.fn, f.values.filter(Boolean).join(" "), `${f.fn.call} ${f.values.join(" ")}`.trim(), cx);
     }
+    this.focusLine();
     cx.notify();
   }
 
@@ -1591,7 +1613,7 @@ export default class Cosmic extends View {
     if (this.form && row.choice) this.setLine(row.choice);
     else if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
     else this.setLine(`${row.call} `);
-    this.line.focus();
+    this.focusLine();
     cx.notify();
   }
 
@@ -1744,7 +1766,7 @@ export default class Cosmic extends View {
     if (mode !== "chat") this.shown = {};
     this.mode = mode;
     this.at = Math.max(0, mode === "chat" ? 0 : this.listRows().findIndex((r) => r.active));
-    this.line.focus();
+    this.focusLine();
     cx.notify();
   }
 
@@ -2120,7 +2142,7 @@ export default class Cosmic extends View {
       return this.submit(cx);
     } else {
       this.setLine(`${row.call} `);
-      this.line.focus();
+      this.focusLine();
     }
     cx.notify();
   }
@@ -2200,7 +2222,7 @@ export default class Cosmic extends View {
         if (this.marking && !this.marking.ask && e.key !== "escape") return;
         if (atRoot && e.key.length === 1 && !m.control && !m.platform && !m.alt) {
           this.setLine(this.typed + (e.key_char ?? e.key));
-          this.line.focus();
+          this.focusLine();
           cx.stop_propagation();
           cx.notify();
           return;
@@ -2215,7 +2237,7 @@ export default class Cosmic extends View {
         if (e.key === "escape" && this.marking) {
           // Esc in a comment's box drops a new comment (its pin goes) and leaves a kept one as it was.
           this.marking = null;
-          if (this.popped) this.handle.focus(); else this.line.focus();
+          if (this.popped) this.handle.focus(); else this.focusLine();
         } else if (e.key === "backspace" && !this.typed && this.points.length > 0 && this.mode === "chat" && !this.popped) {
           // Backspace on an empty line takes back the last comment, then the files, as it would a character.
           this.points.pop();
@@ -2234,10 +2256,16 @@ export default class Cosmic extends View {
         } else if (e.key === "escape" && this.form) {
           // Esc puts the form away, whatever it has asked so far.
           this.form = null;
+          this.secret.set_value("");
           this.setLine("");
         } else if (e.key === "backspace" && !this.typed && this.form) {
           // Backspace on an empty line goes back to the argument before (the first: the form goes).
-          if (this.form.at > 0) { this.form.at -= 1; this.setLine(this.form.values[this.form.at] ?? ""); this.form.values.length = this.form.at; }
+          // A secret given before is asked again from empty: it never goes back into the line.
+          if (this.form.at > 0) {
+            this.form.at -= 1;
+            this.setLine(this.secretAsked() ? "" : this.form.values[this.form.at] ?? "");
+            this.form.values.length = this.form.at;
+          }
           else this.form = null;
         } else if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
@@ -2860,7 +2888,7 @@ export default class Cosmic extends View {
                 // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
                 .text_color(t.muted).truncate().child(!this.overSend ? this.hint(v) : this.plusing(v) ? "Attach files"
                   : this.ringKind(v) === "stop" ? this.functions(v).find((f) => f.act === "stop")?.about ?? this.hint(v) : this.hint(v))))
-              .child(Textarea.new(this.line)))
+              .child(this.secretAsked() ? Input.new(this.secret) : Textarea.new(this.line)))
             .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.ringKind(v)))))
         // The lines under the box come last: hidden through the intro, in once the box is in.
@@ -3176,7 +3204,7 @@ export default class Cosmic extends View {
     if (!mark || (!p && mark.kind !== "chat")) return;
     const text = this.noteBox.value().replace(/\s+/g, " ").trim();
     this.marking = null;
-    if (p) this.handle.focus(); else this.line.focus();
+    if (p) this.handle.focus(); else this.focusLine();
     // A kept comment (mark.n), or one added to them, is the kept ones' chat's; one sent now alone goes anywhere.
     const elsewhere = () => { this.note = OTHER_CHATS; cx.notify(); };
     if (mark.n !== undefined) {
@@ -3232,7 +3260,7 @@ export default class Cosmic extends View {
       this.doc = { path: file.path, data: null, error: "", loading: false };
       cx.spawn(async (cx) => this.loadDoc(file.path, cx));
     }
-    if (!file) this.line.focus();
+    if (!file) this.focusLine();
     cx.notify();
   }
 

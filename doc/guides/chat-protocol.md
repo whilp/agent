@@ -85,7 +85,8 @@ asks for each argument in turn, by its `ask`, offering its `choices`
 (`value`, and `about` for a person); a choice typed or picked fills it.
 Where an argument has `more`, a frontend may offer choices of its own
 beside them (herdr: the agents its + menu starts, its themes). A
-`secret` argument (an API key) shows as dots once given.
+`secret` argument (an API key) shows as dots, as it is typed and
+once given.
 
 A choice of an `ask` is typed into the chat as its `call`, as if the
 person had typed it.
@@ -182,7 +183,7 @@ what the chat reads of one.
           "const": true
         },
         "secret": {
-          "description": "A key or a password: once given, a frontend shows it as dots.",
+          "description": "A key or a password: a frontend shows it as dots, as it is typed and once given.",
           "const": true
         },
         "choices": {

@@ -31,7 +31,7 @@ local record Kinds
   end
   --- One word (or the rest of the line) a function takes: its name, what the line asks for it, whether the function
   --- needs it, whether it takes the rest of the line, whether it is a secret (a frontend shows it as dots once
-  --- given), and the choices it is one of. `more`: a frontend may add choices of its own (herdr: the agents of its
+  --- given, and as it is typed), and the choices it is one of. `more`: a frontend may add choices of its own (herdr: the agents of its
   --- + menu, its themes).
   record Arg
     name: string
