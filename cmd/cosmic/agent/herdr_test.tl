@@ -107,6 +107,11 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   -- What the session is about, for the lists: the person's last prompt.
   assert(timed["about"] == "list the files", tostring(timed["about"]))
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
+  -- The lists' time: when the last turn ended (its last known message), none while a turn runs.
+  assert(timed["done"] == 100 and view["done"] == nil, tostring(timed["done"]))
+  local working = Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", cwd = "/src", state = "working",
+    messages = messages, ats = { 100, 0, 0, 120 } }, 9)))) or {}
+  assert(working["done"] == nil)
 end
 
 local function test_herdrs_note_about_a_helper_is_a_note()

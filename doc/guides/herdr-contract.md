@@ -395,6 +395,10 @@ the chat reads of one.
           "type": "integer",
           "description": "When it was written, seconds since 1970."
         },
+        "done": {
+          "type": "integer",
+          "description": "When the chat's last turn ended (its last message), seconds since 1970: the lists' time, as how long ago (\"3m\"). Absent while a turn runs, or before the first; the lists then say \"now\", or use herdr's time."
+        },
         "entries": {
           "type": "array",
           "items": {
@@ -1281,6 +1285,7 @@ A chat's view, its state idle:
     "before_ms": 0.21
   },
   "updated": 1796528000,
+  "done": 1796527990,
   "entries": [
     {
       "kind": "you",

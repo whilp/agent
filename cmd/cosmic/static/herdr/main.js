@@ -100,12 +100,22 @@ const GROUPS = [{ status: "done", name: "Ready for review" }, { status: "idle", 
 // input box that hang left of the text.
 const NARROW = 560;
 
+// The lists' order (Will): grouped by status as GROUPS lists them, and in a group by when last active, oldest first
+// (a working row is active now, so it goes last).
+const lastActive = (r) => r.done ?? (r.status === "working" ? Date.now() : r.since ?? 0);
+const ordered = (rows) => [...GROUPS.map((g) => g.status), undefined].flatMap((status) => rows
+  .filter((r) => status === undefined ? !GROUPS.some((g) => g.status === r.status) : r.status === status)
+  .sort((x, y) => lastActive(x) - lastActive(y)));
 // How long ago ms-since-1970 `at` was (Will: every time shown is relative): "now", "4m ago", "2h ago", "3d ago".
 const ago = (at) => {
   const s = Math.max(0, (Date.now() - at) / 1000);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago`
     : `${Math.floor(s / 86400)}d ago`;
 };
+// The lists' short form of [`ago`] (Will): "now", "4m", "2h", "3d".
+const short = (at) => ago(at).replace(/ ago$/, "");
+// The lists' time column, before the title (Will: time, a tab, the title): wide enough for "59m" at 14 px.
+const TIME_COL = 44;
 // Times shown age once a minute: a draw then, only while one is on screen.
 const AGE_EVERY_MS = 60000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -770,7 +780,7 @@ export default class Cosmic extends View {
     return spaces().find((sp) => sp.id === id) ?? spaces().find((sp) => sp.active) ?? spaces()[0];
   }
 
-  // What /go picks from (Will): the agents of this space only, by title, in tab order, those of settled tabs last;
+  // What /go picks from (Will): the agents of this space only, in the lists' order, those of settled tabs last;
   // a row each as /agents makes them ({name, about, status, open}).
   goRows() {
     // Kept a moment: the line under the box and the picker both ask on each draw, and each row asks herdr for its
@@ -778,7 +788,9 @@ export default class Cosmic extends View {
     const now = Date.now();
     if (this.goKept && now - this.goKept.at < 500) return this.goKept.rows;
     const tabs = this.space()?.tabs ?? [];
-    const rows = [...tabs.filter((tab) => !tab.settled), ...tabs.filter((tab) => tab.settled)].flatMap((tab) => this.agentRows(tab));
+    // In the lists' order (Will), so /go N is the Nth row /agents shows; settled tabs last.
+    const rows = [...ordered(tabs.filter((tab) => !tab.settled).flatMap((tab) => this.agentRows(tab))),
+      ...ordered(tabs.filter((tab) => tab.settled).flatMap((tab) => this.agentRows(tab)))];
     this.goKept = { at: now, rows };
     return rows;
   }
@@ -1343,7 +1355,7 @@ export default class Cosmic extends View {
     const match = (r) => !words || [r.name, r.about].join(" ").toLowerCase().includes(words);
     const out = [];
     for (const g of GROUPS) {
-      const these = rows.filter((r) => r.status === g.status && match(r)).sort((x, y) => (y.since ?? 0) - (x.since ?? 0));
+      const these = ordered(rows.filter((r) => r.status === g.status && match(r)));
       if (these.length === 0) continue;
       out.push({ key: `group:${g.status}`, heading: true, name: g.name }, ...these);
     }
@@ -1376,12 +1388,18 @@ export default class Cosmic extends View {
     const folder = (cwd) => (cwd ?? "").replace(/\/+$/, "").split("/").pop() || "~";
     // An agent's own name first (a cosmic chat's title): a tab's name may lag behind it, or be another's.
     const name = mine.length === 1 && this.mine(mine[0]) ? named(mine[0]) : tab.named && !only ? tab.name : mine.length > 0 ? mine.map(named).join(" / ") : pane?.program?.name ?? tab.name;
+    // The time the list shows (Will): since the last action finished. A cosmic chat writes when its last turn ended
+    // (view.done); another agent's is herdr's, when its status last changed. Working, it is "now" (null).
+    const status = (only ? only.status : null) ?? tab.status ?? null;
+    const doneOf = (a) => this.mine(a) && this.views[a.address]?.done ? this.views[a.address].done * 1000 : null;
+    const done = status === "working" ? null : (lead ? doneOf(lead) : null) ??
+      (lead ? lead.since ?? changed(lead.address) : tab.changed_at ?? changed(pane?.terminal)) ?? null;
     const since = tab.status === "working" ? tab.working_since ?? lead?.since :
       lead ? lead.since ?? changed(lead.address) : tab.changed_at ?? changed(pane?.terminal);
     const open = mine.length === 1 && this.mine(mine[0]) ? { tab: tab.id, agent: mine[0].address } :
       mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
       mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
-    return { key: tab.id, name, status: (only ? only.status : null) ?? tab.status ?? null, since: since ?? null, agents: mine.map((a) => a.address),
+    return { key: tab.id, name, status, since: since ?? null, done, agents: mine.map((a) => a.address),
       active: mine.some((a) => a.address === this.target()), open,
       about: lead ? about(lead) : [pane?.program?.name, folder(pane?.cwd)].filter(Boolean).join(" / ") };
   }
@@ -1392,7 +1410,9 @@ export default class Cosmic extends View {
       const tabs = sp.tabs.filter((tab) => !tab.settled).map((tab) => this.tabRow(tab));
       const latest = tabs.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
       const status = GROUPS.find((g) => tabs.some((r) => r.status === g.status))?.status ?? null;
-      return { key: sp.id, name: sp.name, status, active: sp.active, since: latest?.since ?? null,
+      const working = tabs.some((r) => r.status === "working");
+      const done = working ? null : tabs.reduce((x, y) => Math.max(x, y.done ?? 0), 0) || null;
+      return { key: sp.id, name: sp.name, status, active: sp.active, since: latest?.since ?? null, done,
         about: latest?.about || latest?.name || "", agents: [], open: { space: sp.id } };
     });
   }
@@ -1493,7 +1513,7 @@ export default class Cosmic extends View {
       }
       const words = more.join(" ").toLowerCase();
       return this.goRows().map((r, i) => ({ call: `/go ${i + 1}`, about: r.name, status: r.status,
-        go: r.open.agent ?? null, open: r.open }))
+        go: r.open.agent ?? null, open: r.open, row: r }))
         .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/go ${words}`);
     }
     // A function that picks from a list (a theme, an agent to start) lists it as the rest of the line is typed.
@@ -2824,6 +2844,7 @@ export default class Cosmic extends View {
       // herdr's own commands follow cosmic's under a rule that names them.
       ...(row.divider ? [h_flex().gap(8).items_center().pt(4).text_size(12).text_color(t.dim)
         .child(div().child("herdr")).child(div().flex_1().h(1).bg(t.input))] : []),
+      row.row ? this.listRow(t, row.row, top + i === this.pick, (cx) => this.take(row, cx), `go${top + i}`) :
       h_flex().id(`row-${row.call}`).mx(-PAD).px(PAD).py(4).gap(12).rounded(RADIUS)
       .items_center().text_size(14).when(top + i === this.pick, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.take(row, cx))
@@ -2862,24 +2883,27 @@ export default class Cosmic extends View {
         .children(rows.map((row, i) => this.listRow(t, row, i === this.at))));
   }
 
-  // One list row: the title at the left and how long it has been so at the right, then, lighter and cut short,
-  // what it works on. A heading is a small dim line; the settled one folds (▸/▾).
-  listRow(t, row, picked) {
+  // One list row (Will): how long since its last action finished ("now", "3m"), a tab, the title; under the title,
+  // lined up with it, one lighter line of what it works on, cut with an ellipsis. A heading is a small dim line; the
+  // settled one folds (▸/▾). `open` is what a click does (the list opens the row; /go's picker takes it), `key` its id.
+  listRow(t, row, picked, open = (cx) => this.openRow(row, cx), key = `list-${row.key}`) {
     if (row.heading) {
-      const open = !!this.open[row.fold];
-      return div().id(`list-${row.key}`).mx(-PAD).pt(16).pb(4).px(PAD).text_size(12).text_color(t.dim).rounded(RADIUS)
+      const unfolded = !!this.open[row.fold];
+      return div().id(key).mx(-PAD).pt(16).pb(4).px(PAD).text_size(12).text_color(t.dim).rounded(RADIUS)
         .when(!!row.fold, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
           .when(picked, (e) => e.bg(t.selected)).on_click((_e, cx) => this.toggle(row, cx)))
-        .child(row.fold ? `${open ? "▾" : "▸"} ${row.name}` : row.name);
+        .child(row.fold ? `${unfolded ? "▾" : "▸"} ${row.name}` : row.name);
     }
-    return v_flex().id(`list-${row.key}`).mx(-PAD).px(PAD).py(8).gap(2).rounded(RADIUS).cursor_pointer()
+    // Working, the time is "now", in the working color; else how long ago, dim (blank, never run). Too narrow for the hover's full date.
+    const when = row.done ? short(row.done) : row.status === "working" ? "now" : "";
+    return h_flex().id(key).mx(-PAD).px(PAD).py(8).items_start().rounded(RADIUS).cursor_pointer()
       .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => this.openRow(row, cx))
-      .child(h_flex().gap(12).items_baseline()
-        .child(div().flex_1().min_w(0).truncate().text_size(16).text_color(t.foreground).child(row.name))
-        .child(div().flex_none().text_size(12).text_color(t.dim)
-          .children(row.since ? [this.time(t, row.since / 1000, `list${row.key}`)] : [])))
-      .when(!!row.about, (el) => el.child(div().truncate().text_size(14).text_color(t.muted).child(row.about)));
+      .on_click((_e, cx) => open(cx))
+      .child(div().flex_none().w(TIME_COL).pt(2).text_size(14)
+        .text_color(row.done ? t.dim : t[row.status] ?? t.dim).child(when))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().truncate().text_size(16).text_color(t.foreground).child(row.name))
+        .when(!!row.about, (el) => el.child(div().truncate().text_size(14).text_color(t.muted).child(row.about))));
   }
 
   // No chat here, or a new one that has nothing yet: what the line below does, in the middle of the sky.

@@ -362,8 +362,8 @@ function HerdrView.next_page(v: HerdrView.View, sealed: integer, pictures?: Atta
 end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
---- state, error, note, ask, context = {target, share, label}, functions, perf, updated, about, entries, earlier, empty}
---- (`about`: the first line of the person's last prompt, which the lists show under the title; the words
+--- state, error, note, ask, context = {target, share, label}, functions, perf, updated, done, about, entries, earlier,
+--- empty} (`done`: when the last turn ended, from `ats`, absent while one runs; `about`: the first line of the person's last prompt, which the lists show under the title; the words
 --- streaming in go to the live file instead: [`HerdrView.live`]); `title` is `v.title`, else the first prompt's first
 --- words (else "New chat": one number names a chat, its place in /go), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
@@ -431,6 +431,14 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
       end
       if out["about"] ~= nil then break end
     end
+  end
+  -- When the last turn ended, for the lists' time: its last message's, once no turn runs.
+  if v.state ~= "working" and v.state ~= "blocked" then
+    local last = 0
+    for _, at in ipairs(v.ats or {}) do
+      if at > 0 then last = at end
+    end
+    if last > 0 then out["done"] = last end
   end
   -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go.
   out["earlier"] = earlier
