@@ -97,7 +97,7 @@ local function test_the_prompt_is_exactly_its_sections()
     "\n- Tools may run in a sandbox: where one is refused (a read-only file system, a path not there, no network), " ..
     "say so rather than working around it." ..
     "\n- No program runs here, so the project's own tests cannot: say a change is unchecked by them." ..
-    "\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n" ..
+    "\n- Your words go to the person as they are: answer them, and never say how your turn ends or which tool or call you use for it (run, reply, Host.reply)\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n" ..
     "<project_context>\nProject-specific instructions and guidelines:\n\n" ..
     "<project_instructions path=\"../AGENTS.md\">\ntop\n</project_instructions>\n\n" ..
     "<project_instructions path=\"CLAUDE.md\">\nsub\n</project_instructions>\n</project_context>"
@@ -120,7 +120,7 @@ local function test_the_prompt_is_exactly_its_sections()
       "\n- Tools may run in a sandbox: where one is refused (a read-only file system, a path not there, no network), " ..
       "say so rather than working around it." ..
       "\n- No program runs here, so the project's own tests cannot: say a change is unchecked by them." ..
-      "\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>", bare)
+      "\n- Your words go to the person as they are: answer them, and never say how your turn ends or which tool or call you use for it (run, reply, Host.reply)\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>", bare)
 end
 
 --- A tool for code alone is listed apart, with its input's schema, where run is offered to the model; its rules are
