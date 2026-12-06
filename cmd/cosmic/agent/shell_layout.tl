@@ -1,8 +1,9 @@
 --- A shell command laid out to be read: Claude Code's Bash calls come as long one-line commands (chains of `&&`,
 --- `;` lists, settings and many flags, heredocs, inline programs). [`ShellLayout.layout`] reads the command with a
 --- small shell reader and writes it again with line breaks where it does not fit [`ShellLayout.WIDTH`] columns:
---- `;` lists one step a line, then `&&`/`||` chains (operator at the end of the line, the rest indented 2), then
---- pipes (indented 2 more), then settings and flags of one long command (backslash at the end, indented 4). Loops,
+--- `;` lists one step a line, then `&&`/`||` chains (each later step indented 2 and led by its operator, each line
+--- before ending in a backslash; at the line's end where a heredoc's body follows it), then pipes (the same, inside
+--- the step), then settings, flags and plain words of one long command (backslash at the end, indented 4). Loops,
 --- `if` and groups with more than one step open up, as shfmt writes them. Only spaces and line breaks change: a
 --- check reads the layout again and compares its shell words with the command's, and where anything is unclear
 --- (an open quote, a form the reader does not know, a check that fails) the command shows as written.
@@ -927,6 +928,8 @@ function Write.simple(w: Writer, n: Node, indent: string): mut {string}
   -- each run of plain words after that, each redirection.
   local segs: mut {string} = {}
   local kinds: mut {string} = {}
+  -- Each segment's words, so a run of plain words too wide for a line can break between them.
+  local seg_words: mut {{string}} = {}
   local cur: mut {string} = {}
   local kind = ""
   local settings = 0
@@ -935,6 +938,7 @@ function Write.simple(w: Writer, n: Node, indent: string): mut {string}
     local seg = table.concat(cur, " ")
     segs[#segs + 1] = seg
     kinds[#kinds + 1] = kind
+    seg_words[#seg_words + 1] = cur
     cur = {}
   end
   for k, t in ipairs(n.elems) do
@@ -942,6 +946,7 @@ function Write.simple(w: Writer, n: Node, indent: string): mut {string}
     if kind == "" and is_setting(t) then
       segs[#segs + 1] = word
       kinds[#kinds + 1] = "setting"
+      seg_words[#seg_words + 1] = { word }
       settings = settings + 1
     elseif kind == "" then
       cur, kind = { word }, "head"
@@ -966,6 +971,7 @@ function Write.simple(w: Writer, n: Node, indent: string): mut {string}
   -- The first flag (with its value) stays on the command's line, and so does a flag with no value (--rm, -it)
   -- after the command or after another such flag, where that fits.
   local merged: mut {string} = {}
+  local merged_words: mut {{string}} = {}
   -- What the line before may still take: "head" (the command alone: a flag with or without a value), "flag" (a
   -- flag with no value), "" (nothing).
   local open: mut {string} = {}
@@ -979,14 +985,45 @@ function Write.simple(w: Writer, n: Node, indent: string): mut {string}
     if joins and before ~= nil then
       table.remove(merged)
       table.remove(open)
+      local joined: mut {string} = {}
+      for _, word in ipairs(table.remove(merged_words) or {}) do
+        joined[#joined + 1] = word
+      end
+      for _, word in ipairs(seg_words[k] or {}) do
+        joined[#joined + 1] = word
+      end
+      merged_words[#merged_words + 1] = joined
       merged[#merged + 1] = before .. " " .. seg
       open[#open + 1] = if kinds[k] == "flag" then "flag" else "" end
     else
       merged[#merged + 1] = seg
+      merged_words[#merged_words + 1] = seg_words[k] or {}
       open[#open + 1] = if kinds[k] == "head" then "head" elseif kinds[k] == "flag" then "flag" else "" end
     end
   end
-  segs = merged
+  -- A segment still too wide (a command and its many plain words: paths) breaks between its words, packed onto
+  -- lines that fit; the mod would otherwise wrap it inside a word.
+  local lined: mut {string} = {}
+  for k, seg in ipairs(merged) do
+    local pad = if #lined <= settings then indent else indent .. "    " end
+    local ws = merged_words[k] or {}
+    if len(pad) + len(seg) + 2 <= w.width or #ws < 2 then
+      lined[#lined + 1] = seg
+    else
+      local line = ""
+      for _, word in ipairs(ws) do
+        local at = if #lined <= settings then indent else indent .. "    " end
+        if line ~= "" and len(at) + len(line) + 1 + len(word) + 2 > w.width then
+          lined[#lined + 1] = line
+          line = word
+        else
+          line = if line == "" then word else line .. " " .. word end
+        end
+      end
+      if line ~= "" then lined[#lined + 1] = line end
+    end
+  end
+  segs = lined
   if #segs < 2 then return with_bodies(w, n, { indent .. one }) end
   local lines: mut {string} = {}
   for k, seg in ipairs(segs) do
@@ -996,18 +1033,25 @@ function Write.simple(w: Writer, n: Node, indent: string): mut {string}
   return with_bodies(w, n, lines)
 end
 
--- A pipe or and-or chain: one line where it fits, else each step on its own line after the operator, indented 2.
+-- A pipe or and-or chain: one line where it fits, else each step on its own line, indented 2, starting with the
+-- operator before it, each line before ending in " \" (t4z: the operator leads, as a reader scans down it). A
+-- heredoc's body comes after the line it starts on, so a chain with one keeps the operator at the end of the line,
+-- where a line goes on without a backslash.
 function Write.chain(w: Writer, n: Node, indent: string): mut {string}
   local one = Write.flat(w, n)
   if one ~= nil and fits(w, indent, one) then return with_bodies(w, n, { indent .. one }) end
   local children = if n.kind == "pipe" then n.cmds else n.pipes end
+  local leads = #heres_of(n, {}) == 0
   local lines: mut {string} = {}
   for k, c in ipairs(children) do
     local pad = if k == 1 then indent else indent .. "  " end
-    local part = Write.node(w, c, pad)
+    local before = if leads and k > 1 then n.ops[k - 1] or "" else "" end
+    -- The operator and its space stand before the step, so its lines start that much further in.
+    local part = Write.node(w, c, if before ~= "" then pad .. string.rep(" ", #before + 1) else pad end)
+    if before ~= "" then part[1] = pad .. before .. " " .. part[1]!:sub(#pad + #before + 2) end
     if k == 1 and n.prefix ~= "" then part[1] = pad .. n.prefix .. part[1]!:sub(#pad + 1) end
     local op = n.ops[k]
-    if op ~= nil then after_last(w, c, part, op) end
+    if op ~= nil then after_last(w, c, part, if leads then "\\" else op end) end
     for _, l in ipairs(part) do
       lines[#lines + 1] = l
     end
