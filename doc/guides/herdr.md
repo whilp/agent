@@ -125,7 +125,11 @@ go to it as messages, and its replies, runs and streamed words come back
 to the view. Each permission Claude Code asks for shows as an OK? box
 above the line: Allow, Always (keeps the rule Claude Code suggests) or
 Deny. Typing `/allow`, `/always` or `/deny` with the number does the
-same, and `/answer 2 1` picks option 1 of question 2. Esc stops the turn.
+same, and `/answer 2 1` picks option 1 of question 2. Any other line
+typed while an ask waits denies it with that line as the reason, as
+Claude Code's own "tell Claude what to do differently" does, so Claude
+goes on with your words; for a question, the line is the answer. Esc
+stops the turn.
 
 The chat asks herdr to start `cosmic agent claude --resume <id>` again
 after a reboot, and a resumed chat reads its earlier messages from Claude

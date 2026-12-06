@@ -286,7 +286,8 @@ end
 
 --- Takes one line the person typed (the mod sends each with `hc send`): the lines to write to Claude Code. /allow,
 --- /always and /deny answer the ask they number, or the oldest; /answer picks an option of a question; /stop
---- interrupts the turn; anything else is a prompt.
+--- interrupts the turn; any other line denies the oldest waiting ask with the line as the reason (or answers its
+--- question), else is a prompt.
 function Claude.typed(s: State, line: string, at?: integer): {string}
   local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
   if word == "/allow" or word == "/always" or word == "/deny" or word == "/answer" then
@@ -336,6 +337,22 @@ function Claude.typed(s: State, line: string, at?: integer): {string}
     out[#out + 1] = encoded({ type = "control_request", request_id = id, request = { subtype = "interrupt" } })
     return out
   end
+  local waiting = s.asks[1]
+  if word == nil and waiting ~= nil then
+    -- A line typed while an ask waits answers it, as Claude Code's own "tell Claude what to do differently" does: it
+    -- denies the oldest ask with the line as the reason, or answers a question with it as a free-form option.
+    local ask = waiting
+    local question = question_of(ask)
+    if ask.tool == "AskUserQuestion" and question ~= nil then
+      local input: mut {string: Json.Value} = {}
+      for k, v in pairs(ask.input) do
+        input[k] = v
+      end
+      input["answers"] = { [question] = line }
+      return answer(s, ask, 1, { behavior = "allow", updatedInput = input })
+    end
+    return answer(s, ask, 1, { behavior = "deny", message = "The person denied this: " .. line })
+  end
   local when = at or now_seconds()
   s.messages[#s.messages + 1] = { role = "user", content = line }
   s.ats[#s.ats + 1] = when
@@ -345,7 +362,8 @@ function Claude.typed(s: State, line: string, at?: integer): {string}
   return { encoded({ type = "user", session_id = s.session, message = { role = "user", content = line } }) }
 end
 
---- What the view shows of the oldest ask: {n, tool, summary, code = {lang, text}, choices = {{label, call}}}; nil
+--- What the view shows of the oldest ask: {n, tool, summary, code = {lang, text}, choices = {{label, call}}, typing =
+--- what a typed line does}; nil
 --- where none waits.
 function Claude.ask_view(s: State): Json.Value?
   local ask = s.asks[1]
@@ -368,7 +386,8 @@ function Claude.ask_view(s: State): Json.Value?
     choices[#choices + 1] = { label = "Deny", call = "/deny " .. n }
   end
   local view: {string: Json.Value} = { n = ask.n, tool = ask.tool, summary = summary, code = { lang = lang, text = code },
-    choices = Json.array(choices), waiting = #s.asks }
+    choices = Json.array(choices), waiting = #s.asks,
+    typing = if ask.tool == "AskUserQuestion" then "Or type an answer" else "Or type what to do instead" end }
   return view
 end
 

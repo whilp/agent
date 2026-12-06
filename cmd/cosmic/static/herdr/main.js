@@ -938,7 +938,8 @@ export default class Cosmic extends View {
         .child(div().min_w(0).truncate().child(ask.summary ?? ""))
         .when(!!more, (el) => el.child(div().ml_auto().flex_none().text_size(12).text_color(t.dim).child(more))))
       .when(!!shown.trim(), (el) => el.child(div().font_family(MONO).text_size(12).text_color(t.muted)
-        .whitespace_normal().child(shown)));
+        .whitespace_normal().child(shown)))
+      .when(!!ask.typing, (el) => el.child(div().text_size(12).text_color(t.dim).child(ask.typing)));
   }
 
   // An ask's choices, in place of the send ring: each sends its call to the chat as typing it would; the first is

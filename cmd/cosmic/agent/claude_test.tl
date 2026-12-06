@@ -87,10 +87,28 @@ local function test_a_denial_says_why_and_a_question_takes_its_option()
     tool_name = "AskUserQuestion", input = { questions = { { question = "Which?", options = { { label = "Red" },
       { label = "Blue" } } } } } } }))
   local ask = Json.object_of(Claude.ask_view(s)) or {}
-  assert(ask["summary"] == "Which?" and #(Json.array_of(ask["choices"]) or {}) == 3)
+  assert(ask["summary"] == "Which?" and #(Json.array_of(ask["choices"]) or {}) == 3 and ask["typing"] == "Or type an answer")
   local answered = Json.object_of((Json.object_of(decoded(Claude.typed(s, "/answer 2 2")[1])["response"]) or {})["response"]) or {}
   local input = Json.object_of(answered["updatedInput"]) or {}
   assert((Json.object_of(input["answers"]) or {})["Which?"] == "Blue")
+end
+
+local function test_a_line_typed_while_an_ask_waits_answers_it()
+  local s = Claude.new(ID)
+  local _, _ = Claude.take(s, line({ type = "control_request", request_id = "a", request = { subtype = "can_use_tool",
+    tool_name = "Bash", input = { command = "rm -rf build" } } }))
+  local out = Claude.typed(s, "use make clean")
+  local denied = Json.object_of((Json.object_of(decoded(out[1])["response"]) or {})["response"]) or {}
+  assert(#out == 1 and #s.asks == 0 and #s.messages == 0)
+  assert(denied["behavior"] == "deny" and denied["message"] == "The person denied this: use make clean")
+  assert(denied["interrupt"] == nil)
+  -- A question takes the line as its answer.
+  local _, _ = Claude.take(s, line({ type = "control_request", request_id = "b", request = { subtype = "can_use_tool",
+    tool_name = "AskUserQuestion", input = { questions = { { question = "Which?", options = { { label = "Red" } } } } } } }))
+  local answered = Json.object_of((Json.object_of(decoded(Claude.typed(s, "green")[1])["response"]) or {})["response"]) or {}
+  assert((Json.object_of((Json.object_of(answered["updatedInput"]) or {})["answers"]) or {})["Which?"] == "green")
+  -- With nothing waiting, a line is a prompt again.
+  assert(decoded(Claude.typed(s, "hello")[1])["type"] == "user")
 end
 
 local function test_stop_interrupts_and_other_requests_are_refused()
