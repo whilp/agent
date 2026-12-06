@@ -1127,7 +1127,7 @@ export default class Cosmic extends View {
   shownPending(terminal, view) {
     if (!view) return;
     this.pending = this.pending.filter(fresh);
-    const mine = this.pending.filter((p) => p.terminal === terminal);
+    const mine = this.pending.filter((p) => this.owns(terminal, p));
     if (mine.length === 0) return;
     const skew = this.skews[terminal] ?? 0;
     const said = (view.entries ?? []).filter((e) => e.kind === "you").map((e) => {
@@ -1149,8 +1149,15 @@ export default class Cosmic extends View {
   pendingFor(terminal, v) {
     // A chat's first prompt shows in the log of the chat starting ("starting") until that chat is known, then in it.
     // Never for long: a prompt the chat took but shows otherwise (a function it reads) goes after PENDING_MS.
-    const key = terminal === "starting" ? null : terminal;
-    return this.pending.filter((p) => fresh(p) && p.terminal === key);
+    return this.pending.filter((p) => fresh(p) && (terminal === "starting" ? p.terminal === null : this.owns(terminal, p)));
+  }
+
+  // Whether prompt `p` is `terminal`'s: sent to it, or the first prompt of the chat starting where `terminal` is a
+  // chat that was not there when it started (its view may come before the start's poll knows it).
+  owns(terminal, p) {
+    if (p.terminal !== null) return p.terminal === terminal;
+    const s = this.startedFrom;
+    return !!s && !!terminal && terminal !== s.from && !s.had.has(terminal);
   }
 
   // Whether a chat starts while `terminal`, one of the chats there were, shows, with its first prompt sent: the log
