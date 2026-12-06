@@ -1666,7 +1666,7 @@ export default class Cosmic extends View {
     const model = v?.model_name ?? v?.model;
     const facts = toast ?? h_flex().h(FOOT_LINE).gap(14).items_center().text_size(12).text_color(t.dim)
       .child(h_flex().min_w(0).gap(6)
-        .child(crumb("crumb-spaces", "cosmic", "spaces", t.dim))
+        .child(crumb("crumb-spaces", "cosmic", "spaces", t.dim).flex_none())
         .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-agents", space, "agents", t.dim)))
         .when(!!v && this.mode === "chat", (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted))))
       // Which agent answers (Will): cosmic or Claude Code, then its model and effort.
@@ -1679,10 +1679,12 @@ export default class Cosmic extends View {
         .text_color(v.ask ? t.blocked : state).child(v.ask ? "waiting for you" : v.state === "error" ? "failed" : v.state)))
       .when(chats.length > 1 && this.mode === "chat", (el) => el.child(div().flex_none().child(`${at + 1} of ${chats.length}`)))
       // Hovering the ring says what it does, and how much of the context the chat uses: in place, not in a tooltip.
-      .when(!!this.overSend, (el) => el.child(div().ml_auto().flex_none().children(slashed([
+      // One row at the far end, never wrapping (a plain div stacked its words into a column: Will); while the ring
+      // is hovered it takes the place of a note.
+      .when(!!this.overSend, (el) => el.child(h_flex().ml_auto().flex_none().gap(6).whitespace_nowrap().children(slashed([
         div().child(this.plusing(v) ? "attach files" : "send"),
         ...(v?.context?.label ? [div().child(v.context.label)] : [])]))))
-      .when(!!this.note, (el) => el.child(div().ml_auto().text_color(t.blocked).truncate().child(this.note)));
+      .when(!!this.note && !this.overSend, (el) => el.child(div().ml_auto().min_w(0).text_color(t.blocked).truncate().child(this.note)));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
     return v_flex().items_center().px(this.side()).pb(14)
       .child(this.measure().pt(4).gap(6)
