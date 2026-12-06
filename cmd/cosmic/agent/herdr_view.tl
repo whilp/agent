@@ -71,6 +71,8 @@ local record HerdrView
 
   --- The line's functions, in the order the mod lists them.
   FUNCTIONS: {HerdrView.Function}
+  --- The model as people say it.
+  model_name: function(model: string): string
   --- The title of a chat with no name yet.
   UNNAMED: string
   --- The most bytes of a view file: the mod reads at most 1 MiB.
@@ -99,6 +101,36 @@ HerdrView.HELP_ROLE = "herdr-help"
 HerdrView.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
 HerdrView.MOST_BYTES = 900 * 1000
 HerdrView.UNNAMED = "New chat"
+
+--- `model` as people say it: "Opus 5.5" for claude-opus-5-5, also through OpenRouter (anthropic/claude-haiku-4.5)
+--- and in the older order (claude-3-5-sonnet-20241022); a dated id loses its date, a context mark ([1m]) its
+--- brackets. A model of another maker is as it is named.
+---
+---     assert(HerdrView.model_name("claude-opus-5-5") == "Opus 5.5")
+---     assert(HerdrView.model_name("anthropic/claude-haiku-4.5") == "Haiku 4.5")
+---     assert(HerdrView.model_name("claude-3-5-sonnet-20241022") == "Sonnet 3.5")
+---     assert(HerdrView.model_name("claude-opus-5-5[1m]") == "Opus 5.5 1M")
+---     assert(HerdrView.model_name("gpt-5") == "gpt-5")
+function HerdrView.model_name(model: string): string
+  local id = model:gsub("^anthropic/", "")
+  local mark = id:match("%[([^%]]+)%]$")
+  id = id:gsub("%[[^%]]*%]$", "")
+  local rest = id:match("^claude%-(.+)$")
+  if rest == nil then return model end
+  local family: string? = nil
+  local version: mut {string} = {}
+  for word in rest:gmatch("[^%-%.]+") do
+    if word:match("^%a+$") ~= nil and family == nil then
+      family = word:sub(1, 1):upper() .. word:sub(2)
+    elseif word:match("^%d%d?$") ~= nil then
+      version[#version + 1] = word
+    end
+  end
+  if family == nil then return model end
+  local name = family .. (if #version > 0 then " " .. table.concat(version, ".") else "" end)
+  if mark ~= nil then name = name .. " " .. mark:upper() end
+  return name
+end
 
 function HerdrView.base_name(terminal: string): string
   local name = terminal:gsub("[^%w_-]", "_")
@@ -173,7 +205,10 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
   if perf ~= nil then out["perf"] = perf end
   out["agent"] = v.agent or "cosmic"
   local model, effort, why = v.model, v.effort, v.error
-  if model ~= nil then out["model"] = model end
+  if model ~= nil then
+    out["model"] = model
+    out["model_name"] = HerdrView.model_name(model)
+  end
   if effort ~= nil and effort ~= "" then out["effort"] = effort end
   if why ~= nil then
     local said, detail = Entries.error_sentence(why)

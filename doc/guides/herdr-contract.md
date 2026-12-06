@@ -220,6 +220,10 @@ person had typed it.
         "model": {
           "type": "string"
         },
+        "model_name": {
+          "type": "string",
+          "description": "The model as people say it (Opus 5.5 for claude-opus-5-5): what the mod shows."
+        },
         "effort": {
           "type": "string"
         },
@@ -857,6 +861,7 @@ A chat's view, its state idle:
   "about": "the session cookie expires too soon",
   "place": "shop",
   "model": "claude-sonnet-5-5",
+  "model_name": "Sonnet 5.5",
   "effort": "medium",
   "state": "idle",
   "context": {
@@ -999,6 +1004,7 @@ A bridge's view while Claude Code asks to run a command:
   "agent": "Claude Code",
   "place": "site",
   "model": "claude-opus-5-5",
+  "model_name": "Opus 5.5",
   "state": "blocked",
   "ask": {
     "n": 1,
