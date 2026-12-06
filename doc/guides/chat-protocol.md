@@ -11,6 +11,9 @@ state is, and which of its functions the line offers are all the
 bridge's. The bridge names no frontend; a frontend names no kind of
 agent.
 
+To put another agent under the bridge, see [adding an agent under the
+bridge](chat-backends.md).
+
 This page enforces itself. Its schema and examples are files of one
 doctest. The code at the end holds each example to its part, then
 builds with [`cmd.cosmic.agent.chat_view`] (the one module that makes
@@ -1498,5 +1501,5 @@ bridge views
 input
 ```
 
-[`cmd.cosmic.agent.chat_view`]: ../../cmd/cosmic/agent/chat_view.tl
 [`ChatView.input`]: ../../cmd/cosmic/agent/chat_view.tl
+[`cmd.cosmic.agent.chat_view`]: ../../cmd/cosmic/agent/chat_view.tl

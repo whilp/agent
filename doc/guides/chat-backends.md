@@ -1,0 +1,110 @@
+# adding an agent under the bridge
+
+The bridge hosts one agent per chat and writes that chat in [the chat
+protocol](chat-protocol.md). Two agents run under it today: cosmic's own
+(`cosmic agent chat`, in-process, [`cmd/cosmic/agent/cosmic_chat.tl`]) and
+Claude Code (`cosmic agent bridge`, a `claude -p` child process,
+[`cmd/cosmic/agent/bridge.tl`]). This page says how to add a third. No
+frontend changes: herdr's mod and any other frontend draw a new agent's
+chats as they draw the first two.
+
+A new agent is two things: a **kind** (one record that says how its
+chats look) and a **process** (a `cosmic agent <name>` command that
+speaks the agent's own protocol below and writes the chat above).
+
+## 1. the kind
+
+Add one `Kind` record to [`cmd/cosmic/agent/chat_kinds.tl`] and put it in
+`Kinds.BY_NAME`:
+
+- `name`: the word `cosmic agent new --kind` and `/default` take.
+- `agent`: who answers, as the person says it ("Claude Code").
+- `start`: the command line after the program that starts a new chat
+  (`{ "agent", "bridge" }`).
+- `call`: how one tool call shows: name and input to a summary line, a
+  code language, the code, and optionally a reply. [`Entries.call`] (the
+  name and the input as JSON) is a good start.
+- `ask` and `answers`: only where the agent asks the person for
+  permission. `ask` turns a waiting request into the view's `ask`
+  (summary, code, choices); `answers` are the line's functions that
+  answer it (`/allow`, `/deny`).
+
+[`ChatView.view`] and [`cmd/cosmic/agent/chat_entries.tl`] have no branch
+for any kind. Keep it so: what differs goes into the record.
+
+## 2. the process
+
+Write the command in its own module beside `bridge.tl`. Its loop:
+
+1. **Find the frontend.** Call `Fronts.open(r, again)`. `again` is the
+   command line that resumes this chat (`agent <name> --resume <id>`).
+   Where it gives nil, refuse: nothing would draw the chat.
+2. **Say where it stands.** Call `chat.front.resume(0)` at start. Call
+   `chat.front.status(state)` on each change (idle, working, blocked,
+   error), and `chat.front.forget()` only when the person ends the chat
+   (`/exit` or the end of standard input).
+3. **Read prompts.** One prompt comes at a time on standard input, as a
+   bracketed paste: join its lines with [`Paste.joined`]. Expand the
+   comment lines (`[attach]`, `[point]`, `[note]`, `[quote]`) with
+   [`Attach.expand`], so the agent gets words and images. Answer the
+   line's own functions yourself: `/stop` stops the turn and keeps the
+   words so far, `/rename` names the chat ([`Name.rename`]), `/login` and
+   `/default` go to [`Login.line`] and [`Defaults.line`].
+4. **Keep the conversation as the Messages API has it.** Turn each of
+   the agent's events into user and assistant messages with text,
+   `tool_use` and `tool_result` blocks, plus the time each came. This
+   one shape is what the view is built from.
+5. **Write the chat.** Call `chat.show(view, now)` with a
+   `ChatView.View`: `terminal = chat.name`, `cwd`, `model`, `effort`,
+   `state`, `messages`, `ats`, `title`, `ask` and `kind = <your Kind>`.
+   While words stream, put them in `live` and pass `now = false`:
+   `ChatFiles` paces those writes (150 ms) and handles pages. Pass `now
+   = true` when a message lands or the state changes.
+
+Keep the steps apart from the process, as [`Bridge.take`] (one line from
+the agent) and [`Bridge.typed`] (one line from the person) are, so that a
+test drives them with plain lines and no child process.
+
+## 3. the places that still name each kind
+
+These still list the two kinds by hand. Add the new kind to each:
+
+- `cmd/cosmic/agent/init.tl`: the subcommand table, and the check that
+  installs the herdr kit before `chat` or `bridge` starts.
+- `cmd/cosmic/help/agent.tl`: the command's help, and the `--kind`
+  choices of `new`.
+- `cmd/cosmic/agent/defaults.tl`: the `Kind` enum, `kind_of`, and
+  [`Defaults.argv`].
+- `cmd/cosmic/agent/chat_view.tl`: a function that starts a chat of the
+  kind from the line, as `/claude` does (optional).
+- `cmd/cosmic/agent/herdr.tl`: the herdr layout entry with a menu key,
+  as `claude` has (optional).
+- `cmd/cosmic/agent/layers_test.tl`: the module list, so the layer check
+  holds the new module to the bridge's rules (no herdr module, no
+  `HC_TERMINAL_ID`).
+
+## 4. the checks
+
+- `bin/cosmic test cmd/cosmic/agent/layers_test.tl`: the new module
+  names no frontend.
+- `bin/cosmic test --all doc/guides/chat-protocol.md`: the views it
+  writes fit the schema. A field the view does not have goes into that
+  page's schema first.
+- A live check: start a chat with `COSMIC_CHAT_DIR` (an absolute
+  folder) and `COSMIC_CHAT_NAME` set, type a prompt, and read
+  `<dir>/<name>.json`. Then try it in herdr.
+
+[`Attach.expand`]: ../../cmd/cosmic/agent/attach.tl
+[`Bridge.take`]: ../../cmd/cosmic/agent/bridge.tl
+[`Bridge.typed`]: ../../cmd/cosmic/agent/bridge.tl
+[`ChatView.view`]: ../../cmd/cosmic/agent/chat_view.tl
+[`cmd/cosmic/agent/bridge.tl`]: ../../cmd/cosmic/agent/bridge.tl
+[`cmd/cosmic/agent/chat_entries.tl`]: ../../cmd/cosmic/agent/chat_entries.tl
+[`cmd/cosmic/agent/chat_kinds.tl`]: ../../cmd/cosmic/agent/chat_kinds.tl
+[`cmd/cosmic/agent/cosmic_chat.tl`]: ../../cmd/cosmic/agent/cosmic_chat.tl
+[`Defaults.argv`]: ../../cmd/cosmic/agent/defaults.tl
+[`Defaults.line`]: ../../cmd/cosmic/agent/defaults.tl
+[`Entries.call`]: ../../cmd/cosmic/agent/chat_entries.tl
+[`Login.line`]: ../../cmd/cosmic/agent/login.tl
+[`Name.rename`]: ../../cmd/cosmic/agent/name.tl
+[`Paste.joined`]: ../../cmd/cosmic/agent/paste.tl
