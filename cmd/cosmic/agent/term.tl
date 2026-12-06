@@ -9,6 +9,7 @@
 ---     assert(styled == "\27[1mbold\27[22m and \27[36mcode\27[39m" and not fence)
 
 local Agent = require("cosmic.agent")
+local Assets = require("cosmic.web.assets")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Entries = require("cmd.cosmic.agent.herdr_entries")
@@ -52,6 +53,27 @@ local record Term
     mut is_error?: boolean
   end
 
+  --- A star of the sky: its cell, its character and its twinkle group.
+  record Star
+    x: integer
+    y: integer
+    ch: string
+    group: integer
+  end
+
+  --- The sky an empty chat opens with ([`Term.sky`]): "cosmic" in stars among others, drifting apart.
+  record Sky
+    --- When it began, and when the word starts to drift apart (sooner once a key is typed).
+    started: integer
+    mut drift_at: integer
+    --- The word's dots, in dots (two a cell across, four down), and where each goes as it drifts: its push across.
+    dots: {{integer}}
+    pushes: {integer}
+    stars: {Star}
+    --- Its cells across.
+    columns: integer
+  end
+
   --- The chat's terminal: what is drawn and the line typed.
   record Chat
     io: Io
@@ -76,6 +98,10 @@ local record Term
     --- The last run, for /more, and the one running.
     mut last?: Run
     functions: {Function}
+    --- The sky drawn above the line, while an empty chat opens.
+    mut sky?: Sky
+    --- When a shooting star began to cross the live area ([`Term.comet`]); nil for none.
+    mut comet?: integer
   end
 
   --- The functions the terminal's line offers: the chat's own from the mod's list, and /later, /more and /help.
@@ -142,9 +168,14 @@ end
 
 --- The words after a turn: the model (less its provider), effort, context of its target and how long it took.
 ---
----     assert(Term.after("anthropic/claude-sonnet-5-5", "high", 42000, 250000, 12) == "claude-sonnet-5-5 · high · 42k/250k context · 12s")
+---     assert(Term.after("anthropic/claude-sonnet-5-5", "high", 52000, 250000, 12) == "✦✦ · claude-sonnet-5-5 · high · 52k/250k context · 12s")
 function Term.after(model?: string, effort?: string, context: integer, target: integer, seconds: integer): string
   local words: mut {string} = {}
+  -- A star for each tenth of the target the context fills, brighter as it nears it: the mod's sky in a line.
+  local tenths = if target > 0 then math.min(10, context * 10 // target) else 0 end
+  if tenths > 0 then
+    words[#words + 1] = string.rep("·", math.max(0, tenths - 2)) .. string.rep("✦", math.min(2, tenths))
+  end
   if model ~= nil and model ~= "" then words[#words + 1] = model:match("[^/]*$") or model end
   if effort ~= nil and effort ~= "" then words[#words + 1] = effort end
   if context > 0 then
@@ -183,6 +214,171 @@ function Term.new(io: Term.Io, history: {string}): Term.Chat
     pieces = 0, since = 0, drawn_second = -1, functions = Term.FUNCTIONS }
 end
 
+-- The sky's rows: a row of stars, the word's four, a row of stars.
+local SKY_ROWS <const> = 6
+-- How long the word stands before it drifts, and how long the drift takes, in ms.
+local SKY_HOLD_MS <const> = 1600
+local SKY_DRIFT_MS <const> = 700
+-- How many stars a sky has for each ten cells across.
+local SKY_STARS_PER_TEN <const> = 2
+
+--- The word the herdr mod spells in stars, read from its sky.js (WORD) so both spell it alike: its rows of `#`.
+function Term.word(source: Assets.Source): {string}
+  local asset, _ = source:get("sky.js")
+  if asset == nil then return {} end
+  local body = asset.data:match("const WORD = %[(.-)%];")
+  if body == nil then return {} end
+  local rows: mut {string} = {}
+  for row in body:gmatch('"([# ]*)"') do
+    rows[#rows + 1] = row
+  end
+  return rows
+end
+
+--- The word the tool carries (its herdr kit's sky.js), else the checkout's.
+function Term.carried_word(): {string}
+  local carried = Assets.under(Assets.embedded(), "herdr/")
+  local found = Term.word(carried)
+  if #found > 0 then return found end
+  return Term.word(Assets.directory("cmd/cosmic/static/herdr"))
+end
+
+--- mulberry32, the herdr mod's seeded random source, so a chat's sky is its own.
+local function seeded(seed: integer): function(): number
+  local state = seed & 0xffffffff
+  local function mul(a: integer, b: integer): integer return (a * b) & 0xffffffff end
+  return function(): number
+    state = (state + 0x6d2b79f5) & 0xffffffff
+    local t = mul(state ~ (state >> 15), 1 | state)
+    t = ((t + mul(t ~ (t >> 7), 61 | t)) & 0xffffffff) ~ t
+    return ((t ~ (t >> 14)) & 0xffffffff) / 4294967296
+  end
+end
+
+--- Opens an empty chat with a sky: `word` (rows of `#`, as [`Term.word`] reads them) in stars, centred, among
+--- others from `seed`, `columns` cells across; the word drifts apart after a moment, or at the first key, and the
+--- sky goes. Nothing where the word is wider than the terminal.
+function Term.sky(c: Term.Chat, word: {string}, seed: integer)
+  local columns, _ = c.io.size()
+  local wide = 0
+  for _, row in ipairs(word) do
+    wide = math.max(wide, #row)
+  end
+  local cells = (wide + 1) // 2
+  if #word == 0 or cells + 4 > columns or #word > (SKY_ROWS - 2) * 4 then return end
+  local r = seeded(seed)
+  -- The word in dots, centred: two dots a cell across, four a row down, below the first row.
+  local left = ((columns - cells) // 2) * 2
+  local top = 4 + ((SKY_ROWS - 2) * 4 - #word) // 2
+  local dots: mut {{integer}} = {}
+  local pushes: mut {integer} = {}
+  for y, row in ipairs(word) do
+    for x = 1, #row do
+      if row:sub(x, x) == "#" then
+        dots[#dots + 1] = { left + x - 1, top + y - 1 }
+        -- Each dot drifts out to its side of the word, some far, some near.
+        local side = if x <= wide // 2 then -1 else 1 end
+        pushes[#pushes + 1] = side * math.floor(8 + r() * columns)
+      end
+    end
+  end
+  local stars: mut {Term.Star} = {}
+  local glyphs <const> = { "·", "·", "·", "∙", "✦" }
+  for _ = 1, columns * SKY_STARS_PER_TEN // 10 do
+    local y = math.floor(r() * SKY_ROWS)
+    local x = math.floor(r() * columns)
+    stars[#stars + 1] = { x = x, y = y, ch = glyphs[1 + math.floor(r() * #glyphs)]!, group = math.floor(r() * 6) }
+  end
+  local now = c.io.now()
+  c.sky = { started = now, drift_at = now + Clock.ms(SKY_HOLD_MS), dots = dots, pushes = pushes, stars = stars,
+    columns = columns }
+end
+
+-- How long a shooting star takes to cross, in ms, and its tail.
+local COMET_MS <const> = 900
+local COMET_TAIL <const> = { "✦", "∙", "·", "·", " ", "·" }
+
+--- A shooting star across the live area, as the herdr mod sends one at each tenth of the context's target.
+function Term.comet(c: Term.Chat)
+  c.comet = c.io.now()
+end
+
+local function comet_line(c: Term.Chat, started: integer): string
+  local columns, _ = c.io.size()
+  local p = math.min(1, (c.io.now() - started) / Clock.ms(COMET_MS))
+  -- It falls from the right to the left, eased in.
+  local head = math.floor((columns - 1) * (1 - p * p))
+  local out: mut {string} = {}
+  for x = 0, columns - 1 do
+    local back = x - head
+    out[#out + 1] = if back >= 0 and back < #COMET_TAIL then COMET_TAIL[back + 1]! else " " end
+  end
+  return sgr(c.io.color, DIM, (table.concat(out):gsub("%s+$", "")), NORMAL)
+end
+
+--- How long the chat may wait for a key before the sky or a shooting star must be drawn again: `most` without one.
+function Term.wait_ns(c: Term.Chat, most: integer): integer
+  if c.sky ~= nil or c.comet ~= nil then return Clock.ms(50) end
+  return most
+end
+
+--- Draws the sky's next frame, and lets it go once it has drifted away; the same for a shooting star.
+function Term.animate(c: Term.Chat)
+  local sky, comet = c.sky, c.comet
+  if sky == nil and comet == nil then return end
+  local now = c.io.now()
+  if sky ~= nil and now >= sky.drift_at + Clock.ms(SKY_DRIFT_MS) then c.sky = nil end
+  if comet ~= nil and now >= comet + Clock.ms(COMET_MS) then c.comet = nil end
+  Term.draw(c)
+end
+
+-- The bit of each dot of a Braille cell, by its place: across (1, 2), then down (1 to 4).
+local BRAILLE <const>: {{integer}} = { { 0x1, 0x2, 0x4, 0x40 }, { 0x8, 0x10, 0x20, 0x80 } }
+
+local function sky_lines(c: Term.Chat, sky: Term.Sky): {string}
+  local now = c.io.now()
+  local columns = sky.columns
+  -- How far the drift has gone, eased: 0 before it starts, 1 at its end.
+  local p = math.max(0, math.min(1, (now - sky.drift_at) / Clock.ms(SKY_DRIFT_MS)))
+  p = 1 - (1 - p) * (1 - p) * (1 - p)
+  local cells: mut {integer: integer} = {}
+  for i, d in ipairs(sky.dots) do
+    local x = d[1]! + math.floor(sky.pushes[i]! * 2 * p)
+    local y = d[2]!
+    if x >= 0 and x < columns * 2 then
+      local key = (y // 4) * 100000 + x // 2
+      cells[key] = (cells[key] or 0) | BRAILLE[x % 2 + 1]![y % 4 + 1]!
+    end
+  end
+  local starred: mut {integer: Term.Star} = {}
+  for _, st in ipairs(sky.stars) do
+    starred[st.y * 100000 + st.x] = st
+  end
+  local t = (now - sky.started) // Clock.ms(1)
+  -- The word fades in, then out as it drifts; stars twinkle by group, each on its own period.
+  local word_sgr = if t < 300 or p > 0.6 then DIM else "" end
+  local lines: mut {string} = {}
+  for row = 0, SKY_ROWS - 1 do
+    local out: mut {string} = {}
+    for x = 0, columns - 1 do
+      local bits = cells[row * 100000 + x]
+      local st = starred[row * 100000 + x]
+      if bits ~= nil then
+        out[#out + 1] = sgr(c.io.color and word_sgr ~= "", word_sgr, utf8.char(0x2800 + bits), NORMAL)
+      elseif st ~= nil and p < 1 then
+        local period = 2300 + 900 * st.group
+        local phase = (t + st.group * 700) % period
+        local bright = if phase < period // 6 then BOLD elseif phase < period // 2 then "" else DIM end
+        out[#out + 1] = sgr(c.io.color and bright ~= "", bright, st.ch, NORMAL)
+      else
+        out[#out + 1] = " "
+      end
+    end
+    lines[#lines + 1] = (table.concat(out):gsub("%s+$", ""))
+  end
+  return lines
+end
+
 --- Takes the live area off the screen: the cursor at its top, nothing below.
 local function clear(c: Term.Chat)
   if c.up > 0 then c.io.write("\27[" .. tostring(c.up) .. "A") end
@@ -193,6 +389,14 @@ end
 --- The live area's lines, and the cursor's: its line and the cells before it there.
 local function area(c: Term.Chat): {string}, integer, integer
   local lines: mut {string} = {}
+  local sky = c.sky
+  if sky ~= nil then
+    for _, l in ipairs(sky_lines(c, sky)) do
+      lines[#lines + 1] = l
+    end
+  end
+  local comet = c.comet
+  if comet ~= nil then lines[#lines + 1] = comet_line(c, comet) end
   if c.live ~= "" then
     local styled, _ = Term.style(c.live, c.fence, c.io.color)
     lines[#lines + 1] = styled
@@ -460,6 +664,8 @@ end
 function Term.read(c: Term.Chat, ns: integer): {string}?
   local got = c.io.read(ns)
   if got == nil then return nil end
+  local sky = c.sky
+  if sky ~= nil and got ~= "" then sky.drift_at = math.min(sky.drift_at, c.io.now()) end
   local quiet = got == ""
   -- An Esc at the end may begin a key whose next bytes are still coming: one short wait says.
   if not quiet and got:sub(-1) == "\27" then
@@ -506,7 +712,7 @@ end
 
 --- Ends the chat's drawing: the live area off the screen.
 function Term.close(c: Term.Chat)
-  c.line.text, c.line.at, c.live, c.doing = "", 0, "", nil
+  c.line.text, c.line.at, c.live, c.doing, c.sky, c.comet = "", 0, "", nil, nil, nil
   clear(c)
 end
 

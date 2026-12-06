@@ -763,12 +763,15 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         show(true)
       end
       stop_asked, s.stopped, halted = false, false, false
+      local tenths_before = if target > 0 then context * 10 // target else 0 end
       if tty ~= nil then Term.doing(tty, "working") end
       local ok, trouble = Session.turn(r, s, on, go, poll, steers)
       stop_asked = false
       halted = not ok and s.stopped
       if halted then ok, trouble = true, "" end
       if tty ~= nil then
+        -- A shooting star crosses the line at each tenth of the context's target, as in the mod.
+        if target > 0 and context * 10 // target > tenths_before then Term.comet(tty) end
         local seconds = (Clock.monotonic_ns() - started) // Clock.seconds(1)
         Term.ended(tty, Term.after(s.model, s.effort, context, target, seconds), if ok then nil else trouble end, halted)
       end
@@ -795,12 +798,18 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     end
     -- The next line typed at the terminal, keeping the cache warm while it waits as [`Session.next_line`] does: nil
     -- at the input's end, or Ctrl-C on an empty line. Ctrl-C on a line with words empties it.
+    local sky_shown = false
     local function typed_line(c: Term.Chat): string?
       local idle = Clock.now_ns()
       local sent = s.sent_ns
       local due: integer? = if sent ~= nil and keep > 0 then idle + WARM_EVERY - (idle - sent) else nil end
       Term.draw(c)
       local held_signals = r.io.hold()
+      -- An empty chat opens with a sky, as the herdr mod's does; it waits on no key.
+      if #s.messages == 0 and c.sky == nil and not sky_shown and here == nil then
+        sky_shown = true
+        Term.sky(c, Term.carried_word(), s.id or 7)
+      end
       local function done(line?: string): string?
         local caught = held_signals.caught()
         -- A signal but Ctrl-C ends the run as the hold ends: the terminal is given back first.
@@ -839,7 +848,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
             end
           end
         end
-        local lines = Term.read(c, Clock.ms(250))
+        local lines = Term.read(c, Term.wait_ns(c, Clock.ms(250)))
+        Term.animate(c)
         if lines == nil then return done(nil) end
         local next_one: string? = nil
         for _, l in ipairs(lines) do

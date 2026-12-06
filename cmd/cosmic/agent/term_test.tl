@@ -1,3 +1,4 @@
+local Assets = require("cosmic.web.assets")
 local Term = require("cmd.cosmic.agent.term")
 
 --- A chat on a fake terminal: what it wrote, and the bytes to give it, one read each.
@@ -53,6 +54,8 @@ end
 local function test_after_and_human_say_numbers_short()
   assert(Term.human(950) == "950" and Term.human(17400) == "17k" and Term.human(1250000) == "1.2M")
   assert(Term.after(nil, nil, 0, 250000, 0) == "<1s")
+  assert(Term.after("anthropic/claude-sonnet-5-5", "high", 52000, 250000, 12) == "✦✦ · claude-sonnet-5-5 · high · 52k/250k context · 12s")
+  assert(Term.after(nil, nil, 200000, 250000, 1):sub(1, 6 * 2) == "······", Term.after(nil, nil, 200000, 250000, 1))
 end
 
 local function test_streamed_words_print_by_the_line()
@@ -66,7 +69,9 @@ local function test_streamed_words_print_by_the_line()
   assert(has(lines, "one") and has(lines, "two"))
   -- The whole text came in pieces: it does not print again.
   local n = 0
-  for _, l in ipairs(lines) do if l:find("two", 1, true) ~= nil then n = n + 1 end end
+  for _, l in ipairs(lines) do
+    if l:find("two", 1, true) ~= nil then n = n + 1 end
+  end
   assert(n == 1, tostring(n))
 end
 
@@ -124,4 +129,26 @@ local function test_prompts_are_the_persons_words()
     { role = "user", content = { { type = "text", text = "second" } } },
   })
   assert(#got == 2 and got[1] == "first" and got[2] == "second")
+end
+
+local function test_word_is_read_from_the_mods_sky()
+  local source = Assets.memory({ ["sky.js"] = 'const X = 1;\nconst WORD = [\n  " ## ",\n  "#  #",\n];\nconst Y = [];' })
+  local word = Term.word(source)
+  assert(#word == 2 and word[1] == " ## " and word[2] == "#  #", tostring(#word))
+  assert(#Term.word(Assets.memory({})) == 0)
+end
+
+local function test_an_empty_chat_opens_with_a_sky_that_drifts_away()
+  local c, f = chat()
+  Term.sky(c, { "##  ##", "######" }, 7)
+  assert(c.sky ~= nil and Term.wait_ns(c, 1000000000000) < 1000000000000)
+  Term.draw(c)
+  -- The word is drawn in Braille cells (U+2800 to U+28FF).
+  assert(table.concat(f.written):find("\xE2[\xA0-\xA3][\x80-\xBF]") ~= nil)
+  -- A key hurries the drift; once it is over, the sky goes.
+  f.typed[1] = "a"
+  local _ = Term.read(c, 0)
+  f.clock = f.clock + 5000000000
+  Term.animate(c)
+  assert(c.sky == nil and Term.wait_ns(c, 99) == 99)
 end
