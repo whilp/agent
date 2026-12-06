@@ -78,6 +78,13 @@ const ago = (at) => {
   const s = Math.max(0, (Date.now() - at) / 1000);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 };
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+  "November", "December"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+// The whole date and time, as hovering a time shows it: "Sunday, December 6, 2026, 5:47 AM" (QuickJS ignores
+// toLocaleString's options, so it is built here).
+const fullDate = (d) => `${WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}, ` +
+  `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 const clock = (d) => `${DAYS[d.getDay()]} ${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 
 // `items` with a "/" between each two, as in the breadcrumb.
@@ -156,7 +163,8 @@ export default class Cosmic extends View {
     this.liveTexts = {}; // terminal -> the live text last parsed
     this.renamed = {}; // tab id -> the name last asked for (nameTabs)
     this.open = {}; // terminal:entry id -> a run group or run shown open; also folds in the lists
-    this.hovered = null; // the turn under the pointer, whose time shows
+    this.hovered = null; // the block under the pointer (a prompt, a reply), whose time and Copy show
+    this.overTime = null; // the time under the pointer, which shows its whole date
     this.overCode = null; // the code view under the pointer, whose Copy shows
     this.copied = null; // the code view just copied, which says so for a moment
     this.overFold = null; // the run line under the pointer, whose start time and Copy show
@@ -1128,24 +1136,16 @@ export default class Cosmic extends View {
   }
 
   log(t, v, terminal, cx) {
-    const rows = []; // [turn, element]
-    if (v.earlier) rows.push([-1, this.small(t, "Earlier entries not shown")]);
-    let turn = -1;
-    let said = []; // the turn's replies, which its last line copies
-    const close = () => {
-      if (said.length > 0) rows.push([turn, this.turnEnd(t, said, turn, `end${terminal}:${turn}`)]);
-      said = [];
-    };
+    // [block, element]: hovering a block (a prompt, a reply) shows its own line of time and Copy, nothing else's.
+    const rows = [];
+    if (v.earlier) rows.push([null, this.small(t, "Earlier entries not shown")]);
     for (const e of v.entries ?? []) {
-      if (e.kind === "you") {
-        close();
-        turn += 1;
-        rows.push([turn, this.stamp(t, e, turn, `stamp${terminal}:${e.id}`)]);
-      }
-      if (e.kind === "said") said.push(e);
-      rows.push([turn, this.entry(t, e, terminal)]);
+      const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${e.id}` : null;
+      if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${e.id}`)]);
+      rows.push([block, this.entry(t, e, terminal)]);
+      if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`)]);
     }
-    if (v.state !== "working") close();
+    const turn = null;
     // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
     const live = this.live(terminal, v);
     if (live?.parts?.length) rows.push([turn, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
@@ -1154,7 +1154,7 @@ export default class Cosmic extends View {
     if (v.note) rows.push([turn, this.small(t, v.note)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v, live);
-    // Hovering any row of a turn shows its time and Copy lines; leaving the log hides them.
+    // Hovering a block shows its time and Copy line; leaving the log hides it.
     const children = rows.map(([n, row], i) => this.measure().id(`row${i}`).child(row)
       .on_hover((over, cx) => {
         if (over && this.hovered !== n) { this.hovered = n; cx.notify(); }
@@ -1197,21 +1197,33 @@ export default class Cosmic extends View {
     else this.unseen = true;
   }
 
-  // A turn's last line, with Copy for its replies: always its height, drawn only while the turn is hovered.
-  turnEnd(t, said, turn, key) {
-    const shown = this.hovered === turn || this.copied === key;
-    // Close under the reply, so a turn's lines do not stack the log's gaps into a hole between turns.
-    return h_flex().h(16).mt(-10).text_size(12)
-      .when(shown, (el) => el.child(this.copy(t, key, () => said.map((e) => this.copied_text(e)).join("\n\n"), "Copy reply")));
+  // A reply's line, with Copy for it: always its height, drawn only while the reply is hovered.
+  saidEnd(t, e, block, key) {
+    const shown = this.hovered === block || this.copied === key;
+    // Close under the reply, so its line does not stack the log's gaps into a hole.
+    return h_flex().h(16).mt(-10).gap(6).text_size(12).text_color(t.dim)
+      .when(shown, (el) => el.children(slashed([...(e.at ? [this.time(t, e.at, key)] : []),
+        this.copy(t, key, () => this.copied_text(e), "Copy reply")])));
   }
 
-  // A turn's time, with Copy for its prompt: always its line's height, drawn only while the turn is hovered.
-  stamp(t, e, turn, key) {
-    const shown = this.hovered === turn || this.copied === key;
+  // A prompt's line, its time and Copy: always its height, drawn only while the prompt is hovered.
+  stamp(t, e, block, key) {
+    const shown = this.hovered === block || this.copied === key;
     const items = [];
-    if (shown && e.at) items.push(div().child(clock(new Date(e.at * 1000))));
+    if (shown && e.at) items.push(this.time(t, e.at, key));
     if (shown) items.push(this.copy(t, key, () => this.copied_text(e)));
     return h_flex().h(16).mb(-10).gap(6).text_size(12).text_color(t.dim).children(slashed(items));
+  }
+
+  // A time (`at`, seconds): the day and hour; hovered, the whole date.
+  time(t, at, key) {
+    const d = new Date(at * 1000);
+    return div().id(`time${key}`).hover((s) => s.text_color(t.muted))
+      .on_hover((over, cx) => {
+        if (over && this.overTime !== key) { this.overTime = key; cx.notify(); }
+        else if (!over && this.overTime === key) { this.overTime = null; cx.notify(); }
+      })
+      .child(this.overTime === key ? fullDate(d) : clock(d));
   }
 
   prose(key, text) {
@@ -1376,9 +1388,16 @@ export default class Cosmic extends View {
   // show while the line is hovered, at its far end, so nothing moves. Its code views are made on the click.
   fold(t, terminal, key, open, cells, e) {
     const shown = this.overFold === key;
-    const facts = e.took ? [...cells, div().flex_none().child(e.took)] : cells;
+    // Hovering how long it took adds when it began, in parens after it (Will).
+    const took = `took${key}`;
+    const when = e.at && this.overTime === took ? ` (${fullDate(new Date(e.at * 1000))})` : "";
+    const facts = e.took ? [...cells, div().id(took).flex_none()
+      .on_hover((over, cx) => {
+        if (over && this.overTime !== took) { this.overTime = took; cx.notify(); }
+        else if (!over && this.overTime === took) { this.overTime = null; cx.notify(); }
+      })
+      .child(e.took + when)] : cells;
     const ends = [];
-    if (shown && e.at) ends.push(div().child(clock(new Date(e.at * 1000))));
     if (open && (shown || this.copied === key)) ends.push(this.copy(t, key, () => e.kind === "runs" ? this.copied_text(e) : e.code?.text ?? ""));
     return h_flex().id(`fold${key}`).relative().gap(6).items_center().text_size(12).text_color(t.dim)
       .on_hover((over, cx) => {

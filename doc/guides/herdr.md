@@ -199,13 +199,14 @@ the prompt instead.
 
 ## read a chat
 
-- Your prompts have a rule on their left. A turn's time shows when you
-  hover over the turn.
+- Your prompts have a rule on their left. Hover over a prompt for its
+  line of time and Copy, and over a reply for its own "Copy reply" line;
+  each block shows only its own. Hover over a time for its whole date.
 - Runs that follow one another fold into one line, "Ran 3 actions". Click
   it to list the runs, and click a run to see its code and output. A run's
-  line says what it does, in the Host calls it makes (`find ., read
-  money.tl`), and why it failed where it did; each line says how long it
-  took, and hover over it for its start time. The ▸ marks hang in the
+  line says what it does (the model's description, else what it runs or
+  reads), and why it failed where it did; each line says how long it
+  took, and hovering that adds when it began, in parens. The ▸ marks hang in the
   margin, so every line starts at the column's one left edge.
 - Code is highlighted by herdr's editor. Teal is shown as Lua. Code past
   30 lines shows its first 30, with "Show all N lines" under it. The
@@ -213,8 +214,8 @@ the prompt instead.
 - A run's output wraps, under a quiet "output" with Copy.
 - A turn that failed says why in one sentence (an API's answer: what its
   status means and its message), with the whole answer under "Details".
-- Copy shows on hover: beside a turn's time (your prompt's Markdown),
-  as "Copy reply" on the turn's last line (the replies' Markdown), at the
+- Copy shows on hover: beside a prompt's time (its Markdown), as "Copy
+  reply" under a reply (its Markdown), at the
   corner of a code block (its code), on an open run line (its code), and
   on a run's output.
   The clipboard gets plain text.
