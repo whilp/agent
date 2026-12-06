@@ -615,7 +615,7 @@ export default class Cosmic extends View {
     const open = this.open[key] === true;
     const status = r.running ? "running" : r.failed ? "failed" : "ran";
     const line = this.fold(t, key, open,
-      [div().child(status), div().font_family(MONO).truncate().flex_1().child(r.summary ?? "")], r);
+      [div().child(status), div().font_family(MONO).truncate().min_w(0).child(r.summary ?? "")], r);
     const code = this.editors.get(`${key}:code`)?.state;
     const out = this.editors.get(`${key}:out`)?.state;
     if (!open || !code) return line;
@@ -623,15 +623,14 @@ export default class Cosmic extends View {
       .when(!!out, (el) => el.child(this.code(t, `${key}:out`, out, r.output ?? "")));
   }
 
-  // A line that opens and shuts what is under it: ▸/▾, then `cells`, then how long `e` took; when it began shows
-  // while the line is hovered, at its far end, so nothing moves. Its code views are made on the click.
+  // A line that opens and shuts what is under it: ▸/▾, then `cells` and how long `e` took; when it began and Copy
+  // show while the line is hovered, at its far end, so nothing moves. Its code views are made on the click.
   fold(t, key, open, cells, e) {
     const terminal = key.split(":")[0];
     const shown = this.overFold === key;
     const end = h_flex().gap(8).flex_none().ml_auto()
       .when(shown && !!e.at, (el) => el.child(div().child(clock(new Date(e.at * 1000)))))
-      .when(shown || this.copied === key, (el) => el.child(this.copy(t, key, () => e.kind === "runs" ? this.copied_text(e) : e.code?.text ?? "")))
-      .when(!!e.took, (el) => el.child(div().child(e.took)));
+      .when(shown || this.copied === key, (el) => el.child(this.copy(t, key, () => e.kind === "runs" ? this.copied_text(e) : e.code?.text ?? "")));
     return h_flex().id(`fold${key}`).gap(8).items_center().text_size(12).text_color(t.dim)
       .on_hover((over, cx) => {
         if (over && this.overFold !== key) { this.overFold = key; cx.notify(); }
@@ -645,6 +644,7 @@ export default class Cosmic extends View {
       })
       .child(div().child(open ? "▾" : "▸"))
       .children(cells)
+      .when(!!e.took, (el) => el.child(div().flex_none().child(e.took)))
       .child(end);
   }
 
