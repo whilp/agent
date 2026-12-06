@@ -13,7 +13,7 @@
 //
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
-import { View, div, PathBuilder } from "gpui-kit";
+import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView } from "gpui-base";
 import { agents, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings } from "herdr";
@@ -28,6 +28,11 @@ const LEADING = 1.45;
 // The send button: a ring of RING px around the return glyph, filling as the context nears its target.
 const RING = 28;
 const STROKE = 2;
+// The shadows: down from the top of the transcript, up from the bar, and out from the column's sides.
+const SHADE = 40;
+const SIDE = 28;
+// A shadow is black whatever the theme, nearly opaque at its edge.
+const DARK = "#000000e0";
 // How often this writes what it measured, at most.
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
@@ -38,6 +43,13 @@ const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const clock = (d) => `${DAYS[d.getDay()]} ${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
+
+const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%")
+  .close().build();
+const clear = (color) => color.slice(0, 7) + "00";
+// A box filled with a gradient at `angle` (90: left to right, 180: top to bottom) from `from` to `to`.
+const shade = (angle, from, to) => window.paint_path(RECT(), Background.linear_gradient(angle, from, to))
+  .absolute().top(0).left(0).size_full();
 
 const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
 const now = () => Date.now();
@@ -344,14 +356,28 @@ export default class Cosmic extends View {
         cx.notify();
       })
       .children(sky(this.size.w, this.size.h, share, t).map(([path, color]) => layer(path, color)))
-      // The transcript column: the chat's own ground, lifted off the sky.
+      // The transcript column: the chat's own ground over the sky, a shadow falling from each side.
       .child(h_flex().absolute().top(0).left(0).size_full().justify_center()
-        .child(div().w(MEASURE + 64).h_full().bg(t.background).shadow_xl()))
+        .child(div().relative().w(SIDE).h_full().child(shade(90, clear(DARK), DARK)))
+        .child(div().w(MEASURE + 64).h_full().bg(t.background))
+        .child(div().relative().w(SIDE).h_full().child(shade(90, DARK, clear(DARK)))))
       .child(v_flex().absolute().top(0).left(0).size_full()
-        .child(view ? this.log(t, view, terminal, cx) : this.empty(t))
+        .child(div().relative().flex_1().min_h(0)
+          .child(view ? this.log(t, view, terminal, cx) : this.empty(t))
+          // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar.
+          .child(this.edge(t, "top"))
+          .child(this.edge(t, "bottom")))
         .child(this.foot(t, view, terminal, rows)));
     count(this.perf.render, now() - started);
     return tree;
+  }
+
+  // A shadow across the column at the log's top or bottom edge, darkest at the edge.
+  edge(t, at) {
+    const band = div().relative().w(MEASURE + 64).h(SHADE)
+      .child(at === "top" ? shade(180, DARK, clear(DARK)) : shade(180, clear(DARK), DARK));
+    const row = h_flex().absolute().left(0).w_full().justify_center().child(band);
+    return at === "top" ? row.top(0) : row.bottom(0);
   }
 
   // A column of the measure's width; the log and the foot centre it.
@@ -389,7 +415,7 @@ export default class Cosmic extends View {
     }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
-      .items_center().px(24).pt(24).pb(16).gap(16).children(children);
+      .items_center().px(24).pt(SHADE).pb(SHADE).gap(16).children(children);
   }
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
@@ -458,9 +484,9 @@ export default class Cosmic extends View {
       .when(!!v?.effort, (el) => el.child(div().text_color(t.dim).child(v.effort)))
       .when(!!v && v.state !== "idle", (el) => el.child(div().text_color(state).child(v.state)))
       .when(!!this.note, (el) => el.child(div().text_color(t.blocked).truncate().child(this.note)));
-    // The bar: the rows, the line and the two lines under it, on one raised ground with its own shadow.
-    return v_flex().items_center().px(24).pb(16)
-      .child(this.column().p(8).pb(10).gap(6).rounded(16).bg(t.background).border(1).border_color(t.border).shadow_xl()
+    // The bar: the rows, the line and the two lines under it, on the column, with a shadow above (edge).
+    return v_flex().items_center().px(24).pb(14)
+      .child(this.column().pt(4).gap(6)
         .child(this.picker(t, rows))
         .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center().rounded(12).border(1).border_color(t.input).bg(t.surface)
           .child(div().flex_1().text_size(16).child(Input.new(this.line)))

@@ -1,5 +1,5 @@
-// The sky behind a chat: distant stars and nebulae that start at the edges of the window and come in, denser
-// and brighter, as the session's context nears its target (`share`, 0 to 1 and past it).
+// The sky behind a chat: distant stars that start at the edges of the window and come in, denser and brighter, as
+// the session's context nears its target (`share`, 0 to 1 and past it).
 //
 // Everything is drawn from fixed seeds, so the same share and size give the same sky; the paths are kept per
 // size, share step and palette, so a frame that changes neither builds nothing.
@@ -7,8 +7,6 @@
 import { PathBuilder } from "gpui-kit";
 
 const STARS = 700;
-const NEBULAE = 7;
-const RINGS = 12; // circles per nebula; stacked, their alphas make a soft falloff
 const LEVELS = 5; // star brightness steps, one path each
 const STEP = 0.02; // the share is drawn in steps of this
 
@@ -33,16 +31,6 @@ const stars = (() => {
   }));
 })();
 
-const nebulae = (() => {
-  const r = seeded(11);
-  return Array.from({ length: NEBULAE }, (_, i) => ({
-    side: i % 4, along: 0.12 + r() * 0.76, depth: r() * 0.12, radius: 0.16 + r() * 0.2, hue: i % 3,
-    // Lobes: a cloud is a few overlapping glows, each off the centre by a share of the radius, sized and shaped apart.
-    lobes: Array.from({ length: 3 }, () => ({ dx: r() * 1.2 - 0.6, dy: r() * 1.2 - 0.6, size: 0.45 + r() * 0.55,
-      stretch: 0.6 + r() * 0.8 })),
-  }));
-})();
-
 // A point `depth` (share of half the window) in from `side`, `along` it.
 function place(side, along, depth, w, h) {
   if (side === 0) return [along * w, depth * h * 0.5];
@@ -63,27 +51,12 @@ let kept = { key: null, layers: [] };
 // The sky's layers for a window of `w` by `h` px at `share`, in theme `t`: [path, color] pairs, back to front.
 export function sky(w, h, share, t) {
   const f = Math.round(Math.max(0, Math.min(1.2, share)) / STEP) * STEP;
-  const key = `${Math.round(w)}x${Math.round(h)}:${f}:${t.foreground}${t.accent}${t.ansi5}${t.ansi6}`;
+  const key = `${Math.round(w)}x${Math.round(h)}:${f}:${t.foreground}`;
   if (kept.key === key) return kept.layers;
   const layers = [];
   if (w > 0 && h > 0) {
     // How far in the sky reaches, as a share of half the window: a rim at first, all of it at the target.
     const reach = 0.06 + 0.94 * Math.min(1, f);
-    const hues = [t.accent, t.ansi5, t.ansi6];
-    for (const n of nebulae) {
-      if (n.depth > reach) continue;
-      const [x, y] = place(n.side, n.along, n.depth, w, h);
-      const r = n.radius * Math.min(w, h) * (0.35 + 0.85 * Math.min(1, f));
-      // Faint at first; at the target the rings stack to about half opacity at the centre.
-      const strength = 0.003 + 0.022 * Math.min(1, f);
-      for (const lobe of n.lobes) {
-        const lx = x + lobe.dx * r, ly = y + lobe.dy * r, lr = r * lobe.size;
-        for (let k = RINGS; k >= 1; k--) {
-          const rk = (lr * k) / RINGS;
-          layers.push([ellipse(PathBuilder.fill(), lx, ly, rk * lobe.stretch, rk).build(), alpha(hues[n.hue], strength)]);
-        }
-      }
-    }
     const levels = Array.from({ length: LEVELS }, () => PathBuilder.fill());
     const used = new Array(LEVELS).fill(false);
     for (const s of stars) {
