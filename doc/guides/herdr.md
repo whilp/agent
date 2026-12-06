@@ -142,7 +142,9 @@ The line takes prompts, cosmic's functions and herdr's commands:
   choices listed above the line), then the first prompt (Enter for
   none); `/space new` asks for the folder; `/login` the service, then
   the key (dots as you type it). A strip at the top of the box
-  says the function, what you answered and what it asks now. Enter
+  says the function, what you answered and what it asks now, as a
+  usage line writes it: `<key>` where it is needed, `[prompt]` where
+  Enter can leave it out. Enter
   answers, Backspace on an empty line goes back one, Esc puts the form
   away. Typing the words after the call works too: `/agent new claude
   fix the login test`.

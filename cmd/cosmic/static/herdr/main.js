@@ -2952,7 +2952,9 @@ export default class Cosmic extends View {
         .child(div().flex_none().font_family(MONO).text_color(t.accent).child(f.fn.call))
         .children(f.values.slice(0, f.at).map((v, i) => div().flex_none().font_family(MONO)
           .child(!v ? "–" : f.fn.args[i]?.secret ? "•".repeat(8) : v)))
-        .child(div().min_w(0).truncate().font_family(MONO).text_color(t.muted).child(f.fn.args[f.at]?.name ?? ""))
+        // As a usage line writes it: <name> where the function needs it, [name] where it may go without.
+        .child(div().min_w(0).truncate().font_family(MONO).text_color(t.muted)
+          .child(!f.fn.args[f.at] ? "" : f.fn.args[f.at].required ? `<${f.fn.args[f.at].name}>` : `[${f.fn.args[f.at].name}]`))
         .child(div().ml_auto().flex_none().text_size(12).text_color(t.dim).child(`${f.at + 1} of ${f.fn.args.length} / Esc: cancel`));
     }
     if (this.confirm) {
