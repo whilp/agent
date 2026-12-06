@@ -16,7 +16,13 @@ local Compress = require("cosmic.compress")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
+local Defer = require("cosmic.defer")
+local Sqlite = require("cosmic.sqlite")
 local artifact = require("build.artifact")
+local bom_verb = require("cmd.cosmic.bom")
+local build_schema = require("build.schema")
+local embed = require("build.embed")
+local refresh = require("cmd.cosmic.refresh")
 local type raw_store = require("cosmic.internal.store")
 local clock = require("build.clock")
 local plural = require("build.plural")
@@ -194,12 +200,108 @@ local function same_file(a: string, b: string): boolean
   return sa ~= nil and sb ~= nil and sa.dev == sb.dev and sa.ino == sb.ino
 end
 
+--- The bill of materials ([`cmd.cosmic.bom`]'s `report`) of the database
+--- `bytes` carries, read from a copy in a directory of its own.
+local function bill(bytes: string, command: string, out: string?, started: integer): integer
+  local split, trouble = artifact.split(bytes)
+  if split == nil then
+    log:complain("pack: " .. trouble)
+    return 1
+  end
+  local dir, dir_trouble = Fs.mkdtemp("cosmic-pack-")
+  if dir == nil then
+    log:complain("pack: " .. tostring(dir_trouble))
+    return 1
+  end
+  local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(dir) end)
+  local copy = dir .. "/carried.db"
+  local wrote, write_trouble = Fs.write(copy, split.database)
+  if not wrote then
+    log:complain("pack: " .. tostring(write_trouble))
+    return 1
+  end
+  local db, open_trouble = Sqlite.open(copy)
+  if db == nil then
+    log:complain("pack: " .. tostring(open_trouble))
+    return 1
+  end
+  local _ <close> = Defer.new(function() local _, _ = db:close() end)
+  local binary, hold_trouble = Sqlite.hold(db, build_schema.Build)
+  if binary == nil then
+    log:complain("pack: its database is not of this cosmic's schema, so its bill of materials is not read (" ..
+        tostring(hold_trouble) .. ")")
+    return 1
+  end
+  local version = ""
+  local rows, _ = binary:rows("SELECT value FROM meta WHERE key = 'boot_hash'")
+  for _, row in ipairs(rows or {}) do
+    version = row:text(1)
+  end
+  return bom_verb.report(binary, command, out, version, "pack", started)
+end
+
+--- The datasets `--refresh` names ("all", or a comma list), and the files
+--- the dataset options give, as [`refresh.binary`] takes them; nil and why
+--- for a name it has no dataset of.
+local record Refreshing
+  chosen: {refresh.Dataset}
+  sources: {string:string}
+  every: boolean
+  --- A dataset read from standard input, kept in a file of its own until the run ends.
+  spool: Flags.Spool?
+end
+
+local function refreshing(values: {string:string}): Refreshing?, string
+  local by_name: mut {string:refresh.Dataset} = {}
+  for _, dataset in ipairs(refresh.datasets) do
+    by_name[dataset.name] = dataset
+  end
+  local wanted: mut {string:boolean} = {}
+  local sources: mut {string:string} = {}
+  local named = values["--refresh"]
+  local every = named == "all"
+  if named ~= nil and not every then
+    for _, word in ipairs(split_list(named)) do
+      if by_name[word] == nil then return nil, "no such dataset: " .. word end
+      wanted[word] = true
+    end
+  end
+  local spool: Flags.Spool? = nil
+  for _, dataset in ipairs(refresh.datasets) do
+    local given = values["--" .. dataset.name]
+    if given == "-" then
+      local read, read_why = Flags.read("-")
+      if read == nil then return nil, "--" .. dataset.name .. ": " .. read_why end
+      local spooled, spool_why = Flags.spool(read, dataset.name)
+      if spooled == nil then return nil, "--" .. dataset.name .. ": " .. spool_why end
+      spool = spooled
+      given = spooled.path
+    end
+    if given ~= nil then
+      local path, trouble = Fs.absolute(given)
+      if path == nil then return nil, tostring(trouble) end
+      sources[dataset.name] = path
+      wanted[dataset.name] = true
+    end
+  end
+  if named == nil and next(wanted) == nil then return nil, "" end
+  local chosen: mut {refresh.Dataset} = {}
+  for _, dataset in ipairs(refresh.datasets) do
+    if every or wanted[dataset.name] == true then chosen[#chosen + 1] = dataset end
+  end
+  return { chosen = chosen, sources = sources, every = every, spool = spool }, ""
+end
+
 --- `cosmic pack`'s command line.
 local function run(argv: {string}): integer
   local started = Clock.monotonic_ns()
   local function refuse(why: string): integer
     log:complain("pack: " .. why .. "; " .. usage)
     return 2
+  end
+  local function fail(why: string): integer
+    log:complain("pack: " .. why)
+    return 1
   end
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then return refuse(parse_trouble) end
@@ -208,39 +310,58 @@ local function run(argv: {string}): integer
   local with = split_list(parsed.values["--with"])
   local without = split_list(parsed.values["--without"])
   local arch = parsed.values["--arch"]
-  if out == nil and (#with > 0 or #without > 0 or arch ~= nil) then
-    return refuse("--with, --without and --arch change a copy, which -o names")
+  local rebase = parsed.set["--rebase"] == true
+  local bom_command = parsed.values["--bom"]
+  local one_read = Flags.one_stdin(parsed.values, { "--cacert", "--onecrl", "--tzdata" })
+  if one_read ~= "" then return refuse(one_read) end
+  if parsed.words[1] == "-" then
+    for _, name in ipairs({ "--cacert", "--onecrl", "--tzdata" }) do
+      if parsed.values[name] == "-" then
+        return refuse("the file and " .. name .. " cannot both be standard input")
+      end
+    end
+  end
+  local wants, wants_trouble = refreshing(parsed.values)
+  local _ <close> = Defer.new(function()
+    local spool = if wants ~= nil then wants.spool else nil end
+    if spool ~= nil then spool:close() end
+  end)
+  if wants == nil and wants_trouble ~= "" then return refuse(wants_trouble) end
+  local changes = #with > 0 or #without > 0 or arch ~= nil or rebase or wants ~= nil
+  if bom_command ~= nil then
+    if bom_command ~= "list" and bom_command ~= "licenses" and bom_command ~= "cyclonedx" then
+      return refuse("--bom takes list, licenses or cyclonedx, not " .. bom_command)
+    end
+    if changes then return refuse("--bom shows a binary; it changes nothing") end
+    if out ~= nil and bom_command ~= "cyclonedx" then
+      return refuse("-o with --bom writes a CycloneDX document")
+    end
+  elseif out == nil and changes then
+    return refuse("--with, --without, --arch, --rebase and --refresh change a copy, which -o names")
   end
   -- The running binary is the file startup retained a descriptor on, where one is.
   local path = parsed.words[1]
-  local bytes: string?
+  local bytes: string
   local held: raw_store.ArtifactFile? = nil
   if path == nil then
     local running, trouble = Proc.executable()
-    if running == nil then
-      log:complain("pack: " .. tostring(trouble))
-      return 1
-    end
+    if running == nil then return fail(tostring(trouble)) end
     path = running
     local file, _ = artifact.trusted_file(true)
     held = file
   end
-  if held ~= nil then
-    bytes = held.bytes
+  local file = held
+  if file ~= nil then
+    bytes = file.bytes
   else
     local read, read_trouble = Flags.read(path)
-    if read == nil then
-      log:complain("pack: " .. read_trouble)
-      return 1
-    end
+    if read == nil then return fail(read_trouble) end
     bytes = read
   end
+  if bom_command ~= nil then return bill(bytes, bom_command, out, started) end
   if out == nil then
     local lines, trouble = pack.describe(bytes)
-    if lines == nil then
-      log:complain("pack: " .. path .. ": " .. trouble)
-      return 1
-    end
+    if lines == nil then return fail(path .. ": " .. trouble) end
     for _, line in ipairs(lines) do
       log:say(line)
     end
@@ -248,21 +369,70 @@ local function run(argv: {string}): integer
     return 0
   end
   if out ~= "-" and path ~= "-" and same_file(path, out) then
-    log:complain("pack: " .. out .. " is the file it reads, which is never written")
-    return 1
+    return fail(out .. " is the file it reads, which is never written")
   end
-  local written, trouble = pack.repack(bytes, with, without, here_in(bytes), arch)
-  if written == nil then
-    log:complain("pack: " .. path .. ": " .. trouble)
-    return 1
+  local said: mut {string} = {}
+  -- Newer data first: refresh.binary reads a path and writes one, so a
+  -- binary from standard input, or one going to standard output, goes
+  -- through a directory of its own.
+  local refreshed_with = wants
+  if refreshed_with ~= nil then
+    local dir, dir_trouble = Fs.mkdtemp("cosmic-pack-")
+    if dir == nil then return fail(tostring(dir_trouble)) end
+    local _ <close> = Defer.new(function() local _, _ = Fs.remove_tree(dir) end)
+    local source = path
+    if path == "-" then
+      source = dir .. "/in"
+      local wrote, write_trouble = Fs.write(source, bytes, 0x1ed)
+      if not wrote then return fail(tostring(write_trouble)) end
+    end
+    local target = dir .. "/out"
+    local lines, trouble = refresh.binary(source, target, refreshed_with.chosen, refreshed_with.sources,
+      refreshed_with.every, held)
+    if lines == nil then return fail(trouble) end
+    for _, line in ipairs(lines) do
+      log:say(line)
+    end
+    local read, read_trouble = Fs.read(target)
+    if read == nil then return fail(tostring(read_trouble)) end
+    bytes = read
+    said[#said + 1] = "newer data"
   end
-  local ok, write_trouble = Flags.write(out, written.bytes, 0x1ed)
-  if not ok then
-    log:complain("pack: " .. write_trouble)
-    return 1
+  -- This cosmic's launcher and cores, with the file's database.
+  if rebase then
+    local split, split_trouble = artifact.split(bytes)
+    if split == nil then return fail(path .. ": " .. split_trouble) end
+    local prefix, _ = embed.portable.prefix()
+    if prefix ~= nil then
+      local program, program_trouble = artifact.program(prefix, split.database)
+      if program == nil then return fail(program_trouble) end
+      bytes = program
+    else
+      -- A host program that keeps no prefix has its own core alone to give.
+      local core, core_trouble = artifact.trusted_core()
+      if core == nil then return fail(core_trouble) end
+      if arch ~= nil or #with > 0 or #without ~= 1 or without[1] ~= "launcher" then
+        return fail("this cosmic carries its own core alone, so --rebase makes only a host program of it " ..
+            "(--without launcher)")
+      end
+      local program, program_trouble = artifact.host_program(core, split.database)
+      if program == nil then return fail(program_trouble) end
+      bytes = program
+      with, without = {}, {}
+    end
+    said[#said + 1] = "this cosmic's launcher and cores"
   end
+  if #with > 0 or #without > 0 or arch ~= nil then
+    local written, trouble = pack.repack(bytes, with, without, here_in(bytes), arch)
+    if written == nil then return fail(path .. ": " .. trouble) end
+    bytes = written.bytes
+    said[#said + 1] = written.said
+  end
+  local ok, write_trouble = Flags.write(out, bytes, 0x1ed)
+  if not ok then return fail(write_trouble) end
   if out ~= "-" then log:say(out) end
-  local _, _ = logger.summary("pack", "wrote " .. written.said .. ", " .. clock.took(started))
+  local _, _ = logger.summary("pack", "wrote " .. (if #said > 0 then table.concat(said, "; ") else "a copy" end) ..
+      ", " .. clock.took(started))
   return 0
 end
 

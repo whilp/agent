@@ -37,6 +37,21 @@
 --- - A host program made with no kept parts (`cosmic build --host`) has no
 ---   launcher to add back.
 ---
+--- Other changes, which go with those above:
+---
+--- - `--rebase` writes the file's program with this cosmic's launcher and
+---   cores instead of its own, so a program built by another cosmic runs on
+---   this one's runtime. With `--without launcher` it writes a host
+---   program of this cosmic's core (or `--arch`'s). This was `cosmic build
+---   --host --from`.
+--- - `--refresh all` (or a list: `cacert`, `onecrl`, `tzdata`) replaces the
+---   data the file carries with each dataset's newest release, fetched
+---   upstream; `--cacert`, `--onecrl` and `--tzdata` read one from a file
+---   instead, with no network. This is what `cosmic refresh` does.
+---
+--- `--bom list|licenses|cyclonedx` shows the file's bill of materials, as
+--- `cosmic bom` shows this cosmic's; `-o` writes the CycloneDX document.
+---
 --- It exits 0 when it printed or wrote, 1 when it cannot read the file or
 --- write the copy, or when the file does not carry a part that is asked
 --- for, and 2 for a command line that it refuses.
@@ -58,6 +73,12 @@ local command: Flags.Command = {
     ["--with"] = { value = "parts", about = "add these parts: launcher, or a system's core" },
     ["--without"] = { value = "parts", about = "leave out these parts: launcher, or a system's core" },
     ["--arch"] = { value = "system", about = "with --without launcher: the system whose core runs (default: this one)" },
+    ["--rebase"] = { about = "carry this cosmic's launcher and cores, with the file's program" },
+    ["--bom"] = { value = "list|licenses|cyclonedx", about = "show the third-party components the file carries" },
+    ["--refresh"] = { value = "datasets", about = "replace data with newer releases: all, or cacert, onecrl, tzdata" },
+    ["--cacert"] = { value = "file", about = "refresh the CA roots from this certdata.txt (NSS's) or PEM bundle", dash = "input" },
+    ["--onecrl"] = { value = "file", about = "refresh the revoked certificates from this OneCRL changeset", dash = "input" },
+    ["--tzdata"] = { value = "file", about = "refresh the time zones from this tzdata sdist", dash = "input" },
   },
 }
 

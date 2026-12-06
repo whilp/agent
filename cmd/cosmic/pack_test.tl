@@ -12,12 +12,14 @@ local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local artifact = require("build.artifact")
+local invoke = require("cmd.cosmic.invoke")
 local pack = require("cmd.cosmic.pack")
 
 --- The worker reads its own prefix and database; the host program it writes runs.
 Test.policy{
   profiles = { "cosmic" },
-  grants = { { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" } },
+  grants = { { path = "build", letters = "r" }, { path = "o/bin", letters = "rx" }, { path = "o/cosmic.db", letters = "r" },
+    { path = "vendor/cacert/certdata.txt", letters = "r" } },
 }
 
 local records = table.concat({
@@ -143,4 +145,27 @@ local function test_this_tool_loses_its_launcher_and_gets_it_back(tmp: string)
   assert(r.code == 0 and r.stdout == "cosmic " .. Hash.hex_sha256(host.bytes) .. "\n", (r.stdout or "") .. (r.stderr or ""))
   local back = assert(pack.repack(host.bytes, { "launcher" }, {}, nil))
   assert(back.bytes == portable, back.said)
+end
+
+--- A host program `pack` wrote keeps the prefix a portable program is made
+--- of ([`artifact.kept_prefix`], which `cosmic build` reads from such a
+--- tool), takes newer data and shows its bill of materials, each through
+--- the verb.
+local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
+  local prefix = assert(artifact.trusted_prefix())
+  local portable = assert(artifact.program(prefix, assert(Store.own_database())))
+  assert(Fs.write(tmp .. "/p", portable, 0x1ed))
+  local bundle = assert(Fs.absolute("vendor/cacert/certdata.txt"))
+  local made = invoke.run({ "pack", tmp .. "/p", "-o", tmp .. "/h", "--without", "launcher", "--cacert", bundle },
+    { cwd = tmp })
+  assert(made.code == 0, made.stderr)
+  local host = assert(Fs.read(tmp .. "/h"))
+  assert(assert(artifact.split(host)).host)
+  assert(artifact.kept_prefix(host, compress) == prefix, "the kept prefix is not the one it was cut from")
+  local listed = invoke.run({ "pack", tmp .. "/h", "--bom", "list" }, { cwd = tmp })
+  assert(listed.code == 0 and listed.stdout:find("\ncacert ", 1, true) ~= nil, listed.stdout .. listed.stderr)
+  local shown = invoke.run({ "pack", tmp .. "/h" }, { cwd = tmp })
+  assert(shown.code == 0 and shown.stdout:find("launcher       kept", 1, true) ~= nil, shown.stdout .. shown.stderr)
+  local refused = invoke.run({ "pack", tmp .. "/h", "--bom", "list", "--without", "launcher" }, { cwd = tmp })
+  assert(refused.code == 2, refused.stderr)
 end
