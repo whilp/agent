@@ -312,6 +312,9 @@ const cstarPaths = (size) => {
     [X - R, Y], [X - K, Y - K]], true).build();
   return [b.build(), star];
 };
+// The star alone (the c-star's, in a box `size` px square): the last-read rule's mark (Will: the star, no c).
+const starMark = (size, color) => div().relative().flex_none().size(size)
+  .child(layer(star4(size / 2, size / 2, size / 2 * C_STAR[3] / C_STAR[2]), color));
 const cstar = (size, color) => div().relative().flex_none().size(size)
   .children(cstarPaths(size).map((path) => layer(path, color)));
 // The set the ring draws (Will picks among them).
@@ -995,7 +998,7 @@ export default class Cosmic extends View {
     return rows;
   }
 
-  // This space's agents in tab order, settled tabs last: what "N of M" under the line and /agent N count.
+  // This space's agents in tab order, settled tabs last: what /agent N counts.
   numbered() {
     // Kept a moment, as goRows is: each draw asks.
     const now = Date.now();
@@ -1577,8 +1580,8 @@ export default class Cosmic extends View {
       ? this.picks("theme").map((r) => ({ value: r.value, about: r.about, current: r.current }))
       : this.programs().filter((p) => !own.some((c) => c.value === p.value || c.about.startsWith(p.name)));
     const w = words.toLowerCase();
-    // Programs herdr knows but this machine lacks show only when named (Will: no list of what can't start).
-    if (!w) more.splice(0, more.length, ...more.filter((p) => p.installed !== false));
+    // Programs herdr knows but this machine lacks never show (Will: just omit them).
+    more.splice(0, more.length, ...more.filter((p) => p.installed !== false));
     // By the start of its value, or of a word of what it is.
     return [...own, ...more].filter((c) => !w || c.value.toLowerCase().startsWith(w) ||
       c.about.toLowerCase().split(/[^a-z0-9]+/).some((x) => x.startsWith(w)))
@@ -1898,12 +1901,7 @@ export default class Cosmic extends View {
     }
     const match = (r) => !words || [r.name, r.about].join(" ").toLowerCase().includes(words);
     const out = [];
-    // "New" rows first (Will): a new space, or a new agent of each kind cosmic names (/agent new's choices).
-    const fresh = this.mode === "spaces" ? [{ key: "new:space", name: "New space", about: "Make a space in a folder",
-      agents: [], open: { fresh: "space" } }]
-      : (this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new" && f.args)?.args[0].choices ?? [])
-        .map((c) => ({ key: `new:${c.value}`, name: `New ${/^[A-Z]/.test(c.about ?? "") ? c.about.split(",")[0] : c.value} agent`, about: c.about, agents: [], open: { fresh: c.value } }));
-    out.push(...fresh.filter(match));
+    // Lists hold what is there, no "New" rows (Will): /agent new and /space new start one, from the palette.
     // Each group (Will): "Name / count" and its fold mark, which folds or unfolds it; open, it shows LIST_PAGE rows,
     // then a row that shows LIST_PAGE more. Settled tabs start folded. Typing to filter shows every match.
     const group = (key, name, these, open) => {
@@ -2026,12 +2024,7 @@ export default class Cosmic extends View {
       return cx.notify();
     }
     this.setLine("");
-    if (row.open.fresh) {
-      // A New row: the line asks for what the new space or agent needs (its folder; its first prompt).
-      const fns = this.functions(this.views[this.target()] ?? null);
-      const fn = row.open.fresh === "space" ? fns.find((f) => f.act === "new_space") : fns.find((f) => f.act === "new" && f.args);
-      if (fn) return this.begin(fn, row.open.fresh === "space" ? [] : [row.open.fresh], true, cx);
-    } else if (row.open.space) {
+    if (row.open.space) {
       run("space.select", { id: row.open.space });
       this.show("agents", cx);
       this.refocus(cx);
@@ -2658,7 +2651,7 @@ export default class Cosmic extends View {
       .when(side === "left", (el) => el.justify_end())
       .children(Array.from({ length: RULE_DOTS }, () => div().flex_none().size(2).rounded_full().bg(t.input)));
     return h_flex().items_center().py(4)
-      .child(dots("left")).child(div().px(10).child(cstar(24, t.dim))).child(dots("right"));
+      .child(dots("left")).child(div().px(10).child(starMark(16, t.dim))).child(dots("right"));
   }
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
@@ -2971,10 +2964,6 @@ export default class Cosmic extends View {
 
   // Below the log: the rows "/" offers, the line with its send ring, then the model and where this is.
   foot(t, v, terminal, rows) {
-    // Which of this space's agents it is, numbered as /agent N numbers them: in tab order, which a turn ending
-    // leaves alone (the lists' order moves a chat as its status changes).
-    const chats = this.numbered();
-    const at = chats.findIndex((r) => r.open.agent === terminal);
     const name = v?.title ?? "";
     // The middle crumb: the space of the chat shown, or the space whose tabs are listed.
     const space = this.mode === "chat" ? agents().find((a) => a.address === terminal)?.space_name ?? v?.place
@@ -2983,8 +2972,8 @@ export default class Cosmic extends View {
     const crumb = (id, text, mode, color) => div().id(id).truncate().cursor_pointer()
       .text_color(this.mode === mode ? t.foreground : color).hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => this.show(mode, cx)).child(text);
-    // One line under the box (Will): where this is, then the model as people say it, how the chat stands, and
-    // which of the chats it is; what the ring does, or a note, at its right. A toast takes the whole line.
+    // One line under the box (Will): where this is, then the model as people say it (no "N of M", Will); what the
+    // ring does, or a note, at its right. A toast takes the whole line.
     if (this.note !== this.noteSeen) {
       this.noteSeen = this.note;
       if (this.note) this.expire(this.note);
@@ -3008,7 +2997,6 @@ export default class Cosmic extends View {
         .when(!!model, (el) => el.child(div().text_color(t.muted).child(model)))
         .when(!!v?.effort, (el) => el.child(div().child(v.effort)))))
       // No word for how the chat stands (Will): the log shows it working, an ask or an error.
-      .when(chats.length > 1 && this.mode === "chat", (el) => el.child(div().flex_none().child(`${at + 1} of ${chats.length}`)))
       // A note that something went wrong is muted words after a small blocked dot, as an error in the log is (Will:
       // never orange words); one that tells what was done is dim.
       .when(!!this.note, (el) => el.child(h_flex().gap(6).items_center().when(!v || this.mode !== "chat", (el) => el.ml_auto()).min_w(0)
