@@ -213,13 +213,21 @@ const sentPath = (file) => file.line ?? file.path;
 // Comments as the prompt's lines (doc/guides/herdr-contract.md, what the mod types): on an image, a file's words or
 // the chat's own words; cosmic tells the model what each is on (Attach.expand). One line each: its words end at the
 // line's end.
-const pointLines = (points) => points.map((pt) => pt.kind === "chat" ? `[quote ${pt.who} ${JSON.stringify(pt.words)}] ${pt.text}\n`
-  : pt.kind === "text" ? `[note ${sentPath(pt.file)} ${pt.start} ${pt.stop} ${JSON.stringify(pt.words)}] ${pt.text}\n`
+// A note's words go only up to NOTE_WORDS_MOST bytes (else none: cosmic reads the bytes), a quote's up to QUOTE_MOST
+// characters (all the model is shown).
+const NOTE_WORDS_MOST = 4096;
+const QUOTE_MOST = 300;
+const pointLines = (points) => points.map((pt) => pt.kind === "chat"
+  ? `[quote ${pt.who} ${JSON.stringify(Array.from(pt.words).slice(0, QUOTE_MOST).join(""))}] ${pt.text}\n`
+  : pt.kind === "text"
+  ? `[note ${sentPath(pt.file)} ${pt.start} ${pt.stop} ${JSON.stringify(pt.stop - pt.start > NOTE_WORDS_MOST ? "" : pt.words)}] ${pt.text}\n`
   : `[point ${sentPath(pt.file)} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
 // What a comment is on, for its chip's tooltip: the image and pixel, the file's lines and words, or whose words.
 const describe = (pt, name) => pt.kind === "chat" ? `${whose(pt.who)}, on "${pt.quote}"`
   : pt.kind === "text" ? `${name}${pt.line > 0 ? ` line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}` : ""}, on "${pt.quote}"`
   : `${name} at ${pt.x}, ${pt.y}`;
+// Why comments kept for one chat are not sent to (or added to from) another.
+const OTHER_CHATS = "these comments are another chat's: send them there or take them off";
 // `words` on one line and cut, for a chip.
 const chipWords = (words) => words.replace(/\s+/g, " ").trim().slice(0, 120);
 // What a comment on the chat's own words names: whose words they are.
@@ -879,7 +887,8 @@ export default class Cosmic extends View {
     // A chat that asks (bridge mode) reports blocked, which hc send refuses to type into lest it answer a dialog on
     // the screen; a cosmic chat has no screen dialog, and what is typed is its answer.
     const sent = this.attached(terminal, text);
-    if (sent === null) return cx.notify();
+    // Refused (its files or comments are another chat's): what was typed goes back into the line.
+    if (sent === null) { if (text && !this.line.value()) this.setLine(text); return cx.notify(); }
     // The files go with this prompt at once, so a second Enter while hc sends cannot send them again; a failed send
     // gives them back.
     const files = sent !== text ? this.files : [];
@@ -916,10 +925,7 @@ export default class Cosmic extends View {
       return null;
     }
     // Comments are on one chat's words and files: they go to that chat alone.
-    if (this.points.length > 0 && this.pointsFor !== terminal) {
-      this.note = "these comments are another chat's: send them there or take them off";
-      return null;
-    }
+    if (!this.pointsHere()) { this.note = OTHER_CHATS; return null; }
     return this.files.map((f) => `[attach ${sentPath(f)}]\n`).join("") + pointLines(this.points) + text;
   }
 
@@ -2198,7 +2204,7 @@ export default class Cosmic extends View {
     const view = TextView.markdown(key, kept).selectable(true).text_size(16).line_height(LEADING);
     if (!who) return view;
     const t = theme();
-    return this.points.filter((pt) => pt.kind === "chat" && pt.key === key && pt.from !== undefined)
+    return (this.pointsHere() ? this.points : []).filter((pt) => pt.kind === "chat" && pt.key === key && pt.from !== undefined)
       .reduce((el, pt) => el.highlight_range(pt.from, pt.to, t.selected), view)
       .on_selection_change((sel, cx) => {
         const words = (sel?.text ?? "").trim();
@@ -2757,6 +2763,12 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
+  // Whether the next prompt's comments are for the chat on screen (or there are none): comments are on one chat's
+  // words and files, and go to that chat alone.
+  pointsHere() {
+    return this.points.length === 0 || this.pointsFor === this.target();
+  }
+
   // `points` as the next prompt's comments, numbered from 1 in order.
   renumber(points) {
     if (this.points.length === 0 && points.length > 0) this.pointsFor = this.target();
@@ -2804,7 +2816,10 @@ export default class Cosmic extends View {
     const text = this.noteBox.value().replace(/\s+/g, " ").trim();
     this.marking = null;
     if (p) this.handle.focus(); else this.line.focus();
+    // A kept comment (mark.n), or one added to them, is the kept ones' chat's; one sent now alone goes anywhere.
+    const elsewhere = () => { this.note = OTHER_CHATS; cx.notify(); };
     if (mark.n !== undefined) {
+      if (!this.pointsHere()) return elsewhere();
       const i = this.points.findIndex((pt) => pt.n === mark.n);
       if (i < 0) return cx.notify();
       const rest = this.points.filter((_pt, k) => k !== i);
@@ -2820,6 +2835,7 @@ export default class Cosmic extends View {
       : mark.kind === "text" ? this.textPoint(p, mark, text) : { file: p, x: mark.x, y: mark.y, text };
     if (!point) return cx.notify();
     if (now) return this.sendPoints([{ ...point, n: 1 }], cx);
+    if (!this.pointsHere()) return elsewhere();
     this.renumber([...this.points, point]);
     cx.notify();
   }
