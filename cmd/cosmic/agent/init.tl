@@ -116,6 +116,7 @@ local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Rpc = require("cmd.cosmic.agent.rpc")
 local ServeCli = require("cmd.cosmic.agent.serve")
 local Session = require("cmd.cosmic.agent.session")
+local CosmicChat = require("cmd.cosmic.agent.cosmic_chat")
 local Verb = require("cmd.cosmic.help.agent")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -133,7 +134,7 @@ local complainer = Base.complainer
 local subcommands = Verb.subcommands or {}
 local standard = Base.standard
 local ask = Session.ask
-local chat = Session.chat
+local chat = CosmicChat.run
 local resume = Session.resume
 local rpc = Rpc.rpc
 local sessions = Rpc.sessions

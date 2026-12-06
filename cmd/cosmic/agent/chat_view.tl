@@ -18,7 +18,7 @@ local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local record ChatView
   --- What [`ChatView.view`] draws: one chat session as the mod shows it.
   record View
-    --- Where the chat is, as its frontend names it (in herdr, the terminal's address: HC_TERMINAL_ID).
+    --- Where the chat is, as its frontend names it (in herdr, its terminal's address).
     terminal: string
     session?: integer
     cwd: string

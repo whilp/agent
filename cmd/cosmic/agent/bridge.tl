@@ -1,11 +1,11 @@
---- `cosmic agent bridge` (bridge mode): Claude Code in a herdr terminal, drawn by cosmic's mod. Cosmic runs `claude -p` as its child
---- in stream-json mode and speaks its control protocol: the prompts typed in the terminal (the mod sends them with `hc
---- send`) go to it as user messages, its messages and streamed words come back as JSON, and each permission it asks
---- for waits in the view as an ask the person answers ([`Bridge.typed`]). Cosmic writes the same view as
---- `chat` does ([`ChatView.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent bridge
---- --resume <id>` again after a reboot; it forgets that only when the person ends the chat. A resumed chat reads its
---- earlier messages from Claude Code's transcript once, and the answers to its asks from cosmic's own record of them.
---- Outside herdr it refuses: nothing would draw it.
+--- `cosmic agent bridge` (bridge mode): Claude Code, drawn by a frontend (herdr's cosmic mod). Cosmic runs `claude -p` as
+--- its child in stream-json mode and speaks its control protocol: the prompts typed in the terminal (a frontend pastes
+--- them) go to it as user messages, its messages and streamed words come back as JSON, and each permission it asks
+--- for waits in the view as an ask the person answers ([`Bridge.typed`]). Cosmic writes the same chat as `chat` does
+--- ([`ChatView.view`]) for the frontend [`Fronts.open`] picks, tells it what the chat does, and asks it to start
+--- `cosmic agent bridge --resume <id>` again where it loses the chat; it forgets that only when the person ends the
+--- chat. A resumed chat reads its earlier messages from Claude Code's transcript once, and the answers to its asks
+--- from cosmic's own record of them. With no frontend it refuses: nothing would draw it.
 ---
 --- The steps are kept apart from the process, so a test drives them with lines: [`Bridge.take`] takes one line Claude
 --- Code wrote and [`Bridge.typed`] one line the person typed; each returns the lines to write to Claude Code.
@@ -723,18 +723,13 @@ end
 --- The last lines Claude Code wrote to standard error, kept to say why it failed.
 local MOST_STDERR <const> = 20
 
---- `cosmic agent bridge [--resume id] [--model m] [--effort e] [prompt...]`: Claude Code in this herdr terminal,
---- drawn by cosmic's herdr mod. Words given are the first prompt. A resume of a session with no transcript yet (it
+--- `cosmic agent bridge [--resume id] [--model m] [--effort e] [prompt...]`: Claude Code in this terminal, drawn by
+--- its frontend. Words given are the first prompt. A resume of a session with no transcript yet (it
 --- never took a prompt) starts it anew under the same id.
 function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local found, _ = Proc.find("claude")
   if found == nil then
     r.complain("bridge: no claude program on PATH")
-    return REFUSED
-  end
-  local terminal = r.io.env("HC_TERMINAL_ID")
-  if terminal == nil or terminal == "" then
-    r.complain("bridge: runs in a herdr terminal, which draws it with cosmic's mod; in a plain terminal run claude")
     return REFUSED
   end
   local id = got.values["--resume"]
@@ -795,8 +790,9 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     else { program, "agent", "bridge", "--resume", session } end)
   local effort = named_effort or Bridge.effort(r.io.env)
   if view == nil then
-    r.complain("bridge: no frontend reads this chat (HC_TERMINAL_ID, or COSMIC_CHAT_DIR and COSMIC_CHAT_NAME)")
-    return FAILED
+    r.complain("bridge: no frontend reads this chat (a herdr terminal, or COSMIC_CHAT_DIR and COSMIC_CHAT_NAME); " ..
+        "in a plain terminal run claude")
+    return REFUSED
   end
   local here_view: ChatFiles.Chat = view
   local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
