@@ -76,8 +76,9 @@ The line takes prompts, cosmic's functions and herdr's commands:
 
 - A prompt goes to the chat. A prompt sent while the model works steers it.
 - `/` lists the functions: `/new` (a new chat), `/go` (switch chats),
-  `/stop` (stop the turn) and `/exit` (end the chat), then herdr's own
-  commands. Up and Down pick, Tab fills the line, Enter runs, Esc clears.
+  `/stop` (stop the turn) and `/exit` (end the chat). Type on and it
+  finds herdr's own commands too (`/layout.switch`). Up and Down pick,
+  Tab fills the line, Enter runs, Esc clears.
 - `/go ` lists the open chats and terminals.
 - Ctrl+Shift+P (Cmd+Shift+P) puts `/` in the line: it is herdr's command
   palette. Ctrl+Shift+K (Cmd+Shift+K) puts `/go `: it is herdr's
@@ -89,7 +90,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   hover over the turn.
 - Runs that follow one another fold into one line, "Ran 3 actions". Click
   it to list the runs, and click a run to see its code and output. Each
-  line shows how long it took, and its start time on hover.
+  line says how long it took; hover over it for its start time.
 - Code is highlighted by herdr's editor. Teal is shown as Lua.
 - Copy shows on hover: in the right margin of a message (its Markdown),
   at the corner of a code block (its code), and on a run line (its code).
