@@ -621,10 +621,15 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
           ats[#ats + 1] = at
         end
       end
+      -- A chat going on starts from the context its last request filled, not from empty.
+      local last, _ = db:rows("SELECT context FROM requests WHERE session = ?1 AND context > 0 ORDER BY id DESC LIMIT 1",
+        { { integer = id } })
+      local row = if last ~= nil then last[1] else nil end
+      if row ~= nil then context = row:integer(1) end
     end
     local function show(now: boolean)
       if here == nil then return end
-      -- A cleared or shortened session starts its times afresh.
+      -- Messages only grow; should they shrink, the times past the end go.
       while #ats > #s.messages do table.remove(ats) end
       local at = Clock.now_ns() // Clock.seconds(1)
       while #ats < #s.messages do ats[#ats + 1] = at end
@@ -664,8 +669,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         state, failed = "working", ""
         live = {}
         here.report.status("working")
-        show(true)
         local _ = here.perf()
+        show(true)
       end
       local ok, trouble = Session.turn(r, s, on, go, poll, steers)
       if here ~= nil then

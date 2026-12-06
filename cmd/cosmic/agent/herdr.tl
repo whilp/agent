@@ -150,6 +150,8 @@ local record Herdr
   MOST_BYTES: integer
   --- The most bytes of one tool output a view holds.
   MOST_OUTPUT: integer
+  --- The most bytes of one text a view holds: a prompt, a reply, a run's code, the words streaming in.
+  MOST_TEXT: integer
 end
 
 Herdr.FUNCTIONS = {
@@ -164,6 +166,7 @@ Herdr.KEYS = { ["ctrl-shift-p"] = "cosmic.palette", ["ctrl-shift-k"] = "cosmic.p
 Herdr.EVERY_NS = 150 * 1000 * 1000
 Herdr.MOST_MESSAGES = 400
 Herdr.MOST_OUTPUT = 4000
+Herdr.MOST_TEXT = 64 * 1024
 Herdr.MOST_BYTES = 900 * 1000
 
 --- The OSC 7501 report of `r`: `ESC ] 7501 ; state=...[:app=][:title=b64][:msg=b64] ESC \`.
@@ -252,11 +255,17 @@ function Herdr.app_home(env: function(name: string): string?): string?
   return home .. "/.config/herdr-app"
 end
 
+-- `terminal`'s address with what a file name must not hold made `_`; the mod's fileOf does the same.
+local function safe_name(terminal: string): string
+  local name = terminal:gsub("[^%w_-]", "_")
+  return name
+end
+
 --- The view file's name for terminal `terminal`: its address with what a file name must not hold made `_`.
 ---
 ---     assert(Herdr.file_name("vps/t7") == "vps_t7.json")
 function Herdr.file_name(terminal: string): string
-  local name = terminal:gsub("[^%w_-]", "_")
+  local name = safe_name(terminal)
   return name .. ".json"
 end
 
@@ -383,10 +392,10 @@ local function runs_title(n: integer, running: boolean): string
   return verb .. tostring(n) .. noun
 end
 
---- `entries` with each stretch of runs side by side folded into one {kind = "runs", title, note, running, failed, runs};
+--- `entries` with each stretch of runs side by side folded into one {kind = "runs", id, title, note, at, took, runs};
 --- `note` ("1 failed") is there when a run failed; `at` is when the first began and `took` ("4s") how long they all
---- took, once none runs.
-local function group_runs(entries: {Json.Value}): {Json.Value}
+--- took, once none runs. `ended` gives when each run's result came.
+local function group_runs(entries: {Json.Value}, ended: {string: integer}): {Json.Value}
   local out: mut {Json.Value} = {}
   local group: mut {Json.Value} = {}
   local function flush()
@@ -395,15 +404,18 @@ local function group_runs(entries: {Json.Value}): {Json.Value}
     local first, last = 0, 0
     for _, r in ipairs(group) do
       local run = Json.object_of(r) or {}
-      if run["running"] == true then running = true end
-      if run["failed"] == true then failed = failed + 1 end
-      local at, ended = Json.integer_of(run["at"]) or 0, Json.integer_of(run["ended"]) or 0
+      if run["status"] == "running" then running = true end
+      if run["status"] == "failed" then failed = failed + 1 end
+      local at = Json.integer_of(run["at"]) or 0
       if at > 0 and first == 0 then first = at end
-      if ended > last then last = ended end
+      local done = ended[Json.string_of(run["id"]) or ""] or 0
+      if done > last then last = done end
     end
+    local head = Json.object_of(group[1]) or {}
     local title = runs_title(#group, running)
     local runs = Json.array(group)
-    local entry: mut {string: Json.Value} = { kind = "runs", title = title, running = running, failed = failed, runs = runs }
+    local entry: mut {string: Json.Value} = { kind = "runs", id = "g" .. (Json.string_of(head["id"]) or ""),
+      title = title, runs = runs }
     if failed > 0 then entry["note"] = tostring(failed) .. " failed" end
     if first > 0 then entry["at"] = first end
     if first > 0 and last >= first and not running then entry["took"] = took_text(last - first) end
@@ -423,73 +435,83 @@ local function group_runs(entries: {Json.Value}): {Json.Value}
   return out
 end
 
---- The entries the mod draws of `messages`, in order: {kind = "you", parts, at}, {kind = "said", parts} (parts as
---- [`Herdr.parts`] makes them), {kind = "run", summary, failed, code = {lang, text}, output} (a tool call: its first
---- line, its code and what it gave, `running` until its result comes, `at` when it began and `took` how long it took), {kind = "picture"}. A tool result joins its
---- call; a run's reply is said after it. Runs side by side fold into {kind = "runs", title ("Ran 2 actions"),
---- note ("1 failed"), running, failed, runs}.
+--- The entries the mod draws of the newest MOST_MESSAGES of `messages`, in order, and whether older ones were left
+--- out: {kind = "you", parts, at}, {kind = "said", parts} (parts as [`Herdr.parts`] makes them, each text cut at
+--- MOST_TEXT), {kind = "run", status (running, failed or ran), summary, code = {lang, text}, output, at, took} (a
+--- tool call: its first line, its code, what it gave, when it began and how long it took), {kind = "picture"}. A
+--- tool result joins its call; a run's reply is said after it. Runs side by side fold into {kind = "runs", title
+--- ("Ran 2 actions"), note ("1 failed"), at, took, runs}. Each entry has an `id` that stays while the chat grows:
+--- its message's place in `messages` and its block's in the message.
 ---
 ---     local e = Herdr.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
----     assert(Json.object_of(e[2])["text"] == "**yo**")
-function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
+---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
+function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}, boolean
   local out: mut {Json.Value} = {}
   local calls: mut {string: mut {string: Json.Value}} = {}
+  local ended: mut {string: integer} = {}
   local first = math.max(1, #messages - Herdr.MOST_MESSAGES + 1)
+  local function id_of(call: {string: Json.Value}): string
+    return Json.string_of(call["id"]) or ""
+  end
+  local function parts_of(text: string): {Json.Value}
+    return Herdr.parts(cut(text, Herdr.MOST_TEXT))
+  end
   for i = first, #messages do
     local message = Json.object_of(messages[i])
     local role = if message ~= nil then message["role"] else nil end
     local content = if message ~= nil then message["content"] else nil end
     local at = if ats ~= nil then ats[i] or 0 else 0 end
-    local function you(text: string)
-      local parts = Herdr.parts(text)
-      local entry: mut {string: Json.Value} = { kind = "you", parts = parts }
+    local function you(id: string, text: string)
+      local parts = parts_of(text)
+      local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts }
       if at > 0 then entry["at"] = at end
       out[#out + 1] = entry
     end
     if role == "user" and content is string then
       local text = said_by_person(content)
-      if text ~= nil then you(text) end
+      if text ~= nil then you(tostring(i), text) end
     elseif role == "user" or role == "assistant" then
-      for _, one in ipairs(Json.array_of(content) or {}) do
+      for b, one in ipairs(Json.array_of(content) or {}) do
+        local id = tostring(i) .. "." .. tostring(b)
         local block = Json.object_of(one) or {}
         local kind = block["type"]
         local text = Json.string_of(block["text"])
         if kind == "text" and text ~= nil then
           if role == "assistant" then
-            local parts = Herdr.parts(text)
-            out[#out + 1] = { kind = "said", parts = parts }
+            local parts = parts_of(text)
+            out[#out + 1] = { kind = "said", id = id, parts = parts }
           else
             local mine = said_by_person(text)
-            if mine ~= nil then you(mine) end
+            if mine ~= nil then you(id, mine) end
           end
         elseif kind == "image" then
-          out[#out + 1] = { kind = "picture" }
+          out[#out + 1] = { kind = "picture", id = id }
         elseif kind == "tool_use" then
           local input = Json.object_of(block["input"]) or {}
           local code = Json.string_of(input["code"]) or Json.string_of(input["command"]) or ""
           local name = Json.string_of(block["name"]) or "run"
-          local call: mut {string: Json.Value} = { kind = "run", summary = first_line(code) or name, failed = false,
-            running = true, code = { lang = "lua", text = code:gsub("\n+$", "") } }
+          local shown = cut(code, Herdr.MOST_TEXT):gsub("\n+$", "")
+          local call: mut {string: Json.Value} = { kind = "run", id = id, status = "running",
+            summary = first_line(code) or name, code = { lang = "lua", text = shown } }
           if at > 0 then call["at"] = at end
           out[#out + 1] = call
-          local id = Json.string_of(block["id"])
-          if id ~= nil then calls[id] = call end
+          local use = Json.string_of(block["id"])
+          if use ~= nil then calls[use] = call end
           local reply = Json.string_of(input["reply"])
           if reply ~= nil and reply:match("^%s*$") == nil then
-            local parts = Herdr.parts(reply)
-            out[#out + 1] = { kind = "said", parts = parts }
+            local parts = parts_of(reply)
+            out[#out + 1] = { kind = "said", id = id .. "r", parts = parts }
           end
         elseif kind == "tool_result" then
-          local id = Json.string_of(block["tool_use_id"])
-          local call = if id ~= nil then calls[id] else nil end
+          local use = Json.string_of(block["tool_use_id"])
+          local call = if use ~= nil then calls[use] else nil end
           if call ~= nil then
             local output = cut(result_text(block["content"]), Herdr.MOST_OUTPUT)
             if output ~= "" then call["output"] = output:gsub("\n+$", "") end
-            call["failed"] = block["is_error"] == true
-            call["running"] = false
+            call["status"] = if block["is_error"] == true then "failed" else "ran" end
             local started = Json.integer_of(call["at"]) or 0
             if at > 0 and started > 0 and at >= started then
-              call["ended"] = at
+              ended[id_of(call)] = at
               call["took"] = took_text(at - started)
             end
           end
@@ -497,44 +519,50 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
       end
     end
   end
-  return Json.array(group_runs(out))
+  return Json.array(group_runs(out, ended)), first > 1
 end
 
---- The view of `v` as JSON, all the mod needs to draw it: {v = 2, app = "cosmic", terminal, session, name, cwd, place,
---- model, effort, state, error, live, context = {used, target, share}, functions, perf, updated, entries}; `name` is the
---- first prompt's first words, `place` the last name of `cwd`, `share` the context's share of its target (0.25), and
---- `updated` the time in seconds. `perf` ([`Herdr.open`]) goes in as given.
+--- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
+--- state, error, live, context = {target, share, label}, functions, perf, updated, entries, earlier}; `title` is the
+--- first prompt's first words (else `#<session>`, else "new"), `place` the last name of `cwd`, `share` the context's
+--- share of its target (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and
+--- `earlier` whether older entries are left out. `perf` ([`Herdr.open`]) goes in as given.
 function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): string
   local name: string? = nil
   for _, m in ipairs(v.messages) do
     local message = Json.object_of(m)
     local content = if message ~= nil and message["role"] == "user" then message["content"] else nil end
-    if content is string then
-      name = Name.from_prompt(content)
+    local first = Json.object_of((Json.array_of(content) or {})[1])
+    local text = if content is string then content elseif first ~= nil then Json.string_of(first["text"]) else nil end
+    if text ~= nil then
+      name = Name.from_prompt(text)
       if name ~= nil then break end
     end
   end
+  local session = v.session
+  local title = name or (if session ~= nil then "#" .. tostring(session) else "new" end)
   local functions: mut {Json.Value} = {}
   for _, f in ipairs(Herdr.FUNCTIONS) do
     functions[#functions + 1] = { call = f.call, act = f.act, about = f.about }
   end
-  local out: mut {string: Json.Value} = { v = 2, app = "cosmic", terminal = v.terminal, cwd = v.cwd,
+  local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
   if perf ~= nil then out["perf"] = perf end
   local model, effort, why, live = v.model, v.effort, v.error, v.live
-  if name ~= nil then out["name"] = name end
   if model ~= nil then out["model"] = model end
   if effort ~= nil and effort ~= "" then out["effort"] = effort end
   if why ~= nil then out["error"] = why end
-  if live ~= nil then out["live"] = live end
-  local session, context, target = v.session, v.context, v.target
+  if live ~= nil then out["live"] = cut(live, Herdr.MOST_TEXT) end
+  local context, target = v.context, v.target
   if session ~= nil then out["session"] = session end
   if context ~= nil and context > 0 and target ~= nil and target > 0 then
-    out["context"] = { used = context, target = target, share = math.floor(context * 1000 / target + 0.5) / 1000 }
+    local share = math.floor(context * 1000 / target + 0.5) / 1000
+    local label = string.format("context %d%% of %dk", math.floor(share * 100 + 0.5), (target + 500) // 1000)
+    out["context"] = { target = target, share = share, label = label }
   end
   -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go,
-  -- half of them at a time, and `dropped` says how many.
-  local entries = Herdr.entries(v.messages, v.ats)
+  -- half of them at a time. Each text is cut at MOST_TEXT, so the newest entries always fit.
+  local entries, earlier = Herdr.entries(v.messages, v.ats)
   local dropped = 0
   while true do
     local kept: mut {Json.Value} = {}
@@ -542,7 +570,7 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
       if i > dropped then kept[#kept + 1] = entry end
     end
     out["entries"] = Json.array(kept)
-    out["dropped"] = dropped
+    out["earlier"] = earlier or dropped > 0
     local text, _ = Json.encode(out)
     if text ~= nil and (#text <= Herdr.MOST_BYTES or #kept == 0) then return text end
     if text == nil then return "{}" end
@@ -691,15 +719,13 @@ end
 --- Where the chat in terminal `terminal` appends its perf lines (JSON, one a turn), under `data`: beside the views and
 --- out of the folder the mod watches. The mod writes what it measures beside it, as `<name>.ui.json`.
 function Herdr.perf_path(data: string, terminal: string): string
-  local name = terminal:gsub("[^%w_-]", "_")
-  return data .. "/agent/herdr-perf/" .. name .. ".jsonl"
+  return data .. "/agent/herdr-perf/" .. safe_name(terminal) .. ".jsonl"
 end
 
 --- Where a held chat in terminal `terminal` appends its report lines, under `data` (the cosmic data directory): beside
 --- sessions.db, which the session may write, and out of the directory the mod watches.
 function Herdr.reports_path(data: string, terminal: string): string
-  local name = terminal:gsub("[^%w_-]", "_")
-  return data .. "/agent/herdr-reports/" .. name .. ".lines"
+  return data .. "/agent/herdr-reports/" .. safe_name(terminal) .. ".lines"
 end
 
 --- Installs `files` (paths under `home`) as cosmic's own: a file is written where it is not there, or where it holds
@@ -732,7 +758,8 @@ function Herdr.install(home: string, files: {Herdr.File}, entry: {string: Json.V
     end
   end
   local stamped, _ = Json.encode(stamps)
-  if stamped ~= nil then local _ = write(stamp_path, stamped) end
+  local before, _ = Json.encode(stamp)
+  if stamped ~= nil and stamped ~= before then local _ = write(stamp_path, stamped) end
   local programs_path = home .. "/programs.json"
   local programs_text = read(programs_path)
   local programs: {string: Json.Value}? = if programs_text == nil then {} else

@@ -52,7 +52,7 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local e = Herdr.entries(messages)
   assert(#e == 4, tostring(#e))
   local you, said, group, reply = Json.object_of(e[1]), Json.object_of(e[2]), Json.object_of(e[3]), Json.object_of(e[4])
-  assert(group ~= nil and group["kind"] == "runs" and group["title"] == "Ran 1 action" and group["running"] == false and
+  assert(group ~= nil and group["kind"] == "runs" and group["title"] == "Ran 1 action" and group["id"] == "g2.2" and
       group["note"] == nil)
   local runs = Json.array_of(group["runs"]) or {}
   local run = Json.object_of(runs[1])
@@ -64,12 +64,12 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(you ~= nil and you["kind"] == "you" and prose(you) == "list the files")
   assert(said ~= nil and said["kind"] == "said" and prose(said) == "Looking.")
   local code = if run ~= nil then Json.object_of(run["code"]) else nil end
-  assert(run ~= nil and run["kind"] == "run" and run["summary"] == "print(1)" and run["failed"] == false and
-      run["running"] == false and code ~= nil and code["lang"] == "lua" and code["text"] == "print(1)" and run["output"] == "1")
+  assert(run ~= nil and run["kind"] == "run" and run["summary"] == "print(1)" and run["status"] == "ran" and
+      run["id"] == "2.2" and code ~= nil and code["lang"] == "lua" and code["text"] == "print(1)" and run["output"] == "1")
   assert(reply ~= nil and reply["kind"] == "said" and prose(reply) == "Done: **1**.")
   local view = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
     messages = messages }, 9))))
-  assert(view ~= nil and view["name"] == "list the files" and view["session"] == 3 and view["updated"] == 9)
+  assert(view ~= nil and view["title"] == "list the files" and view["session"] == 3 and view["updated"] == 9)
   assert(view["error"] == nil and view["live"] == nil and view["context"] == nil)
   -- A "you" entry carries its message's time, and the view the context and its target.
   local timed = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", cwd = "/src", state = "idle",
@@ -78,7 +78,8 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local first = if entries ~= nil then Json.object_of(entries[1]) else nil end
   local second = if entries ~= nil then Json.object_of(entries[2]) else nil end
   local context = if timed ~= nil then Json.object_of(timed["context"]) else nil end
-  assert(context ~= nil and context["used"] == 1200 and context["target"] == 250000 and context["share"] == 0.005)
+  assert(context ~= nil and context["label"] == "context 1% of 250k" and context["target"] == 250000 and
+      context["share"] == 0.005, tostring(context and context["label"]))
   assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #Herdr.FUNCTIONS)
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
 end
@@ -95,18 +96,32 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
   }, { 100, 165, 170 })
   assert(#e == 3, tostring(#e))
   local done, said, now = Json.object_of(e[1]) or {}, Json.object_of(e[2]) or {}, Json.object_of(e[3]) or {}
-  assert(done["title"] == "Ran 2 actions" and done["note"] == "1 failed" and done["failed"] == 1 and #(Json.array_of(done["runs"]) or {}) == 2)
+  assert(done["title"] == "Ran 2 actions" and done["note"] == "1 failed" and #(Json.array_of(done["runs"]) or {}) == 2)
   assert(done["at"] == 100 and done["took"] == "1m 5s", tostring(done["took"]))
   local first = Json.object_of((Json.array_of(done["runs"]) or {})[1]) or {}
   assert(first["at"] == 100 and first["took"] == "1m 5s")
   assert(said["kind"] == "said")
   assert(now["at"] == 170 and now["took"] == nil)
-  assert(now["title"] == "Running 1 action" and now["running"] == true, tostring(now["title"]))
+  assert(now["title"] == "Running 1 action" and now["took"] == nil, tostring(now["title"]))
 end
 
 local function test_a_pasted_prompt_is_echoed_again_without_its_marks()
   assert(Herdr.reecho(1, "> ", "hi") == "\27[1A\r\27[J> hi\n")
   assert(Herdr.reecho(3, "> ", "a\nb\nc") == "\27[3A\r\27[J> a\nb\nc\n")
+end
+
+local function test_a_long_text_is_cut_and_a_view_names_its_chat()
+  local long = string.rep("y", Herdr.MOST_TEXT * 2)
+  local e = Herdr.entries({ { role = "user", content = long } })
+  local you = Json.object_of(e[1]) or {}
+  local part = Json.object_of((Json.array_of(you["parts"]) or {})[1]) or {}
+  assert(#(Json.string_of(part["text"]) or "") < Herdr.MOST_TEXT + 8 and you["id"] == "1")
+  local view = Json.object_of((Json.decode(Herdr.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
+    messages = { { role = "user", content = Json.array({ { type = "text", text = "fix the build" } }) } } }, 1)))) or {}
+  assert(view["title"] == "fix the build", tostring(view["title"]))
+  local unnamed = Json.object_of((Json.decode(Herdr.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
+    messages = {} }, 1)))) or {}
+  assert(unnamed["title"] == "#4" and unnamed["earlier"] == false)
 end
 
 local function test_a_long_output_is_cut()
@@ -249,8 +264,7 @@ local function test_a_view_past_its_bytes_drops_the_oldest_entries()
   assert(#text <= Herdr.MOST_BYTES, tostring(#text))
   local view = Json.object_of((Json.decode(text))) or {}
   local entries = Json.array_of(view["entries"]) or {}
-  local dropped = Json.integer_of(view["dropped"]) or 0
-  assert(dropped > 0 and dropped + #entries == 30)
+  assert(view["earlier"] == true and #entries > 0 and #entries < 30)
   local last = Json.object_of(entries[#entries]) or {}
   local part = Json.object_of((Json.array_of(last["parts"]) or {})[1]) or {}
   assert((Json.string_of(part["text"]) or ""):sub(1, 2) == "30")
