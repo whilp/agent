@@ -117,8 +117,11 @@ The line takes prompts, cosmic's functions and herdr's commands:
 
 ## attach files
 
-The + at the left of the input box opens the system's file picker; pick
-one file or several. Files dropped anywhere on the window attach too.
+The + beside the send ring opens the system's file picker; pick one
+file or several. The layout's `attach` prop moves it: `right` (the
+default), `left` (in the box, before the line), `swap` (the send ring is
+a + while the line is empty), `hover` (it shows while the pointer is on
+the box) or `bare` (a plus with no ring). Files dropped anywhere on the window attach too.
 Each shows as a chip in the box, with its size; its × (or Backspace on
 an empty line) takes it back. The next prompt carries them, and a prompt
 of files alone is sent as it is. A function (`/allow`) leaves them for
@@ -140,11 +143,10 @@ each file, in a cosmic chat and in bridge mode alike:
 
 The prompt keeps one line for each file, such as `[attached image
 /home/me/shot.png (PNG, 120 KB)]`. The log draws those lines as chips
-above your words, never the file's bytes. Click an image's chip to open
-the image under the chips, at its own shape, up to the column's width
-and 360 px tall; click it again to shut it. herdr draws a mod's images
-only from its own home, so `cosmic agent herdr attach` links
-`cosmic-files` there to the copies. Hover over a chip for its
+above your words, never the file's bytes. Click an image's chip, in the log or in the box, and the image pops out
+over the chat at its own size, inside the window; a click or Esc puts it
+away. herdr draws a mod's images only from its own home, so `cosmic agent
+herdr attach` links `cosmic-files` there to the copies. Hover over a chip for its
 path, and a file the chat could not take has a border in the theme's warning color and says why.
 
 herdr gives a mod no image from the clipboard, so a pasted screenshot

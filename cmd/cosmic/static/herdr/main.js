@@ -128,6 +128,7 @@ export default class Cosmic extends View {
     this.note = "";
     this.typed = "";
     this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
+    this.attachAt = ["left", "right", "swap", "hover", "bare"].includes(p.attach) ? p.attach : "right";
     this.popped = null; // the image shown over the chat (a chip clicked): {path, width, height}
     this.pick = 0; // the row Enter and Tab take
     this.mode = "chat"; // what the log shows: the chat, the tabs of the shown space ("tabs"), or the spaces
@@ -241,7 +242,18 @@ export default class Cosmic extends View {
   // How far the input box hangs out left of the column, so what is typed starts where the replies do: its border and
   // padding, and the + glyph with its gap where the window leaves room for it (else the text moves right of it).
   hang() {
-    return this.size.w >= MEASURE + 2 * (RING + 32) ? 1 + 6 + RING + 8 : 17;
+    return this.attachAt === "left" && this.size.w >= MEASURE + 2 * (RING + 32) ? 1 + 6 + RING + 8 : 17;
+  }
+
+  // Where the + stands (layout prop `attach`): "left" in the box, "right" beside the send ring, "swap" in the send
+  // ring itself while the line is empty, "hover" beside the send ring while the pointer is on the box, "bare" beside
+  // the send ring as a plus with no ring.
+  plusAt(v) {
+    if (v?.ask) return "none";
+    const at = this.attachAt;
+    if (at === "swap") return !this.typed.trim() && this.files.length === 0 ? "ring" : "none";
+    if (at === "hover") return this.overBox || this.files.length > 0 ? "right" : "none";
+    return at === "left" ? "left" : at === "bare" ? "bare" : "right";
   }
 
   // The transcript column's left and right edges, px.
@@ -1259,15 +1271,17 @@ export default class Cosmic extends View {
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
         // The box hangs out by its border and padding, so what is typed starts where the replies do.
-        .child(v_flex().ml(-this.hang()).rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
+        .child(v_flex().id("box").ml(-this.hang()).rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
-          .child(h_flex().pl(6).pr(6).py(6).gap(8).items_center()
-            .child(this.plus(t))
+          .on_hover((over, cx) => { if (this.overBox !== over) { this.overBox = over; cx.notify(); } })
+          .child(h_flex().pl(this.plusAt(v) === "left" ? 6 : 16).pr(6).py(6).gap(8).items_center()
+            .when(this.plusAt(v) === "left", (el) => el.child(this.plus(t)))
             // A click on the line is the line's: the root's own click handler would take the keys back.
             .child(div().flex_1().text_size(16).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .child(Input.new(this.line)))
-            .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v))))
+            .when(this.plusAt(v) === "right" || this.plusAt(v) === "bare", (el) => el.child(this.plus(t, this.plusAt(v) === "bare")))
+            .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusAt(v) === "ring"))))
         .child(v_flex().gap(2).child(facts).child(crumbs)));
   }
 
@@ -1329,7 +1343,7 @@ export default class Cosmic extends View {
   }
 
   // The + glyph, left in the line's box: a ring as the send ring's, with a plus, that opens the file picker.
-  plus(t) {
+  plus(t, bare = false) {
     const c = RING / 2;
     const r = c - STROKE;
     const circle = PathBuilder.stroke(STROKE).move_to(c, STROKE).arc_to(r, r, 0, false, true, c, RING - STROKE)
@@ -1340,7 +1354,7 @@ export default class Cosmic extends View {
       .on_hover((over, cx) => { this.overPlus = over; cx.notify(); })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => this.pickFiles(cx))
-      .child(layer(circle, t.input))
+      .when(!bare, (el) => el.child(layer(circle, t.input)))
       .child(layer(glyph, this.overPlus ? t.foreground : t.muted));
   }
 
@@ -1394,7 +1408,7 @@ export default class Cosmic extends View {
 
   // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns
   // the blocked color past it.
-  ring(t, v) {
+  ring(t, v, plus = false) {
     const share = Math.max(0, v?.context?.share ?? 0);
     const c = RING / 2;
     const r = c - STROKE;
@@ -1410,12 +1424,15 @@ export default class Cosmic extends View {
     }
     const used = v?.context?.label ?? "";
     // The return glyph, drawn: fonts without ↵ fall back to a color emoji.
-    const glyph = PathBuilder.stroke(1.5).move_to(c + 4, c - 4).line_to(c + 4, c + 1).line_to(c - 4, c + 1)
-      .move_to(c - 1, c - 2).line_to(c - 4, c + 1).line_to(c - 1, c + 4).build();
-    return div().id("send").relative().size(RING).flex_none()
-      .tooltip(used || "send")
+    // With nothing to send ("swap"), the ring offers the file picker: a plus in place of the return glyph.
+    const glyph = plus ? PathBuilder.stroke(1.5).move_to(c - 5, c).line_to(c + 5, c).move_to(c, c - 5).line_to(c, c + 5).build()
+      : PathBuilder.stroke(1.5).move_to(c + 4, c - 4).line_to(c + 4, c + 1).line_to(c - 4, c + 1)
+        .move_to(c - 1, c - 2).line_to(c - 4, c + 1).line_to(c - 1, c + 4).build();
+    return div().id("send").relative().size(RING).flex_none().cursor_pointer()
+      .tooltip(plus ? `attach files${used ? ` (${used})` : ""}` : used || "send")
       .on_hover((over, cx) => { this.overSend = over; cx.notify(); })
-      .on_click((_e, cx) => this.submit(cx))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => plus ? this.pickFiles(cx) : this.submit(cx))
       .child(layer(circle, t.input))
       .when(!!fill, (el) => el.child(layer(fill, share >= 1 ? t.blocked : t.accent)))
       .child(layer(glyph, this.overSend ? t.foreground : t.muted));
