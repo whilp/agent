@@ -46,6 +46,9 @@ const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const clock = (d) => `${DAYS[d.getDay()]} ${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 
+// `items` with a "/" between each two, as in the breadcrumb.
+const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);
+
 const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%")
   .close().build();
 const clear = (color) => color.slice(0, 7) + "00";
@@ -536,8 +539,9 @@ export default class Cosmic extends View {
     const at = e.at;
     const shown = this.hovered === turn;
     const text = at ? clock(new Date(at * 1000)) : "";
-    return h_flex().h(16).gap(8).text_size(12).text_color(shown && at ? t.dim : t.background).child(text)
-      .when(shown || this.copied === key, (el) => el.child(this.copy(t, key, () => this.copied_text(e))));
+    const items = [div().child(text)];
+    if (shown || this.copied === key) items.push(this.copy(t, key, () => this.copied_text(e)));
+    return h_flex().h(16).gap(6).text_size(12).text_color(shown && at ? t.dim : t.background).children(slashed(items));
   }
 
   prose(key, text) {
@@ -617,7 +621,7 @@ export default class Cosmic extends View {
     const open = this.open[key] === true;
     const status = r.running ? "running" : r.failed ? "failed" : "ran";
     const line = this.fold(t, key, open,
-      [div().child(status), div().font_family(MONO).truncate().min_w(0).child(r.summary ?? "")], r);
+      [h_flex().gap(6).min_w(0).child(div().flex_none().child(status)).child(div().font_family(MONO).truncate().min_w(0).child(r.summary ?? ""))], r);
     const code = this.editors.get(`${key}:code`)?.state;
     const out = this.editors.get(`${key}:out`)?.state;
     if (!open || !code) return line;
@@ -630,10 +634,11 @@ export default class Cosmic extends View {
   fold(t, key, open, cells, e) {
     const terminal = key.split(":")[0];
     const shown = this.overFold === key;
-    const end = h_flex().gap(8).flex_none().ml_auto()
-      .when(shown && !!e.at, (el) => el.child(div().child(clock(new Date(e.at * 1000)))))
-      .when(shown || this.copied === key, (el) => el.child(this.copy(t, key, () => e.kind === "runs" ? this.copied_text(e) : e.code?.text ?? "")));
-    return h_flex().id(`fold${key}`).gap(8).items_center().text_size(12).text_color(t.dim)
+    const facts = e.took ? [...cells, div().flex_none().child(e.took)] : cells;
+    const ends = [];
+    if (shown && e.at) ends.push(div().child(clock(new Date(e.at * 1000))));
+    if (shown || this.copied === key) ends.push(this.copy(t, key, () => e.kind === "runs" ? this.copied_text(e) : e.code?.text ?? ""));
+    return h_flex().id(`fold${key}`).gap(6).items_center().text_size(12).text_color(t.dim)
       .on_hover((over, cx) => {
         if (over && this.overFold !== key) { this.overFold = key; cx.notify(); }
         else if (!over && this.overFold === key) { this.overFold = null; cx.notify(); }
@@ -644,10 +649,9 @@ export default class Cosmic extends View {
         this.keepEditors(terminal, this.views[terminal]);
         cx.notify();
       })
-      .child(div().child(open ? "▾" : "▸"))
-      .children(cells)
-      .when(!!e.took, (el) => el.child(div().flex_none().child(e.took)))
-      .child(end);
+      .child(div().pr(2).child(open ? "▾" : "▸"))
+      .children(slashed(facts))
+      .child(h_flex().gap(6).flex_none().ml_auto().children(slashed(ends)));
   }
 
 
