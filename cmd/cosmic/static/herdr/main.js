@@ -387,6 +387,7 @@ export default class Cosmic extends View {
     this.open = {}; // terminal:entry id -> a run group or run shown open; also folds in the lists
     this.paged = {}; // a list group's key -> how many of its rows show (LIST_PAGE more at each "Show more")
     this.hovered = null; // the block under the pointer (a prompt, a reply), whose time and Copy show
+    this.hoveredRow = null; // the id of the row under the pointer: leaving it, and no other, clears `hovered`
     this.overTime = null; // the time under the pointer, which shows its whole date
     this.overCode = null; // the code view under the pointer, whose Copy shows
     this.copied = null; // the code view just copied, which says so for a moment
@@ -2584,11 +2585,20 @@ export default class Cosmic extends View {
     if (v.note) rows.push([turn, this.small(t, v.note)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v, live);
-    // Hovering a block shows its time and Copy line; leaving the log hides it.
-    const children = rows.map(([n, row, key], i) => this.measure().id(key ? `row${key}` : `row${i}`).child(row)
-      .on_hover((over, cx) => {
-        if (over && this.hovered !== n) { this.hovered = n; cx.notify(); }
-      }));
+    // Hovering a block shows its time and Copy line; leaving its row (for a gap, the room under the end) hides them.
+    // A row left clears only where it is still the row hovered: the pointer may be on the next one already.
+    const children = rows.map(([n, row, key], i) => {
+      const id = key ? `row${key}` : `row${i}`;
+      return this.measure().id(id).child(row).on_hover((over, cx) => {
+        if (over) {
+          this.hoveredRow = id;
+          if (this.hovered !== n) { this.hovered = n; cx.notify(); }
+        } else if (this.hoveredRow === id) {
+          this.hoveredRow = null;
+          if (this.hovered !== null) { this.hovered = null; cx.notify(); }
+        }
+      });
+    });
     // Room under the end (Will): following, the newest words, sent or received, sit well above the box, not at its edge.
     children.push(div().flex_none().h(END_ROOM));
     children.push(div().h(0));

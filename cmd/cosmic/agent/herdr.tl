@@ -108,7 +108,7 @@ local record Herdr
   GONE: {string}
 end
 
-Herdr.KIT_VERSION = 61
+Herdr.KIT_VERSION = 62
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
