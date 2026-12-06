@@ -288,7 +288,8 @@ export default class Cosmic extends View {
     // terminal -> the number of the newest view read begun, and of the newest one drawn.
     this.loads = {};
     this.loaded = {};
-    this.skews = {}; // terminal -> ms the chat's clock is ahead of this one's, from its newest view
+    this.skews = {}; // terminal on another machine -> ms its clock is ahead of this one's
+    this.sends = {}; // terminal -> the hc send to it going on, which the next waits for
 
     this.lives = {}; // terminal -> the words streaming in (its .live.json), null when none
     this.liveTexts = {}; // terminal -> the live text last parsed
@@ -748,6 +749,9 @@ export default class Cosmic extends View {
     let text = null;
     const at = this.where(terminal, ".json");
     if (!at) return;
+    // Reads may overlap (the watch, a chat starting, a slow read on another machine): numbered as they begin, one
+    // that began earlier never replaces one that began later.
+    const gen = (this.loads[terminal] = (this.loads[terminal] ?? 0) + 1);
     const started = now();
     try {
       text = await readTextFile(at.path, { on: at.on });
@@ -756,10 +760,7 @@ export default class Cosmic extends View {
     }
     count(this.perf.read, now() - started);
     if (text === this.texts[terminal] && this.views[terminal] !== undefined) return;
-    this.texts[terminal] = text;
     const parsing = now();
-    // Reads may overlap (the watch, a chat starting): one that began earlier never replaces one that began later.
-    const gen = (this.loads[terminal] = (this.loads[terminal] ?? 0) + 1);
     try {
       const view = text ? JSON.parse(text) : null;
       count(this.perf.parse, now() - parsing);
@@ -767,9 +768,13 @@ export default class Cosmic extends View {
       await this.catchUp(terminal, view);
       if ((this.loaded[terminal] ?? 0) > gen) return;
       this.loaded[terminal] = gen;
+      this.texts[terminal] = text;
       this.views[terminal] = view;
-      // How far the chat's clock is ahead of this one (another machine's may differ), less the moment the view took.
-      if (view?.perf?.at_ms) this.skews[terminal] = view.perf.at_ms - Date.now();
+      // How far the clock of a chat on another machine is ahead of this one: a view is read after it was written,
+      // so each reading is at most the skew, and the largest is kept. A chat here shares this clock.
+      if (view?.perf?.at_ms && machineOf(terminal)) {
+        this.skews[terminal] = Math.max(this.skews[terminal] ?? -Infinity, view.perf.at_ms - Date.now());
+      }
       this.shownPending(terminal, view);
       if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
       this.keepEditors(terminal, view);
@@ -899,7 +904,15 @@ export default class Cosmic extends View {
     // While the chat asks, a line typed answers it (cosmic says what it does): it is no prompt to show.
     const shown = text.startsWith("/") || this.views[terminal]?.ask ? null : this.pend(terminal, text);
     if (shown) { this.toEnd(); cx.notify(); }
-    const r = await hc(["send", "--force", terminal, sent]);
+    // One hc send at a time to a terminal, in the order given: an Esc right after Enter types /stop after the prompt.
+    const before = this.sends[terminal] ?? Promise.resolve();
+    let done = () => {};
+    const mine = new Promise((resolve) => { done = resolve; });
+    this.sends[terminal] = mine;
+    await before;
+    const r = await hc(["send", "--force", terminal, sent]).catch((e) => ({ code: 1, stderr: String(e), stdout: "" }));
+    done();
+    if (this.sends[terminal] === mine) delete this.sends[terminal];
     if (shown) shown.sent = Date.now();
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
     if (r.code !== 0 && shown) {
@@ -1075,6 +1088,8 @@ export default class Cosmic extends View {
           const t = this.target();
           if (!t || t === from || starting.had.has(t)) continue;
           came = true;
+          // The prompt is the new chat's now: its view takes it from there.
+          first.terminal = t;
           if (!this.views[t]?.entries?.length) { await this.load(t); cx.notify(); }
         }
         // A later /new has its own; one that never came gives its words back to the line, and says so.
@@ -1105,24 +1120,37 @@ export default class Cosmic extends View {
     return p;
   }
 
-  // Drops the prompts sent that `view` of `terminal` now shows (taken or waiting), by their words.
+  // Drops the prompts sent that `view` of `terminal` now shows (taken or waiting). Each prompt shown answers one
+  // sent, oldest first, and only one that came since it was sent: the same words sent twice are two. Their words are
+  // compared as letters and digits (the entry's parts drop fences and breaks), the words of a prompt taken with files
+  // or comments ending the entry's; a prompt of no letters or digits (emoji) compares as typed.
   shownPending(terminal, view) {
-    if (this.pending.length === 0 || !view) return;
-    // Only prompts that came since it was sent count (the same words sent twice), and its words in one are enough: a
-    // prompt taken with files or comments shows them beside its words.
-    // Letters and digits only: the entry's parts drop fences and the breaks between them.
-    const said = (view.entries ?? []).filter((e) => e.kind === "you")
-      .map((e) => ({ at: e.waiting ? Infinity : e.at ?? 0, words: bare((e.parts ?? []).map((part) => part.text ?? "").join(" ")) }));
-    this.pending = this.pending.filter((p) => !((p.terminal === terminal || p.terminal === null) &&
-      said.some((e) => e.at >= Math.floor((p.at + (this.skews[terminal] ?? 0)) / 1000) - 2 && e.words.includes(bare(p.text)))) &&
-      fresh(p));
+    if (!view) return;
+    this.pending = this.pending.filter(fresh);
+    const mine = this.pending.filter((p) => p.terminal === terminal);
+    if (mine.length === 0) return;
+    const skew = this.skews[terminal] ?? 0;
+    const said = (view.entries ?? []).filter((e) => e.kind === "you").map((e) => {
+      const text = (e.parts ?? []).map((part) => part.text ?? "").join(" ");
+      return { at: e.at ?? 0, words: bare(text), text: text.trim(), used: false };
+    });
+    const taken = new Set();
+    for (const p of mine) {
+      const words = bare(p.text);
+      const since = Math.floor((p.at + skew) / 1000) - 2;
+      const e = said.find((e) => !e.used && e.at >= since &&
+        (words ? e.words === words || e.words.endsWith(words) : e.text === p.text));
+      if (e) { e.used = true; taken.add(p); }
+    }
+    if (taken.size > 0) this.pending = this.pending.filter((p) => !taken.has(p));
   }
 
   // The prompts sent to `terminal` that its view `v` does not show yet; a chat starting shows its own where it has none.
   pendingFor(terminal, v) {
-    const blank = !(v?.entries ?? []).some((e) => e.kind === "you");
+    // A chat's first prompt shows in the log of the chat starting ("starting") until that chat is known, then in it.
     // Never for long: a prompt the chat took but shows otherwise (a function it reads) goes after PENDING_MS.
-    return this.pending.filter((p) => fresh(p) && (p.terminal === terminal || (p.terminal === null && blank)));
+    const key = terminal === "starting" ? null : terminal;
+    return this.pending.filter((p) => fresh(p) && p.terminal === key);
   }
 
   // Whether a chat starts while `terminal`, one of the chats there were, shows, with its first prompt sent: the log
@@ -2044,6 +2072,26 @@ export default class Cosmic extends View {
     return at === "top" ? row.top(0) : row.bottom(0);
   }
 
+  // Each prompt entry of `all` (a chat's entries, its read pages' first) -> its rows' key: its words and which time
+  // they come, counted over the whole chat, so a window moving or a prompt being taken keeps every key. Kept while
+  // the entries are the same.
+  youKeys(all) {
+    const kept = this.keyed;
+    if (kept && kept.all.length === all.length && kept.all[0] === all[0] && kept.all[all.length - 1] === all[all.length - 1]) {
+      return kept.keys;
+    }
+    const keys = new Map();
+    const count = {};
+    for (const e of all) {
+      if (e.kind !== "you") continue;
+      const words = bare((e.parts ?? []).map((part) => part.text ?? "").join(" ")).slice(0, 80);
+      count[words] = (count[words] ?? 0) + 1;
+      keys.set(e, `you:${words}#${count[words]}`);
+    }
+    this.keyed = { all, keys };
+    return keys;
+  }
+
   // A column of the measure's width; the log and the foot centre it.
   measure() {
     return v_flex().w_full().max_w(MEASURE);
@@ -2074,14 +2122,9 @@ export default class Cosmic extends View {
     } else if (w.lost) rows.push([null, this.small(t, "Earlier entries not shown")]);
     // A prompt's rows are keyed by its words (and which time they come), not its id: a prompt waiting has another id
     // once the turn takes it, and its rows stay as they are.
-    const said = {};
+    const keys = this.youKeys(w.all);
     for (const e of w.drawn) {
-      let key = e.id;
-      if (e.kind === "you") {
-        const words = bare((e.parts ?? []).map((part) => part.text ?? "").join(" ")).slice(0, 80);
-        said[words] = (said[words] ?? 0) + 1;
-        key = `you:${words}#${said[words]}`;
-      }
+      const key = keys.get(e) ?? e.id;
       const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${key}` : null;
       // Each row keyed by its entry, so rows keep their ids as earlier entries come in above them.
       if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${key}`), `s:${key}`, e.id]);
@@ -2232,7 +2275,7 @@ export default class Cosmic extends View {
         const showing = () => {
           const t = this.target();
           const v = this.views[t];
-          return !this.closed && this.mode === "chat" && v?.doing && v.state === "working" && !this.live(t, v);
+          return !this.closed && this.mode === "chat" && this.skip === 0 && v?.doing && v.state === "working" && !this.live(t, v);
         };
         do { await cx.sleep(1000); cx.notify(); } while (showing());
         this.ticking = false;
