@@ -1915,7 +1915,6 @@ export default class Cosmic extends View {
     // Which of this space's agents it is, numbered as /go numbers them.
     const chats = this.goRows();
     const at = chats.findIndex((r) => r.open.agent === terminal);
-    const state = v ? ({ working: t.working, error: t.blocked, idle: t.dim }[v.state] ?? t.dim) : t.dim;
     const name = v?.title ?? "";
     // The middle crumb: the space of the chat shown, or the space whose tabs are listed.
     const space = this.mode === "chat" ? agents().find((a) => a.address === terminal)?.space_name ?? v?.place
@@ -1948,9 +1947,7 @@ export default class Cosmic extends View {
         .child(div().child(v.agent ?? "cosmic"))
         .when(!!model, (el) => el.child(div().text_color(t.muted).child(model)))
         .when(!!v?.effort, (el) => el.child(div().child(v.effort)))))
-      // How the chat stands, in words: an ask waits for you; an error says the turn failed.
-      .when(!!v && this.mode === "chat" && (v.state !== "idle" || !!v.ask), (el) => el.child(div().flex_none()
-        .text_color(v.ask ? t.blocked : state).child(v.ask ? "waiting for you" : v.state === "error" ? "failed" : v.state)))
+      // No word for how the chat stands (Will): the log shows it working, an ask or an error.
       .when(chats.length > 1 && this.mode === "chat", (el) => el.child(div().flex_none().child(`${at + 1} of ${chats.length}`)))
       .when(!!this.note, (el) => el.child(div().when(!v || this.mode !== "chat", (el) => el.ml_auto()).min_w(0)
         .text_color(this.note === this.okNote ? t.muted : t.blocked).truncate().child(this.note)));

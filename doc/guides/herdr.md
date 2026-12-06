@@ -236,8 +236,8 @@ the prompt instead.
   (attach files; hovered, the box says so). Stars come in from the edges as it fills, and a
   shooting star passes at each tenth of the target. A chat's stars are
   its own.
-- Below the line: the model and effort, how the chat stands (working,
-  failed, waiting for you), then cosmic / folder / chat. A notification
+- Below the line: cosmic / space / chat, then the agent, its model and
+  effort, and which of the space's chats it is. A notification
   (a chat done, an agent that needs you) takes the model's line for six
   seconds, with a dot in its color; click it to go there. News of the
   chat on screen shows no notification: it is on screen already.
