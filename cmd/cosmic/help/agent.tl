@@ -1,4 +1,4 @@
---- `cosmic agent <ask|chat|herdr|policy|prompt|resume|rpc|serve|sessions|worker> ...`: a
+--- `cosmic agent <ask|bridge|chat|herdr|policy|prompt|resume|rpc|serve|sessions|show|worker> ...`: a
 --- small coding agent, after pi. It is Claude, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
@@ -40,6 +40,14 @@
 ---   that alone. Each turn appends what it and its views cost to
 ---   `<data>/agent/herdr-perf/<terminal>.jsonl`; the mod writes what
 ---   reading and drawing cost beside it, as `<terminal>.ui.json`.
+--- - `bridge` (bridge mode) runs Claude Code (`claude -p`) in a herdr
+---   terminal and draws it with the same mod: cosmic writes its view,
+---   reports its status, and asks herdr to start `bridge --resume <id>`
+---   again after a reboot. Each permission Claude Code asks for waits in
+---   the mod's line as an OK? ask. Outside herdr it refuses.
+--- - `herdr wait` answers once a view in `<data>/agent/herdr/` changes
+---   (or after `--timeout` seconds): the mod runs it on another machine,
+---   where it cannot watch the folder.
 --- - `rpc` runs one session for another program. It reads commands as
 ---   JSON lines on standard input and writes events on standard output.
 ---   A failed turn does not end the session.
@@ -320,6 +328,7 @@ local command: Flags.Command = {
       spec = { ["--since"] = { value = "ms", about = "wait: name the views changed at or after this time (the last wait's now)" },
         ["--timeout"] = { value = "s", about = "wait: return after this many seconds with nothing changed (default 50)" } } },
     bridge = bridge,
+    -- TODO: remove once no herdr keeps a `cosmic agent claude --resume` from the first builds (2026-12-06).
     claude = { about = "bridge's old name, kept for chats herdr starts again", usage = bridge.usage, spec = bridge.spec },
   },
 }

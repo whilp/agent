@@ -75,8 +75,9 @@ focused space (a new space when there is none). From a shell in a herdr terminal
 The line takes prompts, cosmic's functions and herdr's commands:
 
 - A prompt goes to the chat. A prompt sent while the model works steers it.
-- `/` lists the functions: `/new` (a new chat), `/go` (switch chats),
-  `/stop` (stop the turn) and `/exit` (end the chat). Type on and it
+- `/` lists the functions: `/new` (a new chat), `/claude` (a new Claude
+  Code chat, in bridge mode), `/go` (switch chats), `/stop` (stop the
+  turn) and `/exit` (end the chat). Type on and it
   finds herdr's own commands too (`/layout.switch`). Up and Down pick,
   Tab fills the line, Enter runs, Esc clears.
 - `/go ` lists the open chats.
@@ -116,31 +117,39 @@ The line takes prompts, cosmic's functions and herdr's commands:
 ## Bridge mode: Claude Code in the mod
 
 `cosmic agent bridge` runs Claude Code in a herdr terminal, and the mod
-draws it as it draws a cosmic chat. herdr's own Claude Code entry in the
-+ menu starts it this way once the kit is installed, and `/claude` in the
-line starts one too. It needs `claude` on PATH, signed in as usual.
+draws it as it draws a cosmic chat. `/claude` in the line starts one,
+and so does herdr's own Claude Code entry in the + menu once the kit is
+installed (unless your `programs.json` already gives that entry a `run`
+of its own). It needs `claude` on PATH, signed in as usual. Outside
+herdr it refuses: nothing would draw it, so run `claude` there.
 
 Cosmic starts `claude -p` in stream-json mode as its child. Your prompts
 go to it as messages, and its replies, runs and streamed words come back
-to the view. Each permission Claude Code asks for shows as an OK? box
-above the line: Allow, Always (keeps the rule Claude Code suggests) or
-Deny. Typing `/allow`, `/always` or `/deny` with the number does the
-same, and `/answer 2 1` picks option 1 of question 2. Any other line
-typed while an ask waits denies it with that line as the reason, as
-Claude Code's own "tell Claude what to do differently" does, so Claude
-goes on with your words; for a question, the line is the answer. Esc
-stops the turn.
+to the view. A prompt sent during a turn waits for the turn to end.
+
+Each permission Claude Code asks for shows as an OK? box in the line:
+the tool, what it does and its code, with Allow, Always (keeps the rule
+Claude Code suggests) and Deny where the send mark was. Enter on an
+empty line takes the first. Typing `/allow`, `/always` or `/deny [why]`
+with the ask's number does the same, and `/answer 2 1` picks option 1
+of question 2. Any other line typed while an ask waits denies it with
+that line as the reason, as Claude Code's own "tell Claude what to do
+differently" does, so Claude goes on with your words; for a question,
+the line is the answer. Esc stops the turn, denying any ask first.
 
 Each answer stays in the log: the run's line says "you allowed" or "you
 denied", and words you gave follow the run as your own message, under
-the ask they answer. Cosmic keeps these records beside its own data
-(agent/claude/<session>.asked.jsonl), as Claude Code's transcript has
-none, so a resumed chat shows them again.
+the ask they answer. Claude Code's transcript has no record of the
+answers, so cosmic keeps them in `<data>/agent/claude/<session>.asked.jsonl`.
 
 The chat asks herdr to start `cosmic agent bridge --resume <id>` again
-after a reboot, and a resumed chat reads its earlier messages from Claude
-Code's own transcript. `claude --resume <id>` in a plain terminal opens
-the same session in Claude Code's own screen.
+after a reboot or a crash; it reads its earlier messages from Claude
+Code's own transcript, and the answers from cosmic's file. Only `/exit`
+ends it for good. If Claude Code fails (a bad sign-in, a crash), the
+chat stays open and says why, with what Claude Code wrote last; the
+next line you type starts Claude Code again, with that line as its
+prompt. `claude --resume <id>` in a plain terminal
+opens the same session in Claude Code's own screen.
 
 ## chats on other machines
 
@@ -154,7 +163,10 @@ with a chat it runs `cosmic agent herdr wait` on that machine (through
 herdr-core). The command answers as soon as a view or its live file
 changes, or after 50 seconds, and names the files; the mod reads them
 with herdr's `readTextFile(path, {on})`. Prompts, answers and the stop
-key go by the chat's full address (`box/t1`), as herdr routes them.
+key go by the chat's full address (`box/t1`), as herdr routes them. The
+cosmic there must be new enough to have `herdr wait`; until it answers,
+the mod asks again every 5 seconds. The poll ends when the machine has
+no chat left.
 
 ## change the look
 
@@ -179,7 +191,8 @@ mod ──hc send──▶ the chat's terminal (the line's prompts)
   look at it), error when a turn fails.
 - **Resume.** herdr-core gives each terminal a token
   (`OSC7577_TOKEN`). The chat signs an OSC 7577 report with it that says
-  `cosmic agent chat --session <id>` in its folder. After a reboot or a
+  `cosmic agent chat --session <id>` (bridge mode: `cosmic agent bridge
+  --resume <id>`) in its folder. After a reboot or a
   crash, the core starts that command again and the chat goes on. The
   core does this only for a kept terminal: herdr-app keeps the terminals
   it shows, and `hc run --keep` (or `hc keep <t>`) keeps one started from
@@ -238,7 +251,10 @@ every 10 seconds, so the lag from write to screen can be read.
 
 - **No chat appears.** Check that the chat runs in a herdr terminal:
   `hc ls` lists it, with `agent` cosmic. Outside herdr, chat writes no
-  view.
+  view, and bridge refuses to start.
+- **A Claude Code chat says Claude Code exited.** What follows is what
+  Claude Code wrote last: often a sign-in to renew (run `claude` once in
+  a terminal there). Then type a line to start it again.
 - **The chat fails at once.** The terminal has no key: see "give the
   agent a key".
 - **The palette keys open herdr's palette.** `keys.json` has no
