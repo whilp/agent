@@ -599,6 +599,12 @@ export default class Cosmic extends View {
   // What the line does with what was typed: a function's act where it names one, else it is the chat's.
   submit(cx) {
     const text = this.line.value();
+    // Enter on an empty line says yes to what the line asks; anything typed instead puts the question away.
+    if (this.confirm) {
+      const c = this.confirm;
+      this.confirm = null;
+      if (!text.trim()) { c.run(); cx.notify(); return; }
+    }
     if (this.mode !== "chat" && !text.startsWith("/")) return this.openRow(this.listRows()[this.at], cx);
     const asking = this.views[this.target()]?.ask;
     if (!text.trim() && asking?.choices?.[0]) {
@@ -812,6 +818,13 @@ export default class Cosmic extends View {
     if (!typed.startsWith("/")) return [];
     const [word, ...more] = typed.split(/\s+/);
     if (word === "/go") {
+      // Chats are named by their views: read those not read yet, and draw again once read.
+      for (const a of this.chats()) {
+        if (a.app === "cosmic" && this.views[a.address] === undefined) {
+          this.views[a.address] = null;
+          this.load(a.address).then(() => this.later?.(0));
+        }
+      }
       const words = more.join(" ").toLowerCase();
       return this.chats().map((a, i) => ({ call: `/go ${i + 1}`, about: this.title(a), status: a.status, go: a.address }))
         .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/go ${words}`);
@@ -867,7 +880,10 @@ export default class Cosmic extends View {
       if (!rest) this.note = "name it: /rename and the name";
       else if (tab) run("tab.rename", { id: tab, name: rest });
     } else if (fn.act === "close") {
-      if (tab) run("tab.close", { id: tab, confirmed: true });
+      // Closing ends the tab's terminals, which cannot be undone: the line asks OK? first, as an ask does.
+      const name = this.views[this.target()]?.title;
+      if (tab) this.confirm = { title: name ? `Close ${name}?` : "Close this tab?", about: "Its terminals end.",
+        yes: "Close", run: () => run("tab.close", { id: tab, confirmed: true }) };
     } else if (fn.act === "theme") {
       // herdr keeps a light and a dark theme, and shows the one the system's appearance asks for.
       const light = themes().find((th) => th.name === rest)?.light;
@@ -961,6 +977,8 @@ export default class Cosmic extends View {
           this.files.pop();
         } else if (e.key === "escape" && this.popped) {
           this.popped = null;
+        } else if (e.key === "escape" && this.confirm) {
+          this.confirm = null;
         } else if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
         } else if (e.key === "escape" && list) {
@@ -1351,7 +1369,7 @@ export default class Cosmic extends View {
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
         // The box hangs out by its border and padding, so what is typed starts where the replies do.
-        .child(v_flex().ml(-this.hang()).rounded(RADIUS_BOX).border(1).border_color(v?.ask ? t.blocked : t.input)
+        .child(v_flex().ml(-this.hang()).rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
           .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
@@ -1361,7 +1379,8 @@ export default class Cosmic extends View {
               .when(!this.typed, (el) => el.child(div().absolute().top(0).left(0).size_full().flex().items_center()
                 .text_color(t.muted).truncate().child(this.hint(v))))
               .child(Input.new(this.line)))
-            .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusing(v)))))
+            .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
+              : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusing(v)))))
         .child(v_flex().gap(2).child(facts).child(crumbs)));
   }
 
@@ -1401,6 +1420,7 @@ export default class Cosmic extends View {
   hint(v) {
     if (this.mode === "tabs") return "Filter tabs, or / for functions";
     if (this.mode === "spaces") return "Filter spaces, or / for functions";
+    if (this.confirm) return `Enter: ${this.confirm.yes.toLowerCase()} / Esc: keep it`;
     if (v?.ask) return v.ask.typing ?? "Or type what to do instead";
     return `Message ${v?.agent ?? "cosmic"}, or / for functions`;
   }
@@ -1408,6 +1428,13 @@ export default class Cosmic extends View {
   // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary
   // and its code. Its choices stand where the send ring does ([`choices`]).
   asked(t, v) {
+    if (this.confirm) {
+      return h_flex().pl(this.hang() - 1).pr(16).pt(10).pb(8).gap(8).items_center().text_size(14).border_b(1)
+        .border_color(t.input)
+        .child(div().flex_none().text_color(t.blocked).child("OK?"))
+        .child(div().min_w(0).truncate().child(this.confirm.title))
+        .child(div().flex_none().text_color(t.dim).child(this.confirm.about));
+    }
     const ask = v?.ask;
     if (!ask) return div();
     const code = (ask.code?.text ?? "").split("\n");
@@ -1432,8 +1459,17 @@ export default class Cosmic extends View {
   choices(t, ask) {
     return h_flex().flex_none().gap(6).children((ask.choices ?? []).map((c, i) => div().id(`choice-${i}`).px(10)
       .h(RING).flex().items_center().rounded(RADIUS).border(1).border_color(i === 0 ? t.accent : t.input).text_size(14)
-      .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(i === 0 ? `${c.call} (Enter)` : c.call)
-      .on_click((_e, cx) => cx.spawn(async (cx) => this.send(c.call, cx)))
+      .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(c.call ? (i === 0 ? `${c.call} (Enter)` : c.call) : i === 0 ? "Enter" : "Esc")
+      .on_click((_e, cx) => {
+        // The line's own OK? (/close): its first choice says yes, the other puts it away.
+        if (this.confirm) {
+          const yes = i === 0 ? this.confirm.run : null;
+          this.confirm = null;
+          yes?.();
+          return cx.notify();
+        }
+        cx.spawn(async (cx) => this.send(c.call, cx));
+      })
       .child(c.label)));
   }
 
