@@ -40,6 +40,30 @@ function Entries.first_line(text: string): string?
   return nil
 end
 
+--- The first line of `code` that says what it does: a comment's words, else a line that is not a require or a lone
+--- bracket, an open call at its end marked with "…"; nil where none.
+---
+---     assert(Entries.code_line('local Fs = require("cosmic.fs")\n-- list the files\nprint(1)') == "list the files")
+---     assert(Entries.code_line("local r = Child.run({\n  argv = {}\n})") == "local r = Child.run(…)")
+function Entries.code_line(code: string): string?
+  for line in code:gmatch("[^\n]+") do
+    local trimmed = line:match("^%s*(.-)%s*$") or ""
+    local comment = trimmed:match("^%-%-+%s*(.-)%s*$")
+    if comment ~= nil then
+      if comment:find("%a") ~= nil then return comment end
+    elseif trimmed ~= "" and trimmed:match("^local%s+[%w_]+%s*=%s*require%s*%(?") == nil and
+        trimmed:match("^[%]%)}%[({,;]*$") == nil then
+      local open = trimmed:match("^(.-)%s*[%({%[]+$")
+      if open ~= nil and open ~= "" then
+        local closer = if trimmed:find("%($") ~= nil or trimmed:find("%({$") ~= nil then "(…)" else " …" end
+        return open:gsub("%($", "") .. closer
+      end
+      return trimmed
+    end
+  end
+  return nil
+end
+
 --- The language the mod's code view knows `lang` by: Teal as Lua, which its highlighter has and Teal reads like.
 local function code_language(lang: string): string
   local l = lang:lower()
@@ -226,13 +250,21 @@ end
 function Entries.lua_summary(code: string): string?
   local calls: mut {string} = {}
   local seen: mut {string: boolean} = {}
-  for name, rest in code:gmatch("Host%.([%a_][%w_]*)%s*(%b())") do
-    local first = rest:match('^%(%s*"([^"\n]*)"') or rest:match("^%(%s*'([^'\n]*)'")
-    local one = if first ~= nil and first ~= "" then name .. " " .. first else name end
+  local function add(one: string)
     if seen[one] == nil then
       seen[one] = true
       calls[#calls + 1] = one
     end
+  end
+  for name, rest in code:gmatch("Host%.([%a_][%w_]*)%s*(%b())") do
+    local first = rest:match('^%(%s*"([^"\n]*)"') or rest:match("^%(%s*'([^'\n]*)'")
+    add(if first ~= nil and first ~= "" then name .. " " .. first else name end)
+  end
+  -- What a snippet runs and the files it reads and writes say what it does, where it calls no Host function.
+  if #calls == 0 then
+    for program in code:gmatch('Child%.run%s*%(?%s*{%s*argv%s*=%s*{%s*"([^"\n]+)"') do add("run " .. program) end
+    for program in code:gmatch('Child%.run%s*%(?%s*{%s*"([^"\n]+)"') do add("run " .. program) end
+    for verb, path in code:gmatch('Fs%.([%a_]+)%s*%(%s*"([^"\n]+)"') do add(verb .. " " .. path) end
   end
   if #calls == 0 then return nil end
   if #calls <= 3 then return table.concat(calls, ", ") end
@@ -241,10 +273,10 @@ end
 
 --- Why a run failed, in a few words, from its `output`: the checker's refusal, else the output's last line, cut.
 ---
----     assert(Entries.failure("The checker refused the snippet, so it did not run:\nrun.tl:5: bad") == "checker refused it")
+---     assert(Entries.failure("The checker refused the snippet, so it did not run:\nrun.tl:5: bad") == "type check failed")
 ---     assert(Entries.failure("x\nError: run.tl:2: host: read: nope.txt: No such file") == "read: nope.txt: No such file")
 function Entries.failure(output: string): string?
-  if output:match("^The checker refused") ~= nil then return "checker refused it" end
+  if output:match("^The checker refused") ~= nil then return "type check failed" end
   local last: string? = nil
   for line in output:gmatch("[^\n]+") do
     local trimmed = line:match("^%s*(.-)%s*$")
@@ -305,7 +337,9 @@ function Entries.tool(name: string, input: {string: Json.Value}): string, string
   end
   local code = Json.string_of(input["code"])
   if code ~= nil then
-    return Entries.lua_summary(code) or Entries.first_line(code) or name, "lua", code
+    -- The model's own words first (run asks for a description, as Claude Code's Bash does), else what cosmic reads.
+    local about = field("description")
+    return (if about ~= "" then about else Entries.lua_summary(code) or Entries.code_line(code) or name end), "lua", code
   end
   local path = field("file_path")
   if name == "Bash" then

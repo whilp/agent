@@ -1096,6 +1096,8 @@ local ALL <const>: {Tools.Tool} = {
     -- The words are the text template run_text.tmpl (cosmic.template).
     description = RUN_TEXT,
     schema = schema({
+      description = string_field("What this call does, in 5 to 10 words, active voice (\"List the Lua files " ..
+          "under src\", \"Run the money tests\"): the person sees it as the run's title"),
       code = string_field("The cosmic program, as the body of a file"),
       timeout = integer_field("Seconds, " .. tostring(RUN_SECONDS) .. " by default, 0 for none; past it the " ..
           "worker ends"),
@@ -1105,7 +1107,7 @@ local ALL <const>: {Tools.Tool} = {
           "you need not see its output first: if it runs to its end, the turn ends with this text and no request " ..
           "follows; with no code, it is sent as it is. Leave it out where what you say depends on what the snippet " ..
           "prints. It is held back where the tests or a rename the snippet ran did not pass, or the snippet failed"),
-    }, {}),
+    }, { "description" }),
     run = run,
   },
 }

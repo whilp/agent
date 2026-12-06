@@ -464,7 +464,13 @@ local function test_a_run_line_says_what_it_does_and_why_it_failed()
   assert(Entries.lua_summary("print(1)") == nil)
   assert(Entries.failure("catalog.tl\nError: run.tl:5: host: read: nope.txt: No such file or directory") ==
       "read: nope.txt: No such file or directory")
-  assert(Entries.failure("The checker refused the snippet, so it did not run:\nrun.tl:5:34: x") == "checker refused it")
+  -- A run's title: the model's description, else what it runs or reads, else the line that says what it does.
+  assert(Entries.tool("run", { description = "Run the tests", code = "print(1)" }) == "Run the tests")
+  assert(Entries.tool("run", { code = 'local r = Child.run({ argv = { "lua", "x.lua" } })' }) == "run lua")
+  assert(Entries.tool("run", { code = 'local Fs = require("cosmic.fs")\nprint(Fs.read("money.tl"))' }) == "read money.tl")
+  assert(Entries.code_line("local r = Child.run({\n  argv = {}\n})") == "local r = Child.run(…)")
+  assert(Entries.code_line('local Fs = require("cosmic.fs")\n-- list the files\nprint(1)') == "list the files")
+  assert(Entries.failure("The checker refused the snippet, so it did not run:\nrun.tl:5:34: x") == "type check failed")
   assert(Entries.failure("") == nil)
 end
 
