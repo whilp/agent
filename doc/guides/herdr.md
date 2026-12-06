@@ -127,7 +127,9 @@ mod ──hc send──▶ the chat's terminal (the line's prompts)
   (`OSC7577_TOKEN`). The chat signs an OSC 7577 report with it that says
   `cosmic agent chat --session <id>` in its folder. After a reboot or a
   crash, the core starts that command again and the chat goes on. The
-  core turns resume off when it runs as root.
+  core does this only for a kept terminal: herdr-app keeps the terminals
+  it shows, and `hc run --keep` (or `hc keep <t>`) keeps one started from
+  a shell. The core turns resume off when it runs as root.
 - **The view.** The chat writes one JSON file for each terminal under
   `<data>/agent/herdr/` (`<data>` is cosmic's data folder,
   `~/.local/share/cosmic` on Linux). The file holds all the mod draws:
