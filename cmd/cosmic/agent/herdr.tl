@@ -105,7 +105,7 @@ local record Herdr
   KEYS: {string: string}
 end
 
-Herdr.KIT_VERSION = 56
+Herdr.KIT_VERSION = 57
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
