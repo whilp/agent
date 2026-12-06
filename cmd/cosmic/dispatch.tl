@@ -235,6 +235,17 @@ end
 --- it is declared here and set once `help` exists.
 local help_spec: verb_spec.Spec?
 
+--- Fails, saying why, where this program carries no verbs: most often a test's child (Test.cosmic) whose module
+--- did not require them, where Lua's own "module not found" names only the module.
+local function verbs_carried(word: string)
+  local loaded, why = pcall(require, "cmd.cosmic.verb_list")
+  if not loaded then
+    error("no verbs to run " .. word .. " with: " .. tostring(why) .. "\n" ..
+        "a test that starts cosmic with a verb (Test.cosmic) carries them only where its module requires them " ..
+        "at its top level: local type _ = require(\"cmd.cosmic.verb_list\")", 0)
+  end
+end
+
 --- The spec `help` reads for `verb`: its own for `help`, else the verb's
 --- from its module alone ([`verb_list.find`]), or nil for a verb with
 --- none (`run`, `standalone`, `eval`, `version`). Loading no other verb's
@@ -1080,6 +1091,7 @@ help_spec = {
 --- verb ([`Spec.bare`]) prints no summary, its output being data:
 --- cmd/cosmic/json.tl says why.
 local function spec_of(word: string): verb_spec.Spec?
+  verbs_carried(word)
   local verb_list = require("cmd.cosmic.verb_list")
   if word == "help" then
     return help_spec
@@ -1360,6 +1372,7 @@ function Dispatch.main(argv: {string}): integer
   -- nor cmd.cosmic.cli (build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
   -- The verb's own module of cmd.cosmic.cli alone: [`cmd.cosmic.cli`] loads every verb's.
+  verbs_carried(verb)
   local entry = require("cmd.cosmic.verb_list").verbs[verb]
   local command = if chosen ~= nil and entry ~= nil then entry.command() else nil end
   local options = if chosen ~= nil and command ~= nil then command.spec or {} else {} end -- checked: literal_needs_type
