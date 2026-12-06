@@ -100,6 +100,7 @@
 local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Bridge = require("cmd.cosmic.agent.bridge")
+local Cloud = require("cmd.cosmic.agent.cloud")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
 local Assets = require("cosmic.web.assets")
@@ -457,7 +458,7 @@ end
 
 -- What runs a chat of each kind ([`Kinds.ALL`]), by its name: the one line a new kind adds here, as the build follows
 -- a require by its literal name alone (doc/guides/chat-backends.md).
-local CHATS <const>: {string: function(Run, Flags.Parsed): integer} = { cosmic = chat, bridge = Bridge.chat }
+local CHATS <const>: {string: function(Run, Flags.Parsed): integer} = { cosmic = chat, bridge = Bridge.chat, cloud = Cloud.chat }
 
 local SUBCOMMANDS <const>: mut {string: function(Run, Flags.Parsed): integer} = {
   -- claude: bridge's first name, which herdr may still start again; TODO remove with it in help/agent.tl.

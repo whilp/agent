@@ -96,6 +96,8 @@ local record Kinds
   HELPERS: {string: Helper}
   COSMIC: Kind
   BRIDGE: Kind
+  --- An agent on a remote service (the invented API of doc/guides/cloud-sessions.proto): `cosmic agent cloud`.
+  CLOUD: Kind
   --- Every kind, cosmic's own first.
   ALL: {Kind}
   --- The kinds by name.
@@ -276,7 +278,35 @@ Kinds.BRIDGE = {
       args = { { name = "ask", ask = "Which ask?", required = true }, { name = "option", ask = "Which option?", required = true } } },
   },
 }
-Kinds.ALL = { Kinds.COSMIC, Kinds.BRIDGE }
+--- The cloud agent's ask: a permission, Allow or Deny. The API keeps no rule, so there is no Always.
+local function cloud_ask(tool: string, input: {string: Json.Value}, n: integer, _always: boolean, waiting: integer): Json.Value
+  local c = claude_call(tool, input)
+  local number = tostring(n)
+  local view: {string: Json.Value} = { n = n, tool = tool, summary = c.summary, code = { lang = c.lang, text = c.code },
+    choices = Json.array({ { label = "Allow", call = "/allow " .. number }, { label = "Deny", call = "/deny " .. number } }),
+    waiting = waiting, typing = "Or type what to do instead" }
+  return view
+end
+
+Kinds.CLOUD = {
+  name = "cloud", agent = "Cloud agent", command = "cloud", start = { "agent", "cloud" },
+  routed_models = false,
+  help = {
+    about = "an agent on a remote service (AGENTCLOUD_URL, token AGENTCLOUD_TOKEN), drawn by a frontend; words given are the first prompt",
+    usage = "[options] [prompt...]",
+    spec = { ["--resume"] = { value = "id", about = "go on with this session of the service" },
+      ["--model"] = { value = "model", about = "the model a new session uses" } } },
+  pick = { word = "cloud", about = "an agent on a remote service" },
+  -- Its tools are named as Claude Code's are (the fake's Bash), so their calls show the same way.
+  call = claude_call, ask = cloud_ask,
+  answers = {
+    { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },
+    { call = "/deny", act = "send", about = "Deny it; words after say why", word = "may",
+      args = { { name = "why", ask = "Why? Enter for no reason", rest = true } } },
+  },
+}
+
+Kinds.ALL = { Kinds.COSMIC, Kinds.BRIDGE, Kinds.CLOUD }
 Kinds.BY_NAME = {}
 Kinds.BY_COMMAND = {}
 for _, k in ipairs(Kinds.ALL) do

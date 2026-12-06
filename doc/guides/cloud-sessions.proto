@@ -1,0 +1,209 @@
+// An invented API for cloud-hosted agent sessions, as a remote service might offer it: the agent runs on the
+// service's machines, and a client creates sessions, sends prompts, watches what the agent does, answers its
+// permission asks and interrupts it. `cosmic agent cloud` (cmd/cosmic/agent/cloud.tl) is a bridge backend
+// against it, and cmd/cosmic/agent/cloud_fake.tl a fake server of it for tests.
+//
+// Transport: gRPC-Web, binary (`application/grpc-web+proto`), over HTTP/1.1. Real gRPC needs HTTP/2 with
+// trailers, which cosmic's client does not speak; gRPC-Web carries the same messages in 5-byte frames and puts
+// the trailers in a last frame of the body. Unary calls and server streams work over it; client and
+// bidirectional streams do not, so every client action is its own unary call and the one stream is Watch.
+//
+// Auth: `authorization: Bearer <token>` on every call.
+syntax = "proto3";
+
+package agentcloud.v1;
+
+service Sessions {
+  rpc CreateSession(CreateSessionRequest) returns (Session);
+  rpc GetSession(GetSessionRequest) returns (Session);
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+  // A prompt for the session: it runs now, or after the turn under way (queued = true). Idempotent by
+  // client_message_id: a retry after a lost reply sends nothing twice.
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  // Every event of the session after after_seq, then each new one as it happens, until the client goes. A
+  // client that loses the stream calls it again with the last seq it saw; from 0 it gets the whole session.
+  rpc Watch(WatchRequest) returns (stream Event);
+  rpc ResolveApproval(ResolveApprovalRequest) returns (ResolveApprovalResponse);
+  rpc Interrupt(InterruptRequest) returns (InterruptResponse);
+}
+
+enum State {
+  STATE_UNSPECIFIED = 0;
+  IDLE = 1;
+  RUNNING = 2;
+  AWAITING_APPROVAL = 3;
+  FAILED = 4;
+}
+
+message Session {
+  string id = 1;
+  string title = 2;
+  string model = 3;
+  State state = 4;
+  int64 created_at_ms = 5;
+  int64 updated_at_ms = 6;
+  uint64 last_seq = 7;
+}
+
+message CreateSessionRequest {
+  string model = 1;
+  string title = 2;
+  // Idempotency key: the same key gives the same session.
+  string request_id = 3;
+}
+
+message GetSessionRequest {
+  string session_id = 1;
+}
+
+message ListSessionsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+  string next_page_token = 2;
+}
+
+message Image {
+  string media_type = 1;
+  bytes data = 2;
+}
+
+message ContentBlock {
+  oneof block {
+    string text = 1;
+    Image image = 2;
+  }
+}
+
+message SendMessageRequest {
+  string session_id = 1;
+  string client_message_id = 2;
+  repeated ContentBlock content = 3;
+}
+
+message SendMessageResponse {
+  string message_id = 1;
+  bool queued = 2;
+}
+
+message WatchRequest {
+  string session_id = 1;
+  uint64 after_seq = 2;
+}
+
+enum Decision {
+  DECISION_UNSPECIFIED = 0;
+  ALLOW = 1;
+  DENY = 2;
+}
+
+enum TurnStatus {
+  TURN_STATUS_UNSPECIFIED = 0;
+  COMPLETED = 1;
+  INTERRUPTED = 2;
+  TURN_FAILED = 3;
+}
+
+message Usage {
+  int64 input_tokens = 1;
+  int64 output_tokens = 2;
+  int64 cache_read_tokens = 3;
+  int64 cache_write_tokens = 4;
+}
+
+// A prompt the session took: the echo of a SendMessage, at the moment the agent reads it.
+message UserMessage {
+  string message_id = 1;
+  string client_message_id = 2;
+  repeated ContentBlock content = 3;
+}
+
+message TextDelta {
+  string message_id = 1;
+  string text = 2;
+}
+
+// A text block of the agent's reply, whole.
+message AssistantText {
+  string message_id = 1;
+  string text = 2;
+}
+
+message ToolCall {
+  string message_id = 1;
+  string call_id = 2;
+  string name = 3;
+  string input_json = 4;
+}
+
+message ToolResult {
+  string call_id = 1;
+  string output = 2;
+  bool is_error = 3;
+}
+
+message ApprovalRequest {
+  string approval_id = 1;
+  string call_id = 2;
+  string tool = 3;
+  string input_json = 4;
+}
+
+// An ask answered: by this client, another client, a policy, or the turn's end.
+message ApprovalResolved {
+  string approval_id = 1;
+  Decision decision = 2;
+  string message = 3;
+  string by = 4;
+}
+
+message TurnStarted {}
+
+message TurnEnded {
+  TurnStatus status = 1;
+  string error = 2;
+  Usage usage = 3;
+}
+
+message SessionUpdated {
+  Session session = 1;
+}
+
+message Heartbeat {}
+
+message Event {
+  uint64 seq = 1;
+  int64 at_ms = 2;
+  string turn_id = 3;
+  oneof kind {
+    UserMessage user_message = 10;
+    TextDelta text_delta = 11;
+    AssistantText assistant_text = 12;
+    ToolCall tool_call = 13;
+    ToolResult tool_result = 14;
+    ApprovalRequest approval_request = 15;
+    ApprovalResolved approval_resolved = 16;
+    TurnStarted turn_started = 17;
+    TurnEnded turn_ended = 18;
+    SessionUpdated session_updated = 19;
+    Heartbeat heartbeat = 20;
+  }
+}
+
+message ResolveApprovalRequest {
+  string session_id = 1;
+  string approval_id = 2;
+  Decision decision = 3;
+  string message = 4;
+}
+
+message ResolveApprovalResponse {}
+
+message InterruptRequest {
+  string session_id = 1;
+}
+
+message InterruptResponse {}
