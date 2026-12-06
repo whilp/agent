@@ -33,7 +33,7 @@ const STROKE = 2;
 const SHADE = 40;
 // Code: 14 px Plex Mono in a readonly editor sized to its lines, up to CODE_LINES (then it scrolls).
 const CODE_SIZE = 14;
-const CODE_LINE = 20;
+const CODE_LINE = 23; // the editor's line height at CODE_SIZE (measured)
 const CODE_LINES = 30;
 // How often this writes what it measured, at most.
 const PERF_EVERY_MS = 10000;
@@ -73,6 +73,8 @@ export default class Cosmic extends View {
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
     this.open = {}; // terminal:index -> a run shown open
     this.hovered = null; // the turn under the pointer, whose time shows
+    this.overCode = null; // the code view under the pointer, whose Copy shows
+    this.copied = null; // the code view just copied, which says so for a moment
     this.shown = {};
     this.note = "";
     this.typed = "";
@@ -545,14 +547,32 @@ export default class Cosmic extends View {
     return v_flex().gap(12).children((e.parts ?? []).map((p, j) => {
       if (p.kind !== "code") return this.prose(`${e.kind}${key}:${j}`, p.text);
       const state = this.editors.get(`${key}:${j}`)?.state;
-      return state ? this.code(t, state, p.text) : this.prose(`${e.kind}${key}:${j}`, "```\n" + p.text + "\n```");
+      return state ? this.code(t, `${key}:${j}`, state, p.text) : this.prose(`${e.kind}${key}:${j}`, "```\n" + p.text + "\n```");
     }));
   }
 
   // A code view on the surface color, as tall as its lines (up to CODE_LINES).
-  code(t, state, text) {
+  // Copy floats at its top right while the pointer is over it, so nothing moves.
+  code(t, key, state, text) {
     const lines = Math.min(CODE_LINES, text.split("\n").length);
-    return div().px(12).py(8).rounded(8).bg(t.surface).child(div().h(lines * CODE_LINE + 4).child(Editor.new(state)));
+    const copied = this.copied === key;
+    const copy = div().id(`copy${key}`).absolute().top(6).right(8).px(6).rounded(4).text_size(12)
+      .bg(t.surface).text_color(copied ? t.accent : t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        cx.write_to_clipboard(state.value());
+        this.copied = key;
+        cx.notify();
+        cx.spawn(async (cx) => { await cx.sleep(1500); if (this.copied === key) { this.copied = null; cx.notify(); } });
+      })
+      .child(copied ? "Copied" : "Copy");
+    return div().id(`code${key}`).relative().px(12).py(8).rounded(8).bg(t.surface)
+      .on_hover((over, cx) => {
+        if (over && this.overCode !== key) { this.overCode = key; cx.notify(); }
+        else if (!over && this.overCode === key) { this.overCode = null; cx.notify(); }
+      })
+      .child(div().h(lines * CODE_LINE + 4).child(Editor.new(state)))
+      .when(this.overCode === key || copied, (el) => el.child(copy));
   }
 
   // A tool call: one line, shut; a click shows its code and what it gave, in code views made on the click.
@@ -578,8 +598,8 @@ export default class Cosmic extends View {
     const code = this.editors.get(`${key}:run:code`)?.state;
     const out = this.editors.get(`${key}:run:out`)?.state;
     if (!open || !code) return line;
-    return v_flex().gap(6).child(line).child(this.code(t, code, e.code?.text ?? ""))
-      .when(!!out, (el) => el.child(this.code(t, out, e.output ?? "")));
+    return v_flex().gap(6).child(line).child(this.code(t, `${key}:run:code`, code, e.code?.text ?? ""))
+      .when(!!out, (el) => el.child(this.code(t, `${key}:run:out`, out, e.output ?? "")));
   }
 
   // Below the log: the rows "/" offers, the line with its send ring, then the model and where this is.
