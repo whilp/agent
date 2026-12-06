@@ -2323,7 +2323,7 @@ export default class Cosmic extends View {
         .tooltip(about ? `${file.path} (${about})` : file.path)
         .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { this.show(popped ? null : file, cx); }))
+          .on_click((_e, cx) => { this.showFile(popped ? null : file, cx); }))
         .child(div().min_w(0).truncate().child(name))
         .when(!!file.size, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(file.size)))
         .when(removable, (el) => el.child(div().id(`unfile-${i}`).flex_none().text_color(t.dim).cursor_pointer()
@@ -2520,8 +2520,9 @@ export default class Cosmic extends View {
       stop: utf8Bytes(source.slice(0, mark.to)), from: mark.from, to: mark.to, quote: quote.replace(/\s+/g, " ").trim().slice(0, 120), text };
   }
 
-  // Shows `file` over the chat (an image, or a text file in the reader), or nothing.
-  show(file, cx) {
+  // Shows `file` over the chat (an image, or a text file in the reader), or nothing. (Not `show`: that shows a mode,
+  // and a second method of one name replaces the first.)
+  showFile(file, cx) {
     for (const [key, kept] of this.editors) {
       if (key.startsWith("doc:") && key !== `doc:${file?.path}`) { kept.state.release(); this.editors.delete(key); }
     }
@@ -2597,7 +2598,7 @@ export default class Cosmic extends View {
     }
     return div().id("pop").absolute().top(0).left(0).size_full()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => this.show(null, cx))
+      .on_click((_e, cx) => this.showFile(null, cx))
       .child(div().absolute().top(0).left(0).size_full().bg(t.canvas).opacity(0.85))
       .child(v_flex().id("reader").absolute().left(left).top(top).w(w).h(h).rounded(RADIUS_BOX).border(1)
         .border_color(t.input).bg(t.canvas).shadow_xl()
@@ -2641,7 +2642,7 @@ export default class Cosmic extends View {
         .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
-            if (pt.kind === "text") return this.show({ path: pt.path, name: pt.name, kind: "text" }, cx);
+            if (pt.kind === "text") return this.showFile({ path: pt.path, name: pt.name, kind: "text" }, cx);
             this.popped = { path: pt.path, name: pt.name, kind: "image", width: pt.width, height: pt.height, asset: pt.asset,
               pins: points.filter((o) => o.path === pt.path) };
             this.zoom = null;
@@ -2665,7 +2666,7 @@ export default class Cosmic extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => {
           if (pt.kind === "chat") return this.mark({ kind: "chat", n: pt.n }, pt.text, cx);
-          if (pt.kind === "text") { this.show(pt.file, cx); return this.mark({ kind: "text", n: pt.n }, pt.text, cx); }
+          if (pt.kind === "text") { this.showFile(pt.file, cx); return this.mark({ kind: "text", n: pt.n }, pt.text, cx); }
           this.popped = pt.file;
           this.mark({ x: pt.x, y: pt.y, n: pt.n }, pt.text, cx);
         })
