@@ -107,7 +107,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
 - Sending a prompt shows the log's end. While you read further up, new
   words do not move the log: a quiet "↓ new" at its foot takes you down.
 - `/` lists the functions: `/new` (a new chat), `/claude` (a new Claude
-  Code chat, in bridge mode), `/go` (switch chats), `/tabs` and
+  Code chat, in bridge mode), `/go` (switch chats), `/agents` and
   `/spaces` (lists, below), `/run` (another agent from herdr's + menu,
   in a new tab), `/rename` and `/close` (this tab; close asks OK? in the
   line first, as its terminals end), `/stop` (stop the turn, listed
@@ -119,7 +119,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   `/help` keep the model and effort of the chat on screen. `/new` on an
   empty chat gives it the prompt, and an empty chat you leave closes, so
   `/go` lists only chats that began. Enter on a function that takes no
-  words runs it (`/ta` Enter opens `/tabs`). A chat is named after its
+  words runs it (`/ag` Enter opens `/agents`). A chat is named after its
   first turn, in a few words; until then it is "New chat". Esc stops a
   turn and keeps the words already written. Type on and it finds herdr's
   own commands too (`/layout.switch`), under a "herdr" rule, by a part
@@ -132,17 +132,21 @@ The line takes prompts, cosmic's functions and herdr's commands:
   one in use; one of the other lightness says when it would show) and
   `/run ` the agents herdr knows (installed ones first), each filtered as
   you type.
-- `/tabs` lists the tabs of the shown space, and `/spaces` the spaces,
-  in place of the chat; the line stays. Each row has its title, how long
+- `/agents` lists the agents of the shown space, one row each (herdr's
+  tabs and panes are layout; a tab with no agent, a shell, stays in
+  herdr's tab bar), and `/spaces` the spaces, in place of the chat; the
+  line stays. Each row has its title, how long
   it has been in its state, and a lighter line on what it works on (a
   cosmic chat's last prompt). Rows come in groups by herdr's status, most
   done first: Ready for review (finished while you were away), Waiting
-  for you, Needs an answer, Working, Not started; settled tabs fold at
-  the end. A space goes in the group of its most done tab. Type to
-  filter, Up and Down pick, Enter opens (a space lists its tabs, a cosmic
-  chat shows, another tab is peeked at), Esc goes back. The breadcrumb's
-  parts open the same levels: cosmic the spaces, the space its tabs, the
-  chat itself. A tab that holds one cosmic chat takes the chat's title
+  for you, Needs an answer, Working, Not started; agents of settled tabs
+  fold at the end. A space goes in the group of its most done tab. Type
+  to filter, Up and Down pick, Enter opens (a space lists its agents, a
+  cosmic chat shows, another agent is peeked at), Esc goes back. One
+  line under the box says where this is (cosmic / space / chat, each
+  opening its level: the spaces, the space's agents, the chat), the
+  model as people say it (Opus 5.5) and its effort, how the chat stands,
+  and which of the chats it is. A tab that holds one cosmic chat takes the chat's title
   as its name, unless you named it yourself.
 - In the cosmic layout no herdr dialog opens from a key. The keys that
   would open one open the line instead: the command palette

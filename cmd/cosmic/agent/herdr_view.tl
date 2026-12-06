@@ -85,7 +85,7 @@ end
 HerdrView.FUNCTIONS = {
   { call = "/new", act = "new", about = "Start a chat; the rest of the line is its first prompt", word = "may" },
   { call = "/go", act = "go", about = "Show another chat: /go 2", word = "must" },
-  { call = "/tabs", act = "tabs", about = "List the tabs of this space" },
+  { call = "/agents", act = "agents", about = "List the agents of this space" },
   { call = "/spaces", act = "spaces", about = "List the spaces" },
   { call = "/run", act = "run", about = "Start another agent in a new tab: /run codex", word = "must" },
   { call = "/rename", act = "rename", about = "Name this tab: /rename fix login", word = "must" },
@@ -237,7 +237,9 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
         local text = Json.string_of((Json.object_of(part) or {})["text"])
         local line = if text ~= nil then Entries.first_line(text) else nil end
         if line ~= nil and out["about"] == nil then
-          out["about"] = (Entries.cut(line, 200):gsub("\n", ""))
+          -- Without terminal controls an older chat may hold (a stray Esc before a paste).
+          local clean = line:gsub("\27%[[%d;?]*[%a~]", ""):gsub("[%z\1-\31\127]", "")
+          out["about"] = Entries.cut(clean, 200)
         end
       end
       if out["about"] ~= nil then break end

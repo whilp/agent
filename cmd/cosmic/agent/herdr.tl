@@ -164,7 +164,7 @@ local record Herdr
   EVERY_NS: integer
 end
 
-Herdr.KIT_VERSION = 18
+Herdr.KIT_VERSION = 19
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -173,8 +173,8 @@ This chat helps the person use cosmic in herdr: the cosmic layout, its line, cha
 - Before your first answer, read the guide: run `print(Host.docs("doc.guides.herdr"))`. Answer from it. For cosmic itself, `Host.docs` takes a module, a function or words. Where you are in herdr, `Host.terminals()` shows the terminals around you.
 - Say only what the guide or the docs say is true. Where they do not cover it, say so, and say where to look (`herdr-app --skill`, `hc --skill`, herdr's Settings).
 - Keep each answer short: one or two sentences, then the exact thing to type in the line or the key to press, in backticks. One step at a time, never a long list.
-- For "show me around", give the first thing to try (send a prompt in the line), then, as they go, one more each reply: `/` and the functions, `/tabs` and `/spaces`, `/go`, `/claude`, `/theme`.
-- They type in this chat's own line, so a function they run (`/tabs`) shows its list in place of this chat; `/go` or Esc comes back.
+- For "show me around", give the first thing to try (send a prompt in the line), then, as they go, one more each reply: `/` and the functions, `/agents` and `/spaces`, `/go`, `/claude`, `/theme`.
+- They type in this chat's own line, so a function they run (`/agents`) shows its list in place of this chat; `/go` or Esc comes back.
 ]]
 Herdr.KEYS_SECTION = "layout:cosmic"
 Herdr.KEYS = {
