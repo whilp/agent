@@ -391,6 +391,13 @@ local function answer_intent(ask: Ask, decision: string, said?: string, input?: 
   return { act = "answer", ask = ask, decision = decision, said = said, input = input, message = message }
 end
 
+--- Whether `line` is one cosmic answers itself, with no agent (/login, /default, /rename): a chat whose agent is
+--- down takes it at once.
+function ChatState.own_line(line: string): boolean
+  line = ChatState.bare(line)
+  return Login.is(line) or Defaults.is(line) or Name.rename(line) ~= nil
+end
+
 --- Takes one line the person typed in a chat of `kind`: what it asks of the agent. /login and /default keep keys
 --- (never sent on); /rename names the chat here; /allow, /always and /deny [why] answer the ask they number, or
 --- the oldest; /answer picks an option of a question; /stop stops the turn, denying each ask. Any other line

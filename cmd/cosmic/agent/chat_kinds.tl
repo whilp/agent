@@ -19,6 +19,7 @@ local Agent = require("cosmic.agent")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local type Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
+local Settings = require("cosmic.agent.settings")
 local ShellLayout = require("cmd.cosmic.agent.shell_layout")
 
 local record Kinds
@@ -90,6 +91,25 @@ local record Kinds
     experimental?: boolean
     --- Whether the agent names its chats itself (a service's session title): the bridge's namer leaves them be.
     names_itself?: boolean
+    --- The keys and tokens the kind's process reads, kept as the person's other secrets: `cosmic agent login
+    --- <name>` and /login keep each in settings.db ([`Settings.name`] takes its setting), and the process reads it
+    --- from the environment or there (Base.env_of).
+    secrets?: {Secret}
+  end
+  --- A secret a kind reads, as login offers it ([`Login.Service`]'s shape).
+  record Secret
+    --- Its name, as login takes it.
+    name: string
+    --- Its name as people say it.
+    label: string
+    --- What it is for, in login's list.
+    about: string
+    --- What it is called: "token" or "key".
+    secret: string
+    --- The setting (and variable of the environment) it is kept as.
+    setting: string
+    --- What the setting is, for a person ([`Settings.NAMES`]).
+    means: string
   end
   --- What a kind's `once` is asked for, by name: the system prompt it is told and the most bytes of its answer.
   record Helper
@@ -298,8 +318,10 @@ end
 Kinds.CLOUD = {
   name = "cloud", agent = "Cloud agent", command = "cloud", start = { "agent", "cloud" },
   routed_models = false, experimental = true, names_itself = true,
+  secrets = { { name = "agentcloud", label = "Cloud agent service", about = "the cloud agent's sessions", secret = "token",
+    setting = "AGENTCLOUD_TOKEN", means = "the token cosmic agent cloud signs its calls of the service (AGENTCLOUD_URL) with" } },
   help = {
-    about = "experimental: an agent on a remote service (AGENTCLOUD_URL, token AGENTCLOUD_TOKEN), drawn by a frontend; words given are the first prompt",
+    about = "experimental: an agent on a remote service (AGENTCLOUD_URL; its token: cosmic agent login agentcloud, or AGENTCLOUD_TOKEN), drawn by a frontend; words given are the first prompt",
     usage = "[options] [prompt...]",
     spec = { ["--resume"] = { value = "id", about = "go on with this session of the service" },
       ["--key"] = { value = "key", about = "the chat's own key: its session is the one the service made for it" },
@@ -322,6 +344,9 @@ for _, k in ipairs(Kinds.ALL) do
   Kinds.BY_NAME[k.name] = k
   Kinds.BY_COMMAND[k.command] = k
   if k.experimental ~= true then offered[#offered + 1] = k end
+  for _, secret in ipairs(k.secrets or {}) do
+    Settings.name(secret.setting, secret.means)
+  end
 end
 Kinds.OFFERED = offered
 

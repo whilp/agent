@@ -12,8 +12,8 @@ local record CloudClient
   record Client
     --- Where the service is: "https://agents.example.com" (the method's path goes after it).
     base: string
-    --- The bearer token every call carries; nil sends none.
-    token?: string
+    --- The bearer token every call carries; nil sends none. A chat reads it again for each link (/login).
+    mut token?: string
     --- How long a unary call may take.
     timeout_ns: integer
   end

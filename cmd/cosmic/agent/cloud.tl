@@ -6,7 +6,8 @@
 --- ([`CloudState.typed`]). A resumed chat watches from seq 0, so the service's own record gives the
 --- conversation back: no transcript or answers file is kept here.
 ---
---- Where the service is: AGENTCLOUD_URL. Its token: AGENTCLOUD_TOKEN, from the environment.
+--- Where the service is: AGENTCLOUD_URL. Its token: AGENTCLOUD_TOKEN, from the environment, else as
+--- `cosmic agent login agentcloud` (or the chat's /login) kept it (the kind's `secrets`).
 
 local Base = require("cmd.cosmic.agent.base")
 local Clock = require("cosmic.clock")
@@ -111,6 +112,8 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
   local connect_of = function(io: ChatLoop.Io): (ChatLoop.Link?, string)
     -- The session: made (once, by the key) where this chat has none yet, else asked for, so one that is gone says
     -- so before any line is typed.
+    -- The token as kept now: a /login since the last link is taken.
+    client.token = env("AGENTCLOUD_TOKEN")
     local method = if s.session == "" then "CreateSession" else "GetSession" end
     local request: CloudWire.Request = if s.session == "" then { model = model, request_id = key } else
       { session_id = s.session } end

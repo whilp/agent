@@ -404,7 +404,11 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
         end)
         while waiting do
           local input = next_input(function(): boolean return waiting end)
-          if input ~= "\27" and input ~= "" then
+          if input ~= nil and ChatState.own_line(input) then
+            -- A /login (a new token, say) is taken now, so the next link starts with it.
+            local _ = ChatState.typed(s, kind, input)
+            show(true)
+          elseif input ~= "\27" and input ~= "" then
             typed = input
             waiting = false
           elseif input == "" then
