@@ -47,6 +47,9 @@ const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// The width of a list row's facts column, px: its cells start at its left edge, so they line up row to row.
+const FACTS = 200;
+
 // How long ago ms-since-1970 `at` was: "now", "4m", "2h", "3d".
 const ago = (at) => {
   const s = Math.max(0, (Date.now() - at) / 1000);
@@ -444,7 +447,7 @@ export default class Cosmic extends View {
       for (const tab of tabs.filter((tab) => !tab.settled)) rows.push(...this.tabRows(tab, words));
       if (settled.length > 0) {
         const key = `settled:${space.id}`;
-        rows.push({ key, depth: 0, name: `${this.open[key] ? "▾" : "▸"} ${settled.length} settled`, about: [], fold: key, section: true });
+        rows.push({ key, depth: 0, name: `${settled.length} settled`, about: [], fold: key, section: true });
         if (this.open[key] || words) for (const tab of settled) rows.push(...this.tabRows(tab, words));
       }
     }
@@ -1001,20 +1004,23 @@ export default class Cosmic extends View {
   listRow(t, row, picked, color) {
     const depth = row.depth ?? 0;
     const open = !!this.open[row.fold];
-    const chip = row.folds ? div().id(`fold-${row.key}`).flex_none().cursor_pointer().hover((s) => s.text_color(t.foreground))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => this.toggle(row, cx)).child(`${open ? "▾" : "▸"} ${row.folds}`) : null;
-    const facts = [chip, row.branch ? div().truncate().font_family(MONO).child(row.branch) : null,
+    // A gutter before every name, so names line up; on a row that folds, it holds ▸/▾, as run lines do in a chat.
+    const gutter = div().id(`fold-${row.key}`).flex_none().w(10).text_size(12).text_color(t.dim)
+      .when(!!row.fold, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => this.toggle(row, cx)).child(open ? "▾" : "▸"));
+    const facts = [row.folds ? div().flex_none().child(row.folds) : null, row.branch ? div().truncate().font_family(MONO).child(row.branch) : null,
       ...(row.about ?? []).map((text) => div().flex_none().child(text)),
       row.since ? div().flex_none().child(ago(row.since)) : null].filter(Boolean);
-    const line = h_flex().id(`list-${row.key}`).h(row.section ? 32 : 36).px(12).gap(12).rounded(6).items_center()
+    const line = h_flex().id(`list-${row.key}`).h(row.section ? 32 : 36).pl(2).pr(12).gap(12).rounded(6).items_center()
       .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).cursor_pointer()
       .on_click((_e, cx) => this.openRow(row, cx))
-      .child(div().flex_1().min_w(0).truncate()
+      .child(gutter)
+      .child(div().ml(-10).flex_1().min_w(0).truncate()
         .text_size(row.section ? 12 : depth > 0 ? 14 : 16)
         .text_color(row.section ? t.dim : row.active ? t.foreground : depth > 0 ? t.muted : t.foreground)
         .child(row.name))
-      .child(h_flex().flex_none().max_w(220).gap(6).text_size(12).text_color(t.dim).children(slashed(facts)))
+      .child(h_flex().flex_none().w(FACTS).min_w(0).overflow_hidden().gap(6).text_size(12).text_color(t.dim).children(slashed(facts)))
       .child(div().flex_none().w(56).text_size(12).text_color(color(row.status))
         .child(row.status && row.status !== "idle" ? row.status : ""));
     let indented = line;
