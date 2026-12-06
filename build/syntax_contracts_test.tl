@@ -128,6 +128,9 @@ local function test_a_failure_that_cannot_happen_is_not_declared()
     "local function f(n: integer): integer?, string\n  if n > 0 then return n, '' end\n" ..
       "  return nil, 'not positive'\nend\nuse(f)",
     "local function f(): integer?, string\n  return get()\nend\nuse(f)",
+    -- A literal's type is the slot's it goes to: a backend that always connects still fits a connect that may not.
+    "local record B\n  connect: function(n: integer): (integer?, string)\nend\n" ..
+      "local b: B = { connect = function(n: integer): (integer?, string) return n, '' end }\nuse(b)",
   })
 end
 

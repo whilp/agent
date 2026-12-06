@@ -658,7 +658,9 @@ local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: bo
       all_values = false
     end
   end
-  if value and all_values then
+  -- A function literal is a value whose type is most often the one the place it goes asks for (a field, a callback's
+  -- parameter): one that always succeeds still declares the failure that type has room for.
+  if value and all_values and fn.kind ~= "FunctionLit" then
     report(run, line, string.format("%s: every return answers a value, so the declared failure never happens; " ..
         "return the value alone", name))
   end
