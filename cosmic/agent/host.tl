@@ -86,6 +86,7 @@
 --- Outside a worker no agent replies, and each call raises so.
 
 local Budget = require("cosmic.agent.budget")
+local Calls = require("cosmic.agent.calls")
 local Check = require("cosmic.check")
 local Config = require("cosmic.agent.config")
 local Edit = require("cosmic.edit")
@@ -379,6 +380,20 @@ function Host.call(name: string, args: Json.Value): (Json.Value) | (nil, Failure
     return nil, Failure.new("host: no agent answers here: a snippet of cosmic agent's run tool reaches one")
   end
   return through(name, args)
+end
+
+--- Asks the agent the call `name` ([`cosmic.agent.calls`]) with `args`: its answer, or raises "host: <its Host
+--- function>: <why>" in the snippet that called that function.
+local function answer_of(name: string, args: {string: Json.Value}): Json.Value
+  local got, why = Host.call(name, args)
+  if got == nil then error("host: " .. Calls.host_of(name) .. ": " .. tostring(why), 3) end
+  return got
+end
+
+--- The answer to call `name` with `args`, an object, its field `key` an integer (an id the agent made); or raises.
+local function made_id(name: string, args: {string: Json.Value}): integer
+  local got, why = Host.call(name, args)
+  return Calls.integer_field(name, Calls.answered(name, got, why, 3), "id")
 end
 
 --- The rows of one read-only SQLite statement on the agent's sessions.db (its tables are in
@@ -892,19 +907,17 @@ end
 --- cosmic does not run (an LFS pattern, ident, a line-ending conversion of a file with a carriage return).
 --- Raises where it refuses, and then stages nothing.
 function Host.git_add(paths: {string})
-  local _, why = Host.call("git.add", { paths = Json.array(paths) })
-  if why ~= nil then error("host: git_add: " .. tostring(why), 2) end
+  local _ = answer_of("git.add", { paths = Json.array(paths) })
 end
 
 --- Commits what is staged on top of HEAD, as `git commit -m message` does with no hook run, as the identity of the
 --- repository's config (`user.name`, `user.email`); returns the new commit's oid. Raises where nothing is
 --- staged or there is no identity.
 function Host.git_commit(message: string): string
-  local oid, why = Host.call("git.commit", { message = message })
-  if not (oid is string) then
-    error("host: git_commit: " .. (if why ~= nil then tostring(why) else "the agent answered no oid" end), 2)
-  end
-  return oid
+  local oid = answer_of("git.commit", { message = message })
+  if oid is string then return oid end
+  Calls.unanswered("git.commit", "oid")
+  return ""
 end
 
 --- Pushes HEAD to the branch `branch` of the origin on GitHub, which starts with the agent's branch prefix
@@ -914,12 +927,8 @@ end
 --- the advice to fetch it first; a branch that moved since is refused with "fetch and merge again".
 function Host.git_push(branch: string): Host.Pushed
   local got, why = Host.call("git.push", { branch = branch })
-  local fields, _ = Json.to_object(got)
-  local name, oid = if fields ~= nil then fields["branch"] else nil end, if fields ~= nil then fields["oid"] else nil end
-  if not (name is string) or not (oid is string) then
-    error("host: git_push: " .. (if why ~= nil then tostring(why) else "the agent answered no branch" end), 2)
-  end
-  return { branch = name, oid = oid }
+  local f = Calls.answered("git.push", got, why)
+  return { branch = Calls.string_field("git.push", f, "branch"), oid = Calls.string_field("git.push", f, "oid", "branch") }
 end
 
 --- Starts a session in this one's project with `task` as its first prompt: its ref (`"web/3"`: its project's key and
@@ -927,15 +936,10 @@ end
 --- Only the sessions of `cosmic agent serve` start sessions; elsewhere it raises.
 function Host.session_start(task: string): string
   local got, why = Host.call("session.start", { task = task })
-  local fields, _ = Json.to_object(got)
-  local ref = if fields ~= nil then fields["ref"] else nil end
-  local given = if fields ~= nil then fields["id"] else nil end
+  local f = Calls.answered("session.start", got, why)
+  local ref = f["ref"]
   if ref is string and ref ~= "" then return ref end
-  local id = if given is number then math.tointeger(given) else nil end
-  if id == nil then
-    error("host: session_start: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
-  end
-  return tostring(id)
+  return tostring(Calls.integer_field("session.start", f, "id"))
 end
 
 --- The call's `config` field: `config` as a JSON object, or raises where it is not well formed.
@@ -951,42 +955,21 @@ end
 --- the person approves; their answer comes as a prompt that begins "[proposal #n]". Only the root asks; it raises
 --- elsewhere, and where the config is not well formed or `id` is not a child of this session.
 function Host.session_configure(id: History.Ref, config: Config.Settings, reason: string): integer
-  local got, why = Host.call("session.configure", { id = id, config = config_args(config, "session_configure"), reason = reason })
-  local fields, _ = Json.to_object(got)
-  local given = if fields ~= nil then fields["id"] else nil end
-  local made = if given is number then math.tointeger(given) else nil end
-  if made == nil then
-    error("host: session_configure: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
-  end
-  return made
+  return made_id("session.configure", { id = id, config = config_args(config, "session_configure"), reason = reason })
 end
 
 --- Asks the person to start a child session with `task` as its first prompt and `config` (as [`Host.session_configure`]
 --- takes it), saying why: the proposal's id. The session starts when the person approves, and its id comes as a
 --- prompt that begins "[proposal #n]". Only the root asks.
 function Host.session_propose(task: string, config: Config.Settings, reason: string): integer
-  local got, why = Host.call("session.propose", { task = task, config = config_args(config, "session_propose"), reason = reason })
-  local fields, _ = Json.to_object(got)
-  local given = if fields ~= nil then fields["id"] else nil end
-  local made = if given is number then math.tointeger(given) else nil end
-  if made == nil then
-    error("host: session_propose: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
-  end
-  return made
+  return made_id("session.propose", { task = task, config = config_args(config, "session_propose"), reason = reason })
 end
 
 --- Asks the person to make a project named `name` ([`Host.projects`]), with its own meta session, saying why: the
 --- proposal's id. The project is made when the person approves, and its id comes as a prompt that begins
 --- "[proposal #n]". Only a meta session asks.
 function Host.project_propose(name: string, reason: string): integer
-  local got, why = Host.call("project.propose", { name = name, reason = reason })
-  local fields, _ = Json.to_object(got)
-  local given = if fields ~= nil then fields["id"] else nil end
-  local made = if given is number then math.tointeger(given) else nil end
-  if made == nil then
-    error("host: project_propose: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
-  end
-  return made
+  return made_id("project.propose", { name = name, reason = reason })
 end
 
 --- Asks the person to restart the server, saying why: the proposal's id. Nothing restarts until the person approves;
@@ -1014,22 +997,14 @@ function Host.restart(reason: string, opts?: Host.RestartOptions): integer
     end
     tool = "overlay"
   end
-  local got, why = Host.call("serve.restart", { reason = reason, tool = tool })
-  local fields, _ = Json.to_object(got)
-  local given = if fields ~= nil then fields["id"] else nil end
-  local made = if given is number then math.tointeger(given) else nil end
-  if made == nil then
-    error("host: restart: " .. (if why ~= nil then tostring(why) else "the agent answered no id" end), 2)
-  end
-  return made
+  return made_id("serve.restart", { reason = reason, tool = tool })
 end
 
 --- Sends `text` to the meta session of project `id` ([`Host.projects`]) as its next prompt, which begins
 --- "[from #<this session's ref>]", as [`Host.session_send`] does: so the projects work together. Only a meta session sends;
 --- it raises where the project is this one, or has no meta session.
 function Host.project_send(id: integer | string, text: string)
-  local _, why = Host.call("project.send", { id = id, text = text })
-  if why ~= nil then error("host: project_send: " .. tostring(why), 2) end
+  local _ = answer_of("project.send", { id = id, text = text })
 end
 
 --- Names this session `name` (at most 120 bytes; blank lets its name go), as the person sees it in the page and its
@@ -1037,43 +1012,37 @@ end
 function Host.session_rename(name: string, id?: History.Ref)
   local args: mut {string: Json.Value} = { name = name }
   if id ~= nil then args["id"] = id end
-  local _, why = Host.call("session.rename", args)
-  if why ~= nil then error("host: session_rename: " .. tostring(why), 2) end
+  local _ = answer_of("session.rename", args)
 end
 
 --- Pins session `id` of this project (its ref, `"web/2"`) to the top of the project's session list, as the person's
 --- /pin does; `on` false unpins it. The project's meta session is pinned always: it raises for that one.
 function Host.session_pin(id: History.Ref, on?: boolean)
-  local _, why = Host.call("session.pin", { id = id, on = on ~= false })
-  if why ~= nil then error("host: session_pin: " .. tostring(why), 2) end
+  local _ = answer_of("session.pin", { id = id, on = on ~= false })
 end
 
 --- Archives session `id` of this project (its ref, `"web/2"`), as the person's /archive does: it leaves the lists and
 --- search, and stops where it is idle; `on` false brings it back. It raises for this session and the meta session.
 function Host.session_archive(id: History.Ref, on?: boolean)
-  local _, why = Host.call("session.archive", { id = id, on = on ~= false })
-  if why ~= nil then error("host: session_archive: " .. tostring(why), 2) end
+  local _ = answer_of("session.archive", { id = id, on = on ~= false })
 end
 
 --- Names project `id` ([`Host.projects`]: its key or id) `name`. Only a meta session renames a project.
 function Host.project_rename(id: integer | string, name: string)
-  local _, why = Host.call("project.rename", { id = id, name = name })
-  if why ~= nil then error("host: project_rename: " .. tostring(why), 2) end
+  local _ = answer_of("project.rename", { id = id, name = name })
 end
 
 --- Archives project `id` ([`Host.projects`]: its key or id): it leaves the project list's live groups; `on` false
 --- brings it back. The first project stays. Only a meta session archives a project.
 function Host.project_archive(id: integer | string, on?: boolean)
-  local _, why = Host.call("project.archive", { id = id, on = on ~= false })
-  if why ~= nil then error("host: project_archive: " .. tostring(why), 2) end
+  local _ = answer_of("project.archive", { id = id, on = on ~= false })
 end
 
 --- Sends `text` to session `id` of this project (its ref, `"web/2"`) as its next prompt, which begins
 --- "[from #<this session's ref>]": at once where it is idle, after its turn where it is working, started again where
 --- it ended. Raises where `id` is not of this project.
 function Host.session_send(id: History.Ref, text: string)
-  local _, why = Host.call("session.send", { id = id, text = text })
-  if why ~= nil then error("host: session_send: " .. tostring(why), 2) end
+  local _ = answer_of("session.send", { id = id, text = text })
 end
 
 --- Opens the pull request `pull` on the origin on GitHub, a draft unless `draft` is false. Raises where it refuses,
@@ -1084,30 +1053,20 @@ function Host.github_pr(pull: Host.NewPull): Host.Pull
   if pull.base ~= nil then args["base"] = pull.base end
   if pull.draft ~= nil then args["draft"] = pull.draft end
   local got, why = Host.call("github.pr", args)
-  local fields, _ = Json.to_object(got)
-  local number, url = if fields ~= nil then fields["number"] else nil end, if fields ~= nil then fields["url"] else nil end
-  if not (number is integer) or not (url is string) then
-    error("host: github_pr: " .. (if why ~= nil then tostring(why) else "the agent answered no pull request" end), 2)
-  end
-  return { number = number, url = url }
+  local f = Calls.answered("github.pr", got, why)
+  return { number = Calls.integer_field("github.pr", f, "number", "pull request"),
+    url = Calls.string_field("github.pr", f, "url", "pull request") }
 end
 
---- The fields of `got`, a call's answer, or raises naming `what` and `why`.
-local function answered(got: Json.Value?, why: Failure?, what: string): {string: Json.Value}
-  local fields, _ = Json.to_object(got)
-  if fields == nil then
-    error("host: " .. what .. ": " .. (if why ~= nil then tostring(why) else "the agent answered nothing" end), 3)
-  end
-  return fields
-end
-
-local function fetched(got: Json.Value?, why: Failure?, what: string): Host.Fetched
-  local fields = answered(got, why, what)
-  local branch, oid, count = fields["branch"], fields["oid"], fields["objects"]
+--- The branch call `name` with `args` fetched, as the agent answers it; or raises.
+local function fetched(name: string, args: {string: Json.Value}): Host.Fetched
+  local got, why = Host.call(name, args)
+  local f = Calls.answered(name, got, why, 3)
+  local branch, oid, count = f["branch"], f["oid"], f["objects"]
   if not (branch is string) or not (oid is string) or not (count is integer) then
-    error("host: " .. what .. ": the agent answered no branch", 3)
+    Calls.unanswered(name, "branch", 3)
   end
-  return { branch = branch, oid = oid, objects = count }
+  return { branch = Json.string_of(branch) or "", oid = Json.string_of(oid) or "", objects = Json.integer_of(count) or 0 }
 end
 
 --- Fetches the branch `branch` of the origin on GitHub (the origin's default where nil) to
@@ -1115,8 +1074,7 @@ end
 --- where no GitHub credential is set.
 function Host.git_fetch(branch?: string): Host.Fetched
   local args: {string: Json.Value} = if branch ~= nil then { branch = branch } else {} end
-  local got, why = Host.call("git.fetch", args)
-  return fetched(got, why, "git_fetch")
+  return fetched("git.fetch", args)
 end
 
 --- Fetches the branch `branch` of the origin (HEAD's branch's name where nil) and moves HEAD's branch, the index
@@ -1124,25 +1082,21 @@ end
 --- file has changes or an untracked one is in the way, or where no GitHub credential is set.
 function Host.git_pull(branch?: string): Host.Fetched
   local args: {string: Json.Value} = if branch ~= nil then { branch = branch } else {} end
-  local got, why = Host.call("git.pull", args)
-  return fetched(got, why, "git_pull")
+  return fetched("git.pull", args)
 end
 
 --- Adds `body` (Markdown) to the conversation of pull request `number` on the origin: the comment's page.
 function Host.github_comment(number: integer, body: string): string
   local got, why = Host.call("github.comment", { number = number, body = body })
-  local fields = answered(got, why, "github_comment")
-  local url = fields["url"]
-  if not (url is string) then error("host: github_comment: the agent answered no comment", 2) end
-  return url
+  return Calls.string_field("github.comment", Calls.answered("github.comment", got, why), "url", "comment")
 end
 
 --- The conversation of pull request `number` on the origin, oldest first: the first 100 comments.
 function Host.github_comments(number: integer): {Host.Comment}
-  local got, why = Host.call("github.comments", { number = number })
-  local listed, _ = Json.to_array(got)
+  local listed, _ = Json.to_array(answer_of("github.comments", { number = number }))
   if listed == nil then
-    error("host: github_comments: " .. (if why ~= nil then tostring(why) else "the agent answered no list" end), 2)
+    Calls.unanswered("github.comments", "list")
+    return {}
   end
   local out: mut {Host.Comment} = {}
   for _, value in ipairs(listed) do
@@ -1159,7 +1113,7 @@ end
 --- How pull request `number` on the origin stands: open or closed, merged, mergeable, and the checks on its head.
 function Host.github_pr_state(number: integer): Host.PullState
   local got, why = Host.call("github.pr_state", { number = number })
-  local f = answered(got, why, "github_pr_state")
+  local f = Calls.answered("github.pr_state", got, why)
   local n, title, state, head, sha, base, url = f["number"], f["title"], f["state"], f["head"], f["head_sha"],
     f["base"], f["url"]
   if not (n is integer) or not (title is string) or not (state is string) or not (head is string) or
@@ -1186,17 +1140,18 @@ end
 --- staged stay as they are, and the next [`Host.git_commit`] lands on it. Raises where the branch exists, git would
 --- refuse the name, or HEAD has no commit yet.
 function Host.git_branch(name: string)
-  local _, why = Host.call("git.branch", { name = name })
-  if why ~= nil then error("host: git_branch: " .. tostring(why), 2) end
+  local _ = answer_of("git.branch", { name = name })
 end
 
-local function merged(got: Json.Value?, why: Failure?, what: string): Host.Merged
-  local fields = answered(got, why, what)
-  local oid, result, named = fields["oid"], fields["result"], fields["onto"]
+--- What call `name` with `args` merged, as the agent answers it; or raises.
+local function merged(name: string, args: {string: Json.Value}): Host.Merged
+  local got, why = Host.call(name, args)
+  local f = Calls.answered(name, got, why, 3)
+  local oid, result, named = f["oid"], f["result"], f["onto"]
   if not (oid is string) or not (result is string) or not (named is string) then
-    error("host: " .. what .. ": the agent answered no commit", 3)
+    Calls.unanswered(name, "commit", 3)
   end
-  return { oid = oid, result = result, onto = named }
+  return { oid = Json.string_of(oid) or "", result = Json.string_of(result) or "", onto = Json.string_of(named) or "" }
 end
 
 --- Merges the commit `rev` names (`refs/remotes/origin/<HEAD's branch>`, which [`Host.git_fetch`] fetched, where
@@ -1211,8 +1166,7 @@ end
 ---     print(Host.git_merge().result)
 function Host.git_merge(rev?: string): Host.Merged
   local args: {string: Json.Value} = if rev ~= nil then { rev = rev } else {} end
-  local got, why = Host.call("git.merge", args)
-  return merged(got, why, "git_merge")
+  return merged("git.merge", args)
 end
 
 --- Replays the commits HEAD has and `onto` (`refs/remotes/origin/<HEAD's branch>` where nil) lacks on top of it, as
@@ -1225,8 +1179,7 @@ end
 ---     print(Host.git_rebase().result)
 function Host.git_rebase(onto?: string): Host.Merged
   local args: {string: Json.Value} = if onto ~= nil then { rev = onto } else {} end
-  local got, why = Host.call("git.rebase", args)
-  return merged(got, why, "git_rebase")
+  return merged("git.rebase", args)
 end
 
 --- Runs the tests of `paths` (the test files, or the directories that hold them; the whole tree where none), as
@@ -1456,8 +1409,7 @@ function Host.budget(provider: string, ask?: Budget.Ask): Budget.Reading
     end
     if #by > 0 then args["by"] = Json.array(by) end
   end
-  local got, why = Host.call("budget", args)
-  if got == nil then error("host: budget: " .. tostring(why), 2) end
+  local got = answer_of("budget", args)
   local reading, bad = Budget.reading_of(got)
   if reading == nil then error("host: budget: the agent answered " .. bad, 2) end
   return reading
@@ -1469,14 +1421,7 @@ end
 --- `?starting_at=2026-11-01T00:00:00Z&group_by[]=model`), `usage_report/`, `cost_report`, `rate_limits` and
 --- `spend_limits`; `openrouter` takes `/key`, `/credits`, `/activity` and `/generation?id=`. Raises where it fails.
 function Host.provider_get(provider: string, path: string): Json.Value
-  local got, why = Host.call("provider.get", { provider = provider, path = path })
-  if got == nil then error("host: provider_get: " .. tostring(why), 2) end
-  return got
-end
-
---- Why a call of the agent answered `got` (not what was wanted): its failure `why`, else `what`.
-local function failed(why: Failure?, what: string): string
-  return if why ~= nil then tostring(why) else what end
+  return answer_of("provider.get", { provider = provider, path = path })
 end
 
 --- The terminals around this chat, as its frontend gives them (herdr: those of this machine, as `hc ls --json` lists
@@ -1485,9 +1430,7 @@ end
 --- raises elsewhere.
 function Host.terminals(): Json.Value
   local none: {string: Json.Value} = {}
-  local got, why = Host.call("terminal.list", none)
-  if got == nil then error("host: terminals: " .. failed(why, "the agent answered nothing"), 2) end
-  return got
+  return answer_of("terminal.list", none)
 end
 
 --- What terminal `address` (`t7`, or its name) shows: its screen, and `lines` lines of history above it (none where
@@ -1495,11 +1438,10 @@ end
 function Host.terminal_read(address: string, lines?: integer): string
   local args: mut {string: Json.Value} = { terminal = address }
   if lines ~= nil then args["lines"] = lines end
-  local got, why = Host.call("terminal.read", args)
-  if not (got is string) then
-    error("host: terminal_read: " .. failed(why, "the agent answered no text"), 2)
-  end
-  return got
+  local got = answer_of("terminal.read", args)
+  if got is string then return got end
+  Calls.unanswered("terminal.read", "text")
+  return ""
 end
 
 --- Starts a helper: a cosmic chat in a terminal of its own, a child of this one, whose first prompt is `task`
@@ -1509,18 +1451,16 @@ end
 function Host.terminal_start(task: string, name?: string): string
   local args: mut {string: Json.Value} = { task = task }
   if name ~= nil then args["name"] = name end
-  local got, why = Host.call("terminal.start", args)
-  if not (got is string) then
-    error("host: terminal_start: " .. failed(why, "the agent answered no address"), 2)
-  end
-  return got
+  local got = answer_of("terminal.start", args)
+  if got is string then return got end
+  Calls.unanswered("terminal.start", "address")
+  return ""
 end
 
 --- Types `text` into helper `address` as one prompt (a bracketed paste, then Enter). Only this chat's own helpers
 --- ([`Host.terminal_start`]) take one. Raises where no frontend gives terminals.
 function Host.terminal_send(address: string, text: string)
-  local _, why = Host.call("terminal.send", { terminal = address, text = text })
-  if why ~= nil then error("host: terminal_send: " .. tostring(why), 2) end
+  local _ = answer_of("terminal.send", { terminal = address, text = text })
 end
 
 --- Waits, at most `seconds` (60 where nil, 600 at most), until terminal `address` stops working: its status then
@@ -1529,11 +1469,10 @@ end
 function Host.terminal_wait(address: string, seconds?: number): string
   local args: mut {string: Json.Value} = { terminal = address }
   if seconds ~= nil then args["seconds"] = seconds end
-  local got, why = Host.call("terminal.wait", args)
-  if not (got is string) then
-    error("host: terminal_wait: " .. failed(why, "the agent answered no status"), 2)
-  end
-  return got
+  local got = answer_of("terminal.wait", args)
+  if got is string then return got end
+  Calls.unanswered("terminal.wait", "status")
+  return ""
 end
 
 --- Runs `hc` (herdr-core's command line) with `args` (`{"ls"}`, `{"run", "--bg", "--", "make", "test"}`): what it
@@ -1546,8 +1485,7 @@ function Host.hc(args: {string}): Host.Ran
     words[i] = word
   end
   local got, why = Host.call("terminal.hc", { args = Json.array(words) })
-  local fields, _ = Json.to_object(got)
-  if fields == nil then error("host: hc: " .. failed(why, "the agent answered nothing"), 2) end
+  local fields = Calls.answered("terminal.hc", got, why)
   local output, given = fields["output"], fields["code"]
   local code = if given is number then math.tointeger(given) or 1 else 1 end
   return { output = if output is string then output else "" end, cut = false, code = code, ok = code == 0,

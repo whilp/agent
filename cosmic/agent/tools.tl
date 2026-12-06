@@ -24,6 +24,7 @@
 --- A tool that fails says why to the model, which goes on from there.
 
 local AgentMcp = require("cosmic.agent.mcp")
+local Calls = require("cosmic.agent.calls")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
@@ -453,102 +454,72 @@ local function read_alone(context: Tools.Context, name: string): Failure?
   return Failure.new(name .. ": the sandbox lets this session read the working directory alone")
 end
 
---- What `git.add`, `git.commit` or `git.branch` did, for a snippet of `context`, in the agent's own process: the snippet's policy
---- holds the repository to read alone (cosmic.agent.policy), so that no hook or filter is written there, and the
---- agent writes for it what cosmic.git writes, running no git program. Refused where the policy does not let the
---- snippet write the working directory (--sandbox read).
-local function served_git(context: Tools.Context, name: string, given: {string: Json.Value}): (Json.Value) | (nil, Failure)
-  local read_only = read_alone(context, name)
-  if read_only ~= nil then return nil, read_only end
-  local repo, open_why = Git.open(context.cwd)
-  if repo == nil then return nil, open_why end
-  if name == "git.add" then
-    local listed, _ = Json.to_array(given["paths"])
-    if listed == nil then return nil, Failure.new("git.add: the call has no list of paths") end
-    local paths: mut {string} = {}
-    for _, path in ipairs(listed) do
-      if not (path is string) then return nil, Failure.new("git.add: a path is no string") end
-      paths[#paths + 1] = path
+--- What `git.add`, `git.commit`, `git.branch`, `git.merge` or `git.rebase` does, for a snippet of `context`, in the
+--- agent's own process, on `repo`: the snippet's policy holds the repository to read alone (cosmic.agent.policy), so
+--- that no hook or filter is written there, and the agent writes for it what cosmic.git writes, running no git program.
+local function git_handlers(repo: Git.Repo): {string: Calls.Handler}
+  --- `a`'s revision, else HEAD's branch's on the origin, merged or rebased onto by `name`.
+  local function onto_of(name: string, a: Calls.Args): (string) | (nil, Failure)
+    local rev = Calls.maybe_text(a, "rev")
+    if rev ~= nil then return rev end
+    local ref, rtrouble = repo:head_ref()
+    if ref == nil then return nil, rtrouble end
+    if ref == false or ref:sub(1, 11) ~= "refs/heads/" then
+      return nil, Failure.new(name .. ": HEAD is on no branch, so name the commit to take in")
     end
-    local added, why = repo:add(paths)
-    if added == nil then return nil, why end
-    return true
+    return "refs/remotes/origin/" .. ref:sub(12)
   end
-  if name == "git.branch" then
-    local branch = given["name"]
-    if not (branch is string) then return nil, Failure.new("git.branch: the call has no name") end
-    local made, why = repo:branch(branch)
-    if made == nil then return nil, why end
-    return true
-  end
-  if name == "git.merge" or name == "git.rebase" then
-    local rev = given["rev"]
-    if rev ~= nil and not (rev is string) then
-      return nil, Failure.new(name .. ": the revision is no string")
-    end
-    local onto: string? = if rev is string then rev else nil end
-    if onto == nil then
-      local ref, rtrouble = repo:head_ref()
-      if ref == nil then return nil, rtrouble end
-      if ref == false or ref:sub(1, 11) ~= "refs/heads/" then
-        return nil, Failure.new(name .. ": HEAD is on no branch, so name the commit to take in")
-      end
-      onto = "refs/remotes/origin/" .. ref:sub(12)
-    end
-    if name == "git.merge" then
+  return {
+    ["git.add"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local added, why = repo:add(Calls.strings(a, "paths"))
+      if added == nil then return nil, why end
+      return true
+    end,
+    ["git.branch"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local made, why = repo:branch(Calls.text(a, "name"))
+      if made == nil then return nil, why end
+      return true
+    end,
+    ["git.merge"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local onto, why = onto_of("git.merge", a)
+      if onto == nil then return nil, why end
       local oid, second = repo:merge(onto)
       if oid == nil or not (second is string) then return nil, second end
       return { oid = oid, result = second, onto = onto }
-    end
-    local oid, second = repo:rebase(onto)
-    if oid == nil or not (second is string) then return nil, second end
-    return { oid = oid, result = second, onto = onto }
-  end
-  local message = given["message"]
-  if not (message is string) then return nil, Failure.new("git.commit: the call has no message") end
-  local oid, why = repo:commit({ message = message })
-  if oid == nil then return nil, why end
-  return oid
+    end,
+    ["git.rebase"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local onto, why = onto_of("git.rebase", a)
+      if onto == nil then return nil, why end
+      local oid, second = repo:rebase(onto)
+      if oid == nil or not (second is string) then return nil, second end
+      return { oid = oid, result = second, onto = onto }
+    end,
+    ["git.commit"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local oid, why = repo:commit({ message = Calls.text(a, "message") })
+      if oid == nil then return nil, why end
+      return oid
+    end,
+  }
 end
 
 --- What `git.push`, `github.pr`, `git.fetch`, `git.pull`, `github.comment`, `github.comments` or `github.pr_state`
---- did, for a snippet of `context`, in the agent's own process, which alone holds the GitHub credential: the branch
---- pushed and its commit, the pull request's number and page, the branch fetched (and HEAD moved to it), a comment
---- made, the comments, or how a pull request stands. Refused where no
---- credential is set, or where the policy does not let the snippet write the working directory (--sandbox read).
-local function served_github(context: Tools.Context, name: string, given: {string: Json.Value}):
-    (Json.Value) | (nil, Failure)
-  local forge = context.github
-  if forge == nil then
-    return nil, Failure.new(name .. ": no GitHub credential is set: the agent's user sets GITHUB_TOKEN, or " ..
-        "GITHUB_APP_CLIENT_ID and GITHUB_APP_KEY_FILE")
-  end
-  -- Reading how a pull request stands writes nothing; the rest write the repository or GitHub.
-  if name ~= "github.comments" and name ~= "github.pr_state" then
-    local read_only = read_alone(context, name)
-    if read_only ~= nil then return nil, read_only end
-  end
-  local repo, open_why = Git.open(context.cwd)
-  if repo == nil then return nil, open_why end
-  if name == "git.fetch" or name == "git.pull" then
-    local wanted = given["branch"]
-    if wanted ~= nil and not (wanted is string) then
-      return nil, Failure.new(name .. ": the branch is no string")
+--- does, for a snippet, in the agent's own process, which alone holds the GitHub credential `forge`, on `repo`: the
+--- branch pushed and its commit, the pull request's number and page, the branch fetched (and HEAD moved to it), a
+--- comment made, the comments, or how a pull request stands.
+local function github_handlers(forge: AgentGithub.Forge, repo: Git.Repo): {string: Calls.Handler}
+  local function fetching(fetch: function(AgentGithub.Forge, Git.Repo, string?): (AgentGithub.Fetched) | (nil, Failure)):
+      Calls.Handler
+    return function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local got, why = fetch(forge, repo, Calls.maybe_text(a, "branch"))
+      if got == nil then return nil, why end
+      return { branch = got.branch, oid = got.oid, objects = got.objects }
     end
-    local named: string? = if wanted is string then wanted else nil end
-    local fetch = if name == "git.fetch" then AgentGithub.fetch else AgentGithub.fast_forward end
-    local got, why = fetch(forge, repo, named)
-    if got == nil then return nil, why end
-    return { branch = got.branch, oid = got.oid, objects = got.objects }
   end
-  if name == "github.comment" or name == "github.comments" or name == "github.pr_state" then
-    local given_number = given["number"]
-    local number = if given_number is number then math.tointeger(given_number) else nil end
-    if number == nil or number < 1 then
-      return nil, Failure.new(name .. ": the call names no number")
-    end
-    if name == "github.pr_state" then
-      local state, why = AgentGithub.pull_state(forge, repo, number)
+  return {
+    ["git.fetch"] = fetching(AgentGithub.fetch),
+    ["git.pull"] = fetching(AgentGithub.fast_forward),
+    ["github.pr_state"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local state, why = AgentGithub.pull_state(forge, repo, Calls.integer(a, "number")!)
       if state == nil then return nil, why end
       local checks: mut {Json.Value} = {}
       for _, c in ipairs(state.checks or {}) do
@@ -562,72 +533,69 @@ local function served_github(context: Tools.Context, name: string, given: {strin
       if state.mergeable ~= nil then out["mergeable"] = state.mergeable end
       if state.checks_why ~= nil then out["checks_why"] = state.checks_why end
       return out
-    end
-    if name == "github.comments" then
-      local listed, why = AgentGithub.comments(forge, repo, number)
+    end,
+    ["github.comments"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local listed, why = AgentGithub.comments(forge, repo, Calls.integer(a, "number")!)
       if listed == nil then return nil, why end
       local out: mut {Json.Value} = {}
       for _, c in ipairs(listed) do
         out[#out + 1] = { id = c.id, author = c.author, body = c.body, created_at = c.created_at, url = c.url }
       end
       return Json.array(out)
-    end
-    local text = given["body"]
-    if not (text is string) or text:match("^%s*$") ~= nil then
-      return nil, Failure.new("github.comment: the call has no body")
-    end
-    local made, why = AgentGithub.comment(forge, repo, number, text)
-    if made == nil then return nil, why end
-    return { id = made.id, url = made.url }
-  end
-  local branch = given["branch"]
-  if not (branch is string) then return nil, Failure.new(name .. ": the call names no branch") end
-  if name == "git.push" then
-    local pushed, why = AgentGithub.push(forge, repo, branch)
-    if pushed == nil then return nil, why end
-    return { branch = pushed.branch, oid = pushed.oid }
-  end
-  local title, body, base, draft = given["title"], given["body"], given["base"], given["draft"]
-  if not (title is string) then return nil, Failure.new("github.pr: the call has no title") end
-  if body ~= nil and not (body is string) then
-    return nil, Failure.new("github.pr: the body is no string")
-  end
-  if base ~= nil and not (base is string) then
-    return nil, Failure.new("github.pr: the base is no string")
-  end
-  if draft ~= nil and not (draft is boolean) then
-    return nil, Failure.new("github.pr: draft is no boolean")
-  end
-  local pull, why = AgentGithub.pull(forge, repo, { branch = branch, title = title,
-    body = if body is string then body else nil end, base = if base is string then base else nil end,
-    draft = if draft is boolean then draft else nil end })
-  if pull == nil then return nil, why end
-  return { number = pull.number, url = pull.url }
+    end,
+    ["github.comment"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local made, why = AgentGithub.comment(forge, repo, Calls.integer(a, "number")!, Calls.text(a, "body"))
+      if made == nil then return nil, why end
+      return { id = made.id, url = made.url }
+    end,
+    ["git.push"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local pushed, why = AgentGithub.push(forge, repo, Calls.text(a, "branch"))
+      if pushed == nil then return nil, why end
+      return { branch = pushed.branch, oid = pushed.oid }
+    end,
+    ["github.pr"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local pull, why = AgentGithub.pull(forge, repo, { branch = Calls.text(a, "branch"), title = Calls.text(a, "title"),
+        body = Calls.maybe_text(a, "body"), base = Calls.maybe_text(a, "base"), draft = Calls.boolean(a, "draft") })
+      if pull == nil then return nil, why end
+      return { number = pull.number, url = pull.url }
+    end,
+  }
 end
 
---- Each call a snippet may make of the agent ([`Host.call`]), in the order a refusal names them, with the part of the
---- agent that serves it: "history", "cosmic", "git", "github", "sessions" (serve's tree of sessions), "accounts"
---- (the providers' accounts), "terminals" (the frontend's, around a chat) or "mcp". `use` and `answer` are served apart, before these.
-local CALLS <const>: {{string}} = {
-  { "history", "history" }, { "cosmic", "cosmic" },
-  { "git.add", "git" }, { "git.commit", "git" }, { "git.branch", "git" }, { "git.merge", "git" }, { "git.rebase", "git" },
-  { "git.push", "github" }, { "github.pr", "github" }, { "git.fetch", "github" }, { "git.pull", "github" },
-  { "github.comment", "github" }, { "github.comments", "github" }, { "github.pr_state", "github" },
-  { "session.start", "sessions" }, { "session.send", "sessions" }, { "session.rename", "sessions" },
-  { "session.configure", "sessions" }, { "session.propose", "sessions" }, { "project.propose", "sessions" },
-  { "project.send", "sessions" }, { "serve.restart", "sessions" }, { "session.pin", "sessions" },
-  { "session.archive", "sessions" }, { "project.rename", "sessions" }, { "project.archive", "sessions" },
-  { "budget", "accounts" }, { "provider.get", "accounts" },
-  { "terminal.list", "terminals" }, { "terminal.read", "terminals" }, { "terminal.start", "terminals" },
-  { "terminal.send", "terminals" }, { "terminal.wait", "terminals" }, { "terminal.hc", "terminals" },
-  { "mcp.servers", "mcp" }, { "mcp.tools", "mcp" }, { "mcp.call", "mcp" },
-}
+--- The calls that only read GitHub, which a session that reads its working directory alone may make.
+local READS_GITHUB <const>: {string: boolean} = { ["github.comments"] = true, ["github.pr_state"] = true }
 
---- The part of the agent that serves each call of [`CALLS`], by its name.
+--- What serves a git or GitHub call `name` with `given` for a snippet of `context`: refused where the policy does not
+--- let the snippet write the working directory (--sandbox read), unless it only reads GitHub, and a GitHub call where
+--- no credential is set.
+local function served_repo(context: Tools.Context, name: string, given: {string: Json.Value}): (Json.Value) | (nil, Failure)
+  local forge = context.github
+  local github = Calls.find(name) ~= nil and Calls.find(name)!.part == "github"
+  if github and forge == nil then
+    return nil, Failure.new(name .. ": no GitHub credential is set: the agent's user sets GITHUB_TOKEN, or " ..
+        "GITHUB_APP_CLIENT_ID and GITHUB_APP_KEY_FILE")
+  end
+  if READS_GITHUB[name] ~= true then
+    local read_only = read_alone(context, name)
+    if read_only ~= nil then return nil, read_only end
+  end
+  local a, bad = Calls.check(name, given)
+  if a == nil then return nil, bad end
+  local repo, open_why = Git.open(context.cwd)
+  if repo == nil then return nil, open_why end
+  local handlers = if github and forge ~= nil then github_handlers(forge, repo) else git_handlers(repo) end
+  local handler = handlers[name]
+  if handler == nil then
+    return nil, Failure.new("the agent serves no call " .. Json.quote(name) .. " here")
+  end
+  return handler(a)
+end
+
+--- The part of the agent that serves each call ([`Calls.ALL`]), by its name.
 local SERVED <const>: {string: string} = (function(): {string: string}
   local parts: mut {string: string} = {}
-  for _, call in ipairs(CALLS) do
-    parts[call[1] or ""] = call[2] or ""
+  for _, call in ipairs(Calls.ALL) do
+    parts[call.name] = call.part
   end
   return parts
 end)()
@@ -635,8 +603,8 @@ end)()
 --- The refusal of a call the agent does not serve, naming every call it does, `also` after them.
 local function unserved(name: string, also: {string}): Failure
   local names: mut {string} = {}
-  for _, call in ipairs(CALLS) do
-    names[#names + 1] = call[1] or ""
+  for _, call in ipairs(Calls.ALL) do
+    names[#names + 1] = call.name
   end
   for _, more in ipairs(also) do
     names[#names + 1] = more
@@ -653,9 +621,15 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
     local fields, _ = Json.to_object(args)
     local given: {string: Json.Value} = fields or {}
     local part = SERVED[name]
+    -- Every call's arguments are checked against the call table before any part serves it.
+    local checked: Calls.Args? = nil
+    if part ~= nil then
+      local a, bad = Calls.check(name, given)
+      if a == nil then return nil, bad end
+      checked = a
+    end
     if part == "history" then
-      local query = given["query"]
-      if not (query is string) then return nil, Failure.new("the call has no query") end
+      local query = Calls.text(checked!, "query")
       local reader, open_why = reader_of(context, budget.left())
       if reader == nil then return nil, Failure.new(open_why) end
       local rows, why = objects_of(reader, query, context.session, budget.over)
@@ -664,8 +638,7 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       return rows
     end
     if part == "cosmic" then return ran_cosmic(context, given, budget) end
-    if part == "git" then return served_git(context, name, given) end
-    if part == "github" then return served_github(context, name, given) end
+    if part == "git" or part == "github" then return served_repo(context, name, given) end
     if part == "sessions" then
       local sessions = context.sessions
       if sessions == nil then
@@ -696,21 +669,14 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
     if set == nil then
       return nil, Failure.new("no MCP server is configured: see `cosmic help agent`")
     end
-    local server = given["server"]
-    if not (server is string) then return nil, Failure.new("the call names no server") end
+    local server = Calls.text(checked!, "server")
     local answer: Json.Value
     if name == "mcp.tools" then
       local tools, why = AgentMcp.tools(set, server)
       if tools == nil then return nil, why end
       answer = tools
     else
-      local tool = given["tool"]
-      if not (tool is string) then return nil, Failure.new("the call names no tool") end
-      local stated = given["arguments"]
-      local none: {string: Json.Value} = {}
-      local arguments, _ = Json.to_object(if stated == nil then none else stated end)
-      if arguments == nil then return nil, Failure.new("the call's arguments are no object") end
-      local result, why = AgentMcp.call(set, server, tool, arguments)
+      local result, why = AgentMcp.call(set, server, Calls.text(checked!, "tool"), Calls.object(checked!, "arguments") or {})
       if result == nil then return nil, why end
       answer = result
     end

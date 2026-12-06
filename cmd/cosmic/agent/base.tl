@@ -7,6 +7,7 @@ local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
 local Budget = require("cosmic.agent.budget")
+local Calls = require("cosmic.agent.calls")
 local Clock = require("cosmic.clock")
 local Config = require("cosmic.agent.config")
 local Env = require("cosmic.env")
@@ -288,33 +289,22 @@ function Base.accounts_for(r: Run): function(name: string, args: {string: Json.V
     if reply == nil then return nil, tostring(bad) end
     return { status = reply.status, body = reply.body }, ""
   end
-  return function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-    local provider = args["provider"]
-    if not (provider is string) then
-      return nil, Failure.new(name .. ": the call names no provider")
-    end
-    if name == "provider.get" then
-      local path = args["path"]
-      if not (path is string) then
-        return nil, Failure.new("provider.get: the call names no path")
-      end
-      local value, why = Budget.fetch(provider, path, Base.env_of(r), get)
+  return Calls.serve({
+    ["provider.get"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local value, why = Budget.fetch(Calls.text(a, "provider"), Calls.text(a, "path"), Base.env_of(r), get)
       if value == nil then return nil, Failure.new(why) end
       return value
-    end
-    local by: mut {string} = {}
-    for _, v in ipairs(Json.array_of(args["by"]) or {}) do
-      if v is string then by[#by + 1] = v end
-    end
-    local bucket = args["bucket"]
-    local ask: Budget.Ask = { since = Json.integer_of(args["since"]), before = Json.integer_of(args["before"]),
-      by = by, bucket = if bucket is string then bucket else nil end }
-    local reading, why = Budget.read(provider, Base.env_of(r), get, ask)
-    if reading == nil then return nil, Failure.new(why) end
-    local value, bad = Json.to_value(reading)
-    if value == nil then return nil, Failure.new("budget: " .. tostring(bad)) end
-    return value
-  end
+    end,
+    ["budget"] = function(a: Calls.Args): (Json.Value) | (nil, Failure)
+      local ask: Budget.Ask = { since = Json.integer_of(Calls.value(a, "since")),
+        before = Json.integer_of(Calls.value(a, "before")), by = Calls.strings(a, "by"), bucket = Calls.maybe_text(a, "bucket") }
+      local reading, why = Budget.read(Calls.text(a, "provider"), Base.env_of(r), get, ask)
+      if reading == nil then return nil, Failure.new(why) end
+      local value, bad = Json.to_value(reading)
+      if value == nil then return nil, Failure.new("budget: " .. tostring(bad)) end
+      return value
+    end,
+  })
 end
 
 --- Where the signed-in GitHub user's token is kept: the secret of settings.db that [`AgentGithub.user`] reads and
