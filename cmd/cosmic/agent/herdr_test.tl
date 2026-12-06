@@ -392,7 +392,8 @@ local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   local source = Assets.memory({ ["main.js"] = "js", ["sky.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>",
     ["toast.js"] = "js", ["toast.json"] = "{}",
     ["pierre-dark-colorblind.json"] = "{}", ["github-dark-colorblind.json"] = "{}",
-    ["layout.json"] = "{\"dir\": \"@VIEWS@\", \"argv\": [\"@PROGRAM@\"]}" })
+    ["IBMPlexSans-Variable.ttf"] = "ttf", ["IBMPlexMono-Regular.ttf"] = "ttf", ["IBMPlex-OFL.txt"] = "OFL",
+    ["layout.json"] = "{\"dir\": \"@VIEWS@\", \"argv\": [\"@PROGRAM@\"], \"functions\": \"@FUNCTIONS@\"}" })
   local files = assert(Herdr.kit(source, "/home/a \"b\"/v", "cosmic"))
   local layout: Herdr.File? = nil
   for _, f in ipairs(files) do
@@ -403,6 +404,9 @@ local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   assert(decoded["dir"] == "/home/a \"b\"/v", text)
   local argv = Json.array_of(decoded["argv"]) or {}
   assert(argv[1] == "cosmic")
+  -- The line's functions before any chat are cosmic's, /claude among them.
+  local functions = Json.array_of(decoded["functions"]) or {}
+  assert(#functions == #Herdr.FUNCTIONS + 1 and (Json.object_of(functions[#functions]) or {})["call"] == "/claude")
   local missing, why = Herdr.kit(Assets.memory({}), "/v", "cosmic")
   assert(missing == nil and why:find("main.js", 1, true) ~= nil)
 end

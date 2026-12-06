@@ -45,10 +45,9 @@ const CODE_LINES = 30;
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
 const MOST_ROWS = 8;
-// Before any chat, when no view says what the line offers: Herdr.FUNCTIONS and /claude, as a view lists them.
-const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" },
-  { call: "/tabs", act: "tabs", about: "list the tabs of this space" }, { call: "/spaces", act: "spaces", about: "list the spaces" },
-  { call: "/claude", act: "new", argv: ["cosmic", "agent", "bridge"], about: "start a Claude Code chat (bridge mode); the rest of the line is its first prompt" }];
+// Before any chat, where no view says what the line offers and the layout names nothing (a layout copied by hand):
+// starting one is all it can do. The layout carries cosmic's list (Herdr.functions).
+const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" }];
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -93,6 +92,7 @@ export default class Cosmic extends View {
     this.dir = p.dir ?? `${home()}/.local/share/cosmic/agent/herdr`;
     this.perfDir = `${this.dir}-perf`;
     this.argv = Array.isArray(p.argv) ? p.argv : ["cosmic", "agent", "chat", "--new"];
+    this.start = Array.isArray(p.functions) ? p.functions : START;
     this.views = {}; // terminal -> its view, null while none is read
     this.dirs = {}; // machine -> its views folder, as its cosmic says (`cosmic agent herdr wait`)
     this.polling = new Set(); // the machines whose views a long poll follows
@@ -449,9 +449,9 @@ export default class Cosmic extends View {
     if (terminal) cx.spawn(async () => hc(["interrupt", terminal]));
   }
 
-  // The line's functions: the chat's, else START.
+  // The line's functions: the chat's, else the layout's.
   functions(view) {
-    return view?.functions ?? START;
+    return view?.functions ?? this.start;
   }
 
   // What the line does with what was typed: a function's act where it names one, else it is the chat's.

@@ -697,6 +697,25 @@ function Herdr.named(messages: {Json.Value}): string?
   return nil
 end
 
+--- The line's functions as the mod takes them: [`Herdr.FUNCTIONS`], and /claude, which starts bridge mode with
+--- `program`, and the answers to an ask where `asking`.
+function Herdr.functions(program: string, asking?: boolean): Json.Value
+  local out: mut {Json.Value} = {}
+  for _, f in ipairs(Herdr.FUNCTIONS) do
+    out[#out + 1] = { call = f.call, act = f.act, about = f.about }
+  end
+  out[#out + 1] = { call = "/claude", act = "new",
+    about = "start a Claude Code chat (bridge mode); the rest of the line is its first prompt",
+    argv = Json.array({ program, "agent", "bridge" }) }
+  -- While an ask waits, its answers are functions too, so "/" lists them and a picked row never runs another.
+  if asking == true then
+    for _, f in ipairs(ASK_FUNCTIONS) do
+      out[#out + 1] = { call = f.call, act = f.act, about = f.about }
+    end
+  end
+  return Json.array(out)
+end
+
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
 --- state, error, note, ask, context = {target, share, label}, functions, perf, updated, entries, earlier} (the words
 --- streaming in go to the live file instead: [`Herdr.live`]); `title` is `v.title`, else the first prompt's first
@@ -707,21 +726,9 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   local name = v.title or Herdr.named(v.messages)
   local session = v.session
   local title = name or (if session ~= nil then "#" .. tostring(session) else "new" end)
-  local functions: mut {Json.Value} = {}
-  for _, f in ipairs(Herdr.FUNCTIONS) do
-    functions[#functions + 1] = { call = f.call, act = f.act, about = f.about }
-  end
-  functions[#functions + 1] = { call = "/claude", act = "new",
-    about = "start a Claude Code chat (bridge mode); the rest of the line is its first prompt",
-    argv = Json.array({ v.program or "cosmic", "agent", "bridge" }) }
-  -- While an ask waits, its answers are functions too, so "/" lists them and a picked row never runs another.
-  if v.ask ~= nil then
-    for _, f in ipairs(ASK_FUNCTIONS) do
-      functions[#functions + 1] = { call = f.call, act = f.act, about = f.about }
-    end
-  end
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
-    place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
+    place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time,
+    functions = Herdr.functions(v.program or "cosmic", v.ask ~= nil) }
   if perf ~= nil then out["perf"] = perf end
   local model, effort, why = v.model, v.effort, v.error
   if model ~= nil then out["model"] = model end
@@ -1280,6 +1287,10 @@ local KIT <const>: {Herdr.File} = {
   -- The layout names a theme; any herdr theme's colors serve, as the mod draws with theme() names only.
   { text = "pierre-dark-colorblind.json", path = "themes/pierre-dark-colorblind.json" },
   { text = "github-dark-colorblind.json", path = "themes/github-dark-colorblind.json" },
+  -- The mod's type, IBM Plex (SIL OFL 1.1, as published, with its license): herdr loads a mod's fonts/ at start.
+  { text = "IBMPlexSans-Variable.ttf", path = "mods/cosmic/fonts/IBMPlexSans-Variable.ttf" },
+  { text = "IBMPlexMono-Regular.ttf", path = "mods/cosmic/fonts/IBMPlexMono-Regular.ttf" },
+  { text = "IBMPlex-OFL.txt", path = "mods/cosmic/fonts/OFL.txt" },
 }
 
 --- `text` as it goes between a JSON string's quotes.
@@ -1299,6 +1310,8 @@ function Herdr.kit(source: Assets.Source, views: string, program: string): {Herd
     if one.text == "layout.json" then
       text = text:gsub("@VIEWS@", function(): string return in_json(views) end)
       text = text:gsub("@PROGRAM@", function(): string return in_json(program) end)
+      local functions, _ = Json.encode(Herdr.functions(program))
+      text = text:gsub("\"@FUNCTIONS@\"", function(): string return functions or "[]" end)
     end
     out[#out + 1] = { path = one.path, text = text }
   end
