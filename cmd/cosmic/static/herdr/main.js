@@ -2587,6 +2587,8 @@ export default class Cosmic extends View {
     if (live?.holding) rows.push([turn, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
     // Waiting on the model with nothing else moving: cosmic's word, breathing, and the seconds since it began.
     if (!live && v.doing && v.state === "working" && later === 0) rows.push([turn, this.doing(t, v.doing, terminal, cx), "doing"]);
+    // The turn ended, its background jobs run on: the same breathing mark, so the chat does not look done.
+    if (!live && v.background > 0 && v.state !== "working" && later === 0) rows.push([turn, this.background(t, v.background, terminal), "background"]);
     if (v.state === "error" && v.error) rows.push([turn, this.failed(t, v, terminal)]);
     if (v.note) rows.push([turn, this.small(t, v.note)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
@@ -2757,6 +2759,13 @@ export default class Cosmic extends View {
       .child(div().id(`doing${terminal}`).child(div().loop("opacity", { from: 0.5, to: 1, period: 1600 })
         .child(h_flex().gap(6).items_center().child(cstar(14, t.dim)).child(doing.word))))
       .when(!!since, (el) => el.child(div().child(since)));
+  }
+
+  // "2 running in the background": jobs a turn started that still run, breathing as "Thinking" does, with no seconds.
+  background(t, count, terminal) {
+    return h_flex().gap(6).items_center().text_size(12).text_color(t.dim)
+      .child(div().id(`background${terminal}`).child(div().loop("opacity", { from: 0.5, to: 1, period: 1600 })
+        .child(h_flex().gap(6).items_center().child(cstar(14, t.dim)).child(`${count} running in the background`))));
   }
 
   // Entry `e` of `terminal`'s chat, keyed by its id.
