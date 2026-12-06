@@ -81,15 +81,16 @@ end
 
 --- The modules that document themselves whose last dotted name is
 --- `query` (`json` for `cosmic.json`, `util` for a project's
---- `myproj.util`), as their own rows, a project's own ahead of the
---- standard library's. A module
+--- `myproj.util`), as their own rows: a guide of the name first (a
+--- reader starts there), then a project's own ahead of the standard
+--- library's. A module
 --- under `cosmic.internal`, a test module and an example module are
 --- never one, whatever database is read, as in [`Doc.index`], so a bare
 --- name means what a user of a library means by it.
 function Search.modules_ending(db: Sqlite.Handle, query: string): {Entry}?, string
   local rows, trouble = db:rows(
     "SELECT " .. columns .. " FROM docs d WHERE " .. symbols.module_ending_where("d") ..
-      " ORDER BY d.module LIKE 'cosmic.%', d.module, d.id",
+      " ORDER BY d.module NOT LIKE 'doc.guides.%', d.module LIKE 'cosmic.%', d.module, d.id",
     { text(query) })
   if rows == nil then
     return nil, tostring(trouble)

@@ -961,6 +961,17 @@ local function test_a_short_module_name_finds_a_projects_module(dir: string)
       support.nth(found, 2).module == "cosmic.util", tostring(#found))
 end
 
+--- A guide of the name comes ahead of a module of the name: a reader starts there.
+local function test_a_short_name_finds_its_guide_first(dir: string)
+  local db = built(dir, {
+    ["myproj/notes.tl"] = source("--- Notes.", "", "local record Notes", "end", "", "return Notes"),
+    ["doc/guides/notes.md"] = "# notes\n\nA guide.\n",
+  })
+  local found = assert(Doc.lookup(view({ db }), "notes"))
+  assert(#found == 2 and support.nth(found, 1).module == "doc.guides.notes" and
+      support.nth(found, 2).module == "myproj.notes", tostring(#found))
+end
+
 --- A query that is not lowercase-and-bare takes the symbol route: exact
 --- symbols only, and a qualified name is found by its symbol.
 local function test_a_capitalized_name_takes_the_symbol_route(dir: string)
