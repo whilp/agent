@@ -258,6 +258,41 @@ const READER_W = 760;
 const READER_EVERY_MS = 1500;
 const DOC_WAIT = 10000;
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
+// Send-ring glyphs: each set draws send (idle, words typed), steer (a turn running, words typed), stop (a turn
+// running, nothing typed). c is the ring's centre; strokes 1.5 px as the + is.
+const S = 1.5;
+const up = (c) => PathBuilder.stroke(S).move_to(c, c + 5).line_to(c, c - 5).move_to(c - 4, c - 1).line_to(c, c - 5).line_to(c + 4, c - 1).build();
+const square = (c) => PathBuilder.fill().add_polygon([[c - 4, c - 4], [c + 4, c - 4], [c + 4, c + 4], [c - 4, c + 4]], true).build();
+const star4 = (c, r, k) => PathBuilder.fill().add_polygon([[c, c - r], [c + k, c - k], [c + r, c], [c + k, c + k], [c, c + r], [c - k, c + k], [c - r, c], [c - k, c - k]], true).build();
+// The set the ring draws (Will picks among them).
+const GLYPHS = "star";
+const GLYPH_SETS = {
+  arrow: {
+    send: (c) => [up(c)],
+    // Bent: words that join the turn going on.
+    steer: (c) => [PathBuilder.stroke(S).move_to(c - 4, c + 5).line_to(c - 4, c + 1).cubic_bezier_to(c + 4, c - 4, c - 4, c - 3, c - 1, c - 4)
+      .build(), PathBuilder.stroke(S).move_to(c + 1, c - 7).line_to(c + 4, c - 4).line_to(c + 1, c - 1).build()],
+    stop: (c) => [square(c)],
+  },
+  star: {
+    send: (c) => [star4(c, 6, 1.6)],
+    // A small star beside the large one's place: words that join.
+    steer: (c) => [star4(c - 1.5, 4, 1.1), PathBuilder.fill().add_polygon([[c + 4.5, c - 6.5], [c + 5.2, c - 5.2], [c + 6.5, c - 4.5], [c + 5.2, c - 3.8], [c + 4.5, c - 2.5], [c + 3.8, c - 3.8], [c + 2.5, c - 4.5], [c + 3.8, c - 5.2]], true).build()],
+    stop: (c) => [square(c)],
+  },
+  comet: {
+    send: (c) => [up(c)],
+    // A comet: a head and its tail, crossing into the turn.
+    steer: (c) => [PathBuilder.fill().move_to(c + 3, c - 3).arc_to(2.5, 2.5, 0, false, true, c + 3, c + 2).arc_to(2.5, 2.5, 0, false, true, c + 3, c - 3).build(),
+      PathBuilder.stroke(S).move_to(c + 1, c + 1).line_to(c - 5, c + 6).move_to(c + 2, c - 2).line_to(c - 4, c + 1).build()],
+    stop: (c) => [square(c)],
+  },
+  rocket: {
+    send: (c) => [PathBuilder.stroke(2).move_to(c - 5, c + 2).line_to(c, c - 3).line_to(c + 5, c + 2).build()],
+    steer: (c) => [PathBuilder.stroke(2).move_to(c - 5, c + 4).line_to(c, c - 1).line_to(c + 5, c + 4).move_to(c - 5, c - 1).line_to(c, c - 6).line_to(c + 5, c - 1).build()],
+    stop: (c) => [PathBuilder.fill().add_polygon([[c - 4, c - 4], [c - 1, c - 4], [c - 1, c + 4], [c - 4, c + 4]], true).add_polygon([[c + 1, c - 4], [c + 4, c - 4], [c + 4, c + 4], [c + 1, c + 4]], true).build()],
+  },
+};
 const now = () => Date.now();
 
 // A tally of milliseconds: how many, their sum and the most.
@@ -590,9 +625,20 @@ export default class Cosmic extends View {
     return 17;
   }
 
+  // What the send ring is: stop while a turn runs (or is starting) and nothing is typed; steer while one runs and
+  // words are; + (the file picker) with nothing to send; else send.
+  ringKind(v) {
+    const terminal = this.target();
+    const running = this.mode === "chat" && !!v && (v.state === "working" || v.state === "blocked" ||
+      this.pendingFor(terminal, v).length > 0);
+    const nothing = !this.typed.trim() && this.files.length === 0 && this.points.length === 0;
+    if (running) return nothing ? "stop" : "steer";
+    return this.plusing(v) ? "plus" : "send";
+  }
+
   // The send ring is a + (the file picker) while there is nothing to send: no words and no files.
   plusing(v) {
-    // Only a chat takes files: a list shows ↵, as Enter opens its row.
+    // Only a chat takes files: a list shows send, as Enter opens its row.
     return this.mode === "chat" && !v?.ask && !this.typed.trim() && this.files.length === 0 && this.points.length === 0;
   }
 
@@ -2562,10 +2608,11 @@ export default class Cosmic extends View {
               // Under the line, so a click on it is the line's.
               .when(!this.typed, (el) => el.child(div().absolute().top(0).left(0).size_full().flex().items_center()
                 // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
-                .text_color(t.muted).truncate().child(this.overSend && this.plusing(v) ? "Attach files" : this.hint(v))))
+                .text_color(t.muted).truncate().child(!this.overSend ? this.hint(v) : this.plusing(v) ? "Attach files"
+                  : this.ringKind(v) === "stop" ? this.functions(v).find((f) => f.act === "stop")?.about ?? this.hint(v) : this.hint(v))))
               .child(Textarea.new(this.line)))
             .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
-              : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusing(v)))))
+              : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.ringKind(v)))))
         // The lines under the box come last: hidden through the intro, in once the box is in.
         .child(v_flex().id("foot").gap(2).opacity(this.boxHidden(terminal) ? 0 : 1)
           .when(this.fading(terminal), (el) => el.transition("opacity", { duration: 600, delay: 1000, easing: "ease-out" }))
@@ -3103,9 +3150,9 @@ export default class Cosmic extends View {
     }));
   }
 
-  // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns
+  // The send button: its glyph (send, steer, stop or +) inside a ring that fills clockwise with the context's share of its target, and turns
   // the blocked color past it.
-  ring(t, v, plus = false) {
+  ring(t, v, kind = "send") {
     const share = Math.max(0, v?.context?.share ?? 0);
     const c = RING / 2;
     const r = c - STROKE;
@@ -3119,19 +3166,18 @@ export default class Cosmic extends View {
       fill = PathBuilder.stroke(STROKE).move_to(c, STROKE)
         .arc_to(r, r, 0, share > 0.5, true, c + r * Math.sin(angle), c - r * Math.cos(angle)).build();
     }
-    // The return glyph, drawn: fonts without ↵ fall back to a color emoji.
-    // With nothing to send ("swap"), the ring offers the file picker: a plus in place of the return glyph.
-    const glyph = plus ? PathBuilder.stroke(1.5).move_to(c - 5, c).line_to(c + 5, c).move_to(c, c - 5).line_to(c, c + 5).build()
-      : PathBuilder.stroke(1.5).move_to(c + 4, c - 4).line_to(c + 4, c + 1).line_to(c - 4, c + 1)
-        .move_to(c - 1, c - 2).line_to(c - 4, c + 1).line_to(c - 1, c + 4).build();
+    // The glyphs, drawn (fonts lack some, and fall back to color emoji). With nothing to send ("swap"), the ring
+    // offers the file picker: a plus.
+    const glyphs = kind === "plus" ? [PathBuilder.stroke(1.5).move_to(c - 5, c).line_to(c + 5, c).move_to(c, c - 5).line_to(c, c + 5).build()]
+      : GLYPH_SETS[GLYPHS][kind](c);
     return div().id("send").relative().size(RING).flex_none().cursor_pointer()
       // What it does and how full the context is show in the line under the box while it is hovered ([`foot`]).
       .on_hover((over, cx) => { this.overSend = over; cx.notify(); })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => plus ? this.pickFiles(cx) : this.submit(cx))
+      .on_click((_e, cx) => kind === "plus" ? this.pickFiles(cx) : kind === "stop" ? this.interrupt(cx) : this.submit(cx))
       .child(layer(circle, t.input))
       .when(!!fill, (el) => el.child(layer(fill, share >= 1 ? t.blocked : t.accent)))
-      .child(layer(glyph, this.overSend ? t.foreground : t.muted));
+      .children(glyphs.map((glyph) => layer(glyph, this.overSend ? t.foreground : t.muted)));
   }
 
   // The rows above the line, the one Enter and Tab take marked.

@@ -166,9 +166,12 @@ The line takes prompts, cosmic's functions and herdr's commands:
 
 ## attach files
 
-While the line is empty, the send ring shows a + in place of ↵: click
-it to open the system's file picker, and pick one file or several. Once
-you type or attach, it is the send ring again. Files dropped anywhere on the window attach too.
+While the line is empty, the send ring shows a + in place of the send
+star: click it to open the system's file picker, and pick one file or
+several. Once you type or attach, it is the send ring again. While a
+turn runs, the ring is a stop square when the line is empty (click to
+stop, as Esc does) and a star with a spark when you have typed: Enter
+steers the turn. Files dropped anywhere on the window attach too.
 Each shows as a chip in the box, with its size; its × (or Backspace on
 an empty line) takes it back. The next prompt carries them, and a prompt
 of files alone is sent as it is. A function (`/allow`) leaves them for
