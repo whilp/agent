@@ -363,6 +363,16 @@ export default class Cosmic extends View {
       this.seenText = text;
       try { this.seen = { ...(text ? JSON.parse(text) : {}), ...this.seen }; } catch (_e) { /* kept as is */ }
     }).catch(() => {});
+    // Where the person last read each chat (Will): address -> the id of the newest entry they had on screen, kept
+    // beside the views. A chat opened again draws a rule after that entry and starts there ([`log`]).
+    this.readTo = {};
+    this.placeText = null;
+    if (this.dir && !checking()) readTextFile(`${this.dir}/chats.place`).then((text) => {
+      this.placeText = text;
+      try { this.readTo = { ...(text ? JSON.parse(text) : {}), ...this.readTo }; } catch (_e) { /* kept as is */ }
+    }).catch(() => {});
+    this.rule = null; // {terminal, entry}: the place the chat on screen was read to when it opened
+    this.toRule = false; // the next draw shows the rule, not the end
     this.typed = "";
     this.fetched = {}; // machine:path -> where herdr finds a copy here of an image of a chat there; null while asked, "" for none
     this.toFetch = new Set(); // machine:path of the images to fetch at the next draw
@@ -1072,6 +1082,10 @@ export default class Cosmic extends View {
     this.seenKept = now;
     const text = JSON.stringify(this.seen);
     writeTextFile(`${this.dir}/chats.seen`, text, this.seenText).then(() => { this.seenText = text; }).catch(() => {});
+    const places = JSON.stringify(this.readTo);
+    if (places !== this.placeText) {
+      writeTextFile(`${this.dir}/chats.place`, places, this.placeText).then(() => { this.placeText = places; }).catch(() => {});
+    }
   }
 
   // Whether `address` did something since the person last saw it: its last turn ended after, or it works now.
@@ -1580,6 +1594,8 @@ export default class Cosmic extends View {
   // Shows `mode`: "chat", "agents" (of the shown space) or "spaces". The line stays, and in a list filters it.
   show(mode, cx) {
     if (this.shell) this.shellOff(cx);
+    // Leaving the chat for a list: coming back opens it anew (its rule, its window), as another chat would.
+    if (mode !== "chat") this.shown = {};
     this.mode = mode;
     this.at = Math.max(0, mode === "chat" ? 0 : this.listRows().findIndex((r) => r.active));
     this.line.focus();
@@ -2157,9 +2173,22 @@ export default class Cosmic extends View {
   log(t, v, terminal, cx) {
     // [block, element]: hovering a block (a prompt, a reply) shows its own line of time and Copy, nothing else's.
     const rows = [];
-    // Another chat starts again from its newest entries.
-    if (this.shown.terminal !== terminal) { this.tail = LOG_TAIL; this.skip = 0; }
+    // Another chat starts again from its newest entries, and from where the person last read it (Will): the rule.
+    if (this.shown.terminal !== terminal) {
+      this.tail = LOG_TAIL;
+      this.skip = 0;
+      this.rule = this.readTo[terminal] ? { terminal, entry: this.readTo[terminal] } : null;
+      this.toRule = !!this.rule;
+    }
     const w = this.windowed(terminal, v);
+    // The newest entry on screen is where the person has read to (only with the newest entries drawn).
+    const newest = w.all[w.all.length - 1];
+    if (newest && w.all.length === w.to) this.readTo[terminal] = newest.id;
+    // The rule, after the entry read to, where newer entries follow it in the window.
+    const ruleAfter = this.rule?.terminal === terminal && newest && this.rule.entry !== newest.id &&
+      w.drawn.some((e) => e.id === this.rule.entry) ? this.rule.entry : null;
+    // Only a rule drawn is somewhere to start; else the chat starts at its end.
+    if (this.toRule && !ruleAfter) this.toRule = false;
     // A window not full while pages wait (a chat shown anew, its view short since its last page): read the next.
     if (w.from === 0 && w.next && w.drawn.length < this.tail && !this.paging && !this.unreadable.has(`${terminal}:${w.next.file}`)) {
       this.paging = true;
@@ -2187,6 +2216,7 @@ export default class Cosmic extends View {
       if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${key}`), `s:${key}`, e.id]);
       rows.push([block, this.entry(t, e, terminal), `e:${key}`, e.id]);
       if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`), `x:${e.id}`, e.id]);
+      if (e.id === ruleAfter) rows.push([null, this.readRule(t), `rule:${terminal}`, "rule"]);
     }
     const turn = null;
     const later = w.all.length - w.to;
@@ -2230,6 +2260,20 @@ export default class Cosmic extends View {
         for (const wait of [120, 280]) { await cx.sleep(wait); this.scroll.scroll_to_item(mark); cx.notify(); }
       });
     }
+    // A chat opened again starts with its rule at the top (Will), and does not follow until the end is reached.
+    if (this.toRule) {
+      this.toRule = false;
+      const at = rows.findIndex((row) => row[3] === "rule");
+      if (at >= 0) {
+        this.end = false;
+        this.following = false;
+        // A reveal scrolls the least it can: from the end, revealing the rule brings it to the top edge.
+        this.scroll.scroll_to_item(children.length - 1);
+        cx.spawn(async (cx) => {
+          for (const wait of [60, 200]) { await cx.sleep(wait); this.scroll.scroll_to_item(at); cx.notify(); }
+        });
+      }
+    }
     if (this.grown !== null) {
       // The window moved: the entry drawn at its edge shows again (above, rows came in over it; below, after it).
       const at = rows.findIndex((row) => row[3] === this.grown);
@@ -2251,6 +2295,12 @@ export default class Cosmic extends View {
       .items_center().px(this.side()).pt(SHADE).pb(SHADE).gap(16).children(children);
   }
 
+  // The line where the person last stopped reading (Will): what follows is new to them.
+  readRule(t) {
+    return h_flex().gap(8).items_center().text_size(12).text_color(t.accent)
+      .child(div().child("new")).child(div().flex_1().h(1).bg(t.accent));
+  }
+
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
   // its end. The last child is an empty mark, so revealing it shows the end of a row taller than the log.
   follow_tail(terminal, v, live) {
@@ -2261,6 +2311,8 @@ export default class Cosmic extends View {
     if (was.terminal === seen.terminal && was.seq === seen.seq && was.live === seen.live) return;
     // An ask grows the line's box, so the log shrinks under it: show the end, the run it asks about.
     // Following holds from a scroll to the end until the person scrolls up: a size read here can be a frame old.
+    // A chat opened again at its rule ([`log`]) starts there, not at its end.
+    if (was.terminal !== terminal && this.toRule) { this.following = false; return; }
     if (was.terminal !== terminal || this.following || (seen.ask && seen.ask !== was.ask)) this.toEnd();
     // The person reads above: a quiet mark says new words wait below (newBelow).
     else this.unseen = true;
