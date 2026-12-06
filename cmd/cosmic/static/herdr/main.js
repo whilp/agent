@@ -86,6 +86,18 @@ const asked_words = (summary) => {
   const m = /^(.*?)\s((?:~|\.{0,2})\/\S.*)$/.exec(summary);
   return m ? [[m[1], false], [m[2], true]].filter(([w]) => w) : [[summary, false]];
 };
+// The first MOST_ROWS of `rows`, the rest counted in `more`.
+const capped = (rows) => {
+  const shown = rows.slice(0, MOST_ROWS);
+  shown.more = rows.length - shown.length;
+  return shown;
+};
+// What a command does, in its first clause, cut near 50 characters at a word.
+const clause = (about) => {
+  const first = String(about ?? "").split(/(?<=[.;:])\s|\s[(—-]\s?/)[0].replace(/[.;:]$/, "");
+  if (first.length <= 52) return first;
+  return first.slice(0, 50).replace(/\s+\S*$/, "") + "…";
+};
 const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);
 
 const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%")
@@ -801,17 +813,20 @@ export default class Cosmic extends View {
     const fn = this.functions(view).find((f) => f.call === word);
     if (fn && (fn.act === "theme" || fn.act === "run") && typed.includes(" ")) {
       const words = more.join(" ").toLowerCase();
-      return this.picks(fn.act).filter((r) => !words || r.call.toLowerCase().includes(words) ||
-        r.about.toLowerCase().includes(words)).slice(0, MOST_ROWS);
+      return capped(this.picks(fn.act).filter((r) => !words || r.call.toLowerCase().includes(words) ||
+        r.about.toLowerCase().includes(words)));
     }
     if (more.length > 0 && more.some((w) => w)) return [];
     const q = word.slice(1).toLowerCase();
-    const own = this.functions(view).filter((f) => f.call.slice(1).startsWith(q));
+    // Only what can be done now: /stop while a turn runs.
+    const busy = view?.state === "working" || view?.state === "blocked" || !!view?.ask;
+    const own = this.functions(view).filter((f) => f.call.slice(1).startsWith(q) && (f.act !== "stop" || busy));
+    // herdr's commands by a part of their name, or by a word of what they do that starts with 4 letters or more typed.
     const theirs = q.length === 0 ? [] : commands()
       .filter((c) => c.name.startsWith(q) || c.name.split(".").some((part) => part.startsWith(q)) ||
-        (q.length > 2 && c.about.toLowerCase().includes(q)))
-      .map((c) => ({ call: `/${c.name}`, about: c.about.split(/(?<=\.)\s/)[0], herdr: c }));
-    return [...own, ...theirs].slice(0, MOST_ROWS);
+        (q.length >= 4 && c.about.toLowerCase().split(/[^a-z0-9]+/).some((w) => w.startsWith(q))))
+      .map((c, i) => ({ call: `/${c.name}`, about: clause(c.about), herdr: c, divider: i === 0 && own.length > 0 }));
+    return capped([...own, ...theirs]);
   }
 
   // What /theme and /run pick from, as rows {call, about, act, pick, value}: herdr's themes, the current one marked; the
@@ -819,14 +834,17 @@ export default class Cosmic extends View {
   picks(act) {
     if (act === "theme") {
       const now = settings()?.theme;
-      return themes().map((th) => ({ call: `/theme ${th.name}`, act, pick: true, value: th.name,
-        about: `${th.light ? "light" : "dark"}${th.name === now ? " / in use" : ""}` }));
+      // herdr shows the theme of the system's lightness: one of the other lightness says when it would show.
+      const dark = settings()?.appearance !== "light";
+      return themes().map((th) => ({ call: `/theme ${th.name}`, label: th.name, act, pick: true, value: th.name, current: th.name === now,
+        about: [th.light ? "light" : "dark", th.name === now ? "in use" : "",
+          th.light === dark ? `shows while the system is ${th.light ? "light" : "dark"}` : ""].filter(Boolean).join(" / ") }));
     }
     if (!this.known) {
       this.known = [];
       knownAgents().then((list) => { this.known = list; this.later?.(0); }).catch(() => { this.known = null; });
     }
-    return [...this.known].sort((a, b) => Number(b.installed) - Number(a.installed)).map((p) => ({ call: `/run ${slug(p.name)}`, act, pick: true, value: p.run,
+    return [...this.known].sort((a, b) => Number(b.installed) - Number(a.installed)).map((p) => ({ call: `/run ${slug(p.name)}`, label: slug(p.name), act, pick: true, value: p.run,
       about: `${p.name}${p.installed ? "" : " / not installed"}` }));
   }
 
@@ -896,6 +914,11 @@ export default class Cosmic extends View {
     }
     this.nameTabs();
     const rows = this.rows(view);
+    // New rows start on the first, or on the one in use (the theme now).
+    if (this.typed !== this.pickedFor) {
+      this.pickedFor = this.typed;
+      this.pick = Math.max(0, rows.findIndex((r) => r.current));
+    }
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));
     const share = this.sky ?? view?.context?.share ?? 0;
     const tree = div().id("root").relative().size_full().bg(t.canvas).font_family(SANS).text_color(t.foreground)
@@ -1484,12 +1507,19 @@ export default class Cosmic extends View {
   // The rows above the line, the one Enter and Tab take marked.
   picker(t, rows) {
     if (rows.length === 0) return div();
-    return v_flex().gap(2).children(rows.map((row, i) => h_flex().id(`row-${row.call}`).mx(-PAD).px(PAD).py(4).gap(12).rounded(RADIUS)
+    return v_flex().gap(2).children(rows.flatMap((row, i) => [
+      // herdr's own commands follow cosmic's under a rule that names them.
+      ...(row.divider ? [h_flex().gap(8).items_center().pt(4).text_size(12).text_color(t.dim)
+        .child(div().child("herdr")).child(div().flex_1().h(1).bg(t.input))] : []),
+      h_flex().id(`row-${row.call}`).mx(-PAD).px(PAD).py(4).gap(12).rounded(RADIUS)
       .items_center().text_size(14).when(i === this.pick, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.take(row, cx))
-      .child(div().min_w(88).font_family(MONO).child(row.call))
+      // A pick shows its name alone: the line above says what it picks for.
+      .child(div().min_w(88).font_family(MONO).child(row.label ?? row.call))
       .child(div().flex_1().text_color(t.muted).truncate().child(row.about ?? ""))
-      .when(!!row.status, (el) => el.child(div().text_size(12).text_color(t[row.status] ?? t.dim).child(row.status)))));
+      .when(!!row.status, (el) => el.child(div().text_size(12).text_color(t[row.status] ?? t.dim).child(row.status)))]))
+      .when(rows.more > 0, (el) => el.child(div().pt(2).text_size(12).text_color(t.dim)
+        .child(`${rows.more} more: keep typing`)));
   }
 
   // The spaces, or the tabs of the shown space, in the column: one row each, its status at the right.
