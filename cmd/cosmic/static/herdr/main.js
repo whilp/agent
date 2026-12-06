@@ -41,6 +41,11 @@ const RULE = 16;
 const ASK_LINES = 6;
 // How long a notification shows in place of the line under the input box, unless it says.
 const TOAST_MS = 6000;
+// How long a prompt sent shows, once hc has typed it, before any view does (the chat may take it as a function and
+// show none).
+const PENDING_MS = 15000;
+// How long a chat started keeps the log on its first prompt, until its own view shows.
+const STARTING_MS = 4000;
 // The height of the line under the input box, which a notification's bar stands in for.
 const FOOT_LINE = 18;
 const SANS = "IBM Plex Sans";
@@ -152,6 +157,8 @@ const clause = (about) => {
   if (first.length <= 52) return first;
   return first.slice(0, 50).replace(/\s+\S*$/, "") + "…";
 };
+// Whether prompt `p`, sent, still shows: until PENDING_MS after hc gave it to the terminal.
+const fresh = (p) => p.sent === null || Date.now() - p.sent < PENDING_MS;
 const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);
 
 const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%")
@@ -234,6 +241,9 @@ export default class Cosmic extends View {
     this.editors = new Map(); // key -> { text, state }: the code views, made outside render and freed when gone
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
     this.seqs = {}; // terminal -> the perf.seq of the view last read
+    // Prompts sent that no view shows yet, drawn at once at the log's end ({terminal, text, at}; terminal null: the
+    // first prompt of a chat starting), so Enter shows its words before hc and the chat answer.
+    this.pending = [];
     this.lives = {}; // terminal -> the words streaming in (its .live.json), null when none
     this.liveTexts = {}; // terminal -> the live text last parsed
     this.renamed = {}; // tab id -> the name last asked for (nameTabs)
@@ -699,6 +709,7 @@ export default class Cosmic extends View {
       // The pages first, so the log never draws the view without the turns it just moved to one.
       await this.catchUp(terminal, view);
       this.views[terminal] = view;
+      this.shownPending(terminal, view);
       if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
       this.keepEditors(terminal, view);
       // Lag only for a view newer than the last one read: a reread of an old file is not lag.
@@ -823,9 +834,16 @@ export default class Cosmic extends View {
     const points = sent !== text ? this.points : [];
     if (points.length > 0) { this.points = []; this.marking = null; }
     // What the person sends, they want to see answered: the log goes to its end, wherever they had scrolled.
-    if (!text.startsWith("/")) this.toEnd();
+    const shown = text.startsWith("/") ? null : this.pend(terminal, text);
+    if (shown) { this.toEnd(); cx.notify(); }
     const r = await hc(["send", "--force", terminal, sent]);
+    if (shown) shown.sent = Date.now();
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
+    if (r.code !== 0 && shown) {
+      // It never went: its words come back to the line, where nothing else was typed meanwhile.
+      this.pending = this.pending.filter((p) => p !== shown);
+      if (!this.typed) this.setLine(text.replace(/\n$/, ""));
+    }
     if (r.code !== 0 && files.length > 0) this.files = [...files, ...this.files];
     if (r.code !== 0 && points.length > 0) this.renumber([...points, ...this.points]);
     cx.notify();
@@ -957,12 +975,65 @@ export default class Cosmic extends View {
     // A space given a folder (/folder) starts its new chats there; else herdr starts them where the focused one is.
     const folder = this.folders[spaces().find((sp) => sp.active)?.id ?? ""];
     run(focused()?.space ? "tab.new" : "space.new", { argv: using, ...(task ? { task } : {}), ...(folder ? { folder } : {}) });
+    const first = task && !task.startsWith("/") ? this.pend(null, task) : null;
+    if (first) {
+      // Until the new chat shows, the log shows the prompt alone, not the chat it was started from; herdr's watch
+      // can take half a second to name a new file, so its first view is read as soon as it is there.
+      const from = this.target();
+      // herdr may show another of the chats there were while it makes the tab: none of them is the new one.
+      this.startedFrom = { from, at: first.at, had: new Set(this.chats().map((a) => a.address)) };
+      cx.spawn(async (cx) => {
+        for (let i = 0; i < STARTING_MS / 100; i++) {
+          await cx.sleep(100);
+          const t = this.target();
+          if (!t || t === from || this.startedFrom?.had.has(t)) continue;
+          if (!this.views[t]?.entries?.length) { await this.load(t); cx.notify(); }
+          if (this.views[t]?.entries?.length) break;
+        }
+        this.startedFrom = null;
+        cx.notify();
+      });
+    }
     // The empty chat it was started from closes once the new one is up.
     if (closing) cx.spawn(async (cx) => { await cx.sleep(600); run("tab.close", { id: closing, confirmed: true }); });
     this.note = "";
     this.toEnd();
     this.refocus(cx);
     cx.notify();
+  }
+
+  // Keeps `text`, just sent to `terminal` (null: a chat starting), to draw until a view shows it.
+  pend(terminal, text) {
+    const words = text.replace(/^\[(attach|point) [^\n]*\n/gm, "").trim();
+    if (!words) return null;
+    // `sent`: when hc gave it to the terminal (a chat starting: at once); hc waits while the chat reads nothing.
+    const p = { terminal, text: words, at: Date.now(), sent: terminal === null ? Date.now() : null };
+    this.pending.push(p);
+    return p;
+  }
+
+  // Drops the prompts sent that `view` of `terminal` now shows (taken or waiting), by their words.
+  shownPending(terminal, view) {
+    if (this.pending.length === 0 || !view) return;
+    const said = new Set((view.entries ?? []).filter((e) => e.kind === "you")
+      .map((e) => (e.parts ?? []).map((part) => part.text ?? "").join("").trim()));
+    this.pending = this.pending.filter((p) => !((p.terminal === terminal || p.terminal === null) && said.has(p.text)) &&
+      fresh(p));
+  }
+
+  // The prompts sent to `terminal` that its view `v` does not show yet; a chat starting shows its own where it has none.
+  pendingFor(terminal, v) {
+    const blank = !(v?.entries ?? []).some((e) => e.kind === "you");
+    // Never for long: a prompt the chat took but shows otherwise (a function it reads) goes after PENDING_MS.
+    return this.pending.filter((p) => fresh(p) && (p.terminal === terminal || (p.terminal === null && blank)));
+  }
+
+  // Whether a chat starts while `terminal`, one of the chats there were, shows, with its first prompt sent: the log
+  // shows that prompt alone.
+  starting(terminal) {
+    const s = this.startedFrom;
+    return !!s && (s.from === terminal || s.had.has(terminal)) && Date.now() - s.at < STARTING_MS &&
+      this.pending.some((p) => p.terminal === null && p.at >= s.at);
   }
 
   // Shows the log's end at the next draw, and drops the mark that new words wait below.
@@ -1806,7 +1877,10 @@ export default class Cosmic extends View {
           // Through the intro the chat waits unseen, and fades in with the box.
           .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.boxHidden(terminal) ? 0 : 1)
             .when(this.fading(terminal), (el) => el.transition("opacity", { duration: WORD_DRIFT, easing: "ease-out" }))
-            .child(shell ? div() : this.mode !== "chat" ? this.list(t, cx) : view && !view.empty ? this.log(t, view, terminal, cx) : this.empty(t, view, cx)))
+            .child(shell ? div() : this.mode !== "chat" ? this.list(t, cx) : this.starting(terminal) ? this.log(t, { entries: [], state: "idle" }, "starting", cx)
+              : view && !view.empty ? this.log(t, view, terminal, cx)
+              : this.pendingFor(terminal, view).length > 0 ? this.log(t, view ?? { entries: [], state: "idle" }, terminal, cx)
+              : this.empty(t, view, cx)))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar. The
           // shell has none: nothing scrolls under them, and they would darken its box (Will).
           .when(!shell, (el) => el.child(this.edge(t, "top")).child(this.edge(t, "bottom")))
@@ -1898,10 +1972,19 @@ export default class Cosmic extends View {
     }
     // The newest words show only with the newest entries.
     if (later > 0) v = { ...v, state: v.state === "working" ? "idle" : v.state, error: null, note: null };
+    // Sent, not yet in the view: the words at once, dim, their rule dashed as a prompt waiting is.
+    if (later === 0) {
+      for (const [i, p] of this.pendingFor(terminal, v).entries()) {
+        rows.push([null, div().opacity(0.6).child(this.entry(t, { kind: "you", id: `pending${i}`, waiting: true,
+          parts: [{ kind: "text", text: p.text }] }, terminal)), `p:${i}`]);
+      }
+    }
     // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
     const live = this.live(terminal, v);
     if (live?.parts?.length) rows.push([turn, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
     if (live?.holding) rows.push([turn, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
+    // Waiting on the model with nothing else moving: cosmic's word, breathing, and the seconds since it began.
+    if (!live && v.doing && v.state === "working" && later === 0) rows.push([turn, this.doing(t, v.doing, terminal, cx), "doing"]);
     if (v.state === "error" && v.error) rows.push([turn, this.failed(t, v, terminal)]);
     if (v.note) rows.push([turn, this.small(t, v.note)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
@@ -2012,6 +2095,23 @@ export default class Cosmic extends View {
 
   small(t, text) {
     return div().text_size(12).text_color(t.dim).child(text);
+  }
+
+  // "Thinking 4s": what the turn does while nothing else moves, breathing as "Running actions" does; the seconds
+  // count up, so the draw comes again each second while it shows.
+  doing(t, doing, terminal, cx) {
+    const seconds = Math.max(0, Math.floor(Date.now() / 1000) - (doing.at ?? 0));
+    const since = seconds < 1 ? "" : seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    if (!this.ticking) {
+      this.ticking = true;
+      cx.spawn(async (cx) => {
+        do { await cx.sleep(1000); cx.notify(); } while (!this.closed && this.views[this.target()]?.doing && this.mode === "chat");
+        this.ticking = false;
+      });
+    }
+    return h_flex().gap(6).text_size(12).text_color(t.dim)
+      .child(div().id(`doing${terminal}`).child(div().loop("opacity", { from: 0.5, to: 1, period: 1600 }).child(doing.word)))
+      .when(!!since, (el) => el.child(div().child(since)));
   }
 
   // Entry `e` of `terminal`'s chat, keyed by its id.

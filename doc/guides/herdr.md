@@ -101,6 +101,10 @@ focused space (a new space when there is none). From a shell in a herdr terminal
 The line takes prompts, cosmic's functions and herdr's commands:
 
 - A prompt goes to the chat. A prompt sent while the model works steers it.
+  It shows in the log at once, dim with a dashed rule, until the chat has
+  it; a dashed rule says it waits for the turn to take it, a plain one
+  that the turn took it. While the turn waits on the model, "Thinking"
+  breathes at the log's end with the seconds so far.
   Typing anywhere in the window types into the line. The empty line says
   what Enter does there: message cosmic (or Claude Code), filter a list,
   or answer what waits.
