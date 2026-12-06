@@ -2755,14 +2755,14 @@ export default class Cosmic extends View {
     if (data && doc.data && doc.data.mtime === data.mtime && doc.data.text === data.text) return;
     if (!data && doc.data) return; // a failed read again keeps what shows
     this.doc = { path, data, error, loading: false };
-    if (data) this.follow(path, data.text);
+    if (data) this.followWords(path, data.text);
     if (data && data.kind !== "markdown") this.editor(`doc:${path}`, data.kind === "code" ? data.lang : null, data.text);
     cx.notify();
   }
 
   // The next prompt's comments on the file at `path`, moved to where `text` (it changed) now holds their words, so
   // their paint follows them; cosmic finds the words again too, so one whose words went stays as it was.
-  follow(path, text) {
+  followWords(path, text) {
     this.points = this.points.map((pt) => {
       if (pt.kind !== "text" || pt.file.path !== path || text.slice(pt.from, pt.to) === pt.words) return pt;
       const from = text.indexOf(pt.words);
