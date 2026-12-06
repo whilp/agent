@@ -226,7 +226,15 @@ local function loop(s: Types.Session): boolean, string
     spend(spent, request)
     if reply == nil then
       local _, _ = keep_request(s, request)
-      if stopped(s) then return stop(s) end
+      if stopped(s) then
+        -- The words the person saw before the stop stay, the model's reply as far as it went.
+        local cut = s.cut
+        s.cut = nil
+        if cut ~= nil and not cut:match("^%s*$") then
+          local _, _ = add(s, { role = "assistant", content = Json.array({ { type = "text", text = cut } }) })
+        end
+        return stop(s)
+      end
       return false, why
     end
     local reply_content, _ = Json.to_array(reply["content"])
@@ -568,7 +576,7 @@ function Loop.new(options: Types.Options): Types.Session
     terminals = options.terminals,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
-    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
+    on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil, cut = nil,
     sent_ns = nil, budget = options.budget,
   }
   return agent

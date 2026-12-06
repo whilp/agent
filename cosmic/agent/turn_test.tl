@@ -2,6 +2,7 @@
 --- whole, and the user's stop and steer. The tool is the tests' own ([`agent_fixture.SAY`]).
 
 local Agent = require("cosmic.agent")
+local Clock = require("cosmic.clock")
 local agent_fixture = require("build.agent_fixture")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
@@ -69,6 +70,24 @@ local function test_a_stop_ends_the_reply_as_it_streams()
   local ok, why = s:prompt("go")
   assert(not ok and why == "stopped by the user" and #a.sent == 1, why)
   assert(s.stopped)
+end
+
+local function test_a_stop_keeps_the_words_streamed()
+  local s, _ = kept({ text_reply("hello world") })
+  -- The stop comes after the first words: the stream asks again once 100 ms pass.
+  local heard = false
+  s.on = function(e: Agent.Event)
+    if e.kind == "delta" and not heard then
+      heard = true
+      local _, _ = Clock.sleep(Clock.ms(120))
+    end
+  end
+  s.stopping = function(): boolean return heard end
+  local ok, why = s:prompt("go")
+  assert(not ok and why == "stopped by the user", why)
+  local last = assert(Json.encode(s.messages[#s.messages]!))
+  assert(last:find('"role":"assistant"', 1, true) ~= nil and last:find('"he"', 1, true) ~= nil, last)
+  assert(s.cut == nil)
 end
 
 local function test_the_user_stops_and_steers_a_turn()

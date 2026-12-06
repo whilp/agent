@@ -390,12 +390,19 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
   -- A stop the user asks for (s.stopping: Ctrl-C, or the chat's /stop) ends the stream where it is, not when the
   -- reply is whole; asked at most every STOP_EVERY, as asking reads the terminal.
   local asked_at = 0
+  -- The words so far, kept for a stop: what the person saw stays the model's reply.
+  local words_so_far: mut {string} = {}
+  local stopped_here = false
+  s.cut = nil
   local function read(): string?, string
     local stopping = s.stopping
     local now = Clock.monotonic_ns()
     if stopping ~= nil and now - asked_at >= STOP_EVERY then
       asked_at = now
-      if stopping() then return nil, "stopped by the user" end
+      if stopping() then
+        stopped_here = true
+        return nil, "stopped by the user"
+      end
     end
     local chunk, read_why = got.read()
     if chunk == nil then return nil, read_why end
@@ -406,12 +413,14 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
     local words = piece.text
     if words ~= nil and words ~= "" then
+      words_so_far[#words_so_far + 1] = words
       Request.tell(s, { kind = "delta", text = words, index = piece.index })
     end
   end)
   got.close()
   if reply == nil then
     r.reply = table.concat(raw)
+    if stopped_here and #words_so_far > 0 then s.cut = table.concat(words_so_far) end
     return failed(stream_why)
   end
   local assembled, _ = Json.encode(reply)

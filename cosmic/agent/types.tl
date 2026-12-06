@@ -409,6 +409,10 @@ local record Types
     --- cache diagnosis; nil until one came, or was read from where it is
     --- kept; "" where the API refused the one named, so none is named.
     mut last_reply?: string
+    --- The words of the last reply, where the user stopped it as it
+    --- streamed: what was shown is kept as the model's reply. Nil where no
+    --- stop cut one short.
+    mut cut?: string
     --- When the last request was sent ([`Clock.now_ns`]), one of `warm`'s
     --- too, where it came back whole and did not compact: the cache keeps
     --- what it read or wrote 5 minutes from then. Nil where none was, or
