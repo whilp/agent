@@ -242,13 +242,26 @@ local function herdr_attach(r: Run, paths: {string}): integer
   return Base.OK
 end
 
+--- `cosmic agent herdr folder PATH`: for the mod's /folder and /space NAME PATH. Prints [`HerdrView.folder`]:
+--- where the folder is, or why it is none.
+local function herdr_folder(r: Run, path: string): integer
+  local home = r.io.env("HOME") or "/"
+  local text, _ = Json.encode(HerdrView.folder(path, home, function(p: string): boolean
+    local st = Fs.status(p)
+    return st ~= nil and st.is_dir
+  end))
+  r.io.out(text or "{}")
+  return Base.OK
+end
+
 local function herdr(r: Run, got: Flags.Parsed): integer
   if #got.words == 1 and got.words[1] == "wait" then return herdr_wait(r, got) end
+  if #got.words > 1 and got.words[1] == "folder" then return herdr_folder(r, table.concat(got.words, " ", 2)) end
   if #got.words > 1 and got.words[1] == "attach" then
     return herdr_attach(r, { table.unpack(got.words, 2) })
   end
   if #got.words > 0 then
-    r.complain("herdr: takes no words but wait and attach; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
+    r.complain("herdr: takes no words but wait, attach and folder; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
     return REFUSED
   end
   return herdr_install(r, false)

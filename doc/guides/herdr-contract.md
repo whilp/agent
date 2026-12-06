@@ -40,10 +40,12 @@ added here first, or the doctest fails.
 - **The live file** (`live`): the model's words streaming in, at most
   every 150 ms, beside the view. The mod shows it only while its `seq` is
   above the view's `perf.seq`. An empty file is no stream.
-- **The commands** (`wait`, `attach`): `cosmic agent herdr wait` follows
-  the views on another machine, which the mod cannot watch;
+- **The commands** (`wait`, `attach`, `folder`): `cosmic agent herdr wait`
+  follows the views on another machine, which the mod cannot watch;
   `cosmic agent herdr attach` copies a file the person attaches to where
-  a sandboxed chat can read it. Each prints one JSON object.
+  a sandboxed chat can read it; `cosmic agent herdr folder` says where a
+  folder the person names is, for a space's new chats. Each prints one
+  JSON object.
 - **The toast** (`toast`): what the toast mod passes the cosmic mod
   through `shared("cosmic.toast")`.
 - **The kit's version**: [`Herdr.KIT_VERSION`], kept in
@@ -137,7 +139,7 @@ person had typed it.
       "minItems": 1
     },
     "function": {
-      "description": "One of the line's functions. act says what the mod does: new (start a chat with argv, the rest of the line its first prompt), help (the same, with first where the line has no more), go, agents, spaces, space, stop, run, rename, close, theme, zoom, settings (the mod's own, with herdr's commands), send (type the line into the chat).",
+      "description": "One of the line's functions. act says what the mod does: new (start a chat with argv, the rest of the line its first prompt), help (the same, with first where the line has no more), go, agents, spaces, space, folder, stop, run, rename, close, theme, zoom, settings (the mod's own, with herdr's commands), send (type the line into the chat).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -158,6 +160,7 @@ person had typed it.
             "agents",
             "spaces",
             "space",
+            "folder",
             "stop",
             "send",
             "run",
@@ -816,6 +819,20 @@ person had typed it.
         }
       }
     },
+    "folder": {
+      "description": "`cosmic agent herdr folder PATH`: the folder a space's new chats start in, as an absolute path (~ is home, a relative path is under home), or why it is none.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
     "toast": {
       "description": "shared(\"cosmic.toast\"), which the cosmic-toast mod sets from herdr's notification and the cosmic mod shows in the line under the input box.",
       "type": "object",
@@ -1181,6 +1198,14 @@ A toast:
 }
 ```
 
+What `cosmic agent herdr folder ~/src/api` prints:
+
+```teal file=contract/08-folder.json
+{
+  "folder": "/home/me/src/api"
+}
+```
+
 ## checking it
 
 Each example above is a file named after its part. This compiles the
@@ -1308,6 +1333,13 @@ end)
 holds("attach", attached, "attach")
 local first = assert(Json.object_of(assert(Json.array_of(attached["files"]))[1]))
 assert(first["width"] == 1280 and first["asset"] == "cosmic-files/1-1/shot.png")
+local function dirs(path: string): boolean return path == "/home/me/src/api" end
+local api = HerdrView.folder("~/src/api", "/home/me", dirs)
+holds("folder", api, "folder")
+assert(api["folder"] == "/home/me/src/api" and HerdrView.folder("src/api/", "/home/me", dirs)["folder"] == "/home/me/src/api")
+local none = HerdrView.folder("/nope", "/home/me", dirs)
+holds("folder", none, "folder")
+assert(none["error"] == "no folder /nope")
 print("commands")
 ```
 
@@ -1319,6 +1351,7 @@ print("commands")
 05-wait.json
 06-attach.json
 07-toast.json
+08-folder.json
 chat views
 bridge views
 layout

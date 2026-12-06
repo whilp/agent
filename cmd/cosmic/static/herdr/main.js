@@ -178,6 +178,13 @@ export default class Cosmic extends View {
     this.overFold = null; // the run line under the pointer, whose start time and Copy show
     this.shown = {};
     this.note = this.dir ? "" : "this layout names no views folder: run cosmic agent herdr to install it";
+    this.okNote = null; // a note that tells what was done (drawn dim), not what went wrong
+    this.folders = {}; // space id -> the folder its new chats start in (/folder), kept beside the views
+    this.foldersText = null;
+    if (this.dir && !checking()) readTextFile(`${this.dir}/spaces.folders`).then((text) => {
+      this.foldersText = text;
+      try { this.folders = text ? JSON.parse(text) : {}; } catch (_e) { this.folders = {}; }
+    }).catch(() => {});
     this.typed = "";
     this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
     this.popped = null; // the image shown over the chat (a chip clicked): {path, width, height}
@@ -190,7 +197,13 @@ export default class Cosmic extends View {
     this.scroll = ScrollHandle.new();
     // The line draws its own placeholder ([`hint`]), which says what Enter does here.
     this.line = InputState.new({ placeholder: "" });
-    this.line.on("change", (_e, cx) => { this.typed = this.line.value(); cx.notify(); });
+    this.line.on("change", (_e, cx) => {
+      const value = this.line.value();
+      // A note answers what was last done: typing something else ends it (Will: it stayed).
+      if (value !== this.typed && this.dir) this.note = "";
+      this.typed = value;
+      cx.notify();
+    });
     this.line.on("submit", (_e, cx) => this.submit(cx));
     // Typing anywhere in the pane types in the line: a click elsewhere leaves the keys with the root, which hands
     // the first printable key to the line. The root's handler also sees the keys the line takes (they bubble up),
@@ -219,6 +232,11 @@ export default class Cosmic extends View {
     cx.spawn(async (cx) => this.follow(cx));
     // Draws again `ms` from now (a notification's end).
     this.later = (ms) => cx.spawn(async (cx) => { await cx.sleep(ms); cx.notify(); });
+    // A note goes after TOAST_MS, as a toast does, unless another took its place (the layout's own trouble stays).
+    this.expire = (note) => cx.spawn(async (cx) => {
+      await cx.sleep(TOAST_MS);
+      if (this.note === note && this.dir) { this.note = ""; cx.notify(); }
+    });
     // herdr's palette and picker keys, in the cosmic layout (keys.json "layout:cosmic"), open the line instead.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -646,6 +664,30 @@ export default class Cosmic extends View {
     this.refocus(cx);
   }
 
+  // Asks cosmic where folder `path` is (on the space's machine), then calls `then` with it; else says why not.
+  folderOf(path, cx, then) {
+    const on = spaces().find((sp) => sp.active)?.machine ?? null;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(this.argv[0], ["agent", "herdr", "folder", path], { on });
+        const out = JSON.parse(r.stdout || "{}");
+        if (out.folder) then(out.folder);
+        else this.note = out.error ?? (r.stderr || "cosmic could not find the folder").trim();
+      } catch (e) {
+        this.note = `cosmic could not find the folder: ${e}`;
+      }
+      cx.notify();
+    });
+  }
+
+  // Keeps the spaces' folders beside the views, where the next start of the mod finds them.
+  keepFolders() {
+    if (!this.dir) return;
+    const text = JSON.stringify(this.folders);
+    const path = `${this.dir}/spaces.folders`;
+    writeTextFile(path, text, this.foldersText).then(() => { this.foldersText = text; }).catch(() => {});
+  }
+
   // herdr focuses the terminal of a chat it shows (agent.focus, tab.new, space.select); the keys come back to the
   // line once it has, and again a moment later where herdr was slow, so typing goes on in the line (Will).
   refocus(cx) {
@@ -668,7 +710,9 @@ export default class Cosmic extends View {
     let using = argv ?? this.argv;
     // On another machine the tool is the one its PATH finds, not this machine's path to it.
     if (spaces().find((sp) => sp.active)?.machine && using[0]?.includes("/")) using = ["cosmic", ...using.slice(1)];
-    run(focused()?.space ? "tab.new" : "space.new", task ? { argv: using, task } : { argv: using });
+    // A space given a folder (/folder) starts its new chats there; else herdr starts them where the focused one is.
+    const folder = this.folders[spaces().find((sp) => sp.active)?.id ?? ""];
+    run(focused()?.space ? "tab.new" : "space.new", { argv: using, ...(task ? { task } : {}), ...(folder ? { folder } : {}) });
     // The empty chat it was started from closes once the new one is up.
     if (closing) cx.spawn(async (cx) => { await cx.sleep(600); run("tab.close", { id: closing, confirmed: true }); });
     this.note = "";
@@ -1136,7 +1180,26 @@ export default class Cosmic extends View {
   // those.
   act(fn, rest, cx) {
     const tab = agents().find((a) => a.address === this.target())?.tab ?? focused()?.tab;
-    if (fn.act === "space") {
+    if (fn.act === "space" && /^(.*?)\s*((?:~|\.{1,2})?\/\S*|~)$/.test(rest)) {
+      // A name and a folder make a space there, its first chat cosmic's (Will): /space api ~/src/api.
+      const [, name, path] = rest.match(/^(.*?)\s*((?:~|\.{1,2})?\/\S*|~)$/);
+      this.folderOf(path, cx, (folder) => {
+        run("space.new", { ...(name ? { name } : {}), folder, argv: this.argv });
+        this.mode = "chat";
+        this.refocus(cx);
+      });
+    } else if (fn.act === "folder") {
+      // The space picked in /spaces, else the one shown, starts its new chats in the folder from now on.
+      const row = this.mode === "spaces" ? this.listRows()[this.at] : null;
+      const id = row?.open?.space ?? spaces().find((sp) => sp.active)?.id;
+      const name = spaces().find((sp) => sp.id === id)?.name ?? "this space";
+      if (!rest) this.note = "name it: /folder and a folder";
+      else if (id) this.folderOf(rest, cx, (folder) => {
+        this.folders = { ...this.folders, [id]: folder };
+        this.keepFolders();
+        this.note = this.okNote = `${name}: new chats start in ${folder}`;
+      });
+    } else if (fn.act === "space") {
       const words = rest.toLowerCase();
       const rows = this.spaceRows();
       const chosen = rows.find((r) => r.name.toLowerCase() === words) ?? rows.find((r) => r.name.toLowerCase().includes(words));
@@ -1152,7 +1215,7 @@ export default class Cosmic extends View {
         } else this.show("agents", cx);
         this.goKept = null;
         this.refocus(cx);
-      } else this.note = rest ? `no space ${rest}` : "pick one: /space and a name";
+      } else this.note = rest ? `no space ${rest}: /space ${rest} ~/folder makes one` : "pick one: /space and a name";
     } else if (fn.act === "run") {
       const chosen = this.picks("run").find((r) => r.call === `/run ${rest}` || r.call === `/run ${slug(rest)}`);
       // A new tab runs it, as /new does: the chat shows it, and the keys come back to the line (Will: it seemed to
@@ -1266,6 +1329,11 @@ export default class Cosmic extends View {
         if (e.key === "backspace" && !this.typed && this.files.length > 0 && this.mode === "chat") {
           // Backspace on an empty line takes back the last file, as it would a character.
           this.files.pop();
+        } else if (e.key === "escape" && this.note && this.dir) {
+          // Esc puts a note away first.
+          this.note = "";
+          cx.stop_propagation();
+          cx.notify();
         } else if (e.key === "escape" && this.popped) {
           this.popped = null;
         } else if (e.key === "escape" && this.confirm) {
@@ -1662,6 +1730,10 @@ export default class Cosmic extends View {
       .on_click((_e, cx) => this.show(mode, cx)).child(text);
     // One line under the box (Will): where this is, then the model as people say it, how the chat stands, and
     // which of the chats it is; what the ring does, or a note, at its right. A toast takes the whole line.
+    if (this.note !== this.noteSeen) {
+      this.noteSeen = this.note;
+      if (this.note) this.expire(this.note);
+    }
     const toast = this.toast(t, v, terminal);
     const model = v?.model_name ?? v?.model;
     const facts = toast ?? h_flex().h(FOOT_LINE).gap(14).items_center().text_size(12).text_color(t.dim)
@@ -1684,7 +1756,8 @@ export default class Cosmic extends View {
       .when(!!this.overSend, (el) => el.child(h_flex().ml_auto().flex_none().gap(6).whitespace_nowrap().children(slashed([
         div().child(this.plusing(v) ? "attach files" : "send"),
         ...(v?.context?.label ? [div().child(v.context.label)] : [])]))))
-      .when(!!this.note && !this.overSend, (el) => el.child(div().ml_auto().min_w(0).text_color(t.blocked).truncate().child(this.note)));
+      .when(!!this.note && !this.overSend, (el) => el.child(div().ml_auto().min_w(0)
+        .text_color(this.note === this.okNote ? t.muted : t.blocked).truncate().child(this.note)));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
     return v_flex().items_center().px(this.side()).pb(14)
       .child(this.measure().pt(4).gap(6)

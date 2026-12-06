@@ -111,7 +111,8 @@ The line takes prompts, cosmic's functions and herdr's commands:
   `/spaces` (lists, below), `/run` (another agent from herdr's + menu,
   in a new tab), `/rename` and `/close` (this tab; close asks OK? in the
   line first, as its terminals end; in `/spaces` or `/agents`, `/rename`
-  names the space), `/stop` (stop the turn, listed
+  names the space), `/folder ~/src/api` (this space's new chats start
+  there), `/space api ~/src/api` (a new space in that folder), `/stop` (stop the turn, listed
   only while one runs), `/exit` (end the chat), `/login` (keep a key, as
   `cosmic agent login` does), `/theme` and `/zoom` (the look) and
   `/settings` (herdr's Settings window), and `/help`: a new chat that

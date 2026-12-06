@@ -90,6 +90,7 @@ HerdrView.FUNCTIONS = {
   { call = "/spaces", act = "spaces", about = "List the spaces" },
   { call = "/space", act = "space", about = "Show another space, by its name: /space docs", word = "must" },
   { call = "/run", act = "run", about = "Start another agent in a new tab: /run codex", word = "must" },
+  { call = "/folder", act = "folder", about = "Start this space's new chats in a folder: /folder ~/src/api", word = "must" },
   { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must" },
   { call = "/close", act = "close", about = "Close this tab and end its terminals" },
   { call = "/stop", act = "stop", about = "Stop the turn (Esc does too)" },
@@ -369,6 +370,20 @@ end
 --- What `cosmic agent herdr attach` prints for the `copies` [`Attach.stage`] made, `read` reading each: {paths, files},
 --- `paths` the copies (the prompt's `[attach]` lines) and `files` each as the line's chip takes it, {path, kind =
 --- "image", width, height, asset} where it is an image, else {path}.
+--- What `cosmic agent herdr folder PATH` prints (doc/guides/herdr-contract.md, `folder`): `path` as an absolute
+--- folder, ~ being `home` and a relative path under it, where `is_dir` finds one; else why not.
+function HerdrView.folder(path: string, home: string, is_dir: function(path: string): boolean): {string: Json.Value}
+  local p = path:gsub("^%s+", ""):gsub("%s+$", "")
+  if p == "" then return { error = "name a folder" } end
+  if p == "~" then p = home
+  elseif p:sub(1, 2) == "~/" then p = home .. p:sub(2)
+  elseif p:sub(1, 1) ~= "/" then p = home .. "/" .. p end
+  p = p:gsub("/+", "/")
+  if #p > 1 then p = p:gsub("/$", "") end
+  if not is_dir(p) then return { error = "no folder " .. path } end
+  return { folder = p }
+end
+
 function HerdrView.attached(copies: {string}, read: Attach.Read): {string: Json.Value}
   local files: mut {Json.Value} = {}
   for _, copy in ipairs(copies) do
