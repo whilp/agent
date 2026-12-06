@@ -21,6 +21,8 @@ local record Front
   resume: function(id: integer)
   --- Asks the frontend not to start the chat again.
   forget: function()
+  --- Names the chat where the frontend shows a terminal's title (herdr's lists and its phone app).
+  title: function(text: string)
 end
 
 --- A front that hears nothing.
@@ -29,12 +31,13 @@ function Front.none(): Front
     status = function(_: Front.State, _?: string) end,
     resume = function(_: integer) end,
     forget = function() end,
+    title = function(_: string) end,
   }
 end
 
 --- The reports of a chat that cannot make them itself (a sandbox that passes no terminal controls, no token to sign
 --- with), as lines `append` adds to a file the process outside reads ([`Front.relay`]). A line is
---- `status <state> [<msg in base64>]`, `resume <id>` or `forget`.
+--- `status <state> [<msg in base64>]`, `resume <id>`, `forget` or `title <text in base64>`.
 function Front.lines(append: function(line: string)): Front
   return {
     status = function(state: Front.State, msg?: string)
@@ -42,6 +45,7 @@ function Front.lines(append: function(line: string)): Front
     end,
     resume = function(id: integer) append("resume " .. tostring(id) .. "\n") end,
     forget = function() append("forget\n") end,
+    title = function(text: string) append("title " .. Codec.base64(text) .. "\n") end,
   }
 end
 
@@ -69,7 +73,7 @@ end
 ---
 ---     local got: {string} = {}
 ---     local to: Front = { status = function(s: Front.State, _?: string) table.insert(got, s) end,
----       resume = function(_: integer) end, forget = function() end }
+---       resume = function(_: integer) end, forget = function() end, title = function(_: string) end }
 ---     local relay = Front.relay(to)
 ---     relay("status blo")
 ---     relay("cked\n")
@@ -91,6 +95,9 @@ function Front.relay(to: Front): function(data: string)
       if id ~= nil and rest:match("^%d+$") ~= nil then to.resume(id) end
     elseif word == "forget" then
       to.forget()
+    elseif word == "title" and rest:match("^%S+$") ~= nil then
+      local text = Codec.unbase64(rest)
+      if text ~= nil then to.title(text) end
     end
   end)
 end

@@ -13,6 +13,7 @@
 local type Attach = require("cmd.cosmic.agent.attach")
 local ChatView = require("cmd.cosmic.agent.chat_view")
 local Clock = require("cosmic.clock")
+local Entries = require("cmd.cosmic.agent.chat_entries")
 local Front = require("cmd.cosmic.agent.front")
 local Json = require("cosmic.json")
 
@@ -80,6 +81,8 @@ function ChatFiles.open(o: ChatFiles.Options): ChatFiles.Chat
   local streaming = false
   local clock = o.clock
   local last: integer? = nil
+  -- The name last given the front as the terminal's title.
+  local titled: string? = nil
   -- What the views cost, for the next perf(); each view also carries the cost of the one before it, and when it
   -- was written (ms since 1970), so the mod can tell how long a view took to reach it.
   local seq, wrote, skipped, bytes, most_bytes, ns, most_ns = 0, 0, 0, 0, 0, 0, 0
@@ -149,6 +152,13 @@ function ChatFiles.open(o: ChatFiles.Options): ChatFiles.Chat
     front = o.front,
     briefs = o.briefs or {},
     show = function(view: ChatView.View, now?: boolean)
+      -- The terminal's title follows the chat's name, as each view gives it.
+      local named = view.title
+      if named == nil and titled == nil then named = Entries.named(view.messages) end
+      if named ~= nil and named ~= "" and named ~= titled then
+        titled = named
+        o.front.title(named)
+      end
       if clock == nil or now == true then
         write(view)
         if clock ~= nil then last = clock() end

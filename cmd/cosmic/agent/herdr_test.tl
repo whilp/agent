@@ -312,6 +312,28 @@ local function test_a_chat_paces_its_view_and_reports_to_its_front()
   assert(#said == 1 and said[1] == "\27]7501;state=idle:app=cosmic\27\\")
 end
 
+local function test_the_terminal_title_follows_the_chats_name_once_each_change()
+  local said: mut {string} = {}
+  local report = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, pid = 1, program = "c", cwd = "/" })
+  local here = ChatFiles.open({ name = "t7", front = report })
+  here.show({ terminal = "t7", cwd = "/", state = "idle", messages = {} })
+  assert(#said == 0, "a chat with no name leaves the title alone")
+  local prompt: {Json.Value} = { { role = "user", content = "fix the flaky retry test" } }
+  here.show({ terminal = "t7", cwd = "/", state = "working", messages = prompt })
+  here.show({ terminal = "t7", cwd = "/", state = "working", messages = prompt })
+  assert(#said == 1 and said[1]:match("^\27%]2;") ~= nil, said[1])
+  here.show({ terminal = "t7", cwd = "/", state = "idle", messages = prompt, title = "Flaky retry test" })
+  assert(#said == 2 and said[2] == "\27]2;Flaky retry test\27\\", said[2])
+  -- A held chat's title goes as a line the process outside makes into the same report.
+  local lines: mut {string} = {}
+  Front.lines(function(line: string) lines[#lines + 1] = line end).title("Flaky retry test")
+  local relayed: mut {string} = {}
+  Front.relay(Herdr.direct({ put = function(text: string) relayed[#relayed + 1] = text end, pid = 1, program = "c",
+    cwd = "/" }))(lines[1]!)
+  assert(relayed[1] == said[2], relayed[1])
+  assert(#Herdr.title(string.rep("a", 200)) == Herdr.TITLE_MOST + 6)
+end
+
 local function test_streaming_words_go_to_the_live_file_and_a_view_empties_it()
   local paths: mut {string} = {}
   local datas: mut {string} = {}

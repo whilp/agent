@@ -106,7 +106,11 @@ local record Herdr
   KEYS_SECTION: string
   KEYS: {string: string}
   GONE: {string}
+  --- The most characters of a chat's terminal title ([`Herdr.title`]): a phone's list row shows fewer.
+  TITLE_MOST: integer
 end
+
+Herdr.TITLE_MOST = 60
 
 Herdr.KIT_VERSION = 67
 Herdr.HELP_BRIEF = [[
@@ -136,6 +140,20 @@ Herdr.KEYS = {
   -- The chat's shell and back: it wins with the shell's terminal holding the keyboard too.
   ["ctrl-`"] = "cosmic.shell",
 }
+
+--- The terminal title of `text` (OSC 2), which herdr's lists and its phone app show for the terminal: its controls
+--- gone, and cut to [`Herdr.TITLE_MOST`] characters.
+---
+---     assert(Herdr.title("fix\27 the build") == "\27]2;fix the build\27\\")
+function Herdr.title(text: string): string
+  local plain = text:gsub("[%z\1-\31\127]", ""):match("^%s*(.-)%s*$") or ""
+  local n = utf8.len(plain)
+  if n ~= nil and n > Herdr.TITLE_MOST then
+    local cut = utf8.offset(plain, Herdr.TITLE_MOST + 1)
+    if cut ~= nil then plain = plain:sub(1, cut - 1) end
+  end
+  return "\27]2;" .. plain .. "\27\\"
+end
 
 --- The OSC 7501 report of `r`: `ESC ] 7501 ; state=...[:app=][:msg=b64] ESC \`.
 ---
@@ -210,6 +228,9 @@ function Herdr.direct(d: Herdr.Direct): Front
     forget = function()
       if token == nil or token == "" then return end
       d.put(Herdr.forget(token, d.pid, time()))
+    end,
+    title = function(text: string)
+      d.put(Herdr.title(text))
     end,
   }
 end
