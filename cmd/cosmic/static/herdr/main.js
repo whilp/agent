@@ -459,6 +459,8 @@ export default class Cosmic extends View {
     // gives them back.
     const files = sent !== text ? this.files : [];
     if (files.length > 0) this.files = [];
+    // What the person sends, they want to see answered: the log goes to its end, wherever they had scrolled.
+    if (!text.startsWith("/")) this.toEnd();
     const r = await hc(["send", "--force", terminal, sent]);
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
     if (r.code !== 0 && files.length > 0) this.files = [...files, ...this.files];
@@ -521,12 +523,29 @@ export default class Cosmic extends View {
     if (spaces().find((sp) => sp.active)?.machine && using[0]?.includes("/")) using = ["cosmic", ...using.slice(1)];
     run(focused()?.space ? "tab.new" : "space.new", task ? { argv: using, task } : { argv: using });
     this.note = "";
+    this.toEnd();
     cx.notify();
   }
 
+  // Shows the log's end at the next draw, and drops the mark that new words wait below.
+  toEnd() {
+    this.end = true;
+    this.unseen = false;
+    this.following = true;
+  }
+
+  // Whether the log shows its end (within a line).
+  atEnd() {
+    const o = this.scroll.offset();
+    return o.y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
+  }
+
+  // Stops the shown chat's turn: the chat reads /stop as its stop key (a cosmic chat's terminal reads whole lines,
+  // so herdr's own stop key, a lone Esc, would wait for Enter); bridge mode takes it as Esc.
   interrupt(cx) {
     const terminal = this.target();
-    if (terminal) cx.spawn(async () => hc(["interrupt", terminal]));
+    const state = this.views[terminal]?.state;
+    if (terminal && (state === "working" || state === "blocked")) cx.spawn(async (cx) => this.send("/stop", cx));
   }
 
   // The line's functions: the chat's, then the layout's it lacks (a chat started before the kit was updated).
@@ -901,7 +920,10 @@ export default class Cosmic extends View {
             if (!list[at].heading || list[at].fold) break;
           }
           this.at = at;
-        } else if (e.key === "escape" && view?.state === "working") {
+        } else if (e.key === "escape" && this.typed && this.mode === "chat") {
+          // Esc steps back one thing at a time: the rows, then what is typed, then the turn.
+          this.setLine("");
+        } else if (e.key === "escape" && (view?.state === "working" || view?.state === "blocked")) {
           this.interrupt(cx);
         } else if ((e.key === "down" || e.key === "up") && rows.length > 0) {
           this.pick = (this.pick + (e.key === "down" ? 1 : rows.length - 1)) % rows.length;
@@ -926,7 +948,8 @@ export default class Cosmic extends View {
           .child(this.mode !== "chat" ? this.list(t, cx) : view ? this.log(t, view, terminal, cx) : this.empty(t))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar.
           .child(this.edge(t, "top"))
-          .child(this.edge(t, "bottom")))
+          .child(this.edge(t, "bottom"))
+          .when(this.mode === "chat" && !!this.unseen, (el) => el.child(this.newBelow(t))))
         .child(this.foot(t, view, terminal, rows)));
     count(this.perf.render, now() - started);
     return tree;
@@ -943,6 +966,15 @@ export default class Cosmic extends View {
     const from = clear(t.foreground), to = t.foreground;
     const angle = m.dir > 0 ? 90 : 270;
     return box.child(window.paint_path(streak(m), Background.linear_gradient(angle, from, to)).absolute().top(0).left(0).size_full());
+  }
+
+  // "↓ new" at the log's foot while words came in below what the person reads; a click goes to the end.
+  newBelow(t) {
+    return h_flex().absolute().bottom(8).left(0).w_full().justify_center()
+      .child(div().id("new-below").px(8).text_size(12).text_color(t.dim).cursor_pointer()
+        .hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { this.toEnd(); cx.notify(); })
+        .child("↓ new"));
   }
 
   // A shadow across the column at the log's top or bottom edge, darkest at the edge.
@@ -1001,6 +1033,14 @@ export default class Cosmic extends View {
       });
     }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+      // Scrolling down to the end reads what the mark pointed at.
+      // The person scrolling decides whether the log follows: it does again once they reach the end. The offset moves
+      // after the event, so it is read a moment later.
+      .on_scroll_wheel((_e, cx) => cx.spawn(async (cx) => {
+        await cx.sleep(30);
+        this.following = this.atEnd();
+        if (this.following && this.unseen) { this.unseen = false; cx.notify(); }
+      }))
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
       .items_center().px(this.side()).pt(SHADE).pb(SHADE).gap(16).children(children);
   }
@@ -1013,10 +1053,11 @@ export default class Cosmic extends View {
     const seen = { terminal, seq: v.perf?.seq ?? v.updated, live: live?.seq ?? 0, ask: v.ask?.n ?? 0 };
     this.shown = seen;
     if (was.terminal === seen.terminal && was.seq === seen.seq && was.live === seen.live) return;
-    const o = this.scroll.offset();
-    const at_end = o.y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
     // An ask grows the line's box, so the log shrinks under it: show the end, the run it asks about.
-    if (was.terminal !== terminal || at_end || (seen.ask && seen.ask !== was.ask)) this.end = true;
+    // Following holds from a scroll to the end until the person scrolls up: a size read here can be a frame old.
+    if (was.terminal !== terminal || this.following || (seen.ask && seen.ask !== was.ask)) this.toEnd();
+    // The person reads above: a quiet mark says new words wait below (newBelow).
+    else this.unseen = true;
   }
 
   // A turn's last line, with Copy for its replies: always its height, drawn only while the turn is hovered.
@@ -1079,16 +1120,35 @@ export default class Cosmic extends View {
   // A code view on the surface color, as tall as its lines (up to CODE_LINES).
   // Copy floats at its top right while the pointer is over it, so nothing moves.
   code(t, key, state, text) {
-    const lines = Math.min(CODE_LINES, text.split("\n").length);
-    return div().id(`code${key}`).relative().px(12).py(8).rounded(8).bg(t.surface)
+    const total = text.split("\n").length;
+    const all = this.open[`${key}:all`] === true;
+    const lines = all ? total : Math.min(CODE_LINES, total);
+    const selecting = this.selecting === key;
+    const box = div().id(`code${key}`).relative().px(12).py(8).rounded(8).bg(t.surface)
       .on_hover((over, cx) => {
         if (over && this.overCode !== key) { this.overCode = key; cx.notify(); }
-        else if (!over && this.overCode === key) { this.overCode = null; cx.notify(); }
+        else if (!over && (this.overCode === key || this.selecting === key)) {
+          if (this.overCode === key) this.overCode = null;
+          if (this.selecting === key) this.selecting = null;
+          cx.notify();
+        }
       })
-      .child(div().h(lines * CODE_LINE + 4).child(Editor.new(state)))
+      // The editor scrolls itself on the wheel, past its last line too, which would stop the log scrolling under
+      // the pointer. A cover over the code passes the wheel on to the log; a click lifts it, so the code can be
+      // selected, until the pointer leaves.
+      .child(div().relative().h(lines * CODE_LINE + 4).overflow_hidden().child(Editor.new(state))
+        .when(!selecting, (el) => el.child(div().id(`cover${key}`).absolute().top(0).left(0).size_full().cursor_text()
+          .on_mouse_down("left", (_e, cx) => { this.selecting = key; cx.notify(); }))))
       .when(this.overCode === key || this.copied === key,
         (el) => el.child(div().absolute().top(6).right(8).px(6).rounded(4).bg(t.surface).child(this.copy(t, key, () => state.value()))));
+    if (total <= CODE_LINES) return box;
+    // Longer code shows its first CODE_LINES; a line under it shows the rest, as a run line opens its run.
+    return v_flex().gap(6).child(box)
+      .child(h_flex().id(`all${key}`).text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.muted))
+        .on_click((_e, cx) => { this.open[`${key}:all`] = !all; cx.notify(); })
+        .child(all ? "Show fewer lines" : `Show all ${total} lines`));
   }
+
 
   // Copy: one look for every block; a click writes `text()` (plain text, or the Markdown it was written in) to the
   // clipboard, and it says Copied for a moment.
