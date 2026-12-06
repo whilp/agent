@@ -109,8 +109,11 @@ for each comment they make, in this order:
 - `[point PATH X Y] WORDS`: a comment on the image at PATH, at pixel X,
   Y (from the top left), its words to the line's end. PATH is a file
   the chat can read: an attached copy, or an image of the chat's view.
-- `[note PATH START STOP] WORDS`: a comment on characters START to STOP
-  of the text file at PATH.
+- `[note PATH START STOP "QUOTE"] WORDS`: a comment on bytes START
+  (from 0) to STOP (not included) of the text file at PATH, which held
+  QUOTE (a JSON string) when the person chose it: the chat finds QUOTE
+  again where the file has changed since. A line without QUOTE is
+  older and still read.
 - `[quote WHO "WORDS"] WORDS`: a comment on words of the chat's own
   (WHO is `reply` or `prompt`; the quoted words a JSON string).
 
@@ -274,6 +277,7 @@ the chat reads of one.
                   "path": { "type": "string", "pattern": "^/" },
                   "start": { "type": "integer", "minimum": 0 },
                   "stop": { "type": "integer", "minimum": 0 },
+                  "quote": { "type": "string" },
                   "text": { "type": "string" }
                 }
               },
@@ -1878,6 +1882,7 @@ holds("shell", HerdrView.shell(nil, true, "core did not start"), "shell")
 local typed = HerdrView.input("[attach /home/me/shot.png]\n[point /home/me/shot.png 640 200] bluer here\n" ..
   '[quote reply "the banner"] which banner?\nfix the colors')
 holds("input", HerdrView.input("[note /home/me/plan.md 3 9] why?\nok"), "a note")
+holds("input", HerdrView.input('[note /home/me/plan.md 3 9 "ship it"] why?\nok'), "a note with its words")
 holds("input", typed, "input")
 local example = Json.decode_object(assert(Fs.read(tmp .. "/contract/13-input.json")))!
 assert(Json.encode(typed) == Json.encode(example), "the input example is what the chat reads of its line")

@@ -563,10 +563,6 @@ function HerdrView.shell(address: string?, started: boolean, why?: string): {str
 end
 
 -- The kind of text file each ending is, and the language the mod's code view knows it by.
-local DOC_LANGS <const>: {string: string} = { lua = "lua", tl = "lua", js = "javascript", mjs = "javascript",
-  ts = "typescript", py = "python", go = "go", rs = "rust", c = "c", h = "c", zig = "zig", json = "json",
-  yaml = "yaml", yml = "yaml", toml = "toml", sh = "bash", css = "css", html = "html", sql = "sql" }
-
 --- What `cosmic agent herdr doc PATH` prints (doc/guides/herdr-contract.md, `doc`): the text file at `path`, its
 --- `text` (nil and `why` where it could not be read), changed at `mtime` (ms), as the reader opens it: {path, name,
 --- kind = "markdown" (drawn as Markdown), "code" (with `lang`, highlighted) or "text", text, lines, mtime}; else
@@ -588,11 +584,11 @@ function HerdrView.doc(path: string, text: string?, why: string, mtime: integer)
   if text ~= "" and text:sub(-1) ~= "\n" then lines = lines + 1 end
   local out: mut {string: Json.Value} = { path = path, name = path:match("([^/]+)/*$") or path, text = text,
     lines = lines, mtime = mtime, kind = "text" }
-  if ending == "md" or ending == "markdown" then
-    out["kind"] = "markdown"
+  local shown = Attach.TEXT_ENDINGS[ending] or "text"
+  if shown == "markdown" or shown == "text" then
+    out["kind"] = shown
   else
-    local lang = DOC_LANGS[ending]
-    if lang ~= nil then out["kind"], out["lang"] = "code", lang end
+    out["kind"], out["lang"] = "code", shown
   end
   return out
 end
@@ -635,7 +631,7 @@ end
 --- What a chat reads of a prompt the mod types (doc/guides/herdr-contract.md, "what the mod types"): {attach = the
 --- paths of its `[attach /path]` lines, comments = its comment lines in order, text = the rest, the person's own
 --- words}. A comment is {kind = "point", path, x, y, text} (`[point /path x y] words`, on an image), {kind = "note",
---- path, start, stop, text} (`[note /path start stop] words`, on a text file's characters) or {kind = "quote", who,
+--- path, start, stop, quote?, text} (`[note /path start stop "words"] words`, on a text file's bytes) or {kind = "quote", who,
 --- quote, text} (`[quote reply|prompt "words"] words`, on the chat's own words).
 ---
 ---     local got = HerdrView.input("[attach /a.png]\n[point /a.png 3 4] here\nfix it")
@@ -652,7 +648,10 @@ function HerdrView.input(line: string): {string: Json.Value}
     if pt.kind == "chat" then
       comments[#comments + 1] = { kind = "quote", who = pt.who or "", quote = pt.quote or "", text = pt.text }
     elseif pt.kind == "text" then
-      comments[#comments + 1] = { kind = "note", path = pt.path, start = pt.start or 0, stop = pt.stop or 0, text = pt.text }
+      local note: mut {string: Json.Value} = { kind = "note", path = pt.path, start = pt.start or 0, stop = pt.stop or 0,
+        text = pt.text }
+      if pt.quote ~= nil then note["quote"] = pt.quote end
+      comments[#comments + 1] = note
     else
       comments[#comments + 1] = { kind = "point", path = pt.path, x = pt.x, y = pt.y, text = pt.text }
     end

@@ -510,9 +510,8 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
             if #files > 0 then said["files"] = Json.array(files) end
             out[#out + 1] = said
           else
-            if text:match("^%[attached %a+ ") ~= nil or text:match("^%[comments on image ") ~= nil then
-              has_files = true
-            end
+            local files, _, points = Attach.shown(text)
+            if #files + #points > 0 then has_files = true end
             prompt(id, text)
           end
         elseif kind == "image" then

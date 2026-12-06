@@ -682,8 +682,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       elseif line:sub(1, 7) == "/later " then
         local rest = line:sub(8)
         later[#later + 1] = rest
-      elseif line:sub(1, 8) == "[attach " or line:sub(1, 7) == "[point " then
-        -- Steering words go in as text: a prompt that carries files or comments on images waits for the turn to end.
+      elseif Attach.carries(line) then
+        -- Steering words go in as text: a prompt that carries files or comments waits for the turn to end.
         later[#later + 1] = line
       elseif not line:match("^%s*$") then
         steers[#steers + 1] = line

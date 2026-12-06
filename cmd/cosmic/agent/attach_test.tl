@@ -89,12 +89,13 @@ local function test_dimensions_read_image_headers()
   assert(Attach.dimensions("plain text") == nil)
 end
 
-local function test_named_images_finds_absolute_image_paths()
+local function test_named_files_finds_absolute_image_and_text_paths()
   local text = "Saved it to /tmp/out/shot.png. See `/a/b c.png`, (/x/y.JPG) and /tmp/notes.md; /tmp/out/shot.png again;" ..
-    " not rel/a.png or http://h/z.gif or /a/../etc.png"
-  local paths = Attach.named_images(text, 8)
-  assert(#paths == 2 and paths[1] == "/tmp/out/shot.png" and paths[2] == "/x/y.JPG", table.concat(paths, " "))
-  assert(#Attach.named_images("/a.png /b.png /c.png", 2) == 2)
+    " not rel/a.png or http://h/z.gif or /a/../etc.png or /a/b.exe"
+  local paths = Attach.named_files(text, 8)
+  assert(#paths == 3 and paths[1] == "/tmp/out/shot.png" and paths[2] == "/x/y.JPG" and paths[3] == "/tmp/notes.md",
+    table.concat(paths, " "))
+  assert(#Attach.named_files("/a.png /b.png /c.png", 2) == 2)
 end
 
 local function test_pictures_copy_each_image_once_where_herdr_draws_it()
@@ -174,7 +175,16 @@ local function test_comments_on_a_text_file_name_its_lines_and_words()
   assert(words == "please" and #points == 2)
   assert(points[2].kind == "text" and points[2].line == 3 and points[2].last_line == 4 and points[2].quote ==
       "ship it 'soon'. Then more" and points[2].text == "why so long?")
-  local gone, _ = Attach.expand("[note /d/gone.md 1 5] hm", read)
-  assert(gone == "[comments on file /d/gone.md (not readable: /d/gone.md: No such file or directory)]\n1. bytes 1-5: hm", gone)
+  local gone, _ = Attach.expand('[note /d/gone.md 1 5 "We s"] hm\n[quote reply "x"] and', read)
+  assert(gone == "[comments on file /d/gone.md (not readable: /d/gone.md: No such file or directory)]\n" ..
+    "1. bytes 1-5, on \"We s\": hm\n[comments on this chat]\n2. on your reply, \"x\": and", gone)
+  local _, rest, kept = Attach.shown(gone)
+  assert(rest == "" and #kept == 2 and kept[1].line == 0 and kept[1].quote == "We s", rest)
+  -- The words chosen are found where the file moved them, and named by bytes where it no longer holds them.
+  local moved, _ = Attach.expand('[note /d/plan.md 0 4 "Then more"] a\n[note /d/plan.md 0 4 "gone words"] b', read)
+  assert(moved == "[comments on file /d/plan.md (4 lines)]\n1. line 4, on \"Then more\": a\n" ..
+    "2. bytes 0-4, on \"gone words\": b", moved)
+  assert(Attach.carries('[note /d/plan.md 0 4 "x"] a') and Attach.carries('[quote prompt "x"] a') and
+    Attach.carries("[point /d/shot.png 1 2] a") and not Attach.carries("[note] a"))
   assert(#Attach.named_files("see /d/plan.md and /d/x.tl and /d/a.png", 8) == 3)
 end
