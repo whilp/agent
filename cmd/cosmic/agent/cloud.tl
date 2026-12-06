@@ -69,6 +69,31 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
     return REFUSED
   end
   local client = CloudClient.new(base, env("AGENTCLOUD_TOKEN"))
+  if got.set["--list"] == true then
+    -- The service's sessions, newest first, a line each: what `--resume` takes, its state and its title. No
+    -- frontend: this reads the service alone.
+    local reply, status = CloudClient.call(client, "ListSessions", CloudWire.request("ListSessions", { page_size = 50 }))
+    if reply == nil then
+      r.complain("cloud: listing the sessions: " .. status.message)
+      return FAILED
+    end
+    local list, bad = CloudWire.read_sessions(reply)
+    if list == nil then
+      r.complain("cloud: listing the sessions: " .. bad)
+      return FAILED
+    end
+    local sorted: mut {CloudWire.Session} = {}
+    for _, one in ipairs(list) do
+      sorted[#sorted + 1] = one
+    end
+    table.sort(sorted, function(a: CloudWire.Session, b: CloudWire.Session): boolean
+      return a.updated_at_ms > b.updated_at_ms
+    end)
+    for _, one in ipairs(sorted) do
+      r.io.out(one.id .. "  " .. one.state .. "  " .. (if one.title ~= "" then one.title else "(untitled)" end))
+    end
+    return Base.OK
+  end
   -- The chat is known here by a key of its own before the service names its session: the frontend opens with
   -- it, and the session is made on the first link with it as CreateSession's request_id, which the service makes
   -- once. So a chat started again before its session was made still finds the one session.

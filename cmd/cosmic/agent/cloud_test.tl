@@ -162,6 +162,37 @@ local function test_a_line_typed_while_an_ask_waits_denies_it_and_stop_interrupt
 end
 
 --- Serves `fake` on a loopback port, and runs `client` in a task given its URL; stops when `client` returns.
+local function test_a_prompts_attached_image_goes_to_the_service_as_an_image_block()
+  local s = CloudState.new("ses-1", "n")
+  local png = "\137PNG\r\n\26\n" .. string.rep("x", 10)
+  local calls = CloudState.typed(s, "[attach /a/shot.png]\nwhat is it?", 1, function(path: string, _most: integer): string?, string
+    if path == "/a/shot.png" then return png, "" end
+    return nil, "no such file"
+  end)
+  assert(#calls == 1 and calls[1]!.method == "SendMessage")
+  local content = calls[1]!.request.content or {}
+  assert(#content == 2, tostring(#content))
+  assert((content[1]!.text or ""):find("[attached image /a/shot.png", 1, true) == 1, content[1]!.text)
+  assert(content[2]!.media_type == "image/png" and content[2]!.data ~= nil)
+  -- And it crosses the wire whole.
+  local back = assert(CloudWire.read_request("SendMessage", CloudWire.request("SendMessage", calls[1]!.request)))
+  local blocks = back.content or {}
+  assert(#blocks == 2 and blocks[2]!.media_type == "image/png")
+end
+
+local function test_a_long_session_lets_its_oldest_messages_go()
+  -- The service keeps the whole conversation; the chat keeps what the view draws, twice over at most.
+  local fake = CloudFake.new()
+  local sid = CloudFake.create(fake)
+  local s = CloudState.new(sid)
+  for i = 1, 500 do
+    CloudFake.prompt(fake, sid, "hello " .. tostring(i), "c" .. tostring(i))
+  end
+  feed(s, events_of(fake, sid))
+  assert(s.dropped > 0 and #s.messages <= 800, tostring(s.dropped) .. " " .. tostring(#s.messages))
+  assert(texts(s):find("hello 500", 1, true) ~= nil)
+end
+
 local function serving(fake: CloudFake.Fake, client: function(url: string))
   assert(Server.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
@@ -219,6 +250,30 @@ local function view_shows(path: string, want: string): boolean
     local _, _ = Clock.sleep(Clock.seconds(1) // 10)
   end
   return false
+end
+
+local function test_list_shows_the_services_sessions_newest_first(tmp: string)
+  local clock = 1000
+  local fake = CloudFake.new({ token = "tok", now_ms = function(): integer return clock end })
+  local older = CloudFake.create(fake, nil, "fix the login")
+  clock = 2000
+  local newer = CloudFake.create(fake, nil, "")
+  local out = ""
+  serving(fake, function(url: string)
+    local env = Test.environment()
+    env["AGENTCLOUD_URL"] = url
+    env["AGENTCLOUD_TOKEN"] = "tok"
+    env["XDG_DATA_HOME"] = tmp .. "/data"
+    env["HOME"] = tmp
+    local started = Test.cosmic({ "agent", "cloud", "--list" }, { env = env, cwd = tmp, stdout = "capture",
+      stderr = "capture", timeout_ns = Clock.seconds(20) })
+    local done = assert(Child.run(started.argv, started.options))
+    assert(done.ok, done.stderr)
+    out = done.stdout or ""
+  end)
+  local first, second = out:find(newer, 1, true), out:find(older, 1, true)
+  assert(first ~= nil and second ~= nil and first < second, out)
+  assert(out:find("fix the login", 1, true) ~= nil and out:find("(untitled)", 1, true) ~= nil, out)
 end
 
 local function test_a_chat_started_again_by_its_key_finds_its_one_session(tmp: string)
