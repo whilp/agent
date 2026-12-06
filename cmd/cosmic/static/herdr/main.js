@@ -135,21 +135,28 @@ export default class Cosmic extends View {
   }
 
   // Makes the code views a chat's view shows and frees those it no longer does (opened runs keep theirs).
+  // Makes the code views this view shows (code parts, and the code and output of each open run) and frees the rest.
   keepEditors(terminal, view) {
     const used = new Set();
-    (view?.entries ?? []).forEach((e, i) => (e.parts ?? []).forEach((p, j) => {
-      if (p.kind !== "code") return;
-      const key = `${terminal}:${i}:${j}`;
-      this.editor(key, p.lang, p.text);
-      used.add(key);
-    }));
+    const keep = (key, lang, text) => { this.editor(key, lang, text); used.add(key); };
+    (view?.entries ?? []).forEach((e, i) => {
+      (e.parts ?? []).forEach((p, j) => { if (p.kind === "code") keep(`${terminal}:${i}:${j}`, p.lang, p.text); });
+      if (e.kind !== "runs" || !this.open[`${terminal}:${i}`]) return;
+      (e.runs ?? []).forEach((r, j) => {
+        const key = `${terminal}:${i}:${j}`;
+        if (!this.open[key]) return;
+        keep(`${key}:code`, r.code?.lang ?? "lua", r.code?.text ?? "");
+        if (r.output) keep(`${key}:out`, "", r.output);
+      });
+    });
     for (const [key, kept] of this.editors) {
-      if (key.startsWith(`${terminal}:`) && !key.includes(":run") && !used.has(key)) {
+      if (key.startsWith(`${terminal}:`) && !used.has(key)) {
         kept.state.release();
         this.editors.delete(key);
       }
     }
   }
+
 
   // Whether `terminal`'s context passed another tenth since the last view read; the first read only takes note.
   passed(terminal, view) {
@@ -537,7 +544,7 @@ export default class Cosmic extends View {
   entry(t, e, key) {
     if (e.kind === "you") return div().pl(14).border_l(2).border_color(t.input).child(this.parts(t, e, key));
     if (e.kind === "said") return this.parts(t, e, key);
-    if (e.kind === "run") return this.run(t, e, key);
+    if (e.kind === "runs") return this.runs(t, e, key);
     if (e.kind === "picture") return this.small(t, "(picture)");
     return div();
   }
@@ -575,32 +582,44 @@ export default class Cosmic extends View {
       .when(this.overCode === key || copied, (el) => el.child(copy));
   }
 
-  // A tool call: one line, shut; a click shows its code and what it gave, in code views made on the click.
-  run(t, e, key) {
+  // Runs side by side: one line ("Ran 3 actions"), shut; a click lists them, and each run opens the same way.
+  runs(t, e, key) {
     const open = this.open[key] === true;
-    const line = h_flex().id(`run${key}`).gap(8).items_center().text_size(12).text_color(e.failed ? t.blocked : t.dim)
+    const cells = [div().child(e.title ?? "")];
+    if (e.note) cells.push(div().text_color(t.blocked).child(e.note));
+    const line = this.fold(t, key, open, t.dim, cells);
+    if (!open) return line;
+    return v_flex().gap(6).child(line)
+      .child(v_flex().gap(6).pl(16).children((e.runs ?? []).map((r, j) => this.run(t, r, `${key}:${j}`))));
+  }
+
+  // One run: its first line, shut; open, its code and what it gave.
+  run(t, r, key) {
+    const open = this.open[key] === true;
+    const status = r.running ? "running" : r.failed ? "failed" : "ran";
+    const line = this.fold(t, key, open, r.failed ? t.blocked : t.dim,
+      [div().child(status), div().font_family(MONO).truncate().child(r.summary ?? "")]);
+    const code = this.editors.get(`${key}:code`)?.state;
+    const out = this.editors.get(`${key}:out`)?.state;
+    if (!open || !code) return line;
+    return v_flex().gap(6).child(line).child(this.code(t, `${key}:code`, code, r.code?.text ?? ""))
+      .when(!!out, (el) => el.child(this.code(t, `${key}:out`, out, r.output ?? "")));
+  }
+
+  // A line that opens and shuts what is under it: ▸/▾, then `cells`. Its code views are made on the click.
+  fold(t, key, open, color, cells) {
+    const terminal = key.split(":")[0];
+    return h_flex().id(`fold${key}`).gap(8).items_center().text_size(12).text_color(color)
       .hover((s) => s.text_color(t.muted))
       .on_click((_ev, cx) => {
         this.open[key] = !open;
-        for (const part of ["code", "out"]) {
-          const k = `${key}:run:${part}`;
-          if (open) { this.editors.get(k)?.state.release(); this.editors.delete(k); }
-        }
-        if (!open) {
-          this.editor(`${key}:run:code`, e.code?.lang ?? "lua", e.code?.text ?? "");
-          if (e.output) this.editor(`${key}:run:out`, "", e.output);
-        }
+        this.keepEditors(terminal, this.views[terminal]);
         cx.notify();
       })
       .child(div().child(open ? "▾" : "▸"))
-      .child(div().child(e.failed ? "failed" : "ran"))
-      .child(div().font_family(MONO).truncate().child(e.summary ?? ""));
-    const code = this.editors.get(`${key}:run:code`)?.state;
-    const out = this.editors.get(`${key}:run:out`)?.state;
-    if (!open || !code) return line;
-    return v_flex().gap(6).child(line).child(this.code(t, `${key}:run:code`, code, e.code?.text ?? ""))
-      .when(!!out, (el) => el.child(this.code(t, `${key}:run:out`, out, e.output ?? "")));
+      .children(cells);
   }
+
 
   // Below the log: the rows "/" offers, the line with its send ring, then the model and where this is.
   foot(t, v, terminal, rows) {
