@@ -379,6 +379,11 @@ export default class Cosmic extends View {
   submit(cx) {
     const text = this.line.value();
     if (this.mode !== "chat" && !text.startsWith("/")) return this.openRow(this.listRows()[this.at], cx);
+    const asking = this.views[this.target()]?.ask;
+    if (!text.trim() && asking?.choices?.[0]) {
+      cx.spawn(async (cx) => this.send(asking.choices[0].call, cx));
+      return;
+    }
     if (!text.trim()) return;
     // Enter on a row the line names only in part takes that row, as a click does.
     const rows = this.rows(this.views[this.target()] ?? null);
@@ -904,22 +909,24 @@ export default class Cosmic extends View {
     return v_flex().items_center().px(24).pb(14)
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
-        .child(this.asked(t, v))
-        .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center().rounded(12).border(1).border_color(t.input)
-          .child(div().flex_1().text_size(16).child(Input.new(this.line)))
-          .child(this.ring(t, v)))
+        .child(v_flex().rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
+          .child(this.asked(t, v))
+          .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
+            .child(div().flex_1().text_size(16).child(Input.new(this.line)))
+            .child(this.ring(t, v))))
         .child(v_flex().px(16).gap(2).child(facts).child(crumbs)));
   }
 
-  // What waits for the person (a permission Claude Code asks for): its summary, its code, and a button for each
-  // choice, which sends the choice's call to the chat as typing it would.
+  // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary,
+  // its code, and a button for each choice, which sends the choice's call to the chat as typing it would; Enter on
+  // an empty line takes the first.
   asked(t, v) {
     const ask = v?.ask;
     if (!ask) return div();
     const code = (ask.code?.text ?? "").split("\n");
     const shown = code.slice(0, ASK_LINES).join("\n") + (code.length > ASK_LINES ? "\n…" : "");
     const more = ask.waiting > 1 ? `${ask.waiting - 1} more waiting` : "";
-    return v_flex().px(16).py(10).gap(8).rounded(12).border(1).border_color(t.blocked)
+    return v_flex().px(16).pt(10).pb(8).gap(8).border_b(1).border_color(t.input)
       .child(h_flex().gap(8).items_center().text_size(14)
         .child(div().flex_none().text_color(t.blocked).child("OK?"))
         .child(div().flex_none().text_color(t.dim).child(ask.tool ?? ""))
