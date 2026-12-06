@@ -56,7 +56,7 @@ local record Herdr
     --- The directory resume starts it in.
     cwd: string
     --- The whole command line resume starts, where it is not `chat --session <id>` (bridge mode's).
-    again?: {string}
+    mut again?: {string}
     --- The options `chat --session <id>` keeps ([`Upgrade.carried`]), as an upgrade starts it again too.
     carried?: {string}
     --- The time in seconds since 1970; nil for the system's clock.
@@ -228,6 +228,11 @@ function Herdr.direct(d: Herdr.Direct): Front
     resume = function(id: integer)
       if token == nil or token == "" then return end
       d.put(Herdr.resume(token, d.pid, time(), d.again or Upgrade.again(d.program, id, d.carried or {}), d.cwd))
+    end,
+    again = function(argv: {string})
+      d.again = argv
+      if token == nil or token == "" then return end
+      d.put(Herdr.resume(token, d.pid, time(), argv, d.cwd))
     end,
     forget = function()
       if token == nil or token == "" then return end

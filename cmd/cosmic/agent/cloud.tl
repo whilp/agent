@@ -149,8 +149,12 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
     end
     local found, bad = CloudWire.read_session(reply)
     if found == nil then return nil, "reading the session: " .. bad end
+    local made = s.session == ""
     s.session = found.id
     local sid = found.id
+    -- The session is the service's now: the chat starts again by it, so its key need not outlive the service's
+    -- memory of request ids.
+    if made then io.again({ Base.tool_program(), "agent", "cloud", "--resume", sid }) end
     local closed = false
     local watcher: Poll.Task? = nil
     local link: ChatLoop.Link = {

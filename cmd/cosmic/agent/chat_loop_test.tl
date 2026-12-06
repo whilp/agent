@@ -34,6 +34,7 @@ local record Seen
   views: mut {ChatView.View}
   states: mut {string}
   mut forgot: boolean
+  mut again?: string
 end
 
 local function chat_of(seen: Seen): ChatFiles.Chat
@@ -44,6 +45,7 @@ local function chat_of(seen: Seen): ChatFiles.Chat
         seen.states[#seen.states + 1] = state
       end,
       resume = function(_: integer) end,
+      again = function(argv: {string}) seen.again = table.concat(argv, " ") end,
       forget = function() seen.forgot = true end,
       title = function(_: string) end,
     },
@@ -277,4 +279,18 @@ local function test_a_turn_under_way_is_stopped_before_the_link_closes()
     end })
   local joined = table.concat(f.log, ",")
   assert(joined == "prompt work forever,stop,close", joined)
+end
+
+local function test_a_backend_that_names_its_session_tells_the_frontend_how_to_start_it_again()
+  local f = fake()
+  local seen: Seen = { views = {}, states = {}, forgot = false }
+  local b = backend_of(f)
+  local inner = b.connect
+  local naming: ChatLoop.Backend = { kind = b.kind, state = f.state, connect = function(io: ChatLoop.Io): (ChatLoop.Link?, string)
+    io.again({ "cosmic", "agent", "fake", "--resume", "ses-9" })
+    return inner(io)
+  end }
+  ChatLoop.run(run_of(), naming, chat_of(seen), { "cosmic", "agent", "fake", "--key", "k" }, { process = false,
+    input = typing({ "/exit" }, idle(f.state)) })
+  assert(seen.again == "cosmic agent fake --resume ses-9", tostring(seen.again))
 end

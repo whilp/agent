@@ -30,6 +30,9 @@ local record ChatLoop
     ending: function(): boolean
     --- The link broke (a write to the agent failed): the loop ends it, saying why.
     fail: function(why: string)
+    --- The command line that starts this chat again from now on (program first): the frontend's resume and an
+    --- upgrade's restart run it. A backend whose agent names its session only once it starts says it then.
+    again: function(argv: {string})
   end
 
   --- One connection to the agent, from its start to its end: a child process, or a stream.
@@ -107,6 +110,8 @@ end
 --- that starts it again (an upgrade runs it on the newer cosmic).
 function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {string}, opts?: ChatLoop.Options): integer
   local o: ChatLoop.Options = opts or {}
+  -- The command line as the backend last said it ([`Io.again`]).
+  local restart: {string} = again
   local typed_in = o.input
   local whole = o.process ~= false
   local s = b.state
@@ -228,6 +233,10 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
       fail = function(why: string)
         if failed == nil then failed = why end
         ended = true
+      end,
+      again = function(argv: {string})
+        restart = argv
+        chat.front.again(argv)
       end,
     }
     local link, connect_why = b.connect(io)
@@ -394,8 +403,8 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
       if c ~= nil then Term.close(c.term) end
       raw(false)
       local run: mut {string} = { upgrade_path }
-      for i = 2, #again do
-        run[#run + 1] = again[i]
+      for i = 2, #restart do
+        run[#run + 1] = restart[i]
       end
       local why_not = Upgrade.restart(run, watch)
       raw(true)

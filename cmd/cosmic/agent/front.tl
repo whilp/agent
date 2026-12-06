@@ -22,6 +22,10 @@ local record Front
   status: function(state: Front.State, msg?: string, kind?: Front.Waits)
   --- Asks the frontend to start the chat of session `id` again where it loses it.
   resume: function(id: integer)
+  --- Asks the frontend to start the chat with the command line `argv` (program first) from now on, where it loses
+  --- it: a backend whose agent names its session only once it starts (a service's CreateSession) tells it the
+  --- session it made.
+  again: function(argv: {string})
   --- Asks the frontend not to start the chat again.
   forget: function()
   --- Names the chat where the frontend shows a terminal's title (herdr's lists and its phone app).
@@ -33,6 +37,7 @@ function Front.none(): Front
   return {
     status = function(_: Front.State, _?: string, _?: Front.Waits) end,
     resume = function(_: integer) end,
+    again = function(_: {string}) end,
     forget = function() end,
     title = function(_: string) end,
   }
@@ -48,6 +53,8 @@ function Front.lines(append: function(line: string)): Front
       append("status " .. state .. " " .. said .. (if kind ~= nil then " " .. kind else "" end) .. "\n")
     end,
     resume = function(id: integer) append("resume " .. tostring(id) .. "\n") end,
+    -- A held chat never names a command line of its own: the process outside starts only `chat --session <id>`.
+    again = function(_: {string}) end,
     forget = function() append("forget\n") end,
     title = function(text: string) append("title " .. Codec.base64(text) .. "\n") end,
   }
@@ -77,7 +84,8 @@ end
 ---
 ---     local got: {string} = {}
 ---     local to: Front = { status = function(s: Front.State, _?: string) table.insert(got, s) end,
----       resume = function(_: integer) end, forget = function() end, title = function(_: string) end }
+---       resume = function(_: integer) end, again = function(_: {string}) end, forget = function() end,
+---       title = function(_: string) end }
 ---     local relay = Front.relay(to)
 ---     relay("status blo")
 ---     relay("cked\n")
