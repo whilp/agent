@@ -455,9 +455,13 @@ export default class Cosmic extends View {
     // the screen; a cosmic chat has no screen dialog, and what is typed is its answer.
     const sent = this.attached(terminal, text);
     if (sent === null) return cx.notify();
+    // The files go with this prompt at once, so a second Enter while hc sends cannot send them again; a failed send
+    // gives them back.
+    const files = sent !== text ? this.files : [];
+    if (files.length > 0) this.files = [];
     const r = await hc(["send", "--force", terminal, sent]);
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
-    if (r.code === 0 && sent !== text) this.files = [];
+    if (r.code !== 0 && files.length > 0) this.files = [...files, ...this.files];
     cx.notify();
   }
 
