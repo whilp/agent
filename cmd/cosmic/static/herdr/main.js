@@ -16,7 +16,7 @@
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
-  commands, settings, terminals, setAgentOrder } from "herdr";
+  commands, settings, terminals, setAgentOrder, exec } from "herdr";
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
@@ -69,6 +69,9 @@ const shade = (angle, from, to) => window.paint_path(RECT(), Background.linear_g
 
 // A terminal's view file name, as Herdr.file_name makes it.
 const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
+// A chat on another machine has the address `<machine>/t3`; its files are on that machine, named by `t3`.
+const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null;
+const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
 // A layer that fills its box with `path` in `color`.
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 const now = () => Date.now();
@@ -86,6 +89,8 @@ export default class Cosmic extends View {
     this.perfDir = `${this.dir}-perf`;
     this.argv = Array.isArray(p.argv) ? p.argv : ["cosmic", "agent", "chat", "--new"];
     this.views = {}; // terminal -> its view, null while none is read
+    this.dirs = {}; // machine -> its views folder, as its cosmic says (`cosmic agent herdr wait`)
+    this.polling = new Set(); // the machines whose views a long poll follows
     this.steps = {}; // terminal -> the tenths of its context target passed, for the shooting stars
     this.editors = new Map(); // key -> { text, state }: the code views, made outside render and freed when gone
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
@@ -256,6 +261,47 @@ export default class Cosmic extends View {
     }
   }
 
+  // Where `terminal`'s file ending in `suffix` is: {path, on}; null for a chat on a machine whose folder is not
+  // known yet (its long poll reads the views once it knows).
+  where(terminal, suffix) {
+    const on = machineOf(terminal);
+    if (!on) return { path: `${this.dir}/${fileOf(terminal)}${suffix}`, on: undefined };
+    const dir = this.dirs[on];
+    if (!dir) return null;
+    return { path: `${dir}/${fileOf(localOf(terminal))}${suffix}`, on };
+  }
+
+  // Follows the views on another machine, where watchFolder cannot: its cosmic answers when one changed (or after
+  // 50 s), naming the files, and those are read with readTextFile there. The first answer gives the folder.
+  poll(on, cx) {
+    if (this.polling.has(on)) return;
+    this.polling.add(on);
+    cx.spawn(async (cx) => {
+      let since = null;
+      while (!this.closed) {
+        let r = null;
+        try {
+          const args = ["agent", "herdr", "wait", ...(since === null ? [] : ["--since", String(since)])];
+          const out = await exec("cosmic", args, { on, timeout: 70000 });
+          r = out.code === 0 ? JSON.parse(out.stdout) : null;
+        } catch (_e) {
+          r = null;
+        }
+        if (!r?.dir) { await cx.sleep(5000); continue; }
+        const first = !this.dirs[on];
+        this.dirs[on] = r.dir;
+        since = r.now;
+        const mine = Object.keys(this.views).filter((t) => machineOf(t) === on);
+        const named = new Set(r.changed ?? []);
+        const changed = first ? mine : mine.filter((t) => named.has(`${fileOf(localOf(t))}.json`));
+        const streamed = first ? mine : mine.filter((t) => named.has(`${fileOf(localOf(t))}.live.json`));
+        for (const t of streamed) await this.loadLive(t);
+        if (changed.length > 0) await this.reload(changed);
+        if (changed.length + streamed.length > 0) cx.notify();
+      }
+    });
+  }
+
   async reload(terminals) {
     for (const t of terminals) {
       await this.load(t);
@@ -266,7 +312,9 @@ export default class Cosmic extends View {
   // The words a chat streams go to a small file beside its view ({seq, at_ms, parts, holding}), so a stream never
   // rewrites the view; an empty file is no stream.
   async loadLive(terminal) {
-    const text = await readTextFile(`${this.dir}/${fileOf(terminal)}.live.json`).catch(() => null);
+    const at = this.where(terminal, ".live.json");
+    if (!at) return;
+    const text = await readTextFile(at.path, { on: at.on }).catch(() => null);
     if (text === this.liveTexts[terminal]) return;
     this.liveTexts[terminal] = text;
     try {
@@ -290,9 +338,11 @@ export default class Cosmic extends View {
 
   async load(terminal) {
     let text = null;
+    const at = this.where(terminal, ".json");
+    if (!at) return;
     const started = now();
     try {
-      text = await readTextFile(`${this.dir}/${fileOf(terminal)}.json`);
+      text = await readTextFile(at.path, { on: at.on });
     } catch (_e) {
       text = null;
     }
@@ -364,7 +414,9 @@ export default class Cosmic extends View {
   // A new chat in a tab of the space shown, or in a space of its own where none is open.
   // `argv`, where a function gives one (/claude), starts another program than the layout's.
   start(task, cx, argv) {
-    const using = argv ?? this.argv;
+    let using = argv ?? this.argv;
+    // On another machine the tool is the one its PATH finds, not this machine's path to it.
+    if (spaces().find((sp) => sp.active)?.machine && using[0]?.includes("/")) using = ["cosmic", ...using.slice(1)];
     run(focused()?.space ? "tab.new" : "space.new", task ? { argv: using, task } : { argv: using });
     this.note = "";
     cx.notify();
@@ -631,6 +683,11 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => { await this.load(terminal); cx.notify(); });
     }
     const view = terminal ? this.views[terminal] : null;
+    // Chats on other machines: a long poll each follows their views.
+    for (const a of agents()) {
+      const on = a.app === "cosmic" ? machineOf(a.address) : null;
+      if (on) this.poll(on, cx);
+    }
     this.nameTabs();
     const rows = this.rows(view);
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));

@@ -160,6 +160,15 @@ local function test_an_answered_ask_is_kept_on_its_run_and_its_words_follow_as_y
   assert((Json.object_of(e[3]) or {})["kind"] == "said")
 end
 
+local function test_a_wait_names_the_files_changed_at_or_after_its_since()
+  local files = { ["t3.json"] = 20, ["t3.live.json"] = 10, ["t4.json"] = 5 }
+  local all = Herdr.changes("/d", files, 30)
+  assert(#(Json.array_of(all["changed"]) or {}) == 3 and all["dir"] == "/d" and all["now"] == 30)
+  local some = Json.array_of(Herdr.changes("/d", files, 30, 10)["changed"]) or {}
+  assert(#some == 2 and some[1] == "t3.json" and some[2] == "t3.live.json")
+  assert(#(Json.array_of(Herdr.changes("/d", files, 30, 21)["changed"]) or {}) == 0)
+end
+
 local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view()
   local wrote: mut {string} = {}
   local now = 0

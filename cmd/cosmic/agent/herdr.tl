@@ -1294,6 +1294,26 @@ function Herdr.entry(program: string): {string: Json.Value}
     run = Json.array({ program, "agent", "chat", "--new" }) }
 end
 
+--- What `cosmic agent herdr wait` prints, for a mod on another machine that cannot watch the folder: {dir, now,
+--- changed}, `changed` the names of `files` (name -> modified at, in ms) modified at or after `since` (all where
+--- nil), sorted; `now` is the `since` of the next wait. At, not after: a write in the same millisecond as the last
+--- look is read again, never missed.
+---
+---     local out = Herdr.changes("/d", { ["t3.json"] = 20, ["t4.json"] = 5 }, 30, 10)
+---     assert(Json.string_of(Json.array_of(out["changed"])[1]) == "t3.json" and out["now"] == 30)
+function Herdr.changes(dir: string, files: {string: integer}, now: integer, since?: integer): {string: Json.Value}
+  local changed: mut {string} = {}
+  for name, at in pairs(files) do
+    if since == nil or at >= since then changed[#changed + 1] = name end
+  end
+  table.sort(changed)
+  local names: mut {Json.Value} = {}
+  for _, name in ipairs(changed) do
+    names[#names + 1] = name
+  end
+  return { dir = dir, now = now, changed = Json.array(names) }
+end
+
 --- The + menu's entries cosmic adds to programs.json, by key: Cosmic ([`Herdr.entry`]), and herdr's own Claude Code
 --- entry (key "claude") started through cosmic, so the mod draws it ([`cmd.cosmic.agent.bridge`]).
 function Herdr.programs(program: string): {string: {string: Json.Value}}

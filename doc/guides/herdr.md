@@ -142,6 +142,20 @@ after a reboot, and a resumed chat reads its earlier messages from Claude
 Code's own transcript. `claude --resume <id>` in a plain terminal opens
 the same session in Claude Code's own screen.
 
+## chats on other machines
+
+A space on another machine (one from `hc machine ls`, reached over ssh)
+runs its chats there: cosmic, Claude Code, their keys, the repository
+and the views all stay on that machine. `cosmic` must be on its PATH.
+New chats in such a space start `cosmic` by name.
+
+The mod runs here and cannot watch a folder there, so for each machine
+with a chat it runs `cosmic agent herdr wait` on that machine (through
+herdr-core). The command answers as soon as a view or its live file
+changes, or after 50 seconds, and names the files; the mod reads them
+with herdr's `readTextFile(path, {on})`. Prompts, answers and the stop
+key go by the chat's full address (`box/t1`), as herdr routes them.
+
 ## change the look
 
 The layout's `theme` names a file in `themes/`. Pick another theme in

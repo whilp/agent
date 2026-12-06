@@ -101,8 +101,10 @@ local Base = require("cmd.cosmic.agent.base")
 local Bridge = require("cmd.cosmic.agent.bridge")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
 local Assets = require("cosmic.web.assets")
+local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Held = require("cmd.cosmic.agent.held")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local Proc = require("cosmic.proc")
@@ -180,9 +182,42 @@ local function herdr_install(r: Run, quiet: boolean): integer
   return Base.OK
 end
 
+--- `cosmic agent herdr wait [--since ms] [--timeout s]`: for the mod on another machine, which cannot watch the
+--- views folder there. Prints [`Herdr.changes`] as JSON once a view or live file changed at or after --since, or
+--- when --timeout (default 50) seconds pass; with no --since, at once, naming every file (and the folder).
+local function herdr_wait(r: Run, got: Flags.Parsed): integer
+  local data, why = Fs.data_dir("cosmic", { environment = r.environment })
+  if data == nil then
+    r.complain("herdr wait: " .. tostring(why))
+    return Base.FAILED
+  end
+  local dir = data .. "/agent/herdr"
+  local since = math.tointeger(tonumber(got.values["--since"] or ""))
+  local seconds = math.tointeger(tonumber(got.values["--timeout"] or "")) or 50
+  local deadline = Clock.monotonic_ns() + Clock.seconds(math.max(0, math.min(seconds, 500)))
+  while true do
+    local now = Clock.now_ns() // 1000000
+    local files: mut {string: integer} = {}
+    for _, name in ipairs((Fs.list(dir)) or {}) do
+      if name:match("%.json$") ~= nil then
+        local st = Fs.stat(dir .. "/" .. name)
+        if st ~= nil then files[name] = st.mtime * 1000 + st.mtime_ns // 1000000 end
+      end
+    end
+    local out = Herdr.changes(dir, files, now, since)
+    if since == nil or #(Json.array_of(out["changed"]) or {}) > 0 or Clock.monotonic_ns() >= deadline then
+      local text, _ = Json.encode(out)
+      r.io.out(text or "{}")
+      return Base.OK
+    end
+    local _, _ = Clock.sleep(Clock.seconds(1) // 10)
+  end
+end
+
 local function herdr(r: Run, got: Flags.Parsed): integer
+  if #got.words == 1 and got.words[1] == "wait" then return herdr_wait(r, got) end
   if #got.words > 0 then
-    r.complain("herdr: takes no words; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
+    r.complain("herdr: takes no words but wait; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
     return REFUSED
   end
   return herdr_install(r, false)
