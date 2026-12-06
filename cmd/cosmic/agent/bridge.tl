@@ -683,7 +683,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages, ats = s.ats, asked = s.asked,
       dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),
-      program = program }, now)
+      program = program, agent = "Claude Code" }, now)
   end
   local reported = ""
   local function status()

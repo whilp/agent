@@ -71,6 +71,8 @@ local record Herdr
     ask?: Json.Value
     --- The tool, the first word of the command line /claude starts bridge mode with; "cosmic" where nil.
     program?: string
+    --- Who answers, as the person calls it: "Claude Code" in bridge mode; "cosmic" where nil.
+    agent?: string
   end
 
   --- What tells herdr-core what the chat does and how to start it again: the reports themselves ([`Herdr.direct`]),
@@ -238,7 +240,7 @@ Herdr.FUNCTIONS = {
   { call = "/zoom", act = "zoom", about = "make everything bigger or smaller: /zoom in, out or reset" },
   { call = "/settings", act = "settings", about = "open herdr's Settings window" },
 }
-Herdr.KIT_VERSION = 7
+Herdr.KIT_VERSION = 8
 Herdr.HELP_ROLE = "herdr-help"
 Herdr.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
 Herdr.HELP_BRIEF = [[
@@ -878,6 +880,7 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time,
     functions = Herdr.functions(v.program or "cosmic", v.ask ~= nil) }
   if perf ~= nil then out["perf"] = perf end
+  out["agent"] = v.agent or "cosmic"
   local model, effort, why = v.model, v.effort, v.error
   if model ~= nil then out["model"] = model end
   if effort ~= nil and effort ~= "" then out["effort"] = effort end

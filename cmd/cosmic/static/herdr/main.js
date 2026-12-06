@@ -80,6 +80,11 @@ const ago = (at) => {
 const clock = (d) => `${DAYS[d.getDay()]} ${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 
 // `items` with a "/" between each two, as in the breadcrumb.
+// An ask's summary as words and paths: "Read /a/b.tl" -> [["Read", false], ["/a/b.tl", true]], so paths draw in mono.
+const asked_words = (summary) => {
+  const m = /^(.*?)\s((?:~|\.{0,2})\/\S.*)$/.exec(summary);
+  return m ? [[m[1], false], [m[2], true]].filter(([w]) => w) : [[summary, false]];
+};
 const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);
 
 const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%")
@@ -145,7 +150,8 @@ export default class Cosmic extends View {
     this.sky = Number(p.sky) || null; // a share to draw the sky at, in place of the chat's (to look at it)
     this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
     this.scroll = ScrollHandle.new();
-    this.line = InputState.new({ placeholder: "Message cosmic, or / for functions" });
+    // The line draws its own placeholder ([`hint`]), which says what Enter does here.
+    this.line = InputState.new({ placeholder: "" });
     this.line.on("change", (_e, cx) => { this.typed = this.line.value(); cx.notify(); });
     this.line.on("submit", (_e, cx) => this.submit(cx));
     // Typing anywhere in the pane types in the line: a click elsewhere leaves the keys with the root, which hands
@@ -1300,11 +1306,13 @@ export default class Cosmic extends View {
       .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-tabs", space, "tabs", t.dim)))
       .when(!!v && this.mode === "chat", (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted)))
       .when(chats.length > 1, (el) => el.child(div().pl(6).child(`${at + 1} of ${chats.length}`)));
-    const toast = this.toast(t);
+    const toast = this.toast(t, v, terminal);
     const facts = toast ?? h_flex().h(FOOT_LINE).gap(8).items_center().text_size(12).text_color(t.muted)
       .child(div().child(v?.model ?? ""))
       .when(!!v?.effort, (el) => el.child(div().text_color(t.dim).child(v.effort)))
-      .when(!!v && v.state !== "idle", (el) => el.child(div().text_color(state).child(v.state)))
+      // How the chat stands, in words: an ask waits for you; an error says the turn failed.
+      .when(!!v && (v.state !== "idle" || !!v.ask), (el) => el.child(div().text_color(v.ask ? t.blocked : state)
+        .child(v.ask ? "waiting for you" : v.state === "error" ? "failed" : v.state)))
       .when(!!this.note, (el) => el.child(div().text_color(t.blocked).truncate().child(this.note)));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
     return v_flex().items_center().px(this.side()).pb(14)
@@ -1316,7 +1324,10 @@ export default class Cosmic extends View {
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
           .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
             // A click on the line is the line's: the root's own click handler would take the keys back.
-            .child(div().flex_1().text_size(16).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .child(div().relative().flex_1().text_size(16).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              // Under the line, so a click on it is the line's.
+              .when(!this.typed, (el) => el.child(div().absolute().top(0).left(0).size_full().flex().items_center()
+                .text_color(t.muted).truncate().child(this.hint(v))))
               .child(Input.new(this.line)))
             .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusing(v)))))
         .child(v_flex().gap(2).child(facts).child(crumbs)));
@@ -1325,9 +1336,13 @@ export default class Cosmic extends View {
   // The newest notification (the layout's toast mod hands each on: toast.js), in place of the line under the input
   // box while it lasts: as wide as the box, with a dot of its level, its title and body; a click runs its action and lets it go. Null when
   // none is showing.
-  toast(t) {
+  toast(t, v, terminal) {
     const n = shared("cosmic.toast");
     if (!n?.at || n.at === this.toastGone) return null;
+    // News of the chat on screen is on screen already: herdr's toast for it stays away.
+    const about = n.action?.args?.terminal ?? n.action?.args?.address;
+    const body = String(n.body ?? "");
+    if (this.mode === "chat" && v && (about === terminal || (!about && v.title && body.endsWith(` / ${v.title}`)))) return null;
     const lasts = Number(n.timeout) > 0 ? Number(n.timeout) : TOAST_MS;
     if (Date.now() - n.at >= lasts) return null;
     if (this.toastTimed !== n.at) {
@@ -1350,6 +1365,14 @@ export default class Cosmic extends View {
         ...(n.body ? [div().truncate().text_color(t.muted).child(String(n.body).split("\n", 1)[0])] : [])]));
   }
 
+  // What the empty line says Enter does: answer an ask, filter a list, or message whoever answers here.
+  hint(v) {
+    if (this.mode === "tabs") return "Filter tabs, or / for functions";
+    if (this.mode === "spaces") return "Filter spaces, or / for functions";
+    if (v?.ask) return v.ask.typing ?? "Or type what to do instead";
+    return `Message ${v?.agent ?? "cosmic"}, or / for functions`;
+  }
+
   // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary
   // and its code. Its choices stand where the send ring does ([`choices`]).
   asked(t, v) {
@@ -1358,15 +1381,18 @@ export default class Cosmic extends View {
     const code = (ask.code?.text ?? "").split("\n");
     const shown = code.slice(0, ASK_LINES).join("\n") + (code.length > ASK_LINES ? "\n…" : "");
     const more = ask.waiting > 1 ? `${ask.waiting - 1} more waiting` : "";
+    const summary = ask.summary ?? "";
     return v_flex().pl(this.hang() - 1).pr(16).pt(10).pb(8).gap(8).border_b(1).border_color(t.input)
       .child(h_flex().gap(8).items_center().text_size(14)
         .child(div().flex_none().text_color(t.blocked).child("OK?"))
-        .child(div().flex_none().text_color(t.dim).child(ask.tool ?? ""))
-        .child(div().min_w(0).truncate().child(ask.summary ?? ""))
+        // The tool's name only where the summary does not start with it (Read /path says Read already).
+        .when(!!ask.tool && !summary.startsWith(ask.tool), (el) => el.child(div().flex_none().text_color(t.dim).child(ask.tool)))
+        .child(h_flex().min_w(0).gap(6).children(asked_words(summary).map(([text, path]) =>
+          div().truncate().min_w(0).when(path, (el) => el.font_family(MONO)).child(text))))
         .when(!!more, (el) => el.child(div().ml_auto().flex_none().text_size(12).text_color(t.dim).child(more))))
-      .when(!!shown.trim(), (el) => el.child(div().font_family(MONO).text_size(12).text_color(t.muted)
-        .whitespace_normal().child(shown)))
-      .when(!!ask.typing, (el) => el.child(div().text_size(12).text_color(t.dim).child(ask.typing)));
+      // Code that only repeats the summary's path (Read /a/b) is left out.
+      .when(!!shown.trim() && !summary.endsWith(shown.trim()), (el) => el.child(div().font_family(MONO).text_size(12).text_color(t.muted)
+        .whitespace_normal().child(shown)));
   }
 
   // An ask's choices, in place of the send ring: each sends its call to the chat as typing it would; the first is
