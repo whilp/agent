@@ -17,7 +17,7 @@ import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView } from "gpui-base";
 import { window as shown_window, agents, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings } from "herdr";
-import { sky, TWINKLE, meteor, streak, TAIL } from "./sky.js";
+import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
 const SANS = "IBM Plex Sans";
@@ -64,6 +64,7 @@ export default class Cosmic extends View {
     this.perfDir = `${this.dir}-perf`;
     this.argv = Array.isArray(p.argv) && p.argv[0] !== "@PROGRAM@" ? p.argv : ["cosmic", "agent", "chat", "--new"];
     this.views = {}; // terminal -> its view, null while none is read
+    this.steps = {}; // terminal -> the tenths of its context target passed, for the shooting stars
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
     this.open = {}; // terminal:index -> a run shown open
     this.hovered = null; // the turn under the pointer, whose time shows
@@ -92,25 +93,28 @@ export default class Cosmic extends View {
       }
     });
     cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.writePerf()));
-    cx.spawn(async (cx) => this.meteors(cx));
   }
 
-  // Now and then a shooting star, more often as the context fills: drawn at its start, then moved to its end by a
-  // native transition, so the script draws twice for each and not each frame. None while the window is hidden.
-  async meteors(cx) {
-    for (let n = 1; !this.closed; n++) {
-      const share = Math.min(1, this.sky ?? this.views[this.target()]?.context?.share ?? 0);
-      await cx.sleep((20000 + Math.random() * 40000) * (1.2 - share));
-      if (this.closed || !shown_window()?.visible || this.size.w === 0) continue;
-      this.meteor = { ...meteor(this.size.w, this.size.h, this.column(), Date.now()), moved: false };
-      cx.notify();
-      await cx.sleep(50);
-      this.meteor.moved = true;
-      cx.notify();
-      await cx.sleep(1600);
-      this.meteor = null;
-      cx.notify();
-    }
+  // A shooting star each time the shown chat's context passes another tenth of its target: drawn at its start, then
+  // moved to its end by a native transition, so the script draws twice for each. None while the window is hidden.
+  async shoot(cx) {
+    if (this.meteor || !shown_window()?.visible || this.size.w === 0) return;
+    this.meteor = { ...meteor(this.size.w, this.size.h, this.column(), Date.now()), moved: false };
+    cx.notify();
+    await cx.sleep(50);
+    this.meteor.moved = true;
+    cx.notify();
+    await cx.sleep(1800);
+    this.meteor = null;
+    cx.notify();
+  }
+
+  // Whether `terminal`'s context passed another tenth since the last view read; the first read only takes note.
+  passed(terminal, view) {
+    const step = Math.floor((view?.context?.share ?? 0) * 10);
+    const was = this.steps[terminal];
+    this.steps[terminal] = Math.max(step, was ?? 0);
+    return was !== undefined && step > was;
   }
 
   // The transcript column's left and right edges, px.
@@ -158,6 +162,10 @@ export default class Cosmic extends View {
         if (changed.length > 0) {
           await this.reload(changed);
           cx.notify();
+          if (this.shooting_due) {
+            this.shooting_due = false;
+            cx.spawn(async (cx) => this.shoot(cx));
+          }
         }
       }
     }
@@ -182,6 +190,7 @@ export default class Cosmic extends View {
     try {
       const view = text ? JSON.parse(text) : null;
       this.views[terminal] = view;
+      if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
       count(this.perf.parse, now() - parsing);
       if (view?.perf?.at_ms) count(this.perf.lag, now() - view.perf.at_ms);
     } catch (_e) {
@@ -377,7 +386,8 @@ export default class Cosmic extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .children(sky(this.size.w, this.size.h, share, t, this.column())
+      // Each chat its own sky: seeded by its session, else its terminal.
+      .children(sky(this.size.w, this.size.h, share, t, this.column(), seedOf(view?.session ?? terminal ?? "cosmic"))
         // The twinkle runs natively on a box around each group's path (a path itself takes no motion).
         .map(([path, color, group]) => div().absolute().top(0).left(0).size_full()
           .loop("opacity", { ...TWINKLE[group], to: 1 }).child(layer(path, color))))
@@ -398,11 +408,11 @@ export default class Cosmic extends View {
     const m = this.meteor;
     const at = m.moved ? [m.x1, m.y1] : [m.x0, m.y0];
     const box = div().id(`meteor${m.id}`).absolute().w(TAIL).h(TAIL)
-      .left(at[0] - (m.dir > 0 ? TAIL : 0)).top(at[1] - TAIL).opacity(m.moved ? 0 : 1)
-      .transition("left", { duration: 900, easing: "ease-in" }).transition("top", { duration: 900, easing: "ease-in" })
-      .transition("opacity", { duration: 700, delay: 300, easing: "ease-in" });
+      .left(at[0] - (m.dir > 0 ? TAIL : 0)).top(at[1] - TAIL).opacity(m.moved ? 0 : 0.4)
+      .transition("left", { duration: 1200, easing: "ease-in" }).transition("top", { duration: 1200, easing: "ease-in" })
+      .transition("opacity", { duration: 900, delay: 300, easing: "ease-in" });
     const from = clear(t.foreground), to = t.foreground;
-    const angle = m.dir > 0 ? 90 + 0 : 270;
+    const angle = m.dir > 0 ? 90 : 270;
     return box.child(window.paint_path(streak(m), Background.linear_gradient(angle, from, to)).absolute().top(0).left(0).size_full());
   }
 

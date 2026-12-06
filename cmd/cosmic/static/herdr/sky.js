@@ -2,8 +2,8 @@
 // the session's context nears its target (`share`, 0 to 1 and past it). Stars fade out as they near the column the
 // chat is drawn in (`column`: its left and right edges), and none lie in it, so the text needs no ground of its own.
 //
-// Everything is drawn from fixed seeds, so the same share and size give the same sky; the paths are kept per
-// size, share step and palette, so a frame that changes neither builds nothing.
+// Each chat has its own sky, from its own seed (the session's id): the same chat, share and size give the same
+// sky. The paths are kept per seed, size, share step and palette, so a frame that changes none builds nothing.
 
 import { PathBuilder } from "gpui-kit";
 
@@ -26,15 +26,26 @@ function seeded(seed) {
   };
 }
 
-// Each star: the edge it starts from, where along it, how deep in (0 at the edge; most are near it), its size and
-// its own brightness.
-const stars = (() => {
-  const r = seeded(7);
-  return Array.from({ length: STARS }, () => ({
+// Each star of the sky of `seed`: the edge it starts from, where along it, how deep in (0 at the edge; most are near
+// it), its size and its own brightness.
+let field = { seed: null, stars: [] };
+function stars(seed) {
+  if (field.seed === seed) return field.stars;
+  const r = seeded(seed);
+  const made = Array.from({ length: STARS }, () => ({
     side: Math.floor(r() * 4), along: r(), depth: Math.pow(r(), 1.8), size: r() < 0.88 ? 0.5 + r() * 0.5 : 1 + r() * 0.9,
     light: 0.35 + 0.65 * r(),
   }));
-})();
+  field = { seed, stars: made };
+  return made;
+}
+
+// A seed of `text` (FNV-1a), for a chat named by something other than a number.
+export function seedOf(text) {
+  let h = 0x811c9dc5;
+  for (const c of String(text)) h = Math.imul(h ^ c.codePointAt(0), 0x01000193) >>> 0;
+  return h;
+}
 
 // A point `depth` (share of half the window) in from `side`, `along` it.
 function place(side, along, depth, w, h) {
@@ -55,10 +66,10 @@ let kept = { key: null, layers: [] };
 
 // The sky's layers for a window of `w` by `h` px at `share`, in theme `t`: [path, color, group] triples; `group`
 // indexes TWINKLE.
-export function sky(w, h, share, t, column) {
+export function sky(w, h, share, t, column, seed = 7) {
   const f = Math.round(Math.max(0, Math.min(1.2, share)) / STEP) * STEP;
   const [left, right] = column ?? [w / 2, w / 2];
-  const key = `${Math.round(w)}x${Math.round(h)}:${f}:${t.foreground}:${Math.round(left)}-${Math.round(right)}`;
+  const key = `${seed}:${Math.round(w)}x${Math.round(h)}:${f}:${t.foreground}:${Math.round(left)}-${Math.round(right)}`;
   if (kept.key === key) return kept.layers;
   const layers = [];
   if (w > 0 && h > 0) {
@@ -68,7 +79,7 @@ export function sky(w, h, share, t, column) {
     const used = new Array(LEVELS * GROUPS).fill(false);
     // Denser too: a quarter of the stars at first, all of them at the target.
     const shown = Math.round(STARS * (0.25 + 0.75 * Math.min(1, f)));
-    for (const [i, s] of stars.slice(0, shown).entries()) {
+    for (const [i, s] of stars(seed).slice(0, shown).entries()) {
       if (s.depth > reach) continue;
       // Brighter the farther the sky has passed it, and by its own light.
       const a = Math.min(1, (reach - s.depth) / 0.3 + 0.15) * s.light * (0.2 + 0.8 * Math.min(1, f));
@@ -97,15 +108,15 @@ export function meteor(w, h, column, seed) {
   const lo = leftSide ? 0 : right + 40, hi = leftSide ? left - 40 : w;
   const x0 = lo + r() * Math.max(0, hi - lo), y0 = r() * h * 0.4;
   // Down and away from the column, 25 to 45 degrees below level.
-  const angle = (25 + r() * 20) * Math.PI / 180, run = 140 + r() * 160;
+  const angle = (25 + r() * 20) * Math.PI / 180, run = 100 + r() * 100;
   const dir = leftSide ? -1 : 1;
   return { id: seed, x0, y0, x1: x0 + dir * Math.cos(angle) * run, y1: y0 + Math.sin(angle) * run, dir, angle };
 }
 
 // The streak of meteor `m`, in a box TAIL px square: a line from its tail to its head, fading toward the tail.
-export const TAIL = 90;
+export const TAIL = 60;
 export function streak(m) {
   const dx = Math.cos(m.angle) * TAIL * 0.95, dy = Math.sin(m.angle) * TAIL * 0.95;
   const head = m.dir > 0 ? [TAIL, TAIL] : [0, TAIL];
-  return PathBuilder.stroke(1.5).move_to(head[0] - m.dir * dx, head[1] - dy).line_to(head[0], head[1]).build();
+  return PathBuilder.stroke(1).move_to(head[0] - m.dir * dx, head[1] - dy).line_to(head[0], head[1]).build();
 }
