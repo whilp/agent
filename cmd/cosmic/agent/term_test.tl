@@ -54,7 +54,7 @@ end
 local function test_after_and_human_say_numbers_short()
   assert(Term.human(950) == "950" and Term.human(17400) == "17k" and Term.human(1250000) == "1.2M")
   assert(Term.after(nil, nil, 0, 250000, 0) == "<1s")
-  assert(Term.after("anthropic/claude-sonnet-5-5", "high", 52000, 250000, 12) == "✦✦ · claude-sonnet-5-5 · high · 52k/250k context · 12s")
+  assert(Term.after("anthropic/claude-sonnet-5-5", "high", 52000, 250000, 12) == "✦✦ · Sonnet 5.5 · high · 52k/250k context · 12s")
   assert(Term.after(nil, nil, 200000, 250000, 1):sub(1, 6 * 2) == "······", Term.after(nil, nil, 200000, 250000, 1))
 end
 

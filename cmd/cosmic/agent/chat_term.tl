@@ -283,7 +283,7 @@ function ChatTerm.show(c: ChatTerm.Chat, v: ChatView.View)
   c.note = note
   if ended then
     local seconds = (t.io.now() - c.began) // Clock.seconds(1)
-    add(sgr(c, DIM, Term.after(if v.model ~= nil then ChatView.model_name(v.model) else nil end, v.effort, v.context or 0, v.target or 0, seconds), NORMAL))
+    add(sgr(c, DIM, Term.after(v.model, v.effort, v.context or 0, v.target or 0, seconds), NORMAL))
     add("")
   end
   -- The live words: their last line, as it grows; the whole reply prints once it comes.

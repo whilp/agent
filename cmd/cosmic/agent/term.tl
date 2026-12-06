@@ -181,9 +181,9 @@ function Term.human(n: integer): string
   return string.format("%.1fM", n / 1e6)
 end
 
---- The words after a turn: the model (less its provider), effort, context of its target and how long it took.
+--- The words after a turn: the model (its short name), effort, context of its target and how long it took.
 ---
----     assert(Term.after("anthropic/claude-sonnet-5-5", "high", 52000, 250000, 12) == "✦✦ · claude-sonnet-5-5 · high · 52k/250k context · 12s")
+---     assert(Term.after("anthropic/claude-sonnet-5-5", "high", 52000, 250000, 12) == "✦✦ · Sonnet 5.5 · high · 52k/250k context · 12s")
 function Term.after(model?: string, effort?: string, context: integer, target: integer, seconds: integer): string
   local words: mut {string} = {}
   -- A star for each tenth of the target the context fills, brighter as it nears it: the mod's sky in a line.
@@ -191,7 +191,10 @@ function Term.after(model?: string, effort?: string, context: integer, target: i
   if tenths > 0 then
     words[#words + 1] = string.rep("·", math.max(0, tenths - 2)) .. string.rep("✦", math.min(2, tenths))
   end
-  if model ~= nil and model ~= "" then words[#words + 1] = model:match("[^/]*$") or model end
+  -- The model's short name ("Sonnet 5.5"): the line fits a phone's width.
+  if model ~= nil and model ~= "" then
+    words[#words + 1] = ChatView.model_name(model):match("[^/]*$") or model
+  end
   if effort ~= nil and effort ~= "" then words[#words + 1] = effort end
   if context > 0 then
     words[#words + 1] = Term.human(context) .. "/" .. Term.human(target) .. " context"
