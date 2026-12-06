@@ -142,7 +142,7 @@ local function service_choices(): {Kinds.Choice}
 end
 local function kind_choices(): {Kinds.Choice}
   local out: mut {Kinds.Choice} = {}
-  for _, k in ipairs(Kinds.ALL) do
+  for _, k in ipairs(Kinds.OFFERED) do
     out[#out + 1] = { value = k.name, about = k.pick.about }
   end
   out[#out + 1] = { value = "clear", about = "Forget the defaults" }
@@ -287,7 +287,7 @@ function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.
   local function choices(): Json.Value
     local kinds: mut {ChatView.Kind} = {}
     if kind ~= nil then kinds[1] = kind end
-    for _, k in ipairs(Kinds.ALL) do
+    for _, k in ipairs(Kinds.OFFERED) do
       if k ~= kind then kinds[#kinds + 1] = k end
     end
     local list: mut {Json.Value} = {}

@@ -255,7 +255,7 @@ local grant: Flags.Option = { value = "path[:rwxc]",
 -- The kinds as `new --kind` and `default` take them: "cosmic|bridge", and who answers in each.
 local kinds = table.concat(Kinds.names(), "|")
 local answers: mut {string} = {}
-for _, k in ipairs(Kinds.ALL) do
+for _, k in ipairs(Kinds.OFFERED) do
   answers[#answers + 1] = k.name .. " (" .. k.agent .. ")"
 end
 

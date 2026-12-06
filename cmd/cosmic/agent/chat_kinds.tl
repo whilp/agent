@@ -85,6 +85,9 @@ local record Kinds
     --- that hosts the agent runs [`Kinds.HELPERS`] through it, whatever the kind. Nil where the kind's own chat does
     --- this in its process (cosmic's namer).
     once?: function(program: string, system: string): {string}
+    --- A kind that runs as a command but is not offered: /agent new, /default and the help's list of kinds leave
+    --- it out ([`Kinds.OFFERED`]). For a backend that is a test of the bridge more than a choice for a person.
+    experimental?: boolean
   end
   --- What a kind's `once` is asked for, by name: the system prompt it is told and the most bytes of its answer.
   record Helper
@@ -100,11 +103,13 @@ local record Kinds
   CLOUD: Kind
   --- Every kind, cosmic's own first.
   ALL: {Kind}
+  --- The kinds a person is offered to pick: every kind but the experimental ones.
+  OFFERED: {Kind}
   --- The kinds by name.
   BY_NAME: mut {string: Kind}
   --- The kinds by command.
   BY_COMMAND: mut {string: Kind}
-  --- Their names, in [`Kinds.ALL`]'s order.
+  --- The offered kinds' names, in [`Kinds.OFFERED`]'s order.
   names: function(): {string}
   --- An AskUserQuestion's question ([`Kinds.question`]).
   record Question
@@ -290,9 +295,9 @@ end
 
 Kinds.CLOUD = {
   name = "cloud", agent = "Cloud agent", command = "cloud", start = { "agent", "cloud" },
-  routed_models = false,
+  routed_models = false, experimental = true,
   help = {
-    about = "an agent on a remote service (AGENTCLOUD_URL, token AGENTCLOUD_TOKEN), drawn by a frontend; words given are the first prompt",
+    about = "experimental: an agent on a remote service (AGENTCLOUD_URL, token AGENTCLOUD_TOKEN), drawn by a frontend; words given are the first prompt",
     usage = "[options] [prompt...]",
     spec = { ["--resume"] = { value = "id", about = "go on with this session of the service" },
       ["--model"] = { value = "model", about = "the model a new session uses" } } },
@@ -309,14 +314,17 @@ Kinds.CLOUD = {
 Kinds.ALL = { Kinds.COSMIC, Kinds.BRIDGE, Kinds.CLOUD }
 Kinds.BY_NAME = {}
 Kinds.BY_COMMAND = {}
+local offered: mut {Kinds.Kind} = {}
 for _, k in ipairs(Kinds.ALL) do
   Kinds.BY_NAME[k.name] = k
   Kinds.BY_COMMAND[k.command] = k
+  if k.experimental ~= true then offered[#offered + 1] = k end
 end
+Kinds.OFFERED = offered
 
 function Kinds.names(): {string}
   local out: mut {string} = {}
-  for i, k in ipairs(Kinds.ALL) do
+  for i, k in ipairs(Kinds.OFFERED) do
     out[i] = k.name
   end
   return out
