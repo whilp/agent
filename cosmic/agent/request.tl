@@ -441,7 +441,7 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
           local slept, _ = Clock.sleep(STOP_EVERY)
           if not slept then return end
           if stopping() then
-            stopped = true
+            stopped, stopped_here = true, true
             local reader = tasks["reader"]
             if reader ~= nil then reader:cancel() end
             return
