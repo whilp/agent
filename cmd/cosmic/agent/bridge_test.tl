@@ -328,7 +328,7 @@ local function test_rename_names_the_chat_here_alone()
   assert(#out == 0 and #s.messages == 0, "the line is no prompt")
   assert(s.title == "fix login redirect" and s.named and s.title_changed)
   local _ = Bridge.typed(s, "/rename", 2)
-  assert(s.title == "fix login redirect" and s.note == "name it: /rename and the name")
+  assert(s.title == "fix login redirect" and s.note == "Name it: /rename and the name")
   -- Named by the person, the chat asks no namer after its first turn.
   local _ = Bridge.typed(s, "go", 3)
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false, result = "ok" }))

@@ -309,6 +309,24 @@ local function test_a_chat_login_line_keeps_the_key_and_never_reaches_the_model(
   end
 end
 
+--- /rename names the chat's session, as bridge mode's chat names itself; the line never reaches the model, typed
+--- between turns or while the model works.
+local function test_a_chat_rename_line_names_the_session_and_never_reaches_the_model()
+  home = scratch()
+  local r, a = cli({ "chat" }, KEYED, { text_reply("hi") }, { "/rename fix login", "hello", "/exit" })
+  assert(r.code == 0 and r.out == "hi" and r.err:find("Named fix login", 1, true) ~= nil, r.out .. r.err)
+  assert(#a.sent == 1 and agent_fixture.said_whole(a, 1):find("/rename", 1, true) == nil)
+  assert(cli({ "sessions" }, KEYED, {}).out:find("[fix login]", 1, true) ~= nil)
+  r = cli({ "chat", "--new" }, KEYED, {}, { "/rename", "/exit" })
+  assert(r.err:find("Name it: /rename and the name", 1, true) ~= nil, r.err)
+  r, a = cli({ "chat", "--new" }, KEYED, { text_reply("one"), text_reply("two") }, { "first", "second", "/exit" },
+    { "/rename while it works" })
+  assert(r.code == 0 and r.err:find("Named while it works", 1, true) ~= nil, r.out .. r.err)
+  for i = 1, #a.sent do
+    assert(agent_fixture.said_whole(a, i):find("/rename", 1, true) == nil, agent_fixture.said_whole(a, i))
+  end
+end
+
 local function test_json_rpc_and_resume_on_the_command_line()
   home = scratch()
   local r = cli({ "ask", "--json", "hi" }, KEYED, { { content = { run_call("t", "print(1)") }, stop_reason = "tool_use" },

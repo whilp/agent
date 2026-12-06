@@ -19,3 +19,11 @@ local function test_the_first_prompt_gives_a_name()
   assert(Name.from_prompt("[begin]") == nil and Name.from_prompt("   ") == nil)
   assert(Name.from_prompt("tools please\n\n[sent Tue 2026-12-01 05:58 PST, America/Los_Angeles]") == "tools please")
 end
+
+local function test_rename_reads_the_name_a_chat_is_given()
+  assert(Name.rename("/rename   fix login redirect  ") == "fix login redirect")
+  assert(Name.rename("/rename") == "" and Name.rename("/rename   ") == "")
+  assert(Name.rename("/renamed it") == nil and Name.rename("please /rename this") == nil)
+  local long = Name.rename("/rename " .. string.rep("é", 60))
+  assert(long ~= nil and #long == 80 and utf8.len(long) == 40)
+end

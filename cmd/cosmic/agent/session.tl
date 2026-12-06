@@ -655,9 +655,14 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     -- A /login line keeps its key here: it never reaches the model, the view's messages or a log. Set once the
     -- herdr view is known.
     local login: function(line: string) = function(_: string) end
+    -- A /rename line names the chat ([`Name.rename`]): it never reaches the model. Set once the session is known.
+    local rename: function(name: string) = function(_: string) end
     -- A line typed while the model works.
     local function steer(line: string)
-      if Login.is(line) then
+      local name = Name.rename(line)
+      if name ~= nil then
+        rename(name)
+      elseif Login.is(line) then
         login(line)
       elseif line == "/stop" then
         stop_asked = true
@@ -747,10 +752,36 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program(),
-        title = chat_name,
+        title = chat_name, renames = true,
         note = told or (if halted then "Stopped." else nil end) }, now)
     end
     show_now = show
+    rename = function(name: string)
+      local said: string
+      if name == "" then
+        said = Name.RENAME_HINT
+      elseif db == nil or id == nil then
+        said = "This chat keeps no session to name"
+      else
+        local renamed, why = Sessions.rename(db, id, name)
+        if renamed then
+          chat_name = name
+          said = "Named " .. name
+        else
+          said = "Could not name it: " .. why
+        end
+      end
+      -- In herdr the title shows the new name, with a quiet note only where it did not take; a terminal says it.
+      if here ~= nil then
+        told = if name ~= "" and chat_name == name then nil else said end
+        show(true)
+      end
+      if tty ~= nil then
+        Term.note(tty, said)
+      elseif here == nil then
+        r.complain("chat: " .. said)
+      end
+    end
     local shown: function(event: Agent.Event) = if tty ~= nil then Term.on(tty) else events end
     local on: function(event: Agent.Event) = shown
     -- The terminal's line after a turn says the context too.
@@ -930,7 +961,10 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         end
         return OK
       end
-      if Login.is(line) then
+      local name = Name.rename(line)
+      if name ~= nil then
+        rename(name)
+      elseif Login.is(line) then
         login(line)
       -- A /stop that came after its turn ended has nothing to stop.
       elseif line ~= "/stop" and not line:match("^%s*$") then

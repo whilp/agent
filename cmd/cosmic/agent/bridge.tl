@@ -432,22 +432,6 @@ local function answer(s: State, ask: Ask, i: integer, response: {string: Json.Va
   return { control_response(ask.request, response) }
 end
 
---- The most bytes of a title the person gives.
-local MOST_TITLE <const> = 80
-
---- A title the person gave, one line, trimmed and cut to MOST_TITLE bytes at a character's edge; nil where blank.
----
----     assert(Bridge.title_of("  fix login  ") == "fix login" and Bridge.title_of(" ") == nil)
-function Bridge.title_of(text: string): string?
-  local name = (text:match("^%s*([^\n]-)%s*$") or ""):sub(1, MOST_TITLE)
-  while #name > 0 and (name:byte(#name) or 0) >= 0x80 and (name:byte(#name) or 0) < 0xc0 do
-    name = name:sub(1, #name - 1)
-  end
-  if #name > 0 and (name:byte(#name) or 0) >= 0xc0 then name = name:sub(1, #name - 1) end
-  if name == "" then return nil end
-  return name
-end
-
 --- The command line that asks Claude Code (`program`) for a chat's name, its words on standard input
 --- ([`Agent.title_words`]): print mode, Haiku, no tools, no MCP servers, nothing kept, and cosmic's namer's
 --- system prompt. It signs in as the chat's Claude Code does, so the chat needs no key of cosmic's own.
@@ -481,16 +465,16 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
     s.note = if keep ~= nil then keep(line) else "/login keeps cosmic's keys; Claude Code signs in on its own" end
     return {}
   end
-  local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
-  if word == "/rename" then
-    local name = Bridge.title_of(rest or "")
-    if name == nil then
-      s.note = "name it: /rename and the name"
+  local name = Name.rename(line)
+  if name ~= nil then
+    if name == "" then
+      s.note = Name.RENAME_HINT
     else
       s.title, s.named, s.naming, s.title_changed, s.note = name, true, false, true, nil
     end
     return {}
   end
+  local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
   if word == "/allow" or word == "/always" or word == "/deny" or word == "/answer" then
     local number, more = (rest or ""):match("^(%d*)%s*(.-)$")
     local i = ask_at(s, math.tointeger(tonumber(number or "")))
@@ -761,8 +745,8 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local saved = if asked_path ~= nil and history ~= nil then (Fs.read(asked_path)) else nil end
   if saved ~= nil then Bridge.load_asked(s, saved) end
   local kept_title = if title_path ~= nil and history ~= nil then (Fs.read(title_path)) else nil end
-  local kept_name = if kept_title ~= nil then Bridge.title_of(kept_title) else nil end
-  if kept_name ~= nil and not s.named then s.title, s.named = kept_name, true end
+  local kept_name = Name.rename("/rename " .. (kept_title or ""))
+  if kept_name ~= nil and kept_name ~= "" and not s.named then s.title, s.named = kept_name, true end
   local function save_title()
     local path = title_path
     local title = s.title

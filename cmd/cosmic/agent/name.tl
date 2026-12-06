@@ -8,6 +8,29 @@ local record Name
   --- A name from `prompt`, a session's first prompt: its first words, without the page's own lines ("[you ran
   --- ...]", "[begin]" first, "[sent ...]" last); nil where it has none.
   from_prompt: function(prompt: string): string?
+  --- The name `line`, typed in a chat, gives with /rename (one line, trimmed, cut to GIVEN_BYTES at a character's
+  --- edge): "" where it gives none, nil where the line is no /rename. Both chats, cosmic's and bridge mode's, read
+  --- /rename so.
+  rename: function(line: string): string?
+  --- What a chat says to a /rename that gives no name.
+  RENAME_HINT: string
+end
+
+Name.RENAME_HINT = "Name it: /rename and the name"
+
+--- The most bytes of a name the person gives.
+local GIVEN_BYTES <const> = 80
+
+function Name.rename(line: string): string?
+  local rest = line:match("^/rename%s+(.*)$") or (if line:match("^/rename%s*$") ~= nil then "" else nil end)
+  if rest == nil then return nil end
+  local name = (rest:match("^%s*([^\n]-)%s*$") or ""):sub(1, GIVEN_BYTES)
+  -- Cut at a character's edge: the bytes of a character cut in two go (at most 3).
+  for _ = 1, 3 do
+    if #name == 0 or utf8.len(name) ~= nil then break end
+    name = name:sub(1, #name - 1)
+  end
+  return name
 end
 
 --- The most words and bytes of a name.
