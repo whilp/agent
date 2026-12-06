@@ -54,12 +54,14 @@ This writes cosmic's kit into herdr-app's home:
 - `layouts/cosmic.json`: the `cosmic` layout, one block that holds the mod.
 - `themes/pierre-dark-colorblind.json` (the layout's theme) and
   `themes/github-dark-colorblind.json`.
-- `programs.json`: a Cosmic entry in herdr's + menu, which starts a new chat.
+- `programs.json`: a Cosmic entry in herdr's + menu, which starts a new
+  chat, and a `run` for herdr's own Claude Code entry, which starts
+  bridge mode.
 - `keys.json`: a `layout:cosmic` section, so that herdr's palette keys
   open cosmic's line. It is added only to a `keys.json` the app already
   made, and only when the section is not there.
 
-A chat in a herdr terminal does the same at its start, so a new cosmic
+A chat (or a bridge) in a herdr terminal does the same at its start, so a new cosmic
 updates the kit by itself. Each install rewrites only the files it wrote
 before. A file you edit stays yours, and cosmic stops updating it; delete
 it to get cosmic's copy back.
@@ -133,11 +135,14 @@ Each permission Claude Code asks for shows as an OK? box in the line:
 the tool, what it does and its code, with Allow, Always (keeps the rule
 Claude Code suggests) and Deny where the send mark was. Enter on an
 empty line takes the first. Typing `/allow`, `/always` or `/deny [why]`
-with the ask's number does the same, and `/answer 2 1` picks option 1
-of question 2. Any other line typed while an ask waits denies it with
+with the ask's number does the same, and `/answer 2 1` answers ask 2
+with its option 1. A question shows one at a time: cosmic asks Claude
+Code to ask each question on its own. Any other line typed while an ask waits denies it with
 that line as the reason, as Claude Code's own "tell Claude what to do
 differently" does, so Claude goes on with your words; for a question,
-the line is the answer. Esc stops the turn, denying any ask first.
+the line is the answer. Esc (or `hc interrupt`, which presses Esc) stops
+the turn, denying any ask first, and drops the prompts that waited
+behind it.
 
 Each answer stays in the log: the run's line says "you allowed" or "you
 denied", and words you gave follow the run as your own message, under
@@ -168,7 +173,7 @@ with herdr's `readTextFile(path, {on})`. Prompts, answers and the stop
 key go by the chat's full address (`box/t1`), as herdr routes them. The
 cosmic there must be new enough to have `herdr wait`; until it answers,
 the mod asks again every 5 seconds. The poll ends when the machine has
-no chat left.
+no cosmic chat (or bridge) left.
 
 ## change the look
 
@@ -190,7 +195,8 @@ mod ──hc send──▶ the chat's terminal (the line's prompts)
 
 - **Status.** The chat writes OSC 7501 to its terminal: working while a
   turn runs, idle when it ends (herdr shows the chat as done until you
-  look at it), error when a turn fails.
+  look at it), blocked while an ask waits (bridge mode), error when a
+  turn fails.
 - **Resume.** herdr-core gives each terminal a token
   (`OSC7577_TOKEN`). The chat signs an OSC 7577 report with it that says
   `cosmic agent chat --session <id>` (bridge mode: `cosmic agent bridge

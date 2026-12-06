@@ -34,8 +34,9 @@
 ---   it again after a reboot (OSC 7577: `chat --session <id>` in the same
 ---   directory), and writes the session to
 ---   `<data>/agent/herdr/<terminal>.json` for the cosmic mod to draw. At
----   its start it puts the mod, the `cosmic` layout, its themes (Pierre and
----   GitHub Dark Colorblind) and a Cosmic entry of the + menu in
+---   its start it puts the mod (and the cosmic-toast mod), the `cosmic`
+---   layout, its themes (Pierre and GitHub Dark Colorblind), a Cosmic
+---   entry of the + menu and a `run` for herdr's Claude Code entry in
 ---   herdr-app's home, rewriting only what it wrote before; `herdr` does
 ---   that alone. Each turn appends what it and its views cost to
 ---   `<data>/agent/herdr-perf/<terminal>.jsonl`; the mod writes what
@@ -43,8 +44,9 @@
 --- - `bridge` (bridge mode) runs Claude Code (`claude -p`) in a herdr
 ---   terminal and draws it with the same mod: cosmic writes its view,
 ---   reports its status, and asks herdr to start `bridge --resume <id>`
----   again after a reboot. Each permission Claude Code asks for waits in
----   the mod's line as an OK? ask. Outside herdr it refuses.
+---   again after a reboot. It puts the kit in herdr-app's home as `chat`
+---   does. Each permission Claude Code asks for waits in the mod's line as
+---   an OK? ask. Outside herdr it refuses.
 --- - `herdr wait` answers once a view in `<data>/agent/herdr/` changes
 ---   (or after `--timeout` seconds): the mod runs it on another machine,
 ---   where it cannot watch the folder.
