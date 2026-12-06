@@ -2522,6 +2522,9 @@ export default class Cosmic extends View {
     const w = this.windowed(terminal, v);
     // The newest entry on screen is where the person has read to (only with the newest entries drawn).
     const newest = w.all[w.all.length - 1];
+    // A chat opened with nothing new past the place read to has no rule: kept, it would show up after that place
+    // when the chat writes again, while the person reads it.
+    if (this.rule?.terminal === terminal && newest && this.rule.entry === newest.id) this.rule = null;
     if (newest && w.all.length === w.to) this.readTo[terminal] = newest.id;
     // The rule, after the entry read to, where newer entries follow it in the window.
     // The person's own prompts after it are read (they wrote them): the rule goes after those.
