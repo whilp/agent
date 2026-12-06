@@ -40,7 +40,7 @@ HerdrSchema.SCHEMA = S.schema("cosmic-herdr/12", "What cosmic gives the herdr mo
           "herdr` writes them.")),
       S.part("herdr_function", S.object({
         S.must("call", S.text("^/[a-z]+( [a-z]+)?$")),
-        S.must("act", S.word({ "help", "agents", "spaces", "new_space", "rename", "close", "theme", "zoom", "settings", "shell" })),
+        S.must("act", S.word({ "help", "agents", "spaces", "new_space", "rename", "close", "theme", "zoom", "settings", "shell", "terminal", "pin" })),
         S.must("about", S.text()),
         S.may("word", S.word({ "may", "must" }, "Whether words follow the call: must (Enter on the bare call waits for them), " ..
             "may, or none where absent (Enter on its row runs it).")),
@@ -50,7 +50,8 @@ HerdrSchema.SCHEMA = S.schema("cosmic-herdr/12", "What cosmic gives the herdr mo
       }, "One of herdr's functions on the line, which the mod lists after the chat's own " ..
           "(chat protocol, function). act says what the mod does: help (start a chat with " ..
           "argv, first its prompt where the line has no more), agents, spaces, new_space, " ..
-          "rename, close, theme, zoom, settings, shell (the mod's own, with " ..
+          "rename, close, theme, zoom, settings, shell, terminal (the chat's own terminal " ..
+          "in the layout's stack), pin (herdr's terminal.pin) (the mod's own, with " ..
           "herdr's commands).")),
       S.part("doc", S.object({
         S.must("path", S.text()),

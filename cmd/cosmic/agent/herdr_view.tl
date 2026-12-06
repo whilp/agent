@@ -33,6 +33,8 @@ HerdrView.FUNCTIONS = {
   { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must",
     args = { { name = "name", ask = "Its new name", required = true, rest = true } } },
   { call = "/close", act = "close", about = "Close this tab and end its terminals" },
+  { call = "/terminal", act = "terminal", about = "Switch to this chat's own terminal, as the phone shows it, and back (cmd-j)" },
+  { call = "/pin", act = "pin", about = "Pin this chat, or unpin it: herdr's pin, which every herdr client shows" },
   { call = "/shell", act = "shell", about = "Switch to this chat's shell, in its folder, and back (ctrl-`)" },
   { call = "/theme", act = "theme", about = "Use another theme: /theme atom-one-dark", word = "must",
     args = { { name = "theme", ask = "Which theme?", required = true, more = true } } },

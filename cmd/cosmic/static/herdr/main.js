@@ -1942,7 +1942,9 @@ export default class Cosmic extends View {
       if (left > 0) out.push({ key: `more:${key}`, more: key, name: `Show ${Math.min(left, LIST_PAGE)} more`, agents: [] });
       else if (most > LIST_PAGE) out.push({ key: `more:${key}`, more: key, less: true, name: "Show less", agents: [] });
     };
-    for (const g of GROUPS) group(`group:${g.status}`, g.name, ordered(rows.filter((r) => r.status === g.status && match(r))), true);
+    // Pinned rows first (herdr's pin, terminal.pin: every client shows it), then the rest by status.
+    group("group:pinned", "Pinned", ordered(rows.filter((r) => r.pinned && match(r))), true);
+    for (const g of GROUPS) group(`group:${g.status}`, g.name, ordered(rows.filter((r) => !r.pinned && r.status === g.status && match(r))), true);
     group(`settled:${space?.id}`, "Settled", ordered(settled.filter(match)), false);
     return out;
   }
@@ -1979,7 +1981,8 @@ export default class Cosmic extends View {
       mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
       mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
     const unseen = mine.some((a) => this.mine(a) && this.unseenSince(a.address, (only ? only.status : null) ?? a.status ?? status));
-    return { key: tab.id, name, status, since: since ?? null, done, unseen, agents: mine.map((a) => a.address),
+    const pinned = mine.some((a) => a.pinned);
+    return { key: tab.id, name, status, since: since ?? null, done, unseen, pinned, agents: mine.map((a) => a.address),
       active: mine.some((a) => a.address === this.target()), open,
       about: lead ? about(lead) : [pane?.program?.name, folder(pane?.cwd)].filter(Boolean).join(" / ") };
   }
@@ -2203,6 +2206,14 @@ export default class Cosmic extends View {
         this.mode = "chat";
         this.refocus(cx);
       });
+    } else if (fn.act === "terminal") {
+      this.toTerminal();
+    } else if (fn.act === "pin") {
+      // herdr's pin (Will: use herdr's state): every herdr client shows it, the phone's list too.
+      const terminal = this.target();
+      const pinned = !agents().find((a) => a.address === terminal)?.pinned;
+      if (terminal) run("terminal.pin", { terminal, pinned });
+      this.note = this.okNote = pinned ? "Pinned: it leads /agent and herdr's lists" : "Unpinned";
     } else if (fn.act === "rename") {
       if (!rest) this.note = "name it: /rename and the name";
       else if (tab) run("tab.rename", { id: tab, name: rest });
