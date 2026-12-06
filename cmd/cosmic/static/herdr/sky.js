@@ -1,5 +1,6 @@
 // The sky behind a chat: distant stars that start at the edges of the window and come in, denser and brighter, as
-// the session's context nears its target (`share`, 0 to 1 and past it).
+// the session's context nears its target (`share`, 0 to 1 and past it). Stars fade out as they near the column the
+// chat is drawn in (`column`: its left and right edges), and none lie in it, so the text needs no ground of its own.
 //
 // Everything is drawn from fixed seeds, so the same share and size give the same sky; the paths are kept per
 // size, share step and palette, so a frame that changes neither builds nothing.
@@ -9,6 +10,7 @@ import { PathBuilder } from "gpui-kit";
 const STARS = 700;
 const LEVELS = 5; // star brightness steps, one path each
 const STEP = 0.02; // the share is drawn in steps of this
+const FADE = 120; // px over which a star fades out toward the column
 
 // mulberry32: a small seeded random source.
 function seeded(seed) {
@@ -49,9 +51,10 @@ const alpha = (color, a) => color.slice(0, 7) + Math.round(Math.max(0, Math.min(
 let kept = { key: null, layers: [] };
 
 // The sky's layers for a window of `w` by `h` px at `share`, in theme `t`: [path, color] pairs, back to front.
-export function sky(w, h, share, t) {
+export function sky(w, h, share, t, column) {
   const f = Math.round(Math.max(0, Math.min(1.2, share)) / STEP) * STEP;
-  const key = `${Math.round(w)}x${Math.round(h)}:${f}:${t.foreground}`;
+  const [left, right] = column ?? [w / 2, w / 2];
+  const key = `${Math.round(w)}x${Math.round(h)}:${f}:${t.foreground}:${Math.round(left)}-${Math.round(right)}`;
   if (kept.key === key) return kept.layers;
   const layers = [];
   if (w > 0 && h > 0) {
@@ -59,12 +62,17 @@ export function sky(w, h, share, t) {
     const reach = 0.06 + 0.94 * Math.min(1, f);
     const levels = Array.from({ length: LEVELS }, () => PathBuilder.fill());
     const used = new Array(LEVELS).fill(false);
-    for (const s of stars) {
+    // Denser too: a quarter of the stars at first, all of them at the target.
+    const shown = Math.round(STARS * (0.25 + 0.75 * Math.min(1, f)));
+    for (const s of stars.slice(0, shown)) {
       if (s.depth > reach) continue;
       // Brighter the farther the sky has passed it, and by its own light.
-      const a = Math.min(1, (reach - s.depth) / 0.3 + 0.15) * s.light * (0.45 + 0.55 * Math.min(1, f));
-      const level = Math.min(LEVELS - 1, Math.floor(a * LEVELS));
+      const a = Math.min(1, (reach - s.depth) / 0.3 + 0.15) * s.light * (0.2 + 0.8 * Math.min(1, f));
       const [x, y] = place(s.side, s.along, s.depth, w, h);
+      const off = x < left ? left - x : x > right ? x - right : 0;
+      const faded = a * Math.min(1, off / FADE);
+      if (faded < 1 / LEVELS / 2) continue;
+      const level = Math.min(LEVELS - 1, Math.floor(faded * LEVELS));
       ellipse(levels[level], x, y, s.size, s.size);
       used[level] = true;
     }

@@ -28,11 +28,9 @@ const LEADING = 1.45;
 // The send button: a ring of RING px around the return glyph, filling as the context nears its target.
 const RING = 28;
 const STROKE = 2;
-// The shadows: down from the top of the transcript, up from the bar, and out from the column's sides.
+// The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
+// near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
-const SIDE = 28;
-// A shadow is black whatever the theme, nearly opaque at its edge.
-const DARK = "#000000e0";
 // How often this writes what it measured, at most.
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
@@ -355,12 +353,8 @@ export default class Cosmic extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .children(sky(this.size.w, this.size.h, share, t).map(([path, color]) => layer(path, color)))
-      // The transcript column: the chat's own ground over the sky, a shadow falling from each side.
-      .child(h_flex().absolute().top(0).left(0).size_full().justify_center()
-        .child(div().relative().w(SIDE).h_full().child(shade(90, clear(DARK), DARK)))
-        .child(div().w(MEASURE + 64).h_full().bg(t.background))
-        .child(div().relative().w(SIDE).h_full().child(shade(90, DARK, clear(DARK)))))
+      .children(sky(this.size.w, this.size.h, share, t,
+        [(this.size.w - MEASURE) / 2 - 24, (this.size.w + MEASURE) / 2 + 24]).map(([path, color]) => layer(path, color)))
       .child(v_flex().absolute().top(0).left(0).size_full()
         .child(div().relative().flex_1().min_h(0)
           .child(view ? this.log(t, view, terminal, cx) : this.empty(t))
@@ -375,7 +369,7 @@ export default class Cosmic extends View {
   // A shadow across the column at the log's top or bottom edge, darkest at the edge.
   edge(t, at) {
     const band = div().relative().w(MEASURE + 64).h(SHADE)
-      .child(at === "top" ? shade(180, DARK, clear(DARK)) : shade(180, clear(DARK), DARK));
+      .child(at === "top" ? shade(180, t.canvas, clear(t.canvas)) : shade(180, clear(t.canvas), t.canvas));
     const row = h_flex().absolute().left(0).w_full().justify_center().child(band);
     return at === "top" ? row.top(0) : row.bottom(0);
   }
@@ -484,11 +478,11 @@ export default class Cosmic extends View {
       .when(!!v?.effort, (el) => el.child(div().text_color(t.dim).child(v.effort)))
       .when(!!v && v.state !== "idle", (el) => el.child(div().text_color(state).child(v.state)))
       .when(!!this.note, (el) => el.child(div().text_color(t.blocked).truncate().child(this.note)));
-    // The bar: the rows, the line and the two lines under it, on the column, with a shadow above (edge).
+    // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
     return v_flex().items_center().px(24).pb(14)
       .child(this.column().pt(4).gap(6)
         .child(this.picker(t, rows))
-        .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center().rounded(12).border(1).border_color(t.input).bg(t.surface)
+        .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center().rounded(12).border(1).border_color(t.input)
           .child(div().flex_1().text_size(16).child(Input.new(this.line)))
           .child(this.ring(t, v)))
         .child(v_flex().px(16).gap(2).child(facts).child(crumbs)));
