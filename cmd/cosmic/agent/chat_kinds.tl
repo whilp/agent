@@ -88,6 +88,8 @@ local record Kinds
     --- A kind that runs as a command but is not offered: /agent new, /default and the help's list of kinds leave
     --- it out ([`Kinds.OFFERED`]). For a backend that is a test of the bridge more than a choice for a person.
     experimental?: boolean
+    --- Whether the agent names its chats itself (a service's session title): the bridge's namer leaves them be.
+    names_itself?: boolean
   end
   --- What a kind's `once` is asked for, by name: the system prompt it is told and the most bytes of its answer.
   record Helper
@@ -295,11 +297,12 @@ end
 
 Kinds.CLOUD = {
   name = "cloud", agent = "Cloud agent", command = "cloud", start = { "agent", "cloud" },
-  routed_models = false, experimental = true,
+  routed_models = false, experimental = true, names_itself = true,
   help = {
     about = "experimental: an agent on a remote service (AGENTCLOUD_URL, token AGENTCLOUD_TOKEN), drawn by a frontend; words given are the first prompt",
     usage = "[options] [prompt...]",
     spec = { ["--resume"] = { value = "id", about = "go on with this session of the service" },
+      ["--key"] = { value = "key", about = "the chat's own key: its session is the one the service made for it" },
       ["--model"] = { value = "model", about = "the model a new session uses" } } },
   pick = { word = "cloud", about = "an agent on a remote service" },
   -- Its tools are named as Claude Code's are (the fake's Bash), so their calls show the same way.

@@ -9,23 +9,20 @@
 --- Where the service is: AGENTCLOUD_URL. Its token: AGENTCLOUD_TOKEN, from the environment.
 
 local Base = require("cmd.cosmic.agent.base")
-local ChatFiles = require("cmd.cosmic.agent.chat_files")
 local Clock = require("cosmic.clock")
 local CloudClient = require("cmd.cosmic.agent.cloud_client")
 local ChatState = require("cmd.cosmic.agent.chat_state")
+local ChatLoop = require("cmd.cosmic.agent.chat_loop")
 local Attach = require("cmd.cosmic.agent.attach")
 local CloudState = require("cmd.cosmic.agent.cloud_state")
 local CloudWire = require("cmd.cosmic.agent.cloud_wire")
 local Defaults = require("cmd.cosmic.agent.defaults")
 local Flags = require("cosmic.flags")
-local Front = require("cmd.cosmic.agent.front")
 local Fronts = require("cmd.cosmic.agent.fronts")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Login = require("cmd.cosmic.agent.login")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
-local TermInput = require("cmd.cosmic.agent.term_input")
-local Upgrade = require("cmd.cosmic.agent.upgrade")
 
 local record Cloud
   --- The longest wait between two tries of a stream that broke.
@@ -34,7 +31,6 @@ end
 
 Cloud.MOST_BACKOFF_NS = Clock.seconds(30)
 
-local OK = Base.OK
 local FAILED = Base.FAILED
 local REFUSED = Base.REFUSED
 
@@ -63,7 +59,7 @@ local function make(client: CloudClient.Client, call: CloudState.Call): string?
   return why
 end
 
---- `cosmic agent cloud [--resume id] [--model m] [prompt...]`.
+--- `cosmic agent cloud [--resume id | --key key] [--model m] [prompt...]`.
 function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
   local env = Base.env_of(r)
   local base = env("AGENTCLOUD_URL")
@@ -72,170 +68,124 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
     return REFUSED
   end
   local client = CloudClient.new(base, env("AGENTCLOUD_TOKEN"))
-  local session = got.values["--resume"]
-  if session == nil then
-    -- The service names the session, and `again` must hold its name, so the session is made before the frontend
-    -- is found: a failure here is said on standard error alone, where herdr shows nothing.
-    local key, _ = Rand.uuid()
-    local reply, status = CloudClient.call(client, "CreateSession", CloudWire.request("CreateSession",
-      { model = got.values["--model"], request_id = key }))
-    if reply == nil then
-      r.complain("cloud: creating a session: " .. status.message)
-      return FAILED
-    end
-    local made, bad = CloudWire.read_session(reply)
+  -- The chat is known here by a key of its own before the service names its session: the frontend opens with
+  -- it, and the session is made on the first link with it as CreateSession's request_id, which the service makes
+  -- once. So a chat started again before its session was made still finds the one session.
+  local resume = got.values["--resume"]
+  local key = got.values["--key"]
+  if resume == nil and key == nil then
+    local made, why = Rand.uuid()
     if made == nil then
-      r.complain("cloud: creating a session: " .. bad)
+      r.complain("cloud: " .. tostring(why))
       return FAILED
     end
-    session = made.id
+    key = made
   end
-  local sid: string = session
-  local program = Base.tool_program()
-  local again_argv: {string} = { program, "agent", "cloud", "--resume", sid }
+  local model = got.values["--model"]
+  local again_argv: mut {string} = { Base.tool_program(), "agent", "cloud" }
+  if resume ~= nil then
+    again_argv[#again_argv + 1] = "--resume"
+    again_argv[#again_argv + 1] = resume
+  else
+    again_argv[#again_argv + 1] = "--key"
+    again_argv[#again_argv + 1] = key or ""
+    if model ~= nil then
+      again_argv[#again_argv + 1] = "--model"
+      again_argv[#again_argv + 1] = model
+    end
+  end
   local view, front_why = Fronts.open(r, again_argv)
   if view == nil then
     r.complain("cloud: " .. (if front_why ~= "" then front_why else "no frontend reads this chat" end))
     return REFUSED
   end
-  local chat: ChatFiles.Chat = view
-  local here = Base.cwd(r)
+  local chat = view
   local nonce, _ = Rand.uuid()
-  local s = CloudState.new(sid, nonce)
-  s.model = got.values["--model"]
+  local s = CloudState.new(resume or "", nonce)
+  s.model = model
   s.login = function(line: string): string
     return if Defaults.is(line) then Defaults.line(r, line) else Login.line(r, line) end
   end
-  local function show(now: boolean)
-    local messages, ats = ChatState.shown(s)
-    chat.show({ terminal = chat.name, cwd = here, model = s.model, state = if s.state == "blocked" then "working" else
-      s.state end, error = s.error, note = s.note, live = if #s.live > 0 then table.concat(s.live) else nil end,
-      messages = messages, ats = ats, asked = s.asked, title = s.title, context = s.context,
-      ask = ChatState.ask_view(s, Kinds.CLOUD),
-      program = program, kind = Kinds.CLOUD }, now)
-  end
-  local reported = ""
-  local function status()
-    local state: Front.State = if s.state == "ended" then "clear" elseif s.state == "blocked" then "blocked" elseif
-      s.state == "working" then "working" elseif s.state == "error" then "error" else "idle" end
-    if state ~= reported then
-      reported = state
-      chat.front.status(state, if state == "error" then s.error else nil end)
+  -- The service as a backend of the chat loop: each link is one watch of the session's stream, again each time
+  -- it breaks; a line typed is calls of the service.
+  local connect_of = function(io: ChatLoop.Io): (ChatLoop.Link?, string)
+    -- The session: made (once, by the key) where this chat has none yet, else asked for, so one that is gone says
+    -- so before any line is typed.
+    local method = if s.session == "" then "CreateSession" else "GetSession" end
+    local request: CloudWire.Request = if s.session == "" then { model = model, request_id = key } else
+      { session_id = s.session } end
+    local reply, status = CloudClient.call(client, method, CloudWire.request(method, request))
+    if reply == nil then
+      return nil, (if method == "CreateSession" then "creating a session: " else "finding the session: " end) ..
+        status.message
     end
-  end
-  chat.front.resume(0)
-  local term = TermInput.open()
-  status()
-  show(true)
-  local ended, by_person, upgrading = false, false, false
-  local watch = Upgrade.watch(program)
-  local upgrade_path = program
-  Poll.run(function()
-    local signals = Poll.spawn(function()
-      TermInput.signals(function(signal: integer)
-        if signal == 15 then
-          ended = true
-        else
-          for _, call in ipairs(CloudState.typed(s, "/stop")) do
-            local _ = make(client, call)
-          end
-        end
-      end, function(): boolean return not ended end, Clock.seconds(1))
-    end)
-    -- The stream: watched from the last seq taken, again each time it breaks, until the chat ends.
-    local watcher = Poll.spawn(function()
-      local tries = 0
-      while not ended do
-        local before = s.seq
-        local ended_with = CloudClient.watch(client, sid, s.seq, function(e: CloudWire.Event)
-          local changed = CloudState.take(s, e)
-          local note = s.note
-          if note ~= nil and note:match("^reconnecting") ~= nil then s.note = nil end
-          status()
-          if changed ~= "" then show(changed ~= "live") end
-          return not ended
-        end)
-        if ended then break end
-        if FINAL[ended_with.code] == true then
-          s.state, s.error = "error", "the service refused the stream: " .. ended_with.message
-          status()
-          show(true)
-          break
-        end
-        if s.seq > before then tries = 0 end
-        tries = tries + 1
-        s.note = "reconnecting: " .. ended_with.message
-        show(true)
-        local _, _ = Clock.sleep(Cloud.backoff(tries))
-      end
-    end)
-    local function deliver(line: string)
-      local calls = CloudState.typed(s, line, nil, Attach.read)
-      status()
-      show(true)
-      for _, call in ipairs(calls) do
-        local why = make(client, call)
-        if why ~= nil then
-          if call.method == "SendMessage" then
+    local found, bad = CloudWire.read_session(reply)
+    if found == nil then return nil, "reading the session: " .. bad end
+    s.session = found.id
+    local sid = found.id
+    local closed = false
+    local watcher: Poll.Task? = nil
+    local link: ChatLoop.Link = {
+      typed = function(line: string): boolean
+        local calls = CloudState.typed(s, line, nil, Attach.read)
+        io.changed("view")
+        for _, call in ipairs(calls) do
+          local why = make(client, call)
+          if why ~= nil then
             -- Not sent: the prompt goes back off the view; the person may send it again.
-            ChatState.take_back(s)
-          end
-          s.note = call.method .. " failed: " .. why
-          status()
-          show(true)
-        end
-      end
-    end
-    local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
-    if first ~= nil then deliver(first) end
-    local function settled(): boolean
-      return s.state == "idle" and #s.waiting == 0 and #s.asks == 0 and not TermInput.typing(term)
-    end
-    while not ended do
-      local input = TermInput.next(term, function(): boolean
-        local w = watch
-        if not ended and w ~= nil and settled() and Upgrade.due(w) then
-          local ready, why = Upgrade.ready(program)
-          if ready ~= nil then
-            upgrading, upgrade_path = true, ready
-          else
-            Upgrade.seen(w)
-            s.note = "could not upgrade: " .. why
-            show(true)
+            if call.method == "SendMessage" then ChatState.take_back(s) end
+            s.note = call.method .. " failed: " .. why
+            io.changed("view")
           end
         end
-        return not ended and not upgrading
-      end)
-      if upgrading then
-        break
-      elseif input == nil or input:match("^%s*/exit%s*$") ~= nil then
-        by_person = term.lost == nil
-        break
-      elseif input:match("^%s*/upgrade%s*$") ~= nil then
-        if watch ~= nil then watch.asked = true end
-      elseif input == "\27" then
-        deliver("/stop")
-      elseif input ~= "" then
-        deliver(input)
-      end
-    end
-    ended = true
-    watcher:cancel()
-    local _, _ = watcher:join()
-    local _, _ = signals:join()
-  end)
-  TermInput.raw(term, false)
-  if upgrading then
-    -- The session goes on at the service: the new cosmic watches it again from the start.
-    local run: {string} = { upgrade_path, table.unpack(again_argv, 2) }
-    local why_not = Upgrade.restart(run, watch)
-    s.note = "could not upgrade: " .. why_not
+        return true
+      end,
+      -- The stream, watched from the last seq taken, again each time it breaks, until the link ends or the
+      -- service refuses it.
+      pump = function(): string?
+        local refused: string? = nil
+        local task = Poll.spawn(function()
+          local tries = 0
+          while not closed do
+            local before = s.seq
+            local ended_with = CloudClient.watch(client, sid, s.seq, function(e: CloudWire.Event): boolean
+              local changed = CloudState.take(s, e)
+              local note = s.note
+              if note ~= nil and note:match("^reconnecting") ~= nil then
+                s.note = nil
+                if changed == "" then changed = "view" end
+              end
+              io.changed(changed)
+              return not closed
+            end)
+            if closed then break end
+            if FINAL[ended_with.code] == true then
+              refused = "the service refused the stream: " .. ended_with.message
+              break
+            end
+            if s.seq > before then tries = 0 end
+            tries = tries + 1
+            s.note = "reconnecting: " .. ended_with.message
+            io.changed("view")
+            local _, _ = Clock.sleep(Cloud.backoff(tries))
+          end
+        end)
+        watcher = task
+        local _, _ = task:join()
+        return refused
+      end,
+      close = function(): string?
+        closed = true
+        local task = watcher
+        if task ~= nil then task:cancel() end
+        return nil
+      end,
+    }
+    return link, ""
   end
-  if by_person then chat.front.forget() end
-  s.state = "ended"
-  status()
-  show(true)
-  return OK
+  local b: ChatLoop.Backend = { kind = Kinds.CLOUD, state = s, restart_note = "type to watch the session again",
+    connect = connect_of }
+  return ChatLoop.run(r, b, chat, again_argv, if #got.words > 0 then table.concat(got.words, " ") else nil end)
 end
 
 return Cloud

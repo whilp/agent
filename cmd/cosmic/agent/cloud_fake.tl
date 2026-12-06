@@ -54,6 +54,8 @@ local record CloudFake
     mut next_id: integer
     --- The calls taken, "Method session" each, for tests.
     mut calls: mut {string}
+    --- The session each CreateSession request_id made: the same id again gets the same session.
+    mut made: mut {string: string}
   end
 end
 
@@ -61,7 +63,7 @@ local type Fake = CloudFake.Fake
 local type Held = CloudFake.Held
 
 function CloudFake.new(options?: CloudFake.Options): Fake
-  return { sessions = {}, order = {}, options = options or {}, next_id = 1, calls = {} }
+  return { sessions = {}, order = {}, options = options or {}, next_id = 1, calls = {}, made = {} }
 end
 
 local function now_ms(f: Fake): integer
@@ -273,7 +275,12 @@ function CloudFake.handle(f: Fake, req: Server.Request): Server.Reply
   if r == nil then return refuse(3, bad) end
   f.calls[#f.calls + 1] = method .. " " .. (r.session_id or "")
   if method == "CreateSession" then
-    local sid = CloudFake.create(f, r.model, r.title)
+    local key = r.request_id or ""
+    local sid = if key ~= "" then f.made[key] else nil end
+    if sid == nil then
+      sid = CloudFake.create(f, r.model, r.title)
+      if key ~= "" then f.made[key] = sid end
+    end
     return reply(CloudWire.session(f.sessions[sid]!.session))
   elseif method == "ListSessions" then
     local list: mut {CloudWire.Session} = {}

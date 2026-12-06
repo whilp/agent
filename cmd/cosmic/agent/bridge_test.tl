@@ -2,6 +2,8 @@
 --- as cosmic answers Claude Code. The lines are the shapes Claude Code 2.1.337 wrote in print mode.
 
 local Bridge = require("cmd.cosmic.agent.bridge")
+local ChatLoop = require("cmd.cosmic.agent.chat_loop")
+local Name = require("cmd.cosmic.agent.name")
 local BridgeState = require("cmd.cosmic.agent.bridge_state")
 local ChatState = require("cmd.cosmic.agent.chat_state")
 local TermInput = require("cmd.cosmic.agent.term_input")
@@ -443,9 +445,9 @@ local function test_the_namer_is_claude_code_in_print_mode_with_no_tools()
   local text = table.concat(argv, " ")
   assert(argv[1] == "/bin/claude" and text:find("-p --model haiku --no-session-persistence --tools  ", 1, true) ~= nil)
   assert(argv[#argv - 1] == "--system-prompt" and (argv[#argv] or ""):find("You name coding sessions", 1, true) == 1)
-  assert(Bridge.named_by("server entry point\n") == "server entry point")
-  assert(Bridge.named_by("Not logged in · Please run /login") == nil)
-  assert(Bridge.named_by("one") == nil)
+  assert(ChatLoop.line_of("server entry point\n", 60) == "server entry point")
+  assert(ChatLoop.line_of("Not logged in · Please run /login", 60) == nil)
+  assert(not Name.ok(assert(ChatLoop.line_of("one", 60))))
 end
 
 local function test_a_kind_advertises_its_helpers_and_a_turn_is_summed_up()
@@ -454,8 +456,8 @@ local function test_a_kind_advertises_its_helpers_and_a_turn_is_summed_up()
   assert((summing[#summing] or ""):find("one line alone", 1, true) ~= nil)
   assert(Bridge.helper_argv(Kinds.COSMIC, "/bin/claude", "summarize") == nil)
   assert(Bridge.helper_argv(Kinds.BRIDGE, "/bin/claude", "nothing") == nil)
-  assert(Bridge.summed_by("\"fixed the redirect.\"\n") == "fixed the redirect")
-  assert(Bridge.summed_by("Credit balance is too low") == nil)
+  assert(ChatLoop.line_of("\"fixed the redirect.\"\n", 120) == "fixed the redirect")
+  assert(ChatLoop.line_of("Credit balance is too low", 120) == nil)
   -- A turn that ends asks for a summing up; a new prompt lets the old line go.
   local s = BridgeState.new(ID)
   local _ = BridgeState.typed(s, "fix it")

@@ -53,55 +53,49 @@ for any kind. Keep it so: what differs goes into the record.
 
 ## 2. the process
 
-Write the command in its own module beside `bridge.tl`. It takes the
-options `new` passes it: `--model`, `--effort` and, after `--`, the
-first prompt's words. It runs unheld, as the bridge does: only cosmic's
-own chat runs in the sandbox, because its agent runs snippets in the
-same process. Its loop:
+Write the command in its own module beside `bridge.tl` (Claude Code)
+and `cloud.tl` (a remote service). It takes the options `new` passes
+it: `--model`, `--effort` and, after `--`, the first prompt's words. It
+runs unheld, as the bridge does: only cosmic's own chat runs in the
+sandbox, because its agent runs snippets in the same process.
+
+The command does three things and leaves the rest to
+[`ChatLoop.run`]:
 
 1. **Find the frontend first,** before it reads or writes anything.
    Call `Fronts.open(r, again)`. `again` is the whole command line,
-   program first, that starts this chat again
-   (`{ program, "agent", "<command>", "--resume", id }`). Where it gives
-   nil, refuse, with the reason it gives where there is one (such as a
-   relative `COSMIC_CHAT_DIR`).
-2. **Say where it stands.** Call `chat.front.resume(0)` at start: with
-   `again` given, the session number is not used. Call
-   `chat.front.status(state)` on each change (idle, working, blocked,
-   error). When the person ends the chat (`/exit` or the end of
-   standard input), call `forget()` and then `status("clear")`.
-3. **Read prompts.** One prompt comes at a time on standard input, as a
-   bracketed paste: join its lines with [`Paste.joined`]. Expand the
-   comment lines (`[attach]`, `[point]`, `[note]`, `[quote]`) with
-   [`Attach.expand`], so the agent gets words and images. Answer the
-   line's own functions yourself: `/stop` stops the turn and keeps the
-   words so far, `/rename` names the chat ([`Name.rename`]), `/login` and
-   `/default` go to [`Login.line`] and [`Defaults.line`].
-4. **Keep the conversation as the Messages API has it.** Turn each of
-   the agent's events into user and assistant messages with text,
-   `tool_use` and `tool_result` blocks, plus the time each came. This
-   one shape is what the view is built from.
-5. **Write the chat.** Call `chat.show(view, now)` with a
-   `ChatView.View`: `terminal = chat.name`, `cwd`, `model`, `effort`,
-   `state`, `messages`, `ats`, `title`, `ask` and `kind = <your Kind>`.
-   While words stream, put them in `live` and pass `now = false`:
-   `ChatFiles` paces those writes (150 ms) and handles pages. Pass `now
-   = true` when a message lands or the state changes.
+   program first, that starts this chat again. It names the chat by
+   something this process knows now: a session id the agent takes
+   (`--resume <uuid>` for Claude Code), or a key of the chat's own that
+   the service makes its session by (`--key K`, sent as CreateSession's
+   `request_id`). Where `Fronts.open` gives nil, refuse, with the reason
+   it gives.
+2. **Make the chat's state.** A record that `is ChatState.Chat`, plus
+   what the agent's protocol needs (ids, a stream position). Translate
+   the agent's events into it with the [`ChatState`] steps (`add`,
+   `delta`, `taken`, `asking`, `answered`, `turn_ended`), and each line
+   the person types with `ChatState.typed`, which answers the line's
+   own functions (`/rename`, `/login`, `/default`, trim) and says what
+   the line asks of the agent: a prompt, an answer to an ask, or a
+   stop. Keep these steps apart from the process ([`BridgeState`],
+   [`CloudState`]), so that a test drives them with plain lines.
+3. **Give a `ChatLoop.Backend`** and call `ChatLoop.run(r, backend,
+   chat, again, first_words)`. The backend has the kind, the state, and
+   `connect(io)`: start one link to the agent (a child, a stream), or
+   nil and why. A link has `typed(line)` (send what the line asks),
+   `pump()` (run in a task of its own: take the agent's events into the
+   state and call `io.changed("live" | "view")`, until the link ends),
+   `close()` and, where it is needed, `start()` (resend the prompts an
+   earlier link never took). The backend's hooks are optional:
+   `helper(name, system, words)` for [`Kinds.HELPERS`], `save()` for
+   what must outlive the process, `ended(by_person)`, and
+   `rename(title)` where the agent itself takes a title.
 
-6. **Upgrade between turns.** Take `Upgrade.watch(program)` at start.
-   While idle (no turn, no ask, no prompt waiting, no helper at work),
-   once `Upgrade.due(watch)` is true, or the person typed `/upgrade`
-   (set `watch.asked`), check the new cosmic with
-   `Upgrade.ready(program)` (where it does not start, show why in `note`
-   and call `Upgrade.seen(watch)`), end the agent cleanly and call
-   `Upgrade.restart(again, watch)`. It replaces the process with
-   `again` on the newest cosmic, which resumes the chat. It returns
-   only where the exec fails: show why in `note` and go
-   on.
-
-Keep the steps apart from the process, as [`BridgeState.take`] (one line from
-the agent) and [`BridgeState.typed`] (one line from the person) are, so that a
-test drives them with plain lines and no child process.
+The loop does the rest the same for every kind: the input (pastes, or
+keys where the chat draws in its own terminal), the view and status
+writes, Ctrl-C and SIGTERM, `/exit`, `/stop`, Esc, the helpers, an
+upgrade onto a newer cosmic between turns, and a new link where one
+ends by itself (the chat shows why and waits for a line).
 
 ## 3. the one line
 
@@ -127,9 +121,10 @@ icon, if herdr should offer the kind there.
   folder) and `COSMIC_CHAT_NAME` set, type a prompt, and read
   `<dir>/<name>.json`. Then try it in herdr.
 
-[`Attach.expand`]: ../../cmd/cosmic/agent/attach.tl
-[`BridgeState.take`]: ../../cmd/cosmic/agent/bridge_state.tl
-[`BridgeState.typed`]: ../../cmd/cosmic/agent/bridge_state.tl
+[`BridgeState`]: ../../cmd/cosmic/agent/bridge_state.tl
+[`ChatLoop.run`]: ../../cmd/cosmic/agent/chat_loop.tl
+[`ChatState`]: ../../cmd/cosmic/agent/chat_state.tl
+[`CloudState`]: ../../cmd/cosmic/agent/cloud_state.tl
 [`ChatView.view`]: ../../cmd/cosmic/agent/chat_view.tl
 [`cmd.cosmic.agent.fronts`]: ../../cmd/cosmic/agent/fronts.tl
 [`cmd/cosmic/agent/bridge.tl`]: ../../cmd/cosmic/agent/bridge.tl

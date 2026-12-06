@@ -221,6 +221,42 @@ local function view_shows(path: string, want: string): boolean
   return false
 end
 
+local function test_a_chat_started_again_by_its_key_finds_its_one_session(tmp: string)
+  -- The frontend holds the chat's own key, not the service's session id: each start makes the session by that
+  -- key (CreateSession's request_id), and the service makes it once.
+  local fake = CloudFake.new({ token = "tok" })
+  local view = tmp .. "/chats/k1.json"
+  assert(Fs.mkdirs(tmp .. "/chats", 0x1c0))
+  local runs = 0
+  serving(fake, function(url: string)
+    local env = Test.environment()
+    env["AGENTCLOUD_URL"] = url
+    env["AGENTCLOUD_TOKEN"] = "tok"
+    env["COSMIC_CHAT_DIR"] = tmp .. "/chats"
+    env["COSMIC_CHAT_NAME"] = "k1"
+    env["XDG_DATA_HOME"] = tmp .. "/data"
+    env["HOME"] = tmp
+    for _, line in ipairs({ "hello once", "hello twice" }) do
+      local started = Test.cosmic({ "agent", "cloud", "--key", "chat-key-1" }, { env = env, cwd = tmp,
+        stdin = "stream", stdout = "null", stderr = "capture", timeout_ns = Clock.seconds(30) })
+      local child = assert(Child.start(started.argv, started.options))
+      local stdin = assert(child.stdin_stream)
+      assert(stdin:write(line .. "\n"))
+      local said = view_shows(view, "You said: " .. line)
+      assert(stdin:write("/exit\n"))
+      local _, _ = stdin:close()
+      local result = child:wait(Clock.seconds(10))
+      assert(said, "no answer in the view: " .. (Fs.read(view) or "no view") ..
+          (if result ~= nil then result.stderr or "" else "" end))
+      runs = runs + 1
+    end
+  end)
+  assert(runs == 2)
+  assert(#fake.order == 1, "sessions made: " .. tostring(#fake.order))
+  -- The second start watched the session from its start: the first prompt is in the view too.
+  assert((assert(Fs.read(view))):find("hello once", 1, true) ~= nil)
+end
+
 local function test_the_chat_runs_against_the_fake_service(tmp: string)
   local fake = CloudFake.new({ token = "tok", drop_after = 4, beat_ns = Clock.seconds(1) // 4 })
   local view = tmp .. "/chats/c1.json"

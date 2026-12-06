@@ -1,0 +1,440 @@
+--- The loop every bridge backend runs a chat in: whatever answers (a Claude Code child, a cloud service's stream),
+--- the loop reads what the person types (a frontend's pastes, or keys where the chat draws in its own terminal),
+--- writes the chat's view and tells the frontend what it does, takes Ctrl-C, SIGTERM, /exit and /upgrade, upgrades
+--- onto a newer cosmic between turns, runs the kind's helpers (name, summarize), and starts the agent again where it
+--- ends by itself. A backend gives the [`ChatLoop.Backend`]: its chat state, how to start a [`ChatLoop.Link`] to its
+--- agent, and its hooks; the link sends typed lines and pumps what the agent says into the state.
+
+local Agent = require("cosmic.agent")
+local Base = require("cmd.cosmic.agent.base")
+local ChatFiles = require("cmd.cosmic.agent.chat_files")
+local ChatState = require("cmd.cosmic.agent.chat_state")
+local ChatTerm = require("cmd.cosmic.agent.chat_term")
+local type ChatView = require("cmd.cosmic.agent.chat_view")
+local Clock = require("cosmic.clock")
+local Front = require("cmd.cosmic.agent.front")
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
+local Name = require("cmd.cosmic.agent.name")
+local Poll = require("cosmic.poll")
+local Term = require("cmd.cosmic.agent.term")
+local TermInput = require("cmd.cosmic.agent.term_input")
+local Upgrade = require("cmd.cosmic.agent.upgrade")
+
+local record ChatLoop
+  --- What a link may do to the loop: redraw after the state changed (`changed`: "live" for streamed words alone,
+  --- "view" for more), and ask whether the loop is ending.
+  record Io
+    mut changed: function(what: string)
+    ending: function(): boolean
+    --- The link broke (a write to the agent failed): the loop ends it, saying why.
+    fail: function(why: string)
+  end
+
+  --- One connection to the agent, from its start to its end: a child process, or a stream.
+  record Link
+    --- Sends what a typed line asks of the agent (it goes through the backend's state first); false where the
+    --- link has ended and cannot take it.
+    typed: function(line: string): boolean
+    --- Runs first, in the loop's tasks, before any line is typed: a new link resends the prompts its agent never
+    --- took.
+    start?: function()
+    --- Runs in a task of its own: takes what the agent says into the state, telling the loop ([`Io.changed`]),
+    --- until the link ends. Why it failed, or nil.
+    pump: function(): string?
+    --- Ends the link (the loop has sent /stop first where a turn ran) and waits for it a little. Why it ended by
+    --- itself, for the person, where it did.
+    close: function(): string?
+  end
+
+  --- A backend: one kind of agent under the bridge.
+  record Backend
+    kind: Kinds.Kind
+    --- The chat's state, which the backend's link translates its agent into.
+    state: ChatState.Chat
+    --- Starts a link to the agent: nil and why where it cannot.
+    connect: function(io: Io): (Link?, string)
+    --- The view's fields the state does not hold.
+    effort?: string
+    target?: integer
+    --- What the person reads while the agent is down: "type to start Claude Code again".
+    restart_note?: string
+    --- One-shot helper of the agent ([`Kinds.HELPERS`]: name, summarize): the answer to `system` given the
+    --- chat's `words`, or nil. Nil where the backend has none.
+    helper?: function(name: string, system: string, words: string): string?
+    --- Called after each change the loop draws whole: the backend keeps what must outlive the process (the
+    --- answers, the title).
+    save?: function()
+    --- The chat ends: `by_person` where the person ended it (/exit, the terminal's end), not a signal or an error.
+    ended?: function(by_person: boolean)
+    --- Where the backend's agent itself takes /rename or a model: the loop calls it after the state took it.
+    rename?: function(title: string)
+  end
+end
+
+local type Backend = ChatLoop.Backend
+local type Link = ChatLoop.Link
+
+--- The line in `said`, a helper's answer: its first line, without quotes or a final period, at most `most` bytes;
+--- nil where it is blank or reads as a failure (no sign in, no credit).
+---
+---     assert(ChatLoop.line_of("\"fixing the login redirect.\"\nmore", 120) == "fixing the login redirect")
+---     assert(ChatLoop.line_of("Not logged in · Please run /login", 120) == nil)
+function ChatLoop.line_of(said: string, most: integer): string?
+  local line = said:match("^%s*([^\n]*)") or ""
+  line = line:gsub("^[%s\"'`]+", ""):gsub("[%s\"'`%.]+$", "")
+  local lower = line:lower()
+  if line == "" or lower:find("please run /login", 1, true) ~= nil or lower:find("credit balance", 1, true) ~= nil or
+      lower:find("api error", 1, true) ~= nil then
+    return nil
+  end
+  return line:sub(1, most)
+end
+
+--- Runs the chat of `b` for the frontend `chat` ([`Fronts.open`]) until it ends: OK. `again` is the command line
+--- that starts it again (an upgrade runs it on the newer cosmic); `first` the first prompt, where words were given.
+function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {string}, first_words?: string): integer
+  local s = b.state
+  local kind = b.kind
+  local here = Base.cwd(r)
+  local program = Base.tool_program()
+  -- The chat drawn in its own terminal too, where it is one: herdr's phone app and its other layouts show only the
+  -- terminal ([`ChatTerm`]).
+  local tty: ChatTerm.Chat? = nil
+  local keys_saved: string? = nil
+  if Term.wanted(r.io.env) then
+    keys_saved = Term.keys_at_once(Fs.stdin)
+    if keys_saved ~= nil then
+      tty = ChatTerm.new(Term.new(Term.standard(r.io.env), Term.prompts(s.messages)), kind)
+    end
+  end
+  local function show(now: boolean)
+    local c = tty
+    if not now and c ~= nil then
+      ChatTerm.live(c, if #s.live > 0 then table.concat(s.live) else "" end)
+    end
+    local save = b.save
+    if now and save ~= nil then save() end
+    local messages, ats = ChatState.shown(s)
+    local shown: ChatView.View = { terminal = chat.name, cwd = here, model = s.model, effort = b.effort,
+      state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
+      live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
+      dropped = s.dropped, title = s.title, summary = s.summary, context = s.context, target = b.target,
+      ask = ChatState.ask_view(s, kind), program = program, kind = kind }
+    chat.show(shown, now)
+    if now and c ~= nil then ChatTerm.show(c, shown) end
+  end
+  local reported = ""
+  local function status()
+    local state: Front.State = if s.state == "ended" then "clear" elseif s.state == "blocked" then "blocked" elseif
+      s.state == "working" then "working" elseif s.state == "error" then "error" else "idle" end
+    -- Blocked, it says on what, and what is asked: herdr's lists (the phone's Inbox) show it under "needs you".
+    local ask_value = ChatState.ask_view(s, kind)
+    local ask = if ask_value ~= nil then Json.object_of(ask_value) else nil end
+    local asked = if state == "blocked" and ask ~= nil then Json.string_of(ask["summary"]) else nil end
+    local waits: Front.Waits? = if asked == nil then nil elseif ask ~= nil and ask["tool"] == "AskUserQuestion" then
+      "question" else "permission" end
+    local msg = if state == "error" then s.error else asked end
+    local said = state .. "\0" .. (msg or "")
+    if said ~= reported then
+      reported = said
+      chat.front.status(state, msg, waits)
+    end
+  end
+  chat.front.resume(0)
+  -- Drawn in the terminal, the chat reads keys itself (Term.read); else lines, as a frontend pastes them.
+  local term: TermInput.Reader = if tty == nil then TermInput.open() else { tty = true, held = "", pasting = {} } end
+  local function raw(on: boolean)
+    if tty == nil then
+      TermInput.raw(term, on)
+      return
+    end
+    local _, _ = Base.put(if on then "\27[?2004h" else "\27[?2004l" end)
+    if on then
+      keys_saved = Term.keys_at_once(Fs.stdin)
+    else
+      local kept = keys_saved
+      if kept ~= nil then Term.restore(Fs.stdin, kept) end
+    end
+  end
+  if tty ~= nil then local _, _ = Base.put("\27[?2004h") end
+  status()
+  show(true)
+  -- The lines typed in the terminal and not yet taken.
+  local queued: mut {string} = {}
+  local function next_input(still: function(): boolean): string?
+    local c = tty
+    if c == nil then return TermInput.next(term, still) end
+    while true do
+      if #queued > 0 then return table.remove(queued, 1) end
+      if not still() then return "" end
+      local lines = Term.read(c.term, Clock.ms(250))
+      if lines == nil then return nil end
+      for _, line in ipairs(lines) do
+        local sent = ChatTerm.typed(c, line)
+        queued[#queued + 1] = sent
+      end
+      Term.tick(c.term)
+    end
+  end
+  -- Whether the person is typing a line not yet sent: an upgrade waits, as it would lose it.
+  local function typing(): boolean
+    local c = tty
+    if c ~= nil then return c.term.line.text ~= "" or #queued > 0 end
+    return TermInput.typing(term)
+  end
+  -- Each turn of this loop runs one link. Only the person ends the chat for good (/exit, or the terminal's end):
+  -- then the frontend forgets it. A signal, or a terminal that fails, ends it for the frontend to start again. A
+  -- link ending by itself leaves the chat open, saying why; the next line starts a link again, as its first prompt.
+  local first = first_words
+  local by_person = false
+  local signalled = false
+  -- A newer cosmic, or /upgrade: between turns, the link ends and the chat starts again on it ([`Upgrade`]).
+  local watch = Upgrade.watch(program)
+  local upgrading = false
+  -- The new cosmic as checked: the file run is the file checked.
+  local upgrade_path = program
+  -- The helpers (namer, summarize) at work: an upgrade waits for them, so what they say is kept.
+  local helping = 0
+  while true do
+    helping = 0
+    local ended = false
+    local failed: string? = nil
+    local io: ChatLoop.Io = {
+      changed = function(what: string)
+        status()
+        if what ~= "" then show(what ~= "live") end
+      end,
+      ending = function(): boolean return ended end,
+      fail = function(why: string)
+        if failed == nil then failed = why end
+        ended = true
+      end,
+    }
+    local link, connect_why = b.connect(io)
+    if link == nil then failed = connect_why end
+    if link ~= nil then
+      local here_link: Link = link
+      -- A line the person typed, to the agent; one it cannot take waits for the next link.
+      local function deliver(line: string)
+        if ended then
+          first = line
+          return
+        end
+        local before = #s.waiting
+        local named_before = s.title
+        if not here_link.typed(line) then
+          if #s.waiting > before then ChatState.take_back(s) end
+          first = line
+        end
+        local rename = b.rename
+        local title = s.title
+        if rename ~= nil and title ~= nil and title ~= named_before then rename(title) end
+        status()
+        show(true)
+      end
+      Poll.run(function()
+        -- Ctrl-C stops the turn, not cosmic; SIGTERM ends the chat. A caught signal stays on its guard, failing
+        -- each read and write of a child's streams, so each is taken on a guard of its own, closed once it has one.
+        local signals = Poll.spawn(function()
+          TermInput.signals(function(signal: integer)
+            if signal == 15 then
+              signalled = true
+              ended = true
+            else
+              here_link.typed("/stop")
+            end
+          end, function(): boolean return not ended end, Clock.seconds(1))
+        end)
+        -- The kind's helpers ([`Kinds.HELPERS`]) each answer in a task of their own: `name` (after the first turn
+        -- that ends well) and `summarize` (after each turn).
+        local helpers: mut {Poll.Task} = {}
+        local function helper(name: string, words: string?, apply: function(line: string))
+          local ask, known = b.helper, Kinds.HELPERS[name]
+          if words == nil or ask == nil or known == nil then return end
+          local asking: function(name: string, system: string, words: string): string? = ask
+          local wanted: Kinds.Helper = known
+          local given: string = words
+          helping = helping + 1
+          local task = Poll.spawn(function()
+            local said = asking(name, wanted.system, given)
+            local line = if said ~= nil then ChatLoop.line_of(said, wanted.most) else nil end
+            if line ~= nil and not ended then apply(line) end
+            helping = helping - 1
+          end)
+          helpers[#helpers + 1] = task
+        end
+        local function helpers_due()
+          if s.naming then
+            s.naming = false
+            local words = if kind.names_itself == true then nil else Agent.title_words(s.messages) end
+            if words ~= nil then
+              s.named = true
+              local was = s.title
+              helper("name", words, function(title: string)
+                -- The person may have named it meanwhile (/rename); a title must read as one.
+                if s.title ~= was or not Name.ok(title) then return end
+                s.title, s.title_changed = title, true
+                show(true)
+              end)
+            end
+          end
+          if s.summing then
+            s.summing = false
+            local turns = #s.messages
+            helper("summarize", Agent.recent_words(s.messages), function(line: string)
+              -- A turn begun meanwhile is not what this sums up.
+              if #s.messages ~= turns or s.state == "working" then return end
+              s.summary = line
+              show(true)
+            end)
+          end
+        end
+        local changed = io.changed
+        io.changed = function(what: string)
+          changed(what)
+          helpers_due()
+        end
+        local pump = Poll.spawn(function()
+          local why = here_link.pump()
+          if why ~= nil and failed == nil then failed = why end
+          ended = true
+        end)
+        local start = here_link.start
+        if start ~= nil then start() end
+        local prompt = first
+        first = nil
+        if prompt ~= nil then deliver(prompt) end
+        -- Whether the chat may upgrade now: nothing under way, asked or waiting, no helper at work, and no line
+        -- the person is typing (it would be lost).
+        local function settled(): boolean
+          return s.state == "idle" and #s.waiting == 0 and #s.asks == 0 and helping == 0 and first == nil and
+            not typing()
+        end
+        while not ended do
+          local input = next_input(function(): boolean
+            local w = watch
+            if not ended and w ~= nil and settled() and Upgrade.due(w) then
+              -- The new cosmic is checked before the link ends for it: one that does not start costs nothing.
+              local ready, why = Upgrade.ready(program)
+              if ready ~= nil then
+                upgrading, upgrade_path = true, ready
+              else
+                Upgrade.seen(w)
+                s.note = "could not upgrade: " .. why
+                show(true)
+              end
+            end
+            return not ended and not upgrading
+          end)
+          if upgrading then
+            break
+          elseif input == nil or ChatState.bare(input) == "/exit" then
+            by_person = term.lost == nil
+            break
+          elseif ChatState.bare(input) == Upgrade.LINE then
+            if watch == nil then
+              s.note = "cannot upgrade: no " .. program .. " found to start again"
+              show(true)
+            else
+              watch.asked = true
+            end
+          elseif input == "\27" then
+            deliver("/stop")
+          elseif input ~= "" then
+            deliver(input)
+          end
+        end
+        -- An agent finishes a turn under way before it reads the end of its input: stop it first, so no second
+        -- agent runs on this session after a restart.
+        if not ended and (s.state == "working" or s.state == "blocked") then
+          here_link.typed("/stop")
+        end
+        ended = true
+        local why_ended = here_link.close()
+        local _, _ = pump:join()
+        -- A helper still asking when the chat ends gives nothing: it is ended with it.
+        for _, task in ipairs(helpers) do
+          task:cancel()
+          local _, _ = task:join()
+        end
+        local _, _ = signals:join()
+        if not by_person and not signalled and not upgrading and term.lost == nil and failed == nil then
+          failed = why_ended or (kind.agent .. " ended")
+        end
+      end)
+    end
+    if upgrading and not by_person and not signalled and term.lost == nil then
+      -- The link has ended: this process becomes the newer cosmic's, which resumes the chat. Where it cannot, the
+      -- chat goes on here, saying why.
+      upgrading = false
+      s.note = "upgrading cosmic"
+      show(true)
+      local c = tty
+      if c ~= nil then Term.close(c.term) end
+      raw(false)
+      local run: mut {string} = { upgrade_path }
+      for i = 2, #again do
+        run[#run + 1] = again[i]
+      end
+      local why_not = Upgrade.restart(run, watch)
+      raw(true)
+      s.note = "could not upgrade: " .. why_not
+      show(true)
+    else
+      local why = failed
+      if by_person or signalled or term.lost ~= nil or why == nil then break end
+      s.state, s.error, s.note = "error", why, b.restart_note or ("type to start " .. kind.agent .. " again")
+      -- The prompts never taken stay, shown, and go to the next link first.
+      s.asks, s.stopping, s.running, s.live = {}, false, false, {}
+      status()
+      show(true)
+      -- Wait for the next line; SIGTERM still ends the chat, and Ctrl-C does nothing here.
+      local typed: string? = first
+      Poll.run(function()
+        local waiting = typed == nil
+        local watcher = Poll.spawn(function()
+          TermInput.signals(function(signal: integer)
+            if signal == 15 then
+              signalled = true
+              waiting = false
+            end
+          end, function(): boolean return waiting end, Clock.seconds(1) // 4)
+        end)
+        while waiting do
+          local input = next_input(function(): boolean return waiting end)
+          if input ~= "\27" and input ~= "" then
+            typed = input
+            waiting = false
+          elseif input == "" then
+            break
+          end
+        end
+        waiting = false
+        local _, _ = watcher:join()
+      end)
+      if signalled or term.lost ~= nil then break end
+      local line = typed
+      if line == nil or ChatState.bare(line) == "/exit" then
+        by_person = true
+        break
+      end
+      first = line
+      s.error, s.note = nil, nil
+    end
+  end
+  local c = tty
+  if c ~= nil then Term.close(c.term) end
+  raw(false)
+  tty = nil
+  if by_person then chat.front.forget() end
+  local ended_hook = b.ended
+  if ended_hook ~= nil then ended_hook(by_person) end
+  s.state = "ended"
+  status()
+  show(true)
+  return Base.OK
+end
+
+return ChatLoop
