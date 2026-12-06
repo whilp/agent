@@ -108,6 +108,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Held = require("cmd.cosmic.agent.held")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local Term = require("cmd.cosmic.agent.term")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Rpc = require("cmd.cosmic.agent.rpc")
 local ServeCli = require("cmd.cosmic.agent.serve")
@@ -332,6 +333,15 @@ function Cli.run(argv: {string}, io?: Cli.Io): integer
   local terminal = to.env("HC_TERMINAL_ID")
   if (sub == "chat" or sub == "bridge" or sub == "claude") and io == nil and terminal ~= nil and terminal ~= "" and to.env("COSMIC_AGENT_HELD") ~= "1" then
     local _ = herdr_install(r, true)
+    -- One dim line for a person who sees this terminal: how to get the kit, or the full view. In the cosmic layout
+    -- nobody sees the terminal, so it says nothing there.
+    if sub == "chat" and Term.wanted(to.env) then
+      local home = Herdr.app_home(to.env)
+      local stamp = if home ~= nil then (Fs.read(home .. "/mods/cosmic/.installed")) else nil end
+      local no_color = to.env("NO_COLOR")
+      local hint = Herdr.hint(stamp)
+      local _, _ = Base.put(if no_color == nil or no_color == "" then "\27[2m" .. hint .. "\27[22m\n" else hint .. "\n" end)
+    end
   end
   if SESSIONS[sub] == true and io == nil then
     local code = held(r, parsed, argv)

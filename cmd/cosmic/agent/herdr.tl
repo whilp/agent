@@ -705,6 +705,22 @@ end
 --- version ([`Herdr.KIT_VERSION`]): where `newer_only` (a chat's own install at its start), a kit an older cosmic
 --- carries leaves a newer one alone, so two cosmics on one machine (one on PATH, one being built) do not undo
 --- each other.
+--- The one line a chat in a herdr terminal says at its start, after its install, for a person who sees the terminal
+--- (in the cosmic layout nobody does): from the kit's stamp in herdr-app's home (`<home>/mods/cosmic/.installed`), nil
+--- where there is no home or no kit, how to add the kit, how to update an older one, else how to see the full view.
+---
+---     assert(Herdr.hint(nil) == "Run `cosmic agent herdr` to add the cosmic layout.")
+---     assert(Herdr.hint('{"@version": 1}') == "The cosmic kit is out of date: run `cosmic agent herdr`.")
+function Herdr.hint(stamp?: string): string
+  local found = Json.object_of((Json.decode(stamp or "null")))
+  if found == nil then return "Run `cosmic agent herdr` to add the cosmic layout." end
+  local version = found["@version"]
+  if not (version is number) or version < Herdr.KIT_VERSION then
+    return "The cosmic kit is out of date: run `cosmic agent herdr`."
+  end
+  return "Switch to the Cosmic layout (palette) for the full view."
+end
+
 function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {string: Json.Value}},
                        read: function(path: string): string?, write: function(path: string, data: string): boolean,
                        newer_only?: boolean): Herdr.Installed

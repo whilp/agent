@@ -491,3 +491,9 @@ local function test_a_runs_reply_shows_once()
   local said = assert(Json.object_of(e[2]))
   assert(said["kind"] == "said" and said["id"] == "2.1r")
 end
+
+local function test_hint_says_how_to_get_the_kit_or_the_full_view()
+  assert(Herdr.hint(nil):find("cosmic agent herdr", 1, true) ~= nil)
+  assert(Herdr.hint('{"@version": 1}'):find("out of date", 1, true) ~= nil)
+  assert(Herdr.hint('{"@version": ' .. tostring(Herdr.KIT_VERSION) .. '}'):find("Cosmic layout", 1, true) ~= nil)
+end
