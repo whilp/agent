@@ -96,8 +96,15 @@ end
 local function test_a_line_typed_while_an_ask_waits_answers_it()
   local s = Claude.new(ID)
   local _, _ = Claude.take(s, line({ type = "control_request", request_id = "a", request = { subtype = "can_use_tool",
-    tool_name = "Bash", input = { command = "rm -rf build" } } }))
-  local out = Claude.typed(s, "use make clean")
+    tool_name = "Bash", input = { command = "rm -rf build" }, tool_use_id = "toolu_1" } }))
+  local out = Claude.typed(s, "use make clean", 50)
+  -- The answer is kept, by the tool call's id, and waits to be saved; a resumed chat takes it back.
+  local kept = Json.object_of(s.asked["toolu_1"]) or {}
+  assert(kept["answer"] == "denied" and kept["said"] == "use make clean" and kept["at"] == 50)
+  assert(#s.unsaved == 1)
+  local back = Claude.new(ID)
+  Claude.load_asked(back, table.concat(s.unsaved, "\n"))
+  assert((Json.object_of(back.asked["toolu_1"]) or {})["said"] == "use make clean")
   local denied = Json.object_of((Json.object_of(decoded(out[1])["response"]) or {})["response"]) or {}
   assert(#out == 1 and #s.asks == 0 and #s.messages == 0)
   assert(denied["behavior"] == "deny" and denied["message"] == "The person denied this: use make clean")

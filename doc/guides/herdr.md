@@ -131,6 +131,12 @@ Claude Code's own "tell Claude what to do differently" does, so Claude
 goes on with your words; for a question, the line is the answer. Esc
 stops the turn.
 
+Each answer stays in the log: the run's line says "you allowed" or "you
+denied", and words you gave follow the run as your own message, under
+the ask they answer. Cosmic keeps these records beside its own data
+(agent/claude/<session>.asked.jsonl), as Claude Code's transcript has
+none, so a resumed chat shows them again.
+
 The chat asks herdr to start `cosmic agent claude --resume <id>` again
 after a reboot, and a resumed chat reads its earlier messages from Claude
 Code's own transcript. `claude --resume <id>` in a plain terminal opens

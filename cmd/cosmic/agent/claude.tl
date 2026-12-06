@@ -37,6 +37,8 @@ local record Claude
     input: {string: Json.Value}
     --- The rules Claude Code suggests keeping, which /always keeps.
     suggestions?: Json.Value
+    --- The id of the tool call it asks about, which its record names.
+    use?: string
   end
 
   --- One Claude Code chat as cosmic holds it.
@@ -68,6 +70,11 @@ local record Claude
     mut note?: string
     --- Whether the person stopped the turn under way: its end is no failure.
     mut stopping: boolean
+    --- How the person answered each ask, by the tool call's id: {answer (allowed, always allowed, denied, answered
+    --- or stopped), said (the words they gave, if any), at}. The view shows it on the run.
+    mut asked: mut {string: Json.Value}
+    --- The records of `asked` not yet saved, as JSON lines {use, answer, said, at}.
+    mut unsaved: mut {string}
   end
 
   --- What [`Claude.argv`] starts Claude Code with.
@@ -97,7 +104,7 @@ local MAX_LINE <const> = 16 * 1024 * 1024
 --- A new chat of Claude Code session `session`, with no messages.
 function Claude.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
-    state = "idle", context = 0, cost = 0, stopping = false }
+    state = "idle", context = 0, cost = 0, stopping = false, asked = {}, unsaved = {} }
 end
 
 --- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, and its
@@ -219,7 +226,8 @@ function Claude.take(s: State, line: string, at?: integer): {string}, string
       return { control_response(id, nil, "cosmic does not answer " .. tostring(request["subtype"])) }, ""
     end
     local ask: Ask = { n = s.next_ask, request = id, tool = Json.string_of(request["tool_name"]) or "tool",
-      input = Json.object_of(request["input"]) or {}, suggestions = request["permission_suggestions"] }
+      input = Json.object_of(request["input"]) or {}, suggestions = request["permission_suggestions"],
+      use = Json.string_of(request["tool_use_id"]) }
     s.next_ask = s.next_ask + 1
     s.asks[#s.asks + 1] = ask
     s.state = "blocked"
@@ -277,7 +285,41 @@ local function question_of(ask: Ask): string?, {string}
 end
 
 --- Answers `ask`, which is at place `i`: `response` goes to Claude Code.
-local function answer(s: State, ask: Ask, i: integer, response: {string: Json.Value}): {string}
+--- Keeps how the person answered `ask`: `word` (allowed, always allowed, denied, answered, stopped) and the words
+--- they gave.
+local function record(s: State, ask: Ask, word: string, said?: string, at?: integer)
+  local use = ask.use
+  if use == nil then return end
+  local when = at or now_seconds()
+  local kept: mut {string: Json.Value} = { answer = word, at = when }
+  if said ~= nil and said:match("%S") ~= nil then kept["said"] = said end
+  s.asked[use] = kept
+  local line: mut {string: Json.Value} = { use = use }
+  for k, v in pairs(kept) do
+    line[k] = v
+  end
+  local text, _ = Json.encode(line)
+  if text ~= nil then s.unsaved[#s.unsaved + 1] = text end
+end
+
+--- Takes the records saved of earlier answers (JSON lines {use, answer, said, at}) into `s`.
+function Claude.load_asked(s: State, text: string)
+  for line in text:gmatch("[^\n]+") do
+    local o = Json.object_of((Json.decode(line)))
+    local use = if o ~= nil then Json.string_of(o["use"]) else nil end
+    if o ~= nil and use ~= nil then
+      local kept: mut {string: Json.Value} = { answer = Json.string_of(o["answer"]) or "answered",
+        at = Json.integer_of(o["at"]) or 0 }
+      local said = Json.string_of(o["said"])
+      if said ~= nil then kept["said"] = said end
+      s.asked[use] = kept
+    end
+  end
+end
+
+local function answer(s: State, ask: Ask, i: integer, response: {string: Json.Value}, word: string, said?: string,
+  at?: integer): {string}
+  record(s, ask, word, said, at)
   table.remove(s.asks, i)
   if #s.asks == 0 and s.state == "blocked" then s.state = "working" end
   s.note = nil
@@ -300,7 +342,7 @@ function Claude.typed(s: State, line: string, at?: integer): {string}
     end
     if word == "/deny" then
       local why = if more ~= nil and more ~= "" then "The person denied this: " .. more else "The person denied this." end
-      return answer(s, ask, i, { behavior = "deny", message = why })
+      return answer(s, ask, i, { behavior = "deny", message = why }, "denied", more, at)
     end
     local input: mut {string: Json.Value} = {}
     for k, v in pairs(ask.input) do
@@ -316,17 +358,19 @@ function Claude.typed(s: State, line: string, at?: integer): {string}
         return {}
       end
       input["answers"] = { [question] = pick }
+      return answer(s, ask, i, { behavior = "allow", updatedInput = input }, "answered", pick, at)
     end
     local response: mut {string: Json.Value} = { behavior = "allow", updatedInput = input }
     local suggestions = ask.suggestions
     if word == "/always" and suggestions ~= nil then
       response["updatedPermissions"] = suggestions
     end
-    return answer(s, ask, i, response)
+    return answer(s, ask, i, response, if word == "/always" then "always allowed" else "allowed" end, nil, at)
   elseif word == "/stop" then
     -- Claude Code waits for an answer to each permission it asked for, so each is denied first, stopping the turn.
     local out: mut {string} = {}
     for _, ask in ipairs(s.asks) do
+      record(s, ask, "stopped", nil, at)
       out[#out + 1] = control_response(ask.request, { behavior = "deny", message = "The person stopped the turn.",
         interrupt = true })
     end
@@ -349,9 +393,9 @@ function Claude.typed(s: State, line: string, at?: integer): {string}
         input[k] = v
       end
       input["answers"] = { [question] = line }
-      return answer(s, ask, 1, { behavior = "allow", updatedInput = input })
+      return answer(s, ask, 1, { behavior = "allow", updatedInput = input }, "answered", line, at)
     end
-    return answer(s, ask, 1, { behavior = "deny", message = "The person denied this: " .. line })
+    return answer(s, ask, 1, { behavior = "deny", message = "The person denied this: " .. line }, "denied", line, at)
   end
   local when = at or now_seconds()
   s.messages[#s.messages + 1] = { role = "user", content = line }
@@ -457,6 +501,18 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
   local id: string = session
   local here = cwd(r)
   local s = Claude.new(id)
+  -- How the person answered each ask is kept beside cosmic's other data, as Claude Code's transcript has no record
+  -- of it, so a resumed chat shows it again.
+  local asked_path: string? = nil
+  local base, _ = Fs.data_dir("cosmic", { environment = r.environment })
+  if base ~= nil then
+    local made, _ = Fs.mkdirs(base .. "/agent/claude", 0x1c0)
+    if made then asked_path = base .. "/agent/claude/" .. id .. ".asked.jsonl" end
+  end
+  if resuming ~= nil and asked_path ~= nil then
+    local text = Fs.read(asked_path)
+    if text ~= nil then Claude.load_asked(s, text) end
+  end
   if resuming ~= nil then
     local path = Claude.transcript(r.io.env, here, id)
     local text = if path ~= nil then (Fs.read(path)) else nil end
@@ -504,7 +560,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
     local state = if s.state == "blocked" then "working" else s.state end
     v.show({ terminal = v.terminal, cwd = here, model = s.model, effort = got.values["--effort"], state = state,
       error = s.error or s.note, live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages,
-      ats = s.ats, context = s.context, target = target, agent = "claude", ask = Claude.ask_view(s),
+      ats = s.ats, asked = s.asked, context = s.context, target = target, agent = "claude", ask = Claude.ask_view(s),
       program = program }, now)
   end
   local reported = ""
@@ -528,6 +584,11 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
     for _, line in ipairs(lines) do
       local _, _ = assert(child.stdin_stream):write(line .. "\n")
     end
+    local path = asked_path
+    if path ~= nil and #s.unsaved > 0 then
+      local _, _ = Fs.append(path, table.concat(s.unsaved, "\n") .. "\n", 0x180)
+    end
+    s.unsaved = {}
   end
   if here_view ~= nil then
     resume_me()

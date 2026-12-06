@@ -51,6 +51,8 @@ local record Herdr
     messages: {Json.Value}
     --- When each message came, in seconds since 1970, by its place in `messages`; 0 where not known.
     ats?: {integer}
+    --- How the person answered each permission asked, by the tool call's id: {answer, said, at} ([`Herdr.entries`]).
+    asked?: {string: Json.Value}
     --- The input tokens of the last request, cache reads and writes too: how full the context is.
     context?: integer
     --- The session length to aim for, in tokens (the CONTEXT_TARGET setting).
@@ -409,7 +411,7 @@ end
 --- `entries` with each stretch of runs side by side folded into one {kind = "runs", id, title, note, at, took, runs};
 --- `note` ("1 failed") is there when a run failed; `at` is when the first began and `took` ("4s") how long they all
 --- took, once none runs. `ended` gives when each run's result came.
-local function group_runs(entries: {Json.Value}, ended: {string: integer}): {Json.Value}
+local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids: {string: Json.Value}): {Json.Value}
   local out: mut {Json.Value} = {}
   local group: mut {Json.Value} = {}
   local function flush()
@@ -431,9 +433,24 @@ local function group_runs(entries: {Json.Value}, ended: {string: integer}): {Jso
     local entry: mut {string: Json.Value} = { kind = "runs", id = "g" .. (Json.string_of(head["id"]) or ""),
       title = title, runs = runs }
     if failed > 0 then entry["note"] = tostring(failed) .. " failed" end
+    local answers: mut {string} = {}
+    local seen: mut {string: boolean} = {}
+    for _, r in ipairs(group) do
+      local said = Json.string_of((Json.object_of(r) or {})["asked"])
+      if said ~= nil and seen[said] == nil then
+        seen[said] = true
+        answers[#answers + 1] = said
+      end
+    end
+    if #answers > 0 then entry["asked"] = table.concat(answers, ", ") end
     if first > 0 then entry["at"] = first end
     if first > 0 and last >= first and not running then entry["took"] = took_text(last - first) end
     out[#out + 1] = entry
+    -- The words the person gave answering a run's ask follow its runs, as their own message.
+    for _, r in ipairs(group) do
+      local said = saids[Json.string_of((Json.object_of(r) or {})["id"]) or ""]
+      if said ~= nil then out[#out + 1] = said end
+    end
     group = {}
   end
   for _, entry in ipairs(entries) do
@@ -499,15 +516,18 @@ end
 --- The entries the mod draws of the newest MOST_MESSAGES of `messages`, in order, and whether older ones were left
 --- out: {kind = "you", parts, at}, {kind = "said", parts} (parts as [`Herdr.parts`] makes them, each text cut at
 --- MOST_TEXT), {kind = "run", status (running, failed or ran), summary, code = {lang, text}, output, at, took} (a
---- tool call: its first line, its code, what it gave, when it began and how long it took), {kind = "picture"}. A
+--- tool call: its first line, its code, what it gave, when it began and how long it took, and `asked` ("you
+--- allowed") where the person answered its permission ask), {kind = "picture"}. Words the person gave answering an
+--- ask (`asked` {answer, said, at} by tool call id) follow its runs as {kind = "you", asked = the run's summary}. A
 --- tool result joins its call; a run's reply is said after it. Runs side by side fold into {kind = "runs", title
 --- ("Ran 2 actions"), note ("1 failed"), at, took, runs}. Each entry has an `id` that stays while the chat grows:
 --- its message's place in `messages` and its block's in the message.
 ---
 ---     local e = Herdr.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
-function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}, boolean
+function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}): {Json.Value}, boolean
   local out: mut {Json.Value} = {}
+  local saids: mut {string: Json.Value} = {}
   local calls: mut {string: mut {string: Json.Value}} = {}
   local ended: mut {string: integer} = {}
   local first = math.max(1, #messages - Herdr.MOST_MESSAGES + 1)
@@ -558,6 +578,19 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}, b
           out[#out + 1] = call
           local use = Json.string_of(block["id"])
           if use ~= nil then calls[use] = call end
+          local answered = if use ~= nil and asked ~= nil then Json.object_of(asked[use]) else nil end
+          if answered ~= nil then
+            local word = Json.string_of(answered["answer"]) or "answered"
+            call["asked"] = "you " .. word
+            local said = Json.string_of(answered["said"])
+            if said ~= nil then
+              local you_said: mut {string: Json.Value} = { kind = "you", id = id .. "y", parts = parts_of(said),
+                asked = summary }
+              local when = Json.integer_of(answered["at"])
+              if when ~= nil and when > 0 then you_said["at"] = when end
+              saids[id] = you_said
+            end
+          end
           local reply = Json.string_of(input["reply"])
           if reply ~= nil and reply:match("^%s*$") == nil then
             local parts = parts_of(reply)
@@ -580,7 +613,7 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}, b
       end
     end
   end
-  return Json.array(group_runs(out, ended)), first > 1
+  return Json.array(group_runs(out, ended, saids)), first > 1
 end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
@@ -632,7 +665,7 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   end
   -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go,
   -- half of them at a time. Each text is cut at MOST_TEXT, so the newest entries always fit.
-  local entries, earlier = Herdr.entries(v.messages, v.ats)
+  local entries, earlier = Herdr.entries(v.messages, v.ats, v.asked)
   local dropped = 0
   while true do
     local kept: mut {Json.Value} = {}

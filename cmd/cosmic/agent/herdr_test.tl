@@ -136,6 +136,23 @@ local function test_a_long_output_is_cut()
   assert(#output < #long and output:sub(-4) == "\n…" and utf8.len(output) ~= nil)
 end
 
+local function test_an_answered_ask_is_kept_on_its_run_and_its_words_follow_as_yours()
+  local e = Herdr.entries({
+    { role = "assistant", content = Json.array({ { type = "tool_use", id = "a", name = "Bash",
+      input = { command = "rm -rf build", description = "Clear the build" } } }) },
+    { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", is_error = true,
+      content = "The person denied this: use make clean" } }) },
+    { role = "assistant", content = Json.array({ { type = "text", text = "OK." } }) },
+  }, nil, { a = { answer = "denied", said = "use make clean", at = 9 } })
+  local group = Json.object_of(e[1]) or {}
+  local run = Json.object_of((Json.array_of(group["runs"]) or {})[1]) or {}
+  assert(run["asked"] == "you denied" and group["asked"] == "you denied")
+  local you = Json.object_of(e[2]) or {}
+  assert(you["kind"] == "you" and you["asked"] == "Clear the build" and you["at"] == 9 and you["id"] == "1.1y")
+  assert((Json.object_of((Json.array_of(you["parts"]) or {})[1]) or {})["text"] == "use make clean")
+  assert((Json.object_of(e[3]) or {})["kind"] == "said")
+end
+
 local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view()
   local wrote: mut {string} = {}
   local now = 0

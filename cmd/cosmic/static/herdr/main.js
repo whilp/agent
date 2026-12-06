@@ -803,7 +803,10 @@ export default class Cosmic extends View {
   // Entry `e` of `terminal`'s chat, keyed by its id.
   entry(t, e, terminal) {
     const key = `${terminal}:${e.id}`;
-    if (e.kind === "you") return div().pl(14).border_l(2).border_color(t.input).child(this.parts(t, e, key));
+    // Words given answering an ask say which ask they answer, above them.
+    if (e.kind === "you") return div().pl(14).border_l(2).border_color(t.input)
+      .when(!!e.asked, (el) => el.child(div().pb(4).text_size(12).text_color(t.dim).truncate().child(`OK? ${e.asked}`)))
+      .child(this.parts(t, e, key));
     if (e.kind === "said") return this.parts(t, e, key);
     if (e.kind === "runs") return this.runs(t, e, terminal);
     if (e.kind === "picture") return this.small(t, "(picture)");
@@ -861,6 +864,7 @@ export default class Cosmic extends View {
     const open = this.open[key] === true;
     const cells = [div().child(e.title ?? "")];
     if (e.note) cells.push(div().child(e.note));
+    if (e.asked) cells.push(div().child(e.asked));
     const line = this.fold(t, terminal, key, open, cells, e);
     if (!open) return line;
     return v_flex().gap(6).child(line)
@@ -872,7 +876,8 @@ export default class Cosmic extends View {
     const key = `${terminal}:${r.id}`;
     const open = this.open[key] === true;
     const line = this.fold(t, terminal, key, open, [h_flex().gap(6).min_w(0).child(div().flex_none().child(r.status ?? ""))
-      .child(div().font_family(MONO).truncate().min_w(0).child(r.summary ?? ""))], r);
+      .child(div().font_family(MONO).truncate().min_w(0).child(r.summary ?? ""))
+      .when(!!r.asked, (el) => el.child(div().flex_none().child(r.asked)))], r);
     const code = this.editors.get(`${key}:code`)?.state;
     const out = this.editors.get(`${key}:out`)?.state;
     if (!open || !code) return line;
