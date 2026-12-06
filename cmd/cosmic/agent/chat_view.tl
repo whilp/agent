@@ -42,6 +42,9 @@ local record ChatView
     pages?: {Json.Value}
     --- The chat's title, where the caller keeps it (its first prompt may have been let go); else the first prompt's.
     title?: string
+    --- What the chat does now, one line the namer wrote after its last turn: the lists' line (the view's `about`);
+    --- the person's last prompt where nil.
+    summary?: string
     --- How the person answered each permission asked, by the tool call's id: {answer, said, at} ([`Entries.entries`]).
     asked?: {string: Json.Value}
     --- The input tokens of the last request, cache reads and writes too: how full the context is.
@@ -346,7 +349,7 @@ end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
 --- state, error, note, ask, context = {target, share, label}, functions, perf, updated, done, about, entries, earlier,
---- empty} (`done`: when the last turn ended, from `ats`, absent while one runs; `about`: the first line of the person's last prompt, which the lists show under the title; the words
+--- empty} (`done`: when the last turn ended, from `ats`, absent while one runs; `about`: `summary`, else the first line of the person's last prompt, which the lists show under the title; the words
 --- streaming in go to the live file instead: [`ChatView.live`]); `title` is `v.title`, else the first prompt's first
 --- words (else "New chat": one number names a chat, its place in /go), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
@@ -415,8 +418,11 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
   if empty then out["empty"] = true end
   out["functions"] = ChatView.functions(v.program or "cosmic", kind,
     { model = model, effort = effort, asking = ask ~= nil, empty = empty })
-  -- What the session is about, for the lists: the person's last prompt, its first line.
+  -- What the session is about, for the lists: what the namer says it does now, else the person's last prompt.
+  local summary = v.summary
+  if summary ~= nil and summary ~= "" then out["about"] = Entries.cut(summary, 200) end
   for i = #entries, 1, -1 do
+    if out["about"] ~= nil then break end
     local entry = Json.object_of(entries[i]) or {}
     if entry["kind"] == "you" and entry["asked"] == nil then
       for _, part in ipairs(Json.array_of(entry["parts"]) or {}) do

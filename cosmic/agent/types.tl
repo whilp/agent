@@ -458,6 +458,9 @@ local record Types
     --- or nil and why (also where the session has no namer). The request is no part of the conversation: with
     --- no tools, a small reply, and not kept.
     title: function(Session): string?, string
+    --- What the session does now, in one line the namer writes from the end of the conversation: the line, or nil
+    --- and why. Like `title`, no part of the conversation and not kept.
+    summary: function(Session): string?, string
     --- Ends the worker and the MCP servers. The database is the caller's to
     --- close. Safe to call more than once; the agent is not to be
     --- prompted after.

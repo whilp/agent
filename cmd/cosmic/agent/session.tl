@@ -701,6 +701,9 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
     -- The chat's name, as the namer gave it after its first turn: the herdr view's title.
     local chat_name: string? = nil
+    -- What the chat does now, as the namer sums up its last turn: the lists' line under the title. A turn under way
+    -- has none yet (the lists show its prompt).
+    local summary: string? = nil
     local db, id = s.db, s.id
     if (here ~= nil or tty ~= nil) and db ~= nil and id ~= nil then
       local loaded, _ = Sessions.load(db, id)
@@ -754,7 +757,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = messages, ats = shown_ats, context = context, target = target, program = Base.tool_program(),
-        title = chat_name, kind = ChatView.COSMIC,
+        title = chat_name, summary = summary, kind = ChatView.COSMIC,
         note = told or (if halted then "Stopped." elseif stop_asked and state == "working" then "Stopping…" else nil end) },
         now)
     end
@@ -818,7 +821,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       first_words = 0
       if here ~= nil then
         state, failed = "working", ""
-        live = {}
+        live, summary = {}, nil
         here.front.status("working")
         local _ = here.perf()
         show(true)
@@ -859,6 +862,17 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
               chat_name = name
               show(true)
             end
+          end
+        end
+        -- Then what it does now, in a line the namer writes from the conversation's end (Will): the lists show it.
+        if #s.messages > 0 then
+          local asked = Clock.monotonic_ns()
+          local line, why = s:summary()
+          here.note({ kind = "summary", ok = line ~= nil, why = why,
+            ms = (Clock.monotonic_ns() - asked) / 1e6 })
+          if line ~= nil and line ~= "" and state ~= "working" then
+            summary = line
+            show(true)
           end
         end
       end

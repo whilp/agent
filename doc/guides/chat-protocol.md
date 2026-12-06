@@ -311,7 +311,7 @@ what the chat reads of one.
         },
         "about": {
           "type": "string",
-          "description": "What the chat works on, one line: the person's last prompt. The lists show it under the title."
+          "description": "What the chat works on, one line: what it does now, as cosmic's namer sums up its last turn, else the person's last prompt. The lists show it under the title."
         },
         "place": {
           "type": "string",

@@ -16,6 +16,8 @@ local Types = require("cosmic.agent.types")
 local record Request
   --- What the namer is told: answer with the name alone.
   TITLE_SYSTEM: string
+  --- What the namer is told for a summary: one status line.
+  SUMMARY_SYSTEM: string
 end
 
 local MAX_TOKENS <const> = 32000
@@ -550,15 +552,49 @@ function Request.title_words(messages: {Json.Value}): string?
   return table.concat(parts, "\n\n")
 end
 
-function Request.title(s: Types.Session): string?, string
-  local words = Request.title_words(s.messages)
-  if words == nil then return nil, "the conversation has no words yet" end
+--- What a session's namer is told to write the one line the lists show under its title
+--- ([`Request.summary`]): what the session does now.
+Request.SUMMARY_SYSTEM = "You watch coding sessions. Read the end of the conversation and answer with one line alone: " ..
+  "what the session is doing now or has just done, at most 12 plain words, like a status line " ..
+  "(\"fixing the flaky retry test\", \"waiting for you to pick a theme\", \"added dark mode; tests pass\"), " ..
+  "lower case, no quotes, no final period."
+--- The most tokens a summary may take.
+local SUMMARY_TOKENS <const> = 80
+
+--- What [`Request.summary`] reads of `messages`: as [`Request.title_words`], but the last TITLE_READS bytes, so
+--- it reads what the session does now; nil where it has no words yet.
+function Request.recent_words(messages: {Json.Value}): string?
+  -- From the last message back, as far as TITLE_READS bytes of words go (at least one message's).
+  local first, size = #messages + 1, 0
+  for i = #messages, 1, -1 do
+    local m = messages[i]
+    local said = if m ~= nil then Request.title_words({ m }) else nil end
+    if said ~= nil then
+      if size > 0 and size + #said > TITLE_READS then break end
+      size = size + #said
+      first = i
+    end
+  end
+  local tail: mut {Json.Value} = {}
+  for i, m in ipairs(messages) do
+    if i >= first then tail[#tail + 1] = m end
+  end
+  local words = Request.title_words(tail)
+  if words == nil then return nil end
+  -- One long message: its end, where the work stands.
+  if #words > TITLE_READS then words = words:sub(-TITLE_READS) end
+  return words
+end
+
+--- Asks `s`'s namer: `system` and `words`, at most `tokens` back; its reply's first line, without quotes or a final
+--- period, at most `most` bytes; or nil and why.
+local function ask_namer(s: Types.Session, system: string, words: string, tokens: integer, most: integer): string?, string
   local namer = s.namer
   if namer == nil then return nil, "the session has no namer" end
   local provider = namer.provider
-  local body = provider.body({ model = namer.model, effort = Types.effort(namer.model), system = Request.TITLE_SYSTEM,
+  local body = provider.body({ model = namer.model, effort = Types.effort(namer.model), system = system,
     where = "", tools = Json.array({}), messages = { { role = "user", content = words } },
-    max_tokens = TITLE_TOKENS, stream = true })
+    max_tokens = tokens, stream = true })
   -- What a turn asks for and a name does not: tools, thinking, a fallback to another model, a cache to
   -- diagnose or mark, and the server's compaction.
   local sent: mut {string: Json.Value} = {}
@@ -600,7 +636,21 @@ function Request.title(s: Types.Session): string?, string
   local line = name:match("^[^\n]*") or ""
   line = line:gsub("^[%s\"'`]+", ""):gsub("[%s\"'`%.]+$", "")
   if line == "" then return nil, "the reply is blank" end
-  return line:sub(1, 60), ""
+  return line:sub(1, most), ""
+end
+
+function Request.title(s: Types.Session): string?, string
+  local words = Request.title_words(s.messages)
+  if words == nil then return nil, "the conversation has no words yet" end
+  return ask_namer(s, Request.TITLE_SYSTEM, words, TITLE_TOKENS, 60)
+end
+
+--- What `s` does now, in one line its namer writes from the end of the conversation ([`Request.SUMMARY_SYSTEM`]):
+--- the line, or nil and why. Like [`Request.title`], no part of the conversation and not kept.
+function Request.summary(s: Types.Session): string?, string
+  local words = Request.recent_words(s.messages)
+  if words == nil then return nil, "the conversation has no words yet" end
+  return ask_namer(s, Request.SUMMARY_SYSTEM, words, SUMMARY_TOKENS, 120)
 end
 
 return Request

@@ -39,6 +39,7 @@ local call = Request.call
 local keep_request = Request.keep_request
 local warm = Request.warm
 local title = Request.title
+local summary = Request.summary
 
 --- How often a turn is started again before resume gives up on it.
 local RESTARTS <const> = 5
@@ -531,6 +532,10 @@ local class AgentSession is Types.Session
 
   function title(self): string?, string
     return title(self)
+  end
+
+  function summary(self): string?, string
+    return summary(self)
   end
 
   function close(self)

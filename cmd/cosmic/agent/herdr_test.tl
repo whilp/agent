@@ -140,6 +140,10 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #ChatView.FUNCTIONS + 2)
   -- What the session is about, for the lists: the person's last prompt.
   assert(timed["about"] == "list the files", tostring(timed["about"]))
+  -- Where the namer summed up the last turn, its line instead.
+  local summed = Json.object_of((Json.decode(ChatView.view({ terminal = "t7", cwd = "/src", state = "idle",
+    messages = messages, summary = "listed the files" }, 9)))) or {}
+  assert(summed["about"] == "listed the files", tostring(summed["about"]))
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
   -- The lists' time: when the last turn ended (its last known message), none while a turn runs.
   assert(timed["done"] == 100 and view["done"] == nil, tostring(timed["done"]))

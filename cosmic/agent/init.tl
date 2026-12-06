@@ -158,6 +158,8 @@ local record Agent
   --- What a session's namer reads of `messages` (a conversation as the API takes it), so another program (bridge
   --- mode asks Claude Code) names a chat as a session is named; nil where it has no words yet.
   title_words: function(messages: {Json.Value}): string?
+  --- What a session's summary reads of `messages`: as `title_words`, but the conversation's end.
+  recent_words: function(messages: {Json.Value}): string?
 end
 
 Agent.MODELS = Types.MODELS
@@ -169,6 +171,7 @@ Agent.cost = Types.cost
 Agent.billed = Types.billed
 Agent.TITLE_SYSTEM = Request.TITLE_SYSTEM
 Agent.title_words = Request.title_words
+Agent.recent_words = Request.recent_words
 
 --- A new agent, from `options`: a session kept where `options.db` is, or
 --- nowhere. A kept session's tool calls left without results are not settled

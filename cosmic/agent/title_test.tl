@@ -67,6 +67,22 @@ local function session(namer?: Agent.Namer, send?: Agent.Send): Agent.Session
     namer = namer, send = send, messages = WORDS, system = "" })
 end
 
+local function test_a_summary_reads_the_end_and_says_what_the_session_does_now()
+  local api = agent_fixture.api({ agent_fixture.text_reply("\"looking at the flaky retry test.\"\nmore") })
+  local s = session({ provider = Anthropic.provider, model = Agent.MODELS.haiku, sign = agent_fixture.keyed("k"),
+    base_url = "https://api.test" }, api.send)
+  local line, why = s:summary()
+  assert(line == "looking at the flaky retry test", tostring(line) .. why)
+  local sent = agent_fixture.sent(api, 1)
+  local body = assert(Json.encode(sent))
+  assert(sent["max_tokens"] == 80 and has(body, "one line alone"), body)
+  -- The end of a long conversation, not its start.
+  local long: {Json.Value} = { { role = "user", content = "first " .. string.rep("x", 7000) },
+    { role = "assistant", content = "last words" } }
+  local words = assert(Agent.recent_words(long))
+  assert(has(words, "last words") and not has(words, "first "), words:sub(1, 40))
+end
+
 local function test_anthropic_names_with_haiku_through_the_messages_api()
   local api = agent_fixture.api({ agent_fixture.text_reply("  \"Fix the flaky retry test.\"\nmore") })
   local s = session({ provider = Anthropic.provider, model = Agent.MODELS.haiku, sign = agent_fixture.keyed("k"),
