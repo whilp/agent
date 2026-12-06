@@ -1817,13 +1817,11 @@ COSMIC_SYSCALL(exit_watch, 1) {
    * exec: it is closed there. One thread and no fork before the flag is
    * set, so no child can take it meanwhile. The exit, once it comes,
    * stays queued, as nothing reads the queue, and so the queue stays
-   * readable.
-   * TODO: confirm on a Darwin host whether XNU's proc_exit posts
-   * NOTE_EXIT before it marks the process a zombie, as its source reads;
-   * if so, the queue is readable a moment before waitpid can reap the
-   * child, and a wait in cosmic.child that finds no status looks again
-   * at once, spinning through its run until it can. The fix would be a
-   * blocking waitpid there, the exit being underway. */
+   * readable. XNU's proc_exit posts NOTE_EXIT before it marks the
+   * process a zombie, as its source reads, so the queue can be readable
+   * a moment before waitpid can reap the child: a wait in cosmic.child
+   * that finds the watch readable and no status waits for the status
+   * (cosmic/child/init.tl's `exited`), the exit being underway. */
   struct kevent change;
   EV_SET(&change, (uintptr_t)value, EVFILT_PROC, EV_ADD, NOTE_EXIT, 0, NULL);
   if (fcntl(watch, F_SETFD, FD_CLOEXEC) != 0 || kevent(watch, &change, 1, NULL, 0, NULL) != 0) {
@@ -2394,6 +2392,48 @@ COSMIC_SYSCALL(unguard_child_signals, 1) {
     first = errno;
   if (first != 0) return cosmic_fail(L, first);
   lua_pushinteger(L, stamp);
+  return 1;
+}
+
+/* The signals `disposition` sets: those a program may want to ignore or
+ * take back, none of which the core keeps a handler of its own for but
+ * through a guard (SIGINT, SIGTERM), which it refuses to change while one
+ * is open. SIGPIPE is `ignore_sigpipe`'s, which a child's start reads. */
+static bool settable_signal (int number) {
+  return number == SIGHUP || number == SIGINT || number == SIGQUIT ||
+         number == SIGTERM || number == SIGUSR1 || number == SIGUSR2;
+}
+
+COSMIC_SYSCALL(disposition, 2) {
+  lua_Integer signal_value = luaL_checkinteger(L, 1);
+  int to = -1; /* -1 asks only; 0 the default; 1 ignore */
+  if (!lua_isnoneornil(L, 2)) {
+    const char *name = luaL_checkstring(L, 2);
+    if (strcmp(name, "default") == 0) to = 0;
+    else if (strcmp(name, "ignore") == 0) to = 1;
+    else return luaL_argerror(L, 2, "is neither \"default\" nor \"ignore\"");
+  }
+  if (signal_value < 1 || signal_value > INT_MAX || !settable_signal((int)signal_value))
+    return cosmic_fail(L, EINVAL);
+  int number = (int)signal_value;
+  struct sigaction previous;
+  if (sigaction(number, NULL, &previous) != 0) return cosmic_fail(L, errno);
+  const char *was = previous.sa_handler == SIG_DFL ? "default"
+                  : previous.sa_handler == SIG_IGN ? "ignore" : "caught";
+  if (to >= 0) {
+    /* A handler is the core's (a guard's), whose own close restores what
+     * it found: replacing it would leave that close restoring over this. */
+    if ((number == SIGINT || number == SIGTERM) && child_guard_depth > 0)
+      return cosmic_fail(L, EBUSY);
+    if (previous.sa_handler != SIG_DFL && previous.sa_handler != SIG_IGN)
+      return cosmic_fail(L, EBUSY);
+    struct sigaction action;
+    memset(&action, 0, sizeof action);
+    action.sa_handler = to == 1 ? SIG_IGN : SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(number, &action, NULL) != 0) return cosmic_fail(L, errno);
+  }
+  lua_pushstring(L, was);
   return 1;
 }
 

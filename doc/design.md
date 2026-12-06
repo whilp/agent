@@ -159,9 +159,10 @@ kernel                               Linux; macOS
     malloc                           mimalloc, vendored pristine (Linux)
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
-    mbedtls, miniz, curl, yyjson     vendored, patched (patch/)
+    miniz, curl, yyjson              vendored, patched (patch/)
     bzip2, xz, zstd, c-ares, expat,  vendored pristine
-    monocypher, nanopb, sha1dc
+    monocypher, nanopb, sha1dc,
+    aws-lc
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -252,8 +253,9 @@ by every target.
 native, per target:
 
 - the Lua VM and SQLite.
-- mbedtls, which also serves hashing, HMAC, authenticated encryption,
-  X25519, P-256 ECDSA and RSA PKCS #1 v1.5 signatures.
+- AWS-LC, which serves TLS and also hashing, HMAC, authenticated
+  encryption, X25519, P-256 ECDSA, RSA PKCS #1 v1.5 signatures and
+  big-integer arithmetic.
 - Monocypher for Ed25519 signatures, nanopb for the Protocol
   Buffers wire format, and sha1dc for SHA-1 with collision detection,
   as git names objects.
@@ -266,8 +268,10 @@ native, per target:
 
 measured stripped on x86_64 musl: Lua 360 KB, SQLite with the flags
 below 1.1 MB, FTS5 another 222 KB, miniz 98 KB. Lua and SQLite
-together in one static binary take 1.4 MB. three carried cores plus
-mbedtls is on the order of 6 MB per shipped binary before any Teal.
+together in one static binary take 1.4 MB. three carried cores were
+on the order of 6 MB per shipped binary with Mbed TLS, before any
+Teal. AWS-LC adds 2 to 3 MB to each core
+([`doc/performance/aws-lc.md`]).
 intended: the size report carries that per component.
 
 the syscall table is one C function per syscall, with the same
@@ -340,7 +344,7 @@ exists.
 
 - HTTP/1.1 framing and DNS started in C on the second half of that
   rule. curl and c-ares are each fuzzed upstream (OSS-Fuzz).
-  [`cosmic.http`] needed a TLS client, mbedtls under curl, before a
+  [`cosmic.http`] needed a TLS client, AWS-LC under curl, before a
   Teal one could be written and fuzzed.
 - JSON starts in C on the same half. every program that talks to a
   service parses it. yyjson is fuzzed upstream (OSS-Fuzz) and keeps
@@ -612,7 +616,7 @@ record. A build refuses a `foo.d.tl` beside a `foo.tl`, naming both
 files. The declaration remains in `decls`.
 
 `ca_roots`, `ca_revoked` and `zoneinfo` go stale on upstream's
-schedule, not the code's. so `cosmic refresh` ([`build/refresh.tl`])
+schedule, not the code's. so `cosmic refresh` ([`cmd/cosmic/refresh.tl`])
 writes a copy of a binary, the tool or any executable `cosmic build`
 wrote, with any of them replaced from a newer release. the release is
 fetched from NSS (Mozilla's root store), OneCRL or PyPI, or read from
@@ -927,7 +931,7 @@ where the two lock kinds are independent. the SQLite half excludes
 older tools that take only that lock, including a checkout visited
 during a bisect. a child boot proceeds under its parent's handed lock
 only when the handoff names the same device and inode. a verb that
-only reads (`reads` in [`build/verb_spec.tl`]) never waits on either
+only reads (`reads` in [`cmd/cosmic/verb_spec.tl`]) never waits on either
 lock. where another run holds one, the verb rebuilds no tool and
 writes no projection, and reads what is there.
 
@@ -1137,8 +1141,8 @@ goes:
 
 the processor is keyed, for good, by the features a core chooses code
 by, alone (`dispatched` in [`build/declared_key.tl`], which
-[`ci/host_id.tl`] mirrors). they are mbedtls's AES and xz's
-CRC instructions, and the VNNI instructions of the core's own int8
+[`ci/host_id.tl`] mirrors). they are AWS-LC's AES, SHA and
+carry-less multiply instructions, xz's CRC instructions, and the VNNI instructions of the core's own int8
 vector search. no Linux core links a libm that dispatches. every one,
 the checked core too, is static musl. the rest of /proc/cpuinfo's
 flags, its model and its microcode choose no code a test runs. keying
@@ -1210,14 +1214,15 @@ file once for all of them. a record whose anchor does not match fails
 the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and twelve of its ext/misc
-extensions, mbedtls, miniz, bzip2, xz's liblzma (decoder and LZMA2
+extensions, miniz, bzip2, xz's liblzma (decoder and LZMA2
 encoder), zstd, c-ares, curl, yyjson, expat, Monocypher, nanopb, sha1dc,
-mimalloc, Mozilla's CA bundle, the IANA time zone database's compiled
+mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
 configuration header gets a hand-written one under `core/`
 (`curl_config.h`, `ares_config.h`, `xz_config/config.h`,
-`mbedtls_cosmic_config.h`, `expat_config.h`). it never gets one
+`expat_config.h`). AWS-LC needs none: `build.zig` names its sources
+and defines. it never gets one
 generated by the library's own configure step.
 
 zstd's decoder is also built apart from the core, as `cosmic-unzstd`.
@@ -1570,28 +1575,54 @@ later addition that rewrites no bindings.
 
 ### tls
 
-mbedtls 4.1, vendored as one tarball with its crypto subtree
-included. its support runs to 2029. the crypto subtree serves digests
-and HMAC through the PSA API: MD5, SHA-1, and the SHA-2 and SHA-3
-sizes. randomness comes from the OS, rather than the library's own
-entropy and DRBG modules. [`cosmic.hash`] is the Teal face of it. the
-raw [`cosmic.internal.hash`] table's `digest`, `hmac` and streaming
-hasher are the bindings. every SQLite handle knows the same functions,
-so a query hashes in place.
+AWS-LC, vendored whole and built by `build.zig` from its own source
+lists and its pre-generated assembly ([`build/aws_lc.zig`]), with no
+CMake. it serves TLS with post-quantum key exchange. cosmic pins its
+own policy, for both curl and [`core/tls.c`] (`cosmic_tls_policy` in
+[`core/http.c`], the lists in [`core/http.h`]), rather than take
+AWS-LC's defaults, which a vendor bump could change unseen. by default
+a connection takes TLS 1.3 and the hybrid ML-KEM groups only
+(`COSMIC_TLS_HYBRID_GROUPS`), so a recorded session stays closed to a
+future quantum computer; a peer with neither is refused, and the error
+names `classical = true`. that option, on a [`cosmic.http`] request or
+a [`cosmic.tls`] configuration, also takes TLS 1.2 and the classical
+groups after the hybrid ones (`COSMIC_TLS_GROUPS`). curl keys its
+connection reuse on the groups and versions, so a classical request
+never shares a strict one's connection. only 256-bit ciphers are taken
+(`COSMIC_TLS13_CIPHERS`), and TLS 1.2 is held to ECDHE with AES-256-GCM
+or ChaCha20-Poly1305 (`COSMIC_TLS12_CIPHERS`): AWS-LC's default list
+also takes static RSA, which has no forward secrecy, CBC and AES-128.
+no SHA-1 signature algorithm is offered or taken. a server takes
+its own order of groups and TLS 1.2 suites over the client's, so a
+client that lists a classical group first still gets a hybrid one where
+it offers one. a TLS 1.3 suite follows the client's order. its libcrypto
+is C. its libssl is C++,
+compiled with no exceptions, RTTI or guarded statics, so no C++
+runtime is linked.
 
-the crypto subtree serves authenticated encryption
-(ChaCha20-Poly1305) the same way. [`cosmic.cipher`] is over the raw
-[`cosmic.internal.cipher`] table, each key in a PSA key slot for one
-computation. [`cosmic.key`] agrees on X25519 secrets over the same
-table.
+libcrypto serves digests and HMAC through the EVP API: MD5 and SHA-1 (named `unsafe-md5` and `unsafe-sha1`), and
+the SHA-2 and SHA-3 sizes. the library seeds its own generator from
+the OS. [`cosmic.hash`] is the Teal face of it. the raw
+[`cosmic.internal.hash`] table's `digest`, `hmac` and streaming hasher
+are the bindings. every SQLite handle knows the same functions, so a
+query hashes in place.
 
-the TLS 1.2 and 1.3 client under [`cosmic.http`] (curl over c-ares
-and mbedtls) comes from the same library and the same configuration.
-that is one header, [`core/mbedtls_cosmic_config.h`]. every file that
-includes an mbedtls header is compiled against it, curl's included.
-it keeps certificate expiry checks, extended master secret and TLS
-1.3 middlebox compatibility on. it keeps renegotiation and session
-tickets off.
+libcrypto serves authenticated encryption (ChaCha20-Poly1305) through
+its EVP_AEAD API. [`cosmic.cipher`] is over the raw
+[`cosmic.internal.cipher`] table. [`cosmic.key`] agrees on X25519
+secrets over the same table.
+
+the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
+`classical`) is curl's OpenSSL
+backend over AWS-LC, with c-ares for DNS. [`cosmic.net`]'s TLS client
+and server use libssl directly ([`core/tls.c`]), with session tickets
+and the session cache off, so no session resumes. curl keeps its own
+TLS session cache, shared by the transfers of one handle.
+
+in the checked core, AWS-LC allocates on the counted heap
+([`core/testing_checked.c`] defines the library's `OPENSSL_memory_*`
+hooks), so a walk of every allocation failure refuses the library's
+allocations too.
 
 Mozilla's root bundle ships in the binary's own database, one row per
 certificate. it is identical on every machine, and only a pinned bump
@@ -1600,21 +1631,19 @@ too, verifies against that chain. `SSL_CERT_FILE` adds certificates
 for the corporate-proxy case, without making per-machine trust the
 default.
 
-mbedtls's PSA driver carries no Ed25519. so signatures come from
-Monocypher 4, vendored as its two portable C files: the curve, and RFC
+Ed25519 signatures come from Monocypher 4, vendored as its two portable C files: the curve, and RFC
 8032's SHA-512 over it. [`cosmic.key`] is the Teal face of it, and the
 raw [`cosmic.internal.sign`] table holds the bindings. Only Ed25519 is
 bound. Monocypher's own `crypto_eddsa_*` signs with BLAKE2b, which no
 Ed25519 implementation verifies.
 
 [`cosmic.bigint`] is arithmetic on integers of thousands of bits. it
-is over the library's bignum, the one its RSA and ECC use, which the
-PSA API does not expose. [`core/bigint.c`] asks for the private
-declarations, and the raw [`cosmic.internal.bigint`] table holds the
-bindings. Its arithmetic for secrets calls the library's functions on
-arrays of limbs. `bignum_core.h` declares them. it is a header of the
-library's sources, which `build.zig` puts on the include path of the
-core's own C.
+is over AWS-LC's BIGNUM, the one its RSA and ECC use, and the raw
+[`cosmic.internal.bigint`] table holds the bindings. Its arithmetic
+for secrets calls the library's functions that take a constant time,
+which no public header declares. [`core/bigint.c`] reads them from
+`crypto/fipsmodule/bn/internal.h`, a header of the library's sources,
+which `build.zig` puts on the include path of the core's own C.
 
 ### the sandbox
 
@@ -1746,6 +1775,13 @@ or under the absolute base that `COSMIC_BUILD_HOME` names. it holds
 cosmic.db, carried.db, build.db, stores/, bin/, core/ and the rebuild
 lock. nothing falls back to a checkout's `o/`, which the build never
 reads.
+
+every verb of `cosmic` is one entry of one table, [`cmd/cosmic/verb_list.tl`]:
+how to load its help (cmd/cosmic/help/<verb>.tl) and its spec
+([`cmd/cosmic/verb_spec.tl`]), with its place in `cosmic help`. a verb's
+code is cmd/cosmic/<verb>.tl. a library the tool also uses, such as
+build/test.tl or build/embed.tl, stays in build/ and gives the verb a
+`run`; the verb's spec alone is in cmd/cosmic/.
 
 a module path is singular: [`cosmic.doc`], not `cosmic.docs`. a module
 that grows past one file becomes a directory of the same name, so the
@@ -1887,7 +1923,7 @@ in [roadmap.md](roadmap.md).
 [`build/patch.tl`]: ../build/patch.tl
 [`build/pipeline.tl`]: ../build/pipeline.tl
 [`build/rebuild_lock.tl`]: ../build/rebuild_lock.tl
-[`build/refresh.tl`]: ../build/refresh.tl
+[`cmd/cosmic/refresh.tl`]: ../cmd/cosmic/refresh.tl
 [`build/removed_fix.tl`]: ../build/removed_fix.tl
 [`build/seed.txt`]: ../build/seed.txt
 [`build/shared_compiles.tl`]: ../build/shared_compiles.tl
@@ -1896,7 +1932,8 @@ in [roadmap.md](roadmap.md).
 [`build/test_key.tl`]: ../build/test_key.tl
 [`build/test_worker.tl`]: ../build/test_worker.tl
 [`build/vendor.tl`]: ../build/vendor.tl
-[`build/verb_spec.tl`]: ../build/verb_spec.tl
+[`cmd/cosmic/verb_list.tl`]: ../cmd/cosmic/verb_list.tl
+[`cmd/cosmic/verb_spec.tl`]: ../cmd/cosmic/verb_spec.tl
 [`build/zig.tl`]: ../build/zig.tl
 [`build/zig_fetch.tl`]: ../build/zig_fetch.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
@@ -1907,10 +1944,11 @@ in [roadmap.md](roadmap.md).
 [`core/bridge.lua`]: ../core/bridge.lua
 [`core/http.c`]: ../core/http.c
 [`core/unzstd.c`]: ../core/unzstd.c
-[`core/mbedtls_cosmic_config.h`]: ../core/mbedtls_cosmic_config.h
 [`core/process.h`]: ../core/process.h
 [`core/syscalls.c`]: ../core/syscalls.c
 [`core/syscalls.h`]: ../core/syscalls.h
+[`core/testing_checked.c`]: ../core/testing_checked.c
+[`core/tls.c`]: ../core/tls.c
 [`cosmic.archive`]: ../cosmic/archive.tl
 [`cosmic.child`]: ../cosmic/child/init.tl
 [`cosmic.cipher`]: ../cosmic/cipher.tl
@@ -1973,11 +2011,13 @@ in [roadmap.md](roadmap.md).
 
 [`build.pipeline`]: ../build/pipeline.tl
 [`build.refusals.tests_only`]: ../build/refusals.tl
+[`build/aws_lc.zig`]: ../build/aws_lc.zig
 [`build/embed.tl`]: ../build/embed.tl
 [`build/markers.tl`]: ../build/markers.tl
 [`build/positions.tl`]: ../build/positions.tl
 [`build/sandbox_probe.tl`]: ../build/sandbox_probe.tl
 [`Child.start`]: ../cosmic/child/init.tl
+[`core/http.h`]: ../core/http.h
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
 [`cosmic.coverage`]: ../cosmic/coverage.tl
@@ -2006,11 +2046,13 @@ in [roadmap.md](roadmap.md).
 [`cosmic.tar`]: ../cosmic/tar.tl
 [`cosmic.template`]: ../cosmic/template/init.tl
 [`cosmic.test`]: ../cosmic/test.tl
+[`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
 [`cosmic.zip`]: ../cosmic/zip.tl
 [`doc/guides/project.md`]: guides/project.md
+[`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl

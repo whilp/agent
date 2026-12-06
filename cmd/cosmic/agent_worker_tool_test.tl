@@ -454,33 +454,6 @@ local function test_a_worker_that_answers_wrong_or_ends_is_ended_and_told()
   end
 end
 
---- A snippet keeps a value for a later one of its session, in sessions.db, and reads it back; another session reads
---- none of it.
-local function test_a_snippet_keeps_a_value_for_a_later_one()
-  local w = set_of_worker()
-  local dir = assert(Fs.mkdtemp("agent-worker-"))
-  local db = assert(Sessions.open(dir .. "/sessions.db"))
-  local id = assert(Sessions.start(db, "/", "m", 0))
-  local other = assert(Sessions.start(db, "/", "m", 0))
-  local context: Tools.Context = { cwd = dir, worker = w, db = db, session = id }
-  local put = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
-      "Host.store(\"cursor\", { page = 3, seen = { \"a\", \"b\" } })\n" ..
-      "local _, why = pcall(Host.store, \"\", 1)\nprint(why)\n" ..
-      "local _, big = pcall(Host.store, \"big\", string.rep(\"x\", 300 * 1024))\nprint(big)\n" }, context)
-  assert(not put.is_error and put.text:find("a key is a string of 1 to 256 bytes", 1, true) ~= nil, put.text)
-  assert(put.text:find("more than the 256KB a key holds", 1, true) ~= nil and Sessions.kept(db, id, "big") == nil, put.text)
-  local got = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\nlocal Json = require(\"cosmic.json\")\n" ..
-      "local v = assert(Json.object_of(Host.load(\"cursor\").value))\n" ..
-      "print(v[\"page\"], assert(Json.array_of(v[\"seen\"]))[2], Host.load(\"none\").value == nil)\n" ..
-      "Host.store(\"cursor\")\nprint(Host.load(\"cursor\").value == nil)\n" }, context)
-  assert(not got.is_error and got.text:find("3\tb\ttrue\ntrue\n", 1, true) ~= nil, got.text)
-  local elsewhere = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
-      "Host.store(\"cursor\", 1)\n" }, { cwd = dir, worker = w, db = db, session = other })
-  assert(not elsewhere.is_error, elsewhere.text)
-  assert(Sessions.kept(db, id, "cursor") == nil and Sessions.kept(db, other, "cursor") == "1")
-  worker_close(w)
-end
-
 --- A snippet runs the agent's own bash in its sandbox, and reads what it did as values: a command's output and how it
 --- ended.
 local function test_a_snippet_runs_the_agents_own_bash()
@@ -612,6 +585,10 @@ return assert(again[1])["n"]
   local other = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
       "local _, why = Host.call(\"shell\", { command = \"id\" })\nreturn tostring(why)\n" }, context)
   assert(other.text:find("serves no call", 1, true) ~= nil and other.text:find("it serves history", 1, true) ~= nil, other.text)
+  -- Host.store and Host.load are gone, and so are the calls they made.
+  local gone = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
+      "local _, why = Host.call(\"store.get\", { key = \"k\" })\nreturn tostring(why)\n" }, context)
+  assert(gone.text:find("serves no call \\\"store.get\\\"", 1, true) ~= nil and gone.text:find("store.put", 1, true) == nil, gone.text)
   assert(w.started == 1, "one worker answered all")
   worker_close(w)
   local _, _ = db:close()
@@ -918,31 +895,26 @@ end
   local context: Tools.Context = { cwd = dir, worker = w, mcp = set }
   local code = [[
 local Host = require("cosmic.agent.host")
-local Json = require("cosmic.json")
-local server = assert(Host.servers()[1])
-print(server["name"], server["reached"], server["description"])
 local tool = assert(Host.tools("adder")[1])
 print(tool["name"], tool["description"])
-local said = Host.mcp("adder", "twice", { n = 21 })
-local content = assert(Json.to_array(said["content"]))
-print(assert(Json.to_object(content[1]))["text"])
-local failed = Host.mcp("adder", "twice", { n = "x" })
-print(failed["isError"])
-local _, missing = pcall(Host.mcp, "nope", "twice", {})
+print(Host.tool("adder", "twice", { n = 21 }).text)
+local ok, failed = pcall(Host.tool, "adder", "twice", { n = "x" })
+print(ok, tostring(failed))
+local _, missing = pcall(Host.tool, "nope", "twice", {})
 print(tostring(missing))
 ]]
   local ran = tools_run("run", { code = code }, context)
   assert(not ran.is_error, ran.text)
-  assert(ran.text:find("adder\tunsandboxed\tadds\ntwice\ttwice n\n42\n", 1, true) ~= nil, ran.text)
-  assert(ran.text:find("\n42\ntrue\n", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("twice\ttwice n\n42\nfalse\t", 1, true) ~= nil, ran.text)
+  assert(ran.text:find("/n: \"x\" is not integer", 1, true) ~= nil, ran.text)
   assert(ran.text:find("no MCP server \"nope\" (the servers: adder)", 1, true) ~= nil, ran.text)
   assert(set.handles["adder"] ~= nil, "the server runs until the session ends")
   AgentMcp.close(set)
   assert(set.handles["adder"] == nil)
   local none = tools_run("run", { code = "local Host = require(\"cosmic.agent.host\")\n" ..
-      "local _, why = pcall(Host.tools, \"adder\")\nreturn tostring(#Host.servers()) .. \" \" .. tostring(why)\n" },
+      "local _, why = pcall(Host.tools, \"adder\")\nreturn tostring(why)\n" },
     { cwd = dir, worker = w })
-  assert(none.text:find("0 host: mcp.tools: no MCP server is configured", 1, true) ~= nil, none.text)
+  assert(none.text:find("host: mcp.tools: no MCP server is configured", 1, true) ~= nil, none.text)
   worker_close(w)
 end
 

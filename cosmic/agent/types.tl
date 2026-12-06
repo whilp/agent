@@ -221,7 +221,7 @@ local record Types
   end
 
   --- Who made a [`Types.Call`]: the model, or a snippet's code, through
-  --- its host: history, store, mcp, or a tool by [`Host.use`], each asked
+  --- its host: history, git, github, mcp, or a tool by [`Host.use`], each asked
   --- as a call of its own.
   enum Caller "model" "code" end
 
@@ -248,7 +248,7 @@ local record Types
   --- or a snippet's call of the agent.
   record Call
     --- The tool's name (a snippet's [`Host.use`] too), or the snippet's
-    --- call's: history, store.get, store.put, git.add, git.commit,
+    --- call's: history, git.add, git.commit,
     --- git.branch, git.merge, git.rebase, git.push, github.pr, mcp.servers, mcp.tools or mcp.call.
     name: string
     --- What it was given, as the tool gets it: read it, and change none of it.

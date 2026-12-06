@@ -6,7 +6,7 @@
 --- A test runs in a worker, [`build.test_worker`]: this binary again,
 --- started with the test's module, name, and temporary directory, in a
 --- process group of its own, with its standard streams captured and a
---- deadline -- `--timeout SECONDS`, or `COSMIC_TEST_TIMEOUT`, 30 by
+--- deadline -- `--timeout SECONDS`, or `COSMIC_TEST_TIMEOUT`, 10 by
 --- default, or at least ten times `FUZZ_SECONDS` where that is set -- past which
 --- the whole group is ended and the test fails.
 --- Up to `--jobs N` workers run at once, one more than the processors by default.
@@ -169,7 +169,6 @@ local type State = require("build.test_state")
 local logger = require("build.logger")
 local log = logger.log
 local bind = require("build.bind")
-local verb_spec = require("build.verb_spec")
 
 -- A checkout's id and the census's digests are hashed through build.digest,
 -- as build.declared_key's key material is.
@@ -182,8 +181,9 @@ local type Job = State.Job
 local type Unmet = State.Unmet
 
 local record test
-  --- The verb's registration: see build/verb_spec.tl.
-  mut spec: verb_spec.Spec
+  --- Runs `cosmic test` on its arguments, lets the rebuild lock go, and returns its exit status
+  --- ([`cmd/cosmic/test.tl`] registers it).
+  run: function(argv: {string}): integer
   --- How many tests this run ran, and how many it settled from a
   --- verdict that still stood ([`build.test_state`]'s [`Tally`]).
   type Tally = State.Tally
@@ -231,8 +231,10 @@ local deadline_variable <const>: Env.Name = "COSMIC_TEST_DEADLINE"
 --- A test's deadline when neither the command line nor the
 --- environment names one, in seconds: the slowest test in this tree
 --- takes about a second, so this leaves a loaded CI host ample room
---- while still ending a hung test well inside any whole-run budget.
-local default_timeout_s = 30
+--- while still ending a hung test well inside any whole-run budget. It is
+--- the limit CI's suites run under too, so a test that outgrows it fails
+--- here before it fails there.
+local default_timeout_s = 10
 --- The variable a fuzz property's seconds of drawing are read from
 --- (cosmic/fuzz.tl).
 local fuzz_seconds_variable <const>: Env.Name = "FUZZ_SECONDS"
@@ -4293,18 +4295,10 @@ local function run(argv: {string}): integer
   return report(ctx)
 end
 
---- The `test` verb as [`cmd/cosmic/verb_list.tl`] lists it.
-test.spec = {
-  name = "test",
-  guide = "none: the verb is for the tree's own checks and is described by `cosmic help test`; the quickstart is about reading data and writing programs, not running a tree's suite",
-  tests = { "build.test_test", "build.test_selection_test" },
-  run = function(argv: {string}): integer
-    local code = run(argv)
-    rebuild_lock.release()
-    return code
-  end,
-  bare = false,
-  takes = "exact module names, source paths and directories",
-}
+function test.run(argv: {string}): integer
+  local code = run(argv)
+  rebuild_lock.release()
+  return code
+end
 
 return test

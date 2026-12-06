@@ -497,7 +497,7 @@ local function carried_digest(database: string, kept: string): string?, string
   -- TODO: read the database in place, through a VFS over a range of a
   -- file other than the running artifact's, once cosmic.sqlite opens
   -- one (core/vfs.c opens the running artifact's alone): today it is
-  -- copied out to a scratch file, as build.refresh does.
+  -- copied out to a scratch file, as cmd.cosmic.refresh does.
   local scratch, scratch_trouble = Fs.mkdtemp("cosmic-program-")
   if scratch == nil then return nil, tostring(scratch_trouble) end
   local path = scratch .. "/carried.db"
@@ -1153,13 +1153,17 @@ end
 --- by, which is all a key holds of what [`sys.cpu_features`] returns
 --- ([`host_cpu`]). An audit of the vendored C and the disassembled cores
 --- found them, and build/dispatched_features_test.tl holds the sites to
---- it: mbedtls's aesni.c (`aes`, `pclmulqdq`) and aesce.c (`asimd`, `aes`,
---- `pmull`), its SHA-256 and SHA-512 (`sha2` and `sha512` on aarch64,
---- and on x86_64 patch/mbedtls's SHA-NI, `sha_ni` with `sse4_1` and
---- `ssse3`); xz's crc_x86_clmul.h (`pclmulqdq`, `ssse3`, `sse4_1`) and
+--- it: AWS-LC's cpucap/ (on x86_64 `adx`, `aes`, `avx`, `avx2`,
+--- `avx512*`, `bmi1`, `bmi2`, `movbe`, `pclmulqdq`, `sha_ni`, `vaes` and
+--- `vpclmulqdq`; on aarch64 `aes`, `pmull`, `sha1`, `sha2`, `sha3` and
+--- `sha512`, with the Neoverse and Apple models it also tells, which no
+--- code reads); xz's crc_x86_clmul.h (`pclmulqdq`, `ssse3`, `sse4_1`) and
 --- crc32_arm64.h (`crc32`), and the core's own int8 dot product in
 --- core/vector.c, which takes VNNI where the CPU has it (`avx512f`,
---- `avx512vl`, `avx512_vnni`, `avx_vnni`), and simdutf's base64 kernels
+--- `avx512vl`, `avx512_vnni`, `avx_vnni`). AWS-LC and core/vector.c both
+--- keep an AVX or AVX-512 bit only where the system saves that state:
+--- `osxsave` (cpuid's OSXSAVE), `xcr0_ymm` and `xcr0_zmm` (XCR0's AVX
+--- and AVX-512 state) name what they test. Then simdutf's base64 kernels
 --- (Haswell's by `avx2`, `bmi1` and `bmi2`; Ice Lake's by those with
 --- `avx512bw`, `avx512cd`, `avx512vl`, `avx512_vbmi2` and
 --- `avx512_vpopcntdq`). No Linux core links a libm that
@@ -1178,11 +1182,13 @@ end
 --- ci/host_id.tl alike. A machine not named here, whose cores
 --- no audit has read, keys its whole list.
 local dispatched: {string:{string:boolean}} = {
-  x86_64 = { aes = true, avx2 = true, avx512_vbmi2 = true, avx512_vnni = true,
-    avx512_vpopcntdq = true, avx512bw = true, avx512cd = true, avx512f = true, avx512vl = true,
-    avx_vnni = true, bmi1 = true, bmi2 = true, pclmulqdq = true, sha_ni = true, ssse3 = true,
-    sse4_1 = true },
-  aarch64 = { asimd = true, aes = true, pmull = true, crc32 = true, sha2 = true, sha512 = true },
+  x86_64 = { adx = true, aes = true, avx = true, avx2 = true, avx512_vbmi2 = true,
+    avx512_vnni = true, avx512_vpopcntdq = true, avx512bw = true, avx512cd = true, avx512dq = true,
+    avx512f = true, avx512ifma = true, avx512vl = true, avx_vnni = true, bmi1 = true, bmi2 = true, movbe = true,
+    osxsave = true, pclmulqdq = true, sha_ni = true, ssse3 = true, sse4_1 = true, vaes = true, vpclmulqdq = true,
+    xcr0_ymm = true, xcr0_zmm = true },
+  aarch64 = { asimd = true, aes = true, pmull = true, crc32 = true, sha1 = true, sha2 = true,
+    sha3 = true, sha512 = true },
 }
 
 --- The features a core on `machine` chooses code by (`dispatched`), in

@@ -5,29 +5,44 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
+local Net = require("cosmic.net")
 local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
+local Tls = require("cosmic.tls")
 
 --- `store`: the carried roots are read through [`Store.databases()`].
-Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } } }
+Test.policy{ loopback = { "127.0.0.1" },
+  grants = { { path = "o/cosmic.db", letters = "r" }, { path = "testdata/tls", letters = "r" } } }
 
---- A TLS 1.2 server's first flight, as a script can send it: a
---- ServerHello choosing ECDHE-RSA with AES-128-GCM, then its
---- Certificate message holding `der` alone. The client verifies the
+--- A TLS 1.2 server's first flight, which a client takes only where it
+--- is `classical`, as a script can send it: a
+--- ServerHello choosing ECDHE-RSA with AES-256-GCM, then its
+--- Certificate message holding `der` alone; `suite`, two bytes, chooses
+--- another suite. The client verifies the
 --- certificate the moment it reads the message, so nothing more of the
 --- handshake is needed to see what it made of it.
-local function first_flight(der: string): string
+local function first_flight(der: string, suite?: string): string
   local function message(kind: integer, body: string): string
     return string.char(kind) .. string.pack(">I3", #body) .. body
   end
-  local hello = message(2, "\3\3" .. string.rep("B", 32) .. "\0" .. "\192\47" .. "\0")
+  local hello = message(2, "\3\3" .. string.rep("B", 32) .. "\0" .. (suite or "\192\48") .. "\0")
   local certificate = message(11, string.pack(">I3", #der + 3) .. string.pack(">I3", #der) .. der)
   local records = hello .. certificate
   return "\22\3\3" .. string.pack(">I2", #records) .. records
 end
+
+--- How AWS-LC refuses a trusted root a server presents as its own
+--- certificate: its key usage is a CA's, not a server's. The chain is
+--- checked for trust first, so this failure means the root was trusted.
+local NO_SERVER <const> = "unsupported certificate purpose"
+
+--- How AWS-LC refuses a root the request does not trust, presented
+--- alone.
+local UNTRUSTED <const> = "self signed certificate"
 
 --- A root the binary's own database carries (`ca_roots`), as DER.
 local function carried_root(label: string): string
@@ -41,25 +56,23 @@ end
 
 --- An https connection is verified against the CA roots the binary's
 --- own database carries (core/http.c's `use_roots`): a server
---- presenting one of them is trusted -- and refused only because the
---- root names another host -- while the same certificate with its
+--- presenting one of them is trusted -- and refused only because a root
+--- is no server's certificate -- while the same certificate with its
 --- signature broken is not.
 local function test_an_https_peer_is_verified_against_the_carried_roots()
   local root = carried_root("ISRG Root X1")
-  local _, trusted = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), script = { first_flight(root) } })
-  assert(tostring(trusted):find("Common Name", 1, true), trusted)
-  assert(not tostring(trusted):find("not correctly signed", 1, true),
-    "a carried root is not trusted: " .. tostring(trusted))
+  local _, trusted = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(root) } })
+  assert(tostring(trusted):find(NO_SERVER, 1, true), trusted)
   local broken = root:sub(1, -2) .. string.char(String.byte_at(root, #root) ~ 1)
-  local _, refused = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), script = { first_flight(broken) }, roots = "mozilla" })
-  assert(tostring(refused):find("not correctly signed by the trusted CA", 1, true), refused)
+  local _, refused = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(broken) }, roots = "mozilla" })
+  assert(tostring(refused):find(UNTRUSTED, 1, true), refused)
   -- Trusting every root the binary carries, the carried roots may be what
   -- is stale: the failure says how to get newer ones.
   assert(tostring(refused):find("`cosmic refresh cacert --binary <this program> -o <copy>`", 1, true), refused)
   assert(not tostring(trusted):find("cosmic refresh", 1, true), trusted)
   -- Trusting the minimal roots, as a request does by default, it says
   -- how to trust them all.
-  local _, fewer = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), script = { first_flight(broken) } })
+  local _, fewer = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(broken) } })
   assert(tostring(fewer):find("COSMIC_CA_ROOTS=mozilla", 1, true), fewer)
 end
 
@@ -81,13 +94,13 @@ local function test_check_certificate_reads_what_the_binary_trusts()
 end
 
 --- What a request whose server presents `der` makes of it, trusting
---- what `opts` chooses: "trusted" when only the name is wrong (the
---- certificate stands for no host), else the failure.
-local function verdict(der: string, opts: Http.OpenOptions): string
+--- what `opts` chooses: "trusted" when the chain was trusted and only
+--- refused as no server's certificate, else the failure.
+local function verdict(der: string, opts: Http.OpenOptions, suite?: string): string
   local response, why = Http.open("https://cosmic.test/",
-    { timeout_ns = Clock.seconds(60), script = { first_flight(der) }, roots = opts.roots, ca = opts.ca, pin = opts.pin })
+    { timeout_ns = Clock.seconds(60), classical = true, script = { first_flight(der, suite) }, roots = opts.roots, ca = opts.ca, pin = opts.pin })
   assert(response == nil, "a canned first flight completes no handshake")
-  if tostring(why):find("Common Name", 1, true) ~= nil and tostring(why):find("not correctly signed", 1, true) == nil then
+  if tostring(why):find(NO_SERVER, 1, true) ~= nil then
     return "trusted"
   end
   return tostring(why)
@@ -116,12 +129,12 @@ local function test_minimal_roots_trust_only_their_own()
   local outside = carried_root(OUTSIDE)
   assert(verdict(listed, { timeout_ns = Clock.seconds(60), roots = "minimal" }) == "trusted")
   local refused = verdict(outside, { timeout_ns = Clock.seconds(60), roots = "minimal" })
-  assert(refused:find("not correctly signed by the trusted CA", 1, true), refused)
+  assert(refused:find(UNTRUSTED, 1, true), refused)
   assert(refused:find('opts.roots = "mozilla"', 1, true), refused)
   assert(not refused:find("cosmic refresh", 1, true), refused)
   assert(verdict(listed, { timeout_ns = Clock.seconds(60) }) == "trusted")
   local default = verdict(outside, { timeout_ns = Clock.seconds(60) })
-  assert(default:find("not correctly signed by the trusted CA", 1, true) ~= nil, default)
+  assert(default:find(UNTRUSTED, 1, true) ~= nil, default)
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = "mozilla" }) == "trusted")
 end
 
@@ -134,7 +147,7 @@ local function test_roots_by_digest_trust_only_those()
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = { hex } }) == "trusted")
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = { colons } }) == "trusted")
   local refused = verdict(carried_root("ISRG Root X1"), { timeout_ns = Clock.seconds(60), roots = { hex } })
-  assert(refused:find("not correctly signed", 1, true), refused)
+  assert(refused:find(UNTRUSTED, 1, true), refused)
 end
 
 --- `ca` is trusted besides the roots, and alone with `roots = "none"`,
@@ -147,7 +160,7 @@ local function test_ca_pins_a_certificate_in_code()
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = "none", ca = outside }) == "trusted")
   assert(verdict(outside, { timeout_ns = Clock.seconds(60), roots = "minimal", ca = pem(outside) }) == "trusted")
   local refused = verdict(listed, { timeout_ns = Clock.seconds(60), roots = "none", ca = pem(outside) })
-  assert(refused:find("not correctly signed", 1, true), refused)
+  assert(refused:find(UNTRUSTED, 1, true), refused)
   local _, nothing = Http.open("https://cosmic.test/", { timeout_ns = Clock.seconds(60), roots = "none" })
   assert(tostring(nothing):find("no CA roots to trust", 1, true), nothing)
   -- An empty list trusts none of the carried roots ($SSL_CERT_FILE's
@@ -198,6 +211,9 @@ local function test_public_key_pin_is_the_spki_hash()
   assert(none == nil and tostring(why):find("not an X.509 certificate", 1, true) ~= nil, tostring(why))
   local two, both = Http.public_key_pin(pem(root) .. pem(carried_root(OUTSIDE)))
   assert(two == nil and tostring(both) == "more than one certificate", tostring(both))
+  local bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+  local torn, after = Http.public_key_pin(pem(root) .. bad)
+  assert(torn == nil and tostring(after) == "more than one certificate", tostring(after))
   -- Taken: what fails here is the canned handshake, not the pin's shape.
   -- TODO: show a pin the server's key does not hash to failing the
   -- request, once a test can complete a TLS handshake: a canned first
@@ -231,4 +247,73 @@ end
 local function test_the_default_roots_are_the_minimal_ones()
   local roots, why = Http.default_roots()
   assert(roots == "minimal" and why == nil, tostring(roots) .. " " .. tostring(why))
+end
+
+--- The fixture `name` of testdata/tls.
+local function fixture(name: string): string
+  return (assert(Fs.read("testdata/tls/" .. name)))
+end
+
+--- The DER of the one certificate in the PEM `text`.
+local function der_of(text: string): string
+  local body = assert(text:match("%-%-%-%-%-BEGIN CERTIFICATE%-%-%-%-%-(.-)%-%-%-%-%-END CERTIFICATE%-%-%-%-%-"))
+  return (assert(Codec.unbase64((body:gsub("%s", "")))))
+end
+
+--- What a request to a TLS server of this run that presents b.pem, a
+--- real leaf for 127.0.0.1 signed by ca.pem, makes of it, trusting
+--- `ca` alone (`roots = "none"`): the response's status, or nil and why.
+local function served(ca: string): (integer?, string)
+  local status: integer? = nil
+  local why = "the server never got ready"
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } })),
+    on_error = function(_: string) end,
+    serve = function(conn: Net.Conn)
+      if not conn:handshake() then return end
+      local seen = ""
+      while not seen:find("\r\n\r\n", 1, true) do
+        local chunk, _ = conn:read()
+        if chunk == nil or chunk == false then return end
+        seen = seen .. chunk
+      end
+      local _, _ = conn:write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ok, raised: boolean, any = pcall(function()
+        local port = assert(Array.at(addresses, 1).port)
+        local got, trouble = Http.get("https://127.0.0.1:" .. tostring(port) .. "/",
+          { timeout_ns = Clock.seconds(20), roots = "none", ca = ca })
+        if got ~= nil then status, why = got.status, "" else why = tostring(trouble) end
+      end)
+      server:stop()
+      assert(ok, tostring(raised))
+    end,
+  })
+  return status, why
+end
+
+--- A positive control for the canned first flights above, which infer
+--- trust from what AWS-LC refuses after its trust check: a real chain,
+--- a leaf for the host signed by a root the request trusts, completes
+--- its verification and the request; trusting another root, it is
+--- refused, its issuer unknown. The inference agrees on the same
+--- roots: the trusted root, presented as a leaf in a canned flight, reads
+--- as trusted, and under the other root reads as untrusted. Were AWS-LC
+--- to reorder its checks, the canned verdicts would diverge from the
+--- real server's results, and this test fails.
+local function test_a_real_leaf_completes_its_verification()
+  local ca, other = fixture("ca.pem"), fixture("client-ca.pem")
+  local status, why = served(ca)
+  assert(status == 204, why)
+  local refused_status, refused = served(other)
+  assert(refused_status == nil and refused:find("unable to get local issuer certificate", 1, true) ~= nil, refused)
+  -- A flight's suite must fit the key of the certificate it presents:
+  -- ca.pem's is P-256, so ECDHE-ECDSA.
+  local ecdsa = "\192\44"
+  local trusted = verdict(der_of(ca), { timeout_ns = Clock.seconds(60), roots = "none", ca = ca }, ecdsa)
+  assert(trusted == "trusted", trusted)
+  local untrusted = verdict(der_of(ca), { timeout_ns = Clock.seconds(60), roots = "none", ca = other }, ecdsa)
+  assert(untrusted:find(UNTRUSTED, 1, true) ~= nil, untrusted)
 end

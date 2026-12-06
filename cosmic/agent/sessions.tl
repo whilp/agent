@@ -80,10 +80,8 @@
 ---                   shape, its system prompt, messages 1 to seq-1 and
 ---                   diagnostics naming the id of the reply before
 ---                   (null for none)
----     kept          session, key, value (JSON): what a snippet of the
----                   run tool kept for a later one (cosmic.agent.host's
----                   store), which a resumed session reads again; the
----                   history call reads every session's
+---     kept          session, key, value (JSON): what a snippet kept with
+---                   the former Host.store; nothing writes it now
 ---
 --- A database of an older version is made version 10 as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
@@ -452,9 +450,9 @@ function Sessions.start(db: Sqlite.Handle, cwd: string, model: string, seconds: 
 end
 
 --- A new session in `cwd` with `model`, begun at `seconds` (Unix time), that holds all session `from` kept: its
---- messages, its tools' outputs (so a turn it left unfinished settles as it would), the values its snippets kept, and
---- whether its last turn ended; its id, or nil and why. All or none, in one transaction. With `keep`, it holds only
---- the first `keep` messages, and no outputs: it goes on from there, its last turn ended. With `parent`, it is a
+--- messages, its tools' outputs (so a turn it left unfinished settles as it would), and whether its last turn ended;
+--- its id, or nil and why. All or none, in one transaction. With `keep`, it holds only the first `keep` messages, and
+--- no outputs: it goes on from there, its last turn ended. With `parent`, it is a
 --- child of that session. It is in session `from`'s project.
 function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: string, seconds: integer, keep?: integer,
                        parent?: integer): integer?, string
@@ -481,8 +479,6 @@ function Sessions.fork(db: Sqlite.Handle, from: integer, cwd: string, model: str
           "SELECT ?2, tool, input, text, is_error, call, shown, at FROM outputs WHERE session = ?1 ORDER BY id", both)
       if not outputs then return nil, outputs_why end
     end
-    local values, values_why = db:run("INSERT INTO kept (session, key, value) SELECT ?2, key, value FROM kept WHERE session = ?1", both)
-    if not values then return nil, values_why end
     return true
   end)
   if not transacted then return nil, tostring(transact_why) end
@@ -577,46 +573,6 @@ function Sessions.shown(db: Sqlite.Handle, id: integer, text: string): boolean, 
   return answered, ""
 end
 
---- The most bytes of a value's JSON one key of [`Sessions.keep`] holds.
-local KEPT_BYTES <const> = 256 * 1024
-
---- The most bytes of JSON a session keeps under all its keys.
-local SESSION_KEPT_BYTES <const> = 1024 * 1024
-
---- Keeps `value`, JSON text, under `key` for session `id`, in place of what was kept there; nil `value` lets the key
---- go. A value past 256KB, or one that would take what the session keeps, its keys and values, past 1MB, is refused.
-function Sessions.keep(db: Sqlite.Handle, id: integer, key: string, value?: string): boolean, string
-  if value == nil then
-    local gone, gone_why = db:run("DELETE FROM kept WHERE session = ?1 AND key = ?2", { { integer = id }, { text = key } })
-    if not gone then return false, tostring(gone_why) end
-    return true, ""
-  end
-  if #value > KEPT_BYTES then
-    return false, "the value is " .. String.counted(#value, "byte") .. " of JSON, more than the 256KB a key holds"
-  end
-  -- One statement, so that two agents on one session cannot both pass the check: it puts the row only where the keys
-  -- and values the session keeps beside it, and this one, are within what a session keeps.
-  local put, put_why = db:run("INSERT INTO kept (session, key, value) SELECT ?1, ?2, ?3 WHERE " ..
-      "(SELECT coalesce(sum(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))), 0) FROM kept " ..
-      "WHERE session = ?1 AND key <> ?2) + ?4 <= ?5 " ..
-      "ON CONFLICT (session, key) DO UPDATE SET value = excluded.value", { { integer = id }, { text = key },
-        { text = value }, { integer = #key + #value }, { integer = SESSION_KEPT_BYTES } })
-  if not put then return false, tostring(put_why) end
-  if db:changes() == 0 then
-    return false, "this value would take what the session keeps (its keys and values) past the 1MB it may keep"
-  end
-  return true, ""
-end
-
---- The JSON text kept under `key` for session `id` ([`Sessions.keep`]): nil where none is (why is "" then).
-function Sessions.kept(db: Sqlite.Handle, id: integer, key: string): string?, string
-  local rows, why = db:rows("SELECT value FROM kept WHERE session = ?1 AND key = ?2", { { integer = id }, { text = key } })
-  if rows == nil then return nil, tostring(why) end
-  local row = rows[1]
-  if row == nil then return nil, "" end
-  return row:text(1), ""
-end
-
 --- The result of the tool call `call` in session `id`, as the model
 --- read it: nil where nothing did (why is "" then).
 function Sessions.answer(db: Sqlite.Handle, id: integer, call: string): Sessions.Answer?, string
@@ -708,7 +664,7 @@ end
 
 --- Empties session `id`'s context: its messages, the tools' outputs and the requests that made them, and the files
 --- its runs changed go to a new session, archived, named "cleared from #<id>", begun at `seconds`; `id` keeps its
---- number, its name, its config and the values its snippets kept, and goes on with no message. The new session's id,
+--- number, its name and its config, and goes on with no message. The new session's id,
 --- or nil and why. All or none, in one transaction.
 function Sessions.clear(db: Sqlite.Handle, id: integer, seconds: integer): integer?, string
   local made: integer? = nil

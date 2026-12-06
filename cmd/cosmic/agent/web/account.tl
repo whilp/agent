@@ -82,7 +82,7 @@ function Account.routes(s: Server): {Web.Route}
       if not ok then
         return Web.text("OpenRouter: the sign-in is not kept: " .. hold_why .. "\n", { status = 500 })
       end
-      return Web.redirect(OpenrouterAuth.url(back .. "/openrouter/callback", verifier), { status = 302 })
+      return Web.redirect_external(OpenrouterAuth.url(back .. "/openrouter/callback", verifier), { status = 302 })
     end),
     Web.get("/openrouter/callback", function(req: Web.Request): Web.Response
       local query, _ = req:query()

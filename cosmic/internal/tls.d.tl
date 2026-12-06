@@ -1,12 +1,14 @@
--- TLS at the Lua boundary, as the core provides it through mbedtls
+-- TLS at the Lua boundary, as the core provides it through AWS-LC's libssl
 -- (core/tls.c): a server's configuration of certificate and key pairs,
 -- a client's of the roots it verifies a server against, and a session
 -- of either over a socket.
 --- @kind binding
 
 local record tls
-  -- A configuration, a server's or a client's, TLS 1.2 and 1.3. The
-  -- collector frees it, once no session of it is left.
+  -- A configuration, a server's or a client's: TLS 1.3 and the hybrid
+  -- ML-KEM groups only, or, made with classical, TLS 1.2 and the
+  -- classical groups too. The collector frees it, once no session of it
+  -- is left.
   record Config
     userdata
   end
@@ -17,7 +19,8 @@ local record tls
     der: string
     -- Its SubjectPublicKeyInfo, DER.
     public_key: string
-    -- Its subject and issuer, as mbedtls words a name
+    -- Its subject and issuer, each attribute TYPE=value in the
+    -- certificate's order
     -- ("CN=example.com, O=Example"); "" where it cannot.
     subject: string
     issuer: string
@@ -40,6 +43,11 @@ local record tls
   record Info
     -- "TLSv1.2" or "TLSv1.3".
     version: string
+    -- The cipher suite agreed on, such as "TLS_AES_256_GCM_SHA384".
+    cipher?: string
+    -- The key exchange group agreed on, such as "X25519MLKEM768"; nil
+    -- where it agreed on none.
+    group?: string
     -- The protocol ALPN chose; nil where the client offered none the
     -- configuration has.
     alpn?: string
@@ -115,14 +123,14 @@ local record tls
   -- session goes on, its peer nil or unverified. Nil and why where
   -- clients holds no certificate it reads.
   -- Raises on arguments of the wrong shape.
-  config: function(pairs: {Pair}, alpn?: {string}, clients?: string, required?: boolean): Config?, string
+  config: function(pairs: {Pair}, alpn?: {string}, clients?: string, required?: boolean, classical?: boolean): Config?, string
   -- A client configuration that verifies a server's chain against the
   -- PEM certificates of roots, or verifies nothing where roots is
   -- false; offers the ALPN protocols of alpn, as `config` does; and
   -- presents identity to a server that asks for a certificate. Nil and
   -- why where roots holds no certificate it reads, or identity cannot
   -- be read or its key is not its certificate's.
-  client: function(roots: string | boolean, alpn?: {string}, identity?: Pair): Config?, string
+  client: function(roots: string | boolean, alpn?: {string}, identity?: Pair, classical?: boolean): Config?, string
   -- A session of config over the socket fd: a client's asks for
   -- server_name and verifies the server's certificate names it, where
   -- config verifies (an IP address is matched against the certificate's

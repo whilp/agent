@@ -100,7 +100,7 @@ local function test_a_host_is_named_by_its_kernel_and_keys_its_features(tmp: str
 end
 
 --- On x86_64, only the features a core chooses code by are keyed --
---- mbedtls's AES-NI, xz's carry-less CRCs, the int8 kernels' VNNI and
+--- AWS-LC's AES-NI, xz's carry-less CRCs, the int8 kernels' VNNI and
 --- simdutf's AVX2 and AVX-512 base64 kernels --
 --- so hosted runners that differ in any other split neither the
 --- verdicts of a module that declares `cpu_features`, and a host lacking
@@ -110,7 +110,7 @@ local function test_an_x86_64_host_keys_only_what_a_core_dispatches_on(tmp: stri
   local base = "fpu sse sse2 ssse3 sse4_1 sse4_2 pclmulqdq aes avx fma avx2 bmi2 erms"
   local write, seen = host(tmp, "x86_64", "processor : 0\nflags : " .. base .. "\n")
   seen("the start", true, true)
-  write("cpuinfo", "flags : " .. base .. " avx512dq avx512ifma\n")
+  write("cpuinfo", "flags : " .. base .. " avx512_bf16\n")
   seen("avx512 more", false, false)
   write("cpuinfo", "flags : " .. base .. " avx512bw\n")
   seen("avx512bw", false, true)
@@ -135,7 +135,7 @@ local function test_an_x86_64_host_keys_only_what_a_core_dispatches_on(tmp: stri
 end
 
 --- On aarch64, only the features a core chooses code by are keyed --
---- mbedtls's AES instructions and xz's CRC32 -- as on x86_64.
+--- AWS-LC's AES instructions and xz's CRC32 -- as on x86_64.
 local function test_an_aarch64_host_keys_only_what_a_core_dispatches_on(tmp: string)
   local base = "fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics"
   local write, seen = host(tmp, "aarch64", "processor : 0\nFeatures : " .. base .. "\n")
@@ -196,8 +196,14 @@ end
 local darwin_features: {string:string} = {
   ["hw.optional.arm.FEAT_AES"] = "aes", ["hw.optional.AdvSIMD"] = "asimd",
   ["hw.optional.armv8_crc32"] = "crc32", ["hw.optional.arm.FEAT_PMULL"] = "pmull",
-  ["hw.optional.arm.FEAT_SHA256"] = "sha2", ["hw.optional.armv8_2_sha512"] = "sha512",
+  ["hw.optional.arm.FEAT_SHA1"] = "sha1", ["hw.optional.arm.FEAT_SHA256"] = "sha2",
+  ["hw.optional.armv8_2_sha3"] = "sha3", ["hw.optional.armv8_2_sha512"] = "sha512",
 }
+
+--- The names core/syscalls.c's `cpu_features` gives the vector state an
+--- x86 system saves, by the flag Linux lists only where it holds, which
+--- ci/host_id.tl adds to /proc/cpuinfo's flags alike.
+local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
 
 --- Each recorded host, as ci/testdata/host_features holds it -- x86_64,
 --- aarch64 and a machine no audit has read, every feature a core
@@ -227,7 +233,11 @@ local function test_every_recorded_host_is_named_as_the_ci_names_it(tmp: string)
         end
       end
     else
-      features = listed(vector.cpuinfo or "")
+      for _, flag in ipairs(listed(vector.cpuinfo or "")) do
+        features[#features + 1] = flag
+        local state = if vector.machine == "x86_64" then saved_state[flag] else nil end
+        if state ~= nil then features[#features + 1] = state end
+      end
     end
     local sources: declared_key.HostSources = {
       system = { "", release, if vector.sysname == "Darwin" then "" else version end },

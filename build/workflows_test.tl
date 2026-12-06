@@ -152,6 +152,26 @@ local function action_paths(): {string}
   return paths
 end
 
+--- An App token a job mints names its permissions: with none, it carries
+--- every one the installation has, in the hands of whatever the job runs.
+local function test_an_app_token_names_its_permissions()
+  local seen = 0
+  for path, text in pairs(flow_workflows()) do
+    local from = 1
+    while true do
+      local at = text:find("create-github-app-token@", from, true)
+      if at == nil then break end
+      local block = text:match("^[^\n]*\n%s*with:%s*(%b{})", at)
+      assert(block ~= nil, path .. ": a create-github-app-token step with no `with` block")
+      assert(block:find('"permission-', 1, true) ~= nil,
+        path .. ": a create-github-app-token step names no permission-* input")
+      seen = seen + 1
+      from = at + 1
+    end
+  end
+  assert(seen > 0, "no create-github-app-token step found")
+end
+
 local function test_flow_workflows_keep_to_the_shared_subset()
   local count = 0
   for path, text in pairs(flow_workflows()) do
@@ -1388,9 +1408,9 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   local action = cache_names()
   local named = assert(action.runs.steps[1])
   local vendor = map_of(named.env)["VENDOR"]
-  assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'build.zig.zon', 'build/zig.tl', " ..
+  assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'build/aws_lc.zig', 'build.zig.zon', 'build/zig.tl', " ..
       "'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', " ..
-      "'core/ares_config.h', 'core/curl_config.h', 'core/mbedtls_cosmic_config.h', 'core/xz_config/**', " ..
+      "'core/ares_config.h', 'core/curl_config.h', 'core/xz_config/**', " ..
       "'core/darwin-compat/**') }}", "the vendor cache hashes different inputs: " .. assert(vendor))
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'build/zig.tl'" }) do
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
@@ -1642,6 +1662,25 @@ local function test_each_kind_of_run_has_its_legs()
   assert(tostring(with_of(zig_save)["key"]):find("matrix.part == 'suite' && format('{0}boot-", 1, true) ~= nil and
       (zig_save["if"] or ""):find("format('{0}boot-', steps.names.outputs.vendor)", 1, true) ~= nil,
     "a suite job saves its boot as the leg's whole entry")
+  -- A leg whose assemble fails after its boot (a fixture's limit, #4776) still saves what zig built, apart
+  -- (`<vendor>part-`), and a later run restores it and saves the whole entry: else a cold-cache failure repeats on
+  -- every run, as linux-aarch64's format-contract did on 20+ pushes.
+  -- A run that restored such an entry of its core part and fails again saves none: one entry for a leg red for days.
+  assert((zig_save["if"] or ""):find("steps.boot.outcome == 'success' && (matrix.part == 'suite' || " ..
+      "steps.assemble.outcome == 'failure' && !startsWith(steps.zig-cache-restore.outputs.cache-matched-key, " ..
+      "format('{0}part-{1}-', steps.names.outputs.vendor, steps.names.outputs.core)))", 1, true) ~= nil,
+    "a leg whose assemble failed after its boot saves no zig build outputs, or saves them again on every red run: " ..
+      tostring(zig_save["if"]))
+  assert(tostring(with_of(zig_save)["key"]):find("|| steps.assemble.outcome == 'failure' && format('{0}part-", 1, true) ~=
+      nil, "a failed assemble's zig build outputs are saved as the leg's whole entry")
+  local zig_restore = step_named(job_of(ci_workflow().jobs, "platform").steps, "restore zig build outputs")
+  local restore_keys = tostring(with_of(zig_restore)["restore-keys"])
+  local whole_at = restore_keys:find("}}full-${{ steps.names.outputs.core }}-", 1, true)
+  local part_at = restore_keys:find("}}part-${{ steps.names.outputs.core }}-", 1, true)
+  assert(whole_at ~= nil and part_at ~= nil and whole_at < part_at,
+    "a run restores no zig build outputs a failed assemble saved, or prefers them to a whole entry: " .. restore_keys)
+  local zig_prune = step_named(job_of(ci_workflow().jobs, "platform").steps, "prune the zig build outputs no step vouches for")
+  assert(zig_prune["if"] == zig_save["if"], "the zig prune and the zig save run under different conditions")
   assert(names_of(full) == "alpine-x86_64 linux-aarch64 linux-x86_64 macos-aarch64",
     "a full run's legs: " .. names_of(full))
   -- A branch's manual run, its checks before the queue, runs the full run's legs but macOS, which the queue runs on
@@ -2455,7 +2494,8 @@ end
 --- the queue's, boots the tree, runs its native suite and checks its format over the paths the pull request changed
 --- since its merge base with main (`fix --check --changed`, every check spanning files over the whole tree), the
 --- markers held to that base; and, where a path it changed reaches them, the
---- launcher and startup fixtures and the artifacts they run. macOS's leg runs its native suite and darwin suite. Each
+--- launcher and startup fixtures and the artifacts they run. The Linux leg probes the sandbox too, whose spawns no suite
+--- test makes, so a break there fails here and not first in the queue. macOS's leg runs its native suite and darwin suite. Each
 --- suite stands on main's verdicts, so it runs the tests the change reaches, and a failure the queue would meet there
 --- shows on the pull request first. No saved cache, and no other job.
 local function test_a_pull_request_runs_the_suites_and_the_light_check()
@@ -2463,7 +2503,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(ci["on"]["pull_request"] ~= nil, "a pull request runs nothing")
   local steps = job_of(ci.jobs, "platform").steps
   local phases = phases_unless(steps, PR_SKIPS)
-  assert(phases == "boot local-suite local-boundary format darwin-suite", "a pull request's leg runs " .. phases)
+  assert(phases == "boot local-suite local-boundary format darwin-suite sandbox", "a pull request's leg runs " .. phases)
   -- Beside, where a path it changed reaches them, or the paths changed are not known, the launcher and startup
   -- fixtures and the artifacts they run, which the steps before them make.
   local gated: mut {string} = {}

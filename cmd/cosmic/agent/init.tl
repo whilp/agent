@@ -111,11 +111,11 @@ local Rpc = require("cmd.cosmic.agent.rpc")
 local ServeCli = require("cmd.cosmic.agent.serve")
 local Session = require("cmd.cosmic.agent.session")
 local Verb = require("cmd.cosmic.help.agent")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic agent` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
 local record Cli
-  --- The verb's registration: see build/verb_spec.tl.
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   mut spec: verb_spec.Spec
   type Hold = Base.Hold
   type Io = Base.Io

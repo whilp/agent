@@ -29,9 +29,9 @@ end)
 --- The modules of the verbs ([`cmd.cosmic.verb_list`]) and what only they read: `-e` loads the checker it
 --- checks its chunk with, and none of these.
 local verbs <const>: {string} = {
-  "build.test", "build.fix", "build.embed", "build.databases", "build.lsp", "build.sql",
-  "build.cache", "cmd.cosmic.json", "cmd.cosmic.hash", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
-  "cmd.cosmic.rand", "build.compile", "build.docs", "build.todos", "build.bom", "build.refresh", "build.release",
+  "build.test", "cmd.cosmic.test", "build.fix", "cmd.cosmic.fix", "build.lsp", "build.embed", "cmd.cosmic.build", "cmd.cosmic.databases", "cmd.cosmic.lsp", "cmd.cosmic.sql",
+  "cmd.cosmic.cache", "cmd.cosmic.json", "cmd.cosmic.hash", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
+  "cmd.cosmic.rand", "cmd.cosmic.compile", "cmd.cosmic.docs", "cmd.cosmic.todos", "cmd.cosmic.bom", "cmd.cosmic.refresh", "cmd.cosmic.release",
   "cmd.cosmic.sandbox", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
 }
 
@@ -207,7 +207,7 @@ local function test_e_takes_the_last_expression_as_its_value(tmp: string)
   assert(early.code == 4 and says(early, "not a statement"), tostring(early.stderr))
 end
 
---- A `load` with no mode is text alone in a project, by the core and not by this check alone (core/surface.c's `load_with`
+--- A `load` with no mode is text alone in a project, by the core and not by this check alone (core/surface.c's `surface_load`
 --- forces the mode "t" and a chunk's own environment where none is passed): the bytecode of a function does not load.
 local function test_e_load_with_no_mode_does_not_load_bytecode(tmp: string)
   local dumped = evaluate(tmp, 'local f, why = load((string.dump(function(...: any): any return (...) end))) ' ..

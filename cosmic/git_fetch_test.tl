@@ -79,11 +79,11 @@ end
 
 local function seal(body: {string}, count: integer): string
   local data = "PACK" .. string.pack(">I4I4", 2, count) .. table.concat(body)
-  return data .. Hash.digest("sha1", data)
+  return data .. Hash.digest("unsafe-sha1", data)
 end
 
 local function blob_oid(text: string): string
-  return Codec.hex(Hash.digest("sha1", "blob " .. tostring(#text) .. "\0" .. text))
+  return Codec.hex(Hash.digest("unsafe-sha1", "blob " .. tostring(#text) .. "\0" .. text))
 end
 
 --- A delta that copies all of `base` and adds `more`.
@@ -122,7 +122,7 @@ local function test_index_pack_keeps_a_pack_that_reads_back(tmp: string)
   assert(Fs.read(name .. ".pack") == pack)
   local idx = assert(Fs.read(name .. ".idx"))
   assert(idx:sub(1, 8) == "\255tOc" .. string.pack(">I4", 2))
-  assert(idx:sub(-20) == Hash.digest("sha1", idx:sub(1, -21)), "index checksum")
+  assert(idx:sub(-20) == Hash.digest("unsafe-sha1", idx:sub(1, -21)), "index checksum")
   assert(idx:sub(-40, -21) == pack:sub(-20), "index names its pack")
   -- Kept again, nothing changes.
   n, why = copy:index_pack(pack)

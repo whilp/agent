@@ -33,8 +33,10 @@
 --- reads, and never log or print it whole. `tostring` of a key shows its
 --- algorithm alone.
 ---
---- Signing is deterministic under each algorithm: a key and a message
---- always give the same signature (RFC 6979 for P-256).
+--- Ed25519 and RSA signing is deterministic: a key and a message always
+--- give the same signature. P-256 signing is not: each signature draws a
+--- new nonce, mixed with the secret and the digest, so two signatures of
+--- one message differ and both verify.
 
 local Codec = require("cosmic.codec")
 local Der = require("cosmic.internal.der")
@@ -198,9 +200,10 @@ local class Secret
   --- section 3.4; a DER signature, as X.509 takes one, is the same two
   --- integers in an ASN.1 SEQUENCE); for RSA, the RSASSA-PKCS1-v1_5
   --- signature of its SHA-256 (RFC 8017 section 8.2), as many bytes as
-  --- the modulus. Raises for an X25519 key, which signs nothing, and when
-  --- the system's entropy source fails: mbedtls blinds its work on a
-  --- P-256 or RSA secret with random values.
+  --- the modulus. Raises for an X25519 key, which signs nothing. AWS-LC
+  --- draws each P-256 nonce and blinds its work on an RSA secret with
+  --- random values, and ends the process when the system's entropy source
+  --- fails.
   ---
   ---     local signature = key:sign("message")
   function sign(self, message: string): string
@@ -213,7 +216,10 @@ local class Secret
   --- The 32-byte secret this X25519 key and `peer`, the other party's
   --- public key, share: the peer computes the same bytes from its own key
   --- and this key's public key, and nobody who saw only the public keys
-  --- can. A Failure when `peer` is a point of low order, which makes the
+  --- can. X25519 is not quantum-safe: a quantum computer can compute the
+  --- secret from a recording of the public keys, so a secret that must
+  --- stay private for years needs a post-quantum exchange as well.
+  --- A Failure when `peer` is a point of low order, which makes the
   --- secret all zero bytes whatever this key is: a peer that sends one
   --- is choosing the secret, not agreeing on it. Raises unless both keys
   --- are X25519, and when the system's entropy source fails.
@@ -309,7 +315,8 @@ end
 --- A new key of `alg`, drawn from the system's entropy. An RSA key is
 --- of `opts.bits`, and drawing one takes a while, up to seconds for 4096
 --- bits. Raises on an algorithm or bits not listed, and when the entropy
---- source fails.
+--- source fails for an Ed25519 or X25519 key; for a P-256 or RSA key,
+--- AWS-LC ends the process instead.
 ---
 ---     local key = Key.generate("ed25519")
 ---     local big = Key.generate("rsa", { bits = 4096 })
@@ -341,10 +348,8 @@ end
 --- big-endian P-256 scalar from 1 to n - 1, or a DER RSAPrivateKey (PKCS
 --- #1, the form `openssl genrsa -traditional` writes) of 2048 to 4096
 --- bits. Any 32 bytes are an X25519 key: RFC 7748 clamps the bits it
---- does not use. A Failure where the bytes are none of these, or when
---- the system's entropy source fails: mbedtls blinds its work on a
---- P-256 or RSA secret with random values. Raises on an algorithm not
---- listed.
+--- does not use. A Failure where the bytes are none of these. Raises on
+--- an algorithm not listed.
 ---
 ---     local key = assert(Key.secret("ed25519", (assert(Rand.entropy(32)))))
 function Key.secret(alg: Key.Alg, bytes: string): (Key.Secret) | (nil, Failure)

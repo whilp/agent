@@ -1,5 +1,5 @@
 -- HTTP/HTTPS at the Lua boundary, as the core (core/http.c, over curl,
--- c-ares and mbedtls) provides it: one blocking call to open a
+-- c-ares and AWS-LC) provides it: one blocking call to open a
 -- request and read its response's headers, then a handle that reads
 -- the body in chunks. A fallible function returns `value, ""` on
 -- success and `nil, err` on failure.
@@ -76,6 +76,9 @@ local record http
     low_speed_seconds?: integer
     -- Whether curl logs the transfer to standard error.
     verbose?: boolean
+    -- Whether TLS takes a classical key exchange and TLS 1.2; false by
+    -- default, which takes TLS 1.3 and the hybrid ML-KEM groups only.
+    classical?: boolean
     -- The path of a unix domain socket to connect to in place of the
     -- network: the URL still gives the request line and the Host header.
     -- curl uses no proxy then and sends every redirect it follows

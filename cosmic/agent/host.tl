@@ -26,14 +26,11 @@
 ---     for _, found in ipairs(Host.search("open issues").found) do print(found.server, found.name, found.about) end
 ---     print(Host.describe("github", "list_issues"))
 ---
---- [`Host.declaration`] shows a whole module's Teal. Beneath it, [`Host.servers`] names the servers, [`Host.tools`]
---- lists a server's tools, and [`Host.mcp`] calls one with any arguments, returning what the server sent.
+--- [`Host.declaration`] shows a whole module's Teal. Beneath it, [`Host.tools`] lists a server's tools, and
+--- [`Host.tool`] calls one with any arguments.
 ---
 --- [`Host.modules`] lists the modules a snippet may require, and [`Host.docs`] prints the docs of one, or of a
 --- function, as `cosmic docs` does: both read this binary's docs, with no call to the agent.
----
---- [`Host.store`] keeps a small value for a later snippet of the session, which [`Host.load`] reads, as a file would, but
---- with the session: a resumed session reads it again.
 ---
 --- With commands (--commands), a program runs too, in the snippet's sandbox, with a result a snippet reads as a value:
 --- [`Host.bash`] runs a command and returns its output and how it ended:
@@ -154,18 +151,12 @@ local record Host
     server: string
     --- Its name in that module.
     name: string
-    --- Its name as the server lists it, which [`Host.describe`] and [`Host.mcp`] take.
+    --- Its name as the server lists it, which [`Host.describe`] and [`Host.tool`] take.
     tool: string
     --- The start of its description, on one line.
     about: string
     --- The Teal of its function, with the records it takes and returns ([`Host.describe`]).
     teal: string
-  end
-
-  --- What [`Host.load`] read.
-  record Loaded
-    --- What was kept: nil for nothing.
-    value?: Json.Value
   end
 
   --- What [`Host.restart`] starts the server on.
@@ -600,23 +591,6 @@ function Host.describe(server: string, tool: string): string
     if fn.tool == tool or fn.name == tool then return fn.teal end
   end
   return "host: describe: the server " .. Json.quote(server) .. " lists no tool " .. Json.quote(tool)
-end
-
---- Keeps `value` under `key` for a later snippet of this session, in sessions.db, in place of what was kept there;
---- no value, or [`Json.null`], lets the key go. A session gone on with reads it again. Small values alone:
---- a key holds 256KB of JSON and a session 1MB; what is larger goes to a file.
-local function store_of(key: string, value?: Json.Value): (true) | (nil, Failure)
-  local _, why = Host.call("store.put", { key = key, value = if value == nil then Json.null else value end })
-  if why ~= nil then return nil, why end
-  return true
-end
-
---- What [`Host.store`] kept under `key` in this session: its `value`, nil for nothing.
-local function load_of(key: string): (Host.Loaded) | (nil, Failure)
-  local value, why = Host.call("store.get", { key = key })
-  if value == nil then return nil, why end
-  if value == Json.null then return {} end
-  return { value = value }
 end
 
 --- The most seconds [`Host.bash`] may be given: a wait's most ([`Poll.MOST_NS`]), 24 days.
@@ -1655,25 +1629,9 @@ function Host.use(name: string, input?: {string: Json.Value}): string
   return answer
 end
 
---- The MCP servers the agent was given: each one's `name`, `reached`, and `description` where the config gives
---- one; none where it was given none. Raises where it fails, as "host: ...".
-function Host.servers(): {{string: Json.Value}}
-  local value, why = servers_of()
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
 --- The tools the MCP server `server` offers, as it lists them; the first call to a server starts it. Raises where it fails, as "host: ...".
 function Host.tools(server: string): {{string: Json.Value}}
   local value, why = tools_of(server)
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
---- What the MCP server `server` replied for the tool `tool` called with `arguments`, as the server sent it:
---- `content`, `structuredContent` and `isError`. Raises where it fails, as "host: ...".
-function Host.mcp(server: string, tool: string, arguments?: {string: Json.Value}): {string: Json.Value}
-  local value, why = mcp_of(server, tool, arguments)
   if value == nil then error(tostring(why), 2) end
   return value
 end
@@ -1702,27 +1660,12 @@ function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
   return value
 end
 
---- What [`Host.store`] kept under `key` in this session: its `value`, nil for nothing. Raises where it fails, as "host: ...".
-function Host.load(key: string): Host.Loaded
-  local value, why = load_of(key)
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
 --- Runs `command` with bash in the snippet's sandbox and directory, where the session has commands: its output and how it
 --- ended. A command that exits other than 0 still gives a result, `ok` false; one that cannot start raises. Raises where it fails, as "host: ...".
 function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local value, why = bash_of(command, options)
   if value == nil then error(tostring(why), 2) end
   return value
-end
-
---- Keeps `value` under `key` for a later snippet of this session, in place of what was kept there; no value,
---- or [`Json.null`], lets the key go. A key is 1 to 256 bytes, its value at most 256KB of JSON, and a session keeps
---- 1MB, its keys and values together. Raises where it fails.
-function Host.store(key: string, value?: Json.Value)
-  local _, why = store_of(key, value)
-  if why ~= nil then error(tostring(why), 2) end
 end
 
 --- Ends the turn with `text` as the reply to the user, once the snippet has run to its end: no request asks the model

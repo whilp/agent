@@ -298,7 +298,7 @@ local function test_help_of_test_leads_with_writing_one(tmp: string)
   assert(caching < assert(out:find("COSMIC_TREE", 1, true), out), out)
 end
 
---- What each verb's spec says of it (build/verb_spec.tl) is what `cosmic
+--- What each verb's spec says of it (cmd/cosmic/verb_spec.tl) is what `cosmic
 --- help <verb>` prints: what it takes, and how a bare verb exits.
 local function test_help_prints_what_each_spec_says(tmp: string)
   for _, spec in ipairs(verb_list.specs()) do
@@ -564,7 +564,7 @@ local function checkouts_own_tool(tmp: string): boolean
 end
 
 --- `help <verb>` and `<verb> --help` read that verb's spec alone: the modules of the other verbs are not loaded.
---- On a tool that is no checkout's own, nor are build.reboot and the build modules build/docs.tl requires only
+--- On a tool that is no checkout's own, nor are build.reboot and the build modules cmd/cosmic/docs.tl requires only
 --- where it reads a projection or checks the tool is fresh.
 local function test_one_verbs_help_loads_no_other_verb(tmp: string)
   local own = checkouts_own_tool(tmp)
@@ -578,7 +578,7 @@ local function test_one_verbs_help_loads_no_other_verb(tmp: string)
     assert(r.ok and (r.stdout or ""):find("cosmic hash", 1, true) ~= nil, tostring(r.stdout) .. tostring(r.stderr))
     local loaded = tool_fixture.loaded(dir)
     assert(loaded["cmd.cosmic.hash"] == true, "the profile names no load of cmd.cosmic.hash")
-    local absent: mut {string} = { "build.test", "build.fix", "build.lsp", "build.sql", "cmd.cosmic.archive" }
+    local absent: mut {string} = { "build.test", "build.fix", "build.lsp", "cmd.cosmic.sql", "cmd.cosmic.archive" }
     if not own then
       for _, name in ipairs({ "build.reboot", "build.rebuild", "build.work", "build.writer" }) do
         absent[#absent + 1] = name

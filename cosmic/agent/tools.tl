@@ -34,7 +34,6 @@ local type AgentEdit = require("cosmic.edit")
 local Json = require("cosmic.json")
 local RunText = require("cosmic.agent.run_text")
 local Sandbox = require("cosmic.sandbox")
-local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Worker = require("cosmic.agent.worker")
@@ -99,9 +98,9 @@ local record Tools
   record Context
     --- The working directory, which a relative path is from.
     cwd: string
-    --- The sessions database, for a snippet's history, output and store calls; nil for none.
+    --- The sessions database, for a snippet's history and output calls; nil for none.
     db?: Sqlite.Handle
-    --- The session's id: `?1` to a history query, and whose store a snippet reads and writes.
+    --- The session's id: `?1` to a history query.
     session?: integer
     --- What the tools are held to (cosmic.agent.policy); nil for nothing.
     policy?: Sandbox.Policy
@@ -146,8 +145,7 @@ local record Tools
     --- that the snippet called by [`Host.use`], a name the snippet chose
     --- only among those. `input` is
     --- the arguments it sent, `{}` where they are no object, unchecked:
-    --- history's `{query}`, store's `{key, value?}` (put with no value or
-    --- null lets the key go), git.add's `{paths}`, git.commit's
+    --- history's `{query}`, git.add's `{paths}`, git.commit's
     --- `{message}`, git.branch's `{name}`, git.push's `{branch}`, github.pr's `{branch, title, body?, base?, draft?}`,
     --- git.fetch's and git.pull's `{branch?}`, github.comment's `{number, body}`, github.comments' and
     --- github.pr_state's `{number}`, budget's `{provider, since?, before?, by?, bucket?}`, provider.get's
@@ -213,7 +211,7 @@ local record Tools
     --- for code alone is not offered to the model, which reads of it only in the system prompt. A call by code
     --- runs in the agent, outside the snippet's sandbox, so the tool checks its paths itself ([`Sandbox.permits`]), as
     --- read does; it is held to the snippet's time (`stopped`, `deadline_ns`) and given no worker; and the tasks of
-    --- one snippet may call it at once. A name of a host call (history, store.get, ...) is refused to code.
+    --- one snippet may call it at once. A name of a host call (history, git.add, ...) is refused to code.
     callers?: Callers
   end
 end
@@ -398,44 +396,6 @@ local function objects_of(db: Sqlite.Handle, query: string, session: integer?, o
   end
   statement:close()
   return Json.array(rows)
-end
-
---- The most bytes of a key a snippet keeps a value under.
-local KEY_BYTES <const> = 256
-
---- What a snippet of `context` keeps for a later one, in sessions.db ([`Sessions.keep`]): `store.put` keeps `value`
---- under `key` (no value lets it go), and a `store.get` call gets what is kept, null for nothing.
-local function stored(context: Tools.Context, name: string, given: {string: Json.Value}): (Json.Value) | (nil, Failure)
-  local db, session = context.db, context.session
-  if db == nil or session == nil then
-    return nil, Failure.new("no session is kept here, so nothing is stored")
-  end
-  local key = given["key"]
-  if not (key is string) or key == "" or #key > KEY_BYTES then
-    return nil, Failure.new("a key is a string of 1 to " .. String.counted(KEY_BYTES, "byte"))
-  end
-  if name == "store.get" then
-    local text, why = Sessions.kept(db, session, key)
-    if text == nil then
-      if why ~= "" then return nil, Failure.new(why) end
-      return Json.null
-    end
-    local value, decode_why = Json.decode(text, { null_value = Json.null })
-    if value == nil then
-      return nil, Failure.new("what is kept is no JSON: " .. tostring(decode_why))
-    end
-    return value
-  end
-  local value = given["value"]
-  local text: string? = nil
-  if value ~= nil and value ~= Json.null then
-    local encoded, encode_why = Json.encode(value)
-    if encoded == nil then return nil, Failure.new(tostring(encode_why)) end
-    text = encoded
-  end
-  local kept, why = Sessions.keep(db, session, key, text)
-  if not kept then return nil, Failure.new(why) end
-  return true
 end
 
 --- The verbs of cosmic a snippet may run ([`Host.uses`], [`Host.test`]), with commands or without.
@@ -643,10 +603,10 @@ local function served_github(context: Tools.Context, name: string, given: {strin
 end
 
 --- Each call a snippet may make of the agent ([`Host.call`]), in the order a refusal names them, with the part of the
---- agent that serves it: "history", "store", "cosmic", "git", "github", "sessions" (serve's tree of sessions), "accounts"
+--- agent that serves it: "history", "cosmic", "git", "github", "sessions" (serve's tree of sessions), "accounts"
 --- (the providers' accounts), "terminals" (herdr's, around a chat in one) or "mcp". `use` and `answer` are served apart, before these.
 local CALLS <const>: {{string}} = {
-  { "history", "history" }, { "store.put", "store" }, { "store.get", "store" }, { "cosmic", "cosmic" },
+  { "history", "history" }, { "cosmic", "cosmic" },
   { "git.add", "git" }, { "git.commit", "git" }, { "git.branch", "git" }, { "git.merge", "git" }, { "git.rebase", "git" },
   { "git.push", "github" }, { "github.pr", "github" }, { "git.fetch", "github" }, { "git.pull", "github" },
   { "github.comment", "github" }, { "github.comments", "github" }, { "github.pr_state", "github" },
@@ -684,7 +644,7 @@ local function unserved(name: string, also: {string}): Failure
 end
 
 --- What serves the calls a snippet of `context` makes of the agent, as they come, with no guard: history (a
---- read-only query of sessions.db), store, git's add, commit, branch and push, GitHub's pull requests, and the MCP servers.
+--- read-only query of sessions.db), git's add, commit, branch and push, GitHub's pull requests, and the MCP servers.
 local function served_unguarded(context: Tools.Context): Worker.Serve
   return function(name: string, args: Json.Value, budget: Worker.Budget): (Json.Value) | (nil, Failure)
     local fields, _ = Json.to_object(args)
@@ -700,7 +660,6 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       if rows == nil then return nil, why end
       return rows
     end
-    if part == "store" then return stored(context, name, given) end
     if part == "cosmic" then return ran_cosmic(context, given, budget) end
     if part == "git" then return served_git(context, name, given) end
     if part == "github" then return served_github(context, name, given) end
@@ -852,8 +811,8 @@ local function used(context: Tools.Context, args: Json.Value, budget: Worker.Bud
   return result.text
 end
 
---- What serves the calls a snippet of `context` makes of the agent (history, a read-only query of sessions.db, store.get,
---- store.put, git.add, git.commit, git.branch, git.merge, git.rebase, git.push, github.pr, mcp.servers, mcp.tools, mcp.call, and use, a
+--- What serves the calls a snippet of `context` makes of the agent (history, a read-only query of sessions.db,
+--- git.add, git.commit, git.branch, git.merge, git.rebase, git.push, github.pr, mcp.servers, mcp.tools, mcp.call, and use, a
 --- tool's call by [`Host.use`]), each asked of its guard first and given to its amend after, failed or not; use by the
 --- tool's own name. A call of no other name is refused before either is asked.
 local function served(context: Tools.Context): Worker.Serve
@@ -1104,18 +1063,28 @@ function Tools.without_bullets(text: string, spec: string): Tools.Dropped
   return { text = table.concat(kept, "\n"), lost = lost }
 end
 
---- The description of the run tool: its template, less the bullets COSMIC_RUN_TEXT_DROP names, which only the evals
---- set (a prefix that starts no bullet is said on standard error, so a typo is not read as an ablation).
-local function run_description(): string
-  local text = RunText.render({ kb = RUN_BYTES // 1024, tables = KEPT_TABLES })
+--- The description of the run tool, with or without `commands`: its template, less the bullets COSMIC_RUN_TEXT_DROP
+--- names, which only the evals set (a prefix that starts no bullet is said on standard error, so a typo is not read
+--- as an ablation).
+local function run_description(commands: boolean): string
+  local text = RunText.render({ kb = RUN_BYTES // 1024, tables = KEPT_TABLES, commands = commands })
   local spec = Env.get("COSMIC_RUN_TEXT_DROP")
   if spec == nil or spec == "" then return text end
   local dropped = Tools.without_bullets(text, spec)
+  -- Said once, against the full text: the text without commands lacks Host.bash, which a spec may name.
+  if not commands then return dropped.text end
   for _, prefix in ipairs(dropped.lost) do
     local _, _ = Fs.put(Fs.stderr, "COSMIC_RUN_TEXT_DROP: no bullet of the run text starts with " .. prefix .. "\n")
   end
   return dropped.text
 end
+
+--- The run text where a snippet runs no program: it names no Host.bash. [`Tools.definitions`] shows it in place of
+--- the full text, which [`Tools.all`] gives, where the session has no commands.
+local RUN_WITHOUT_COMMANDS <const> = run_description(false)
+
+--- The run text where a snippet may run programs (--commands), as run's description.
+local RUN_TEXT <const> = run_description(true)
 
 --- Every tool, in the order the system prompt lists them.
 local ALL <const>: {Tools.Tool} = {
@@ -1125,7 +1094,7 @@ local ALL <const>: {Tools.Tool} = {
     guidelines = { "Each tool's output is kept in sessions.db: read a cut one with Host.output(id), " ..
         "or find what was seen before with Host.history, rather than running a command or fetching again." },
     -- The words are the text template run_text.tmpl (cosmic.template).
-    description = run_description(),
+    description = RUN_TEXT,
     schema = schema({
       code = string_field("The cosmic program, as the body of a file"),
       timeout = integer_field("Seconds, " .. tostring(RUN_SECONDS) .. " by default, 0 for none; past it the " ..
@@ -1195,8 +1164,9 @@ function Tools.definitions(tools: {Tools.Tool}, commands?: boolean): Json.Value
   for _, t in ipairs(tools) do
     if Tools.for_model(t) then
       -- Without commands a snippet runs no program, so run's description names no Host.bash.
-      local description = if t.name == "run" and commands ~= true then
-        (t.description:gsub("Host%.bash%(command%) %-> {output, ok, code}; ", "")) else t.description end
+      -- Only the stock text is swapped: a run tool given a description of its own keeps it.
+      local description = if t.description == RUN_TEXT and commands ~= true then
+        RUN_WITHOUT_COMMANDS else t.description end
       local def: mut {string: Json.Value} = { name = t.name, description = description, input_schema = t.schema }
       out[#out + 1] = def
       last = def

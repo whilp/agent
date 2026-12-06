@@ -175,10 +175,10 @@ local function test_pipe_leaves_no_end_open_whenever_an_allocation_fails(tmp: st
   local before = AllocationFixture.next_descriptor(tmp)
   -- Taken on the line that makes the call, and released in `settle`, so
   -- a refused coverage hook cannot fall between the two.
-  local received: raw_process.Pipe? = nil
+  local received: sys.Pipe? = nil
   local made = 0
   local ended = AllocationFixture.under_every_failure(function()
-    received = process.pipe()
+    received = sys.pipe()
   end, function()
     local pipe = received
     if pipe ~= nil then
@@ -865,8 +865,8 @@ end
 
 --- The one allocation of the core's own each P-256 binding makes is the
 --- string it returns, made after its key is destroyed, so a refusal
---- raises and leaves no C memory. mbedtls's key slots and allocations are
---- its own, which the walk neither refuses nor counts.
+--- raises and leaves no C memory. AWS-LC's allocations are on the checked
+--- core's counted heap, so the walk refuses and counts them too.
 local function test_p256_signing_leaves_nothing_whenever_an_allocation_fails()
   local secret = string.rep("\1", 32)
   collectgarbage("collect")
@@ -899,16 +899,12 @@ local function test_rsa_signing_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "RSA signing under refusal")
 end
 
---- Each call holds its numbers in one block of the core's own, under a
+--- Each call holds its numbers under one block of the core's own and a
 --- guard: a refusal of the block, of the guard or of the returned string
---- leaves none. The limbs of the functions that take a time depending on
---- values are mbedtls's own allocations, which the walk neither refuses
---- nor counts; those of the functions for secrets are the block.
-
--- TODO: refuse and count mbedtls's allocations too, once
--- core/mbedtls_cosmic_config.h routes them through core/memory.h
--- (MBEDTLS_PLATFORM_MEMORY): a limb's refusal, which core/bigint.c
--- raises as "not enough memory", is a path no test walks.
+--- leaves none. The numbers themselves, their scratch and the Montgomery
+--- context are AWS-LC's allocations, which the checked core puts on its
+--- counted heap (core/testing_checked.c): the walk refuses each of them
+--- too, and core/bigint.c raises the refusal as "not enough memory".
 local function test_bigint_leaves_nothing_whenever_an_allocation_fails()
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
@@ -924,8 +920,8 @@ local function test_bigint_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "a call's numbers are an allocation")
   assert_c_heap(bytes, blocks, "big integers under refusal")
-  -- The functions for secrets hold their limbs in one block of the
-  -- core's own each, under a guard of its own.
+  -- The functions for secrets hold theirs the same way, under a guard
+  -- of their own.
   ended = AllocationFixture.under_every_failure(function()
     local product = Bigint.reveal(Bigint.secret_mulmod("\5", "\200\200", prime))
     assert(Bigint.reveal(Bigint.secret_powmod("\5", "\200\200", prime)) == assert(Bigint.pad(Bigint.powmod("\5", "\200\200", prime), #prime)))
@@ -939,9 +935,9 @@ local function test_bigint_leaves_nothing_whenever_an_allocation_fails()
 end
 
 --- Sealing, opening and agreeing on a key hold no C memory of the core's
---- own, and a key is in the library's slot only between two calls into
---- Lua: a refusal of the scratch userdata or of the returned string
---- raises with no key imported, and leaves nothing.
+--- own, and the library's context lives only between two calls into
+--- Lua: a refusal of the scratch userdata, of the returned string or of
+--- one of AWS-LC's allocations raises and leaves nothing.
 local function test_cipher_leaves_nothing_whenever_an_allocation_fails()
   local key, nonce = string.rep("k", 32), string.rep("n", 12)
   collectgarbage("collect")

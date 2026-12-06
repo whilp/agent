@@ -1,4 +1,4 @@
-/* Digests and HMAC over the vendored mbedtls, through its PSA API. */
+/* Digests and HMAC over the vendored AWS-LC, through its EVP and HMAC API. */
 
 #ifndef COSMIC_CRYPTO_H
 #define COSMIC_CRYPTO_H
@@ -7,7 +7,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "psa/crypto.h"
+#include <openssl/digest.h>
+#include <openssl/err.h>
+#include <openssl/hmac.h>
 
 /* A sha256 digest's length, in bytes. */
 #define COSMIC_SHA256_LENGTH 32
@@ -18,22 +20,18 @@
 /* The most bytes one [`sys.entropy`] call draws. */
 #define COSMIC_ENTROPY_MAX (1 << 20)
 
-/* The PSA algorithm an algorithm name names, or PSA_ALG_NONE when no
- * algorithm has that name. Shared with the streaming hasher, so the
- * name-to-algorithm table lives in exactly one place. */
-psa_algorithm_t cosmic_hash_algorithm (const char *name);
+/* The digest an algorithm name names, or NULL when no algorithm has that
+ * name. Shared with the streaming hasher, so the name-to-algorithm table
+ * lives in exactly one place. */
+const EVP_MD *cosmic_hash_algorithm (const char *name);
 
 /* Fills `out` with `len` bytes from the operating system's entropy
  * source: 0 on success, an errno otherwise. */
 int cosmic_entropy (void *out, size_t len);
 
-/* Brings the library up. Once per process, before any other call.
- * Returns the library's own status, PSA_SUCCESS (0) when it is up. */
-int cosmic_crypto_init (void);
-
 /* The raw digest of `data` under the algorithm `name` names: 0 on
  * success with `*out_len` set, -1 when no algorithm has that name, and
- * the library's own status otherwise. */
+ * 1 when the library fails. */
 int cosmic_digest (const char *name, const void *data, size_t len,
                    unsigned char out[COSMIC_DIGEST_MAX], size_t *out_len);
 
@@ -43,13 +41,12 @@ int cosmic_hmac (const char *name, const void *key, size_t key_len,
                  const void *data, size_t len,
                  unsigned char out[COSMIC_DIGEST_MAX], size_t *out_len);
 
-/* Starts `operation`, freshly initialized, as an incremental HMAC under
- * `key` of any length over `alg`, which [`cosmic_hash_algorithm`] named:
- * the library's status. The operation holds the key's derived pads, not
- * the key; `psa_mac_abort` or `psa_mac_sign_finish` releases them. */
-psa_status_t cosmic_hmac_setup (psa_mac_operation_t *operation,
-                                psa_algorithm_t alg, const void *key,
-                                size_t key_len);
+/* Starts `ctx`, freshly initialized with HMAC_CTX_init, as an incremental
+ * HMAC under `key` of any length over `md`, which [`cosmic_hash_algorithm`]
+ * named: 0 on success. The context holds the key's derived pads, not the
+ * key; HMAC_CTX_cleanup releases them. */
+int cosmic_hmac_setup (HMAC_CTX *ctx, const EVP_MD *md, const void *key,
+                       size_t key_len);
 
 /* Whether the `length` bytes at `offset` in `fd` hash, under sha256, to
  * the bytes `want` holds. False on any read or digest failure too. */
@@ -66,6 +63,38 @@ static inline void cosmic_hex (char *out, const unsigned char *bytes,
     out[2 * i + 1] = digits[bytes[i] & 15];
   }
   out[2 * length] = '\0';
+}
+
+/* Empties AWS-LC's error queue and answers the last error it held, 0
+ * for none. Sets `*no_memory`, where not NULL, to whether any of them
+ * said an allocation failed. */
+static inline uint32_t cosmic_aws_drain (bool *no_memory) {
+  uint32_t last = 0;
+  uint32_t e;
+  bool out = false;
+  while ((e = ERR_get_error()) != 0) {
+    if (ERR_GET_REASON(e) == ERR_R_MALLOC_FAILURE) out = true;
+    last = e;
+  }
+  if (no_memory != NULL) *no_memory = out;
+  return last;
+}
+
+/* Writes the reason of AWS-LC's error `code` into `words`, of `size`
+ * bytes, lowercase and spaced ("certificate verify failed"), or
+ * `otherwise` where the library names none (`code` 0 among them). */
+static inline void cosmic_aws_reason (uint32_t code, char *words,
+                                      size_t size, const char *otherwise) {
+  const char *reason = code != 0 ? ERR_reason_error_string(code) : NULL;
+  if (reason == NULL) reason = otherwise;
+  size_t i = 0;
+  for (; reason[i] != '\0' && i + 1 < size; i++) {
+    char c = reason[i];
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    if (c == '_') c = ' ';
+    words[i] = c;
+  }
+  words[i] = '\0';
 }
 
 #endif

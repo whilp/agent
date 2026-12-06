@@ -620,6 +620,7 @@ end
 local record AssetRow
   name?: any
   id?: any
+  state?: any
 end
 --- A release as the API sends it for GET releases/ID.
 local record ReleaseView
@@ -645,11 +646,6 @@ local function assets_of(release: ReleaseView): {string}, {string:integer}
   assert(assets ~= nil, "the release's assets are no array")
   local names: mut {string} = {}
   local ids: mut {string:integer} = {}
-  -- TODO: an asset whose `state` is not "uploaded" is what a run that
-  -- died mid-upload leaves: delete it (`DELETE releases/assets/ID`) and
-  -- upload it again. Until then a re-run fails on it (it is listed as an
-  -- asset, so its download or comparison fails) until someone deletes it
-  -- by hand.
   for _, asset in ipairs(assets) do
     local name, id = asset.name, asset.id
     assert(name is string, "an asset has no name")
@@ -659,6 +655,32 @@ local function assets_of(release: ReleaseView): {string}, {string:integer}
   end
   table.sort(names)
   return names, ids
+end
+
+--- The draft `release`, rid first of each asset whose `state` is a
+--- string other than "uploaded": what a run that died mid-upload leaves
+--- ("starter" or "open"; not verified against a live release), listed as
+--- an asset whose bytes cannot be downloaded or compared. Each one is
+--- deleted, to be uploaded again; an asset with no `state` is kept. Another
+--- run resuming the same draft at the same time may delete it first (a 404
+--- here is taken as done), or have its own upload deleted: that run fails,
+--- and its re-run resumes the draft.
+local function resumed(p: Prerelease.Publish, release: integer): ReleaseView
+  local state = view(p, release)
+  assert(state.draft == true, "release " .. tostring(release) .. " is no longer a draft")
+  local deleted = 0
+  for _, asset in ipairs(state.assets or {}) do
+    local id, at = asset.id, asset.state
+    if at is string and at ~= "uploaded" and id is integer then
+      local path = "repos/" .. p.repository .. "/releases/assets/" .. tostring(id)
+      local reply, why = GithubApi.request(p.client, "DELETE", path)
+      assert(reply ~= nil, "DELETE " .. path .. ": " .. why)
+      assert(reply.status // 100 == 2 or reply.status == 404,
+        "DELETE " .. path .. " failed (HTTP status " .. tostring(reply.status) .. ")")
+      deleted = deleted + 1
+    end
+  end
+  return if deleted == 0 then state else view(p, release) end
 end
 
 -- Not verified against a live release: that GitHub responds to an asset
@@ -754,7 +776,7 @@ function Prerelease.publish(p: Prerelease.Publish): string
     release = created_id
     verify_tag(p)
   end
-  local state = view(p, release)
+  local state = resumed(p, release)
   local upload_url = state.upload_url
   assert(upload_url is string, tag .. " names no upload URL")
   -- Resume an interrupted draft by accepting only identical existing
@@ -793,13 +815,24 @@ end
 --- (build/vendor_libs.tl's `pack`).
 local vendor_pin <const> = "vendor-libs.pin"
 
+--- The commit a full run packed its vendor library bundles at
+--- (ci/orchestration.tl's phase_vendor_libs): kept beside them, and never
+--- published.
+local vendor_source <const> = "vendor-libs.source"
+
 --- What `dir`, the bundles a full run's x86_64 Linux leg packed, holds:
 --- its vendor-libs.pin's key, and the pin and each bundle it names. Raises
---- where the pin is not `pack`'s for this repository's release of that
---- key, where a bundle's bytes are not the sha256 the pin names, or where
---- `dir` holds anything else. Nothing here is executed: the bundles are
---- data, which a boot holds to the sha256 its own pin names.
-function Prerelease.vendor_assets(dir: string, repository: string): Prerelease.VendorAssets
+--- where vendor-libs.source names a commit other than `commit` (an
+--- artifact of another run, whose key need not be this commit's), where
+--- the pin is not `pack`'s for this repository's release of that key,
+--- where a bundle's bytes are not the sha256 the pin names, or where `dir`
+--- holds anything else. Nothing here is executed: the bundles are data,
+--- which a boot holds to the sha256 its own pin names.
+function Prerelease.vendor_assets(dir: string, repository: string, commit: string): Prerelease.VendorAssets
+  local source = read(dir .. "/" .. vendor_source)
+  assert(source == "commit " .. commit .. "\n", vendor_source .. " names " ..
+      (source:match("^commit (%x+)\n$") or "no commit") .. ", not " .. commit ..
+      ": the bundles were packed at another commit, whose key need not be this one's")
   local text = read(dir .. "/" .. vendor_pin)
   local key: string? = nil
   local names: mut {string} = { vendor_pin }
@@ -823,8 +856,8 @@ function Prerelease.vendor_assets(dir: string, repository: string): Prerelease.V
   end
   assert(key ~= nil and #names > 1, vendor_pin .. " names no bundle")
   local listed = assert(Fs.list(dir))
-  assert(#listed == #names, dir .. " holds " .. Plural.count(#listed, "file") .. ", not the " ..
-      Plural.count(#names, "file") .. " " .. vendor_pin .. " names")
+  assert(#listed == #names + 1, dir .. " holds " .. Plural.count(#listed, "file") .. ", not " ..
+      vendor_source .. " and the " .. Plural.count(#names, "file") .. " " .. vendor_pin .. " names")
   table.sort(names)
   return { key = key, names = names }
 end
@@ -835,13 +868,13 @@ end
 --- which bin/vendor-libs.pin is moved to (build/vendor_libs.tl's `pin`).
 --- It is a prerelease, so it is never the repository's latest release,
 --- and its tag is no `<YYYYMMDD>-<commit>`, so the prereleases' readers
---- (build/release.tl, seeded boot) pass over it. A release of the key
+--- (cmd/cosmic/release.tl, seeded boot) pass over it. A release of the key
 --- already published is left as it is: where this run's pin differs,
 --- its bundles were not the same bytes, which a warning annotation says.
 --- A draft left by an interrupted run of the key is resumed by
 --- accepting the assets it holds that are identical to these.
 function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): string
-  local assets = Prerelease.vendor_assets(dir, p.repository)
+  local assets = Prerelease.vendor_assets(dir, p.repository, p.commit)
   local tag = "vendor-libs-" .. assets.key
   p.tag = tag
   p.any_commit = true
@@ -894,7 +927,7 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
     release = created_id
     verify_tag(p)
   end
-  local state = view(p, release)
+  local state = resumed(p, release)
   local upload_url = state.upload_url
   assert(upload_url is string, tag .. " names no upload URL")
   local existing: mut {string:boolean} = {}

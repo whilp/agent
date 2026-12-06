@@ -653,6 +653,11 @@ local format_test_timeout_ns <const> = Clock.seconds(300)
 -- they run, under ci/run-local on a loaded four-core host (launcher 6 s,
 -- runtime 10 s, identity 28 s), and 4 to 6 s where their verdicts stand;
 -- each bound is several times that.
+-- A fixture's limit per test where its spec names none: the runtime,
+-- launcher, product, format and unzstd fixtures start cores and wait on
+-- them (ci/process.tl's 20 and 30 s bounds), longer than a suite's test
+-- runs under the runner's default 10 s.
+local fixture_test_timeout_s <const> = "30"
 local launcher_test_timeout_ns <const> = Clock.seconds(60)
 local launcher_noexec_test_timeout_ns <const> = Clock.seconds(60)
 local launcher_packed_test_timeout_ns <const> = Clock.seconds(90)
@@ -660,7 +665,7 @@ local self_rebuild_test_timeout_ns <const> = Clock.seconds(600)
 -- A self-rebuild test rebuilds the tool: the docs verb's from a cold
 -- compile of the whole tree, 140 to 180 s on four cores (the tree has
 -- doubled since this was first measured at 50 to 90 s), past the
--- runner's default 30 s per test; the rest from the leg's compiles
+-- fixtures' default 30 s per test (`fixture_test_timeout_s`); the rest from the leg's compiles
 -- ([`seed_compiles`]), in seconds. The bound is above the case's own
 -- (`rebuild_timeout_ns` in fixtures/self_rebuild_test.tl, 270 s).
 local self_rebuild_per_test_timeout_s <const> = "300"
@@ -709,7 +714,7 @@ local checked_suite_timeout_ns <const> = Clock.seconds(2100)
 -- scaled by how much slower the checked core runs a test, about 2.9
 -- times over the suite and 5.5 times for a compile-heavy module
 -- (build/shape_specs_test.tl, about 3 s a test on the release core, past
--- the runner's default 30 s on CI's checked job when no verdict stood),
+-- the release suites' 10 s on CI's checked job when no verdict stood),
 -- and doubled for a loaded runner.
 local checked_suite_test_timeout_s <const> = "120"
 
@@ -741,7 +746,7 @@ local identity_test_timeout_ns <const> = Clock.seconds(120)
 local identity_per_test_timeout_s <const> = "60"
 -- Each performance lifecycle case starts four fixtures and a few checked pairs
 -- per phase. CI's ordinary 10 s deadline cut these off on Linux and macOS.
--- Their child is bounded at 45 s, including eight seconds of real source
+-- Their child is bounded at 45 s, including two seconds of real source
 -- timestamp settlement; allow setup and result inspection
 -- around it, and two serial tests plus runner setup in the whole-file bound.
 local performance_per_test_timeout_s <const> = "60"
@@ -769,7 +774,6 @@ local checked_compile_timeout_ns <const> = Clock.seconds(300)
 -- from 75% of it ([`Orchestration.bound_lines`]), so its growth is seen
 -- before a run meets it.
 local suite_timeout_ns <const> = Clock.seconds(1200)
-local suite_test_timeout_s <const> = "10"
 
 --- `env`, a suite's, with the deadline its `cosmic test` stops starting
 --- tests at (COSMIC_TEST_DEADLINE, build/test.tl): `margin_ns` before
@@ -1059,7 +1063,7 @@ local function prepare_fixture(c: Context, work: string, spec: FixtureSpec,
   end
   -- No --census: a fixture's run holds too few tests for its key parts
   -- to say much, and an unsandboxed one's are keyed by nothing.
-  local env = environment(spec.extra)
+  local env = environment(Maps.with({ COSMIC_TEST_TIMEOUT = fixture_test_timeout_s }, spec.extra))
   local command = { Launch.cosmic() or assert(Proc.executable()), "test" }
   if jobs then
     command[#command + 1] = "--jobs"
@@ -1434,7 +1438,7 @@ local function suite(c: Context, name: string, executable: string,
   local out = diagnostics .. "/" .. name .. "-test.out"
   local err = diagnostics .. "/" .. name .. "-test.err"
   local run = Orchestration.suite_run(env)
-  local values = Maps.with(run.env, { COSMIC_TEST_TIMEOUT = suite_test_timeout_s })
+  local values = run.env
   -- Its key parts said, as the checked suite's are, for its row.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }
@@ -1625,7 +1629,7 @@ local function phase_darwin_suite(p: PlatformContext): integer
       return 0
     end
   end
-  local values = Maps.with(darwin_run.env, { COSMIC_TEST_TIMEOUT = suite_test_timeout_s })
+  local values = darwin_run.env
   local argv: mut {string} = { BuildPaths.directory(p.root) .. "/bin/cosmic" }
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
@@ -1846,17 +1850,29 @@ end
 --- target and the vendor-libs.pin naming them, which prerelease.yml
 --- publishes as the release of their key. A full run's x86_64 Linux leg
 --- runs it after `assemble`, which compiled them for every core, so
---- zig's cache already holds each.
+--- zig's cache already holds each. Beside them goes vendor-libs.source,
+--- `commit <sha>` of the commit packed (GITHUB_SHA), which publishing holds
+--- to the commit it publishes for (ci/prerelease.tl's vendor_assets), so
+--- an artifact of another commit is never published under its key.
 local function phase_vendor_libs(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
+  local commit = named("GITHUB_SHA")
+  if commit == nil or not commit:match("^" .. ("%x"):rep(40) .. "$") then
+    local _, _ = Fs.put(Fs.stderr, "vendor library bundles: GITHUB_SHA names no commit to record\n")
+    return 1
+  end
   local built = p.work .. "/vendor-build"
   local s = checked(c, "vendor library build",
     { root .. "/bin/zig", "build", "vendor-libs", "--prefix", built })
   if s ~= 0 then return s end
-  return checked(c, "vendor library bundles",
+  local out = p.work .. "/vendor-libs"
+  s = checked(c, "vendor library bundles",
     { root .. "/bin/cosmic", "--standalone", root .. "/build/vendor_libs.tl", "pack", root,
-      built .. "/vendor-libs-manifest.tsv", built .. "/vendor-libs", p.work .. "/vendor-libs" })
+      built .. "/vendor-libs-manifest.tsv", built .. "/vendor-libs", out })
+  if s ~= 0 then return s end
+  write(out .. "/vendor-libs.source", "commit " .. commit .. "\n")
+  return 0
 end
 
 --- The fixture runtime (`<work>/runtime`) from the product and the checked core: the hook cores' build, the sanitized

@@ -1,4 +1,5 @@
 local Code = require("build.todo_code")
+local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Items = require("build.todo_items_cli")
 local Test = require("cosmic.test")
@@ -30,6 +31,25 @@ local function test_items_add_list_show_and_done()
   assert(Items({ "done", "--overlay", dir, "--ref", "#1", "json-skip-bom" }) == 0)
   -- A second stamp is refused, not repeated.
   assert(Items({ "done", "--overlay", dir, "--ref", "#1", "json-skip-bom" }) ~= 0)
+end
+
+local function test_unpick_lets_a_pick_go_and_says_why()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  assert(Items(with_dir(dir, ADD)) == 0)
+  assert(Items({ "unpick", "--overlay", dir, "--why", "the thread ended", "json-skip-bom" }) ~= 0)
+  assert(Items({ "pick", "--overlay", dir, "--by", "a thread", "json-skip-bom" }) == 0)
+  assert(Items({ "unpick", "--overlay", dir, "--why", "short", "json-skip-bom" }) ~= 0)
+  assert(Items({ "unpick", "--overlay", dir, "--why", "two\nlines here", "json-skip-bom" }) ~= 0)
+  assert(Items({ "unpick", "--overlay", dir, "--why", "the thread ended", "json-skip-bom" }) == 0)
+  local body = assert(Fs.read(dir .. "/items/json-skip-bom.json"))
+  assert(body:find("picked_at", 1, true) == nil and body:find("picked_by", 1, true) == nil, body)
+  assert(body:find("held by a thread): the thread ended", 1, true) ~= nil, body)
+  -- It can be picked again.
+  assert(Items({ "pick", "--overlay", dir, "--by", "another thread", "json-skip-bom" }) == 0)
+  -- A done item keeps its pick; so does a missing title.
+  assert(Items({ "done", "--overlay", dir, "--ref", "#1", "json-skip-bom" }) == 0)
+  assert(Items({ "unpick", "--overlay", dir, "--why", "the thread ended", "json-skip-bom" }) == Flags.UNDONE)
+  assert(Items({ "unpick", "--overlay", dir, "--why", "the thread ended", "no-such-item" }) == Flags.UNDONE)
 end
 
 local function test_items_refuses_a_near_duplicate_and_an_unknown_command()
@@ -92,6 +112,26 @@ local function test_relink_follows_a_changed_todo_and_triage_unblocks()
   assert(Items({ "triage", "--overlay", dir, "--unblock", "--blocked-by", "#9", "build-split-boot" }) ~= 0)
   assert(Items({ "triage", "--overlay", dir, "--unblock", "--note", "x", "build-split-boot" }) ~= 0)
   assert(Items({ "triage", "--overlay", dir, "--unblock", "build-split-boot" }) == 0)
+end
+
+local function test_relink_follows_a_todo_to_another_file()
+  local dir = assert(Fs.mkdtemp("items-cli-"))
+  local first = a_tree()()
+  assert(first ~= nil and first[1] ~= nil and first[2] ~= nil)
+  local tree = a_tree()
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-split-boot", "--area", "build", first[1]!.key }, tree) == 0)
+  assert(Items({ "promote", "--overlay", dir, "--title", "build-tidy-other", "--area", "build", "--distinct", "another TODO", first[2]!.key }, tree) == 0)
+  -- Both files moved; the text stayed.
+  local moved = function(): ({Code.Row}) | (nil, string)
+    return Code.rows({
+      { path = "cmd/cosmic/x.tl", line = 4, text = first[1]!.text, date = "2026-01-01", commit = "abc" },
+      { path = "ci/y.tl", line = 9, text = first[2]!.text, date = "2026-02-01", commit = "def" },
+    })
+  end
+  assert(Items({ "code", "--overlay", dir, "--check" }, moved) ~= 0)
+  assert(Items({ "relink", "--overlay", dir, "build-split-boot" }, moved) == 0)
+  assert(Items({ "code", "--overlay", dir, "--check", "--relink" }, moved) == 0)
+  assert(Items({ "code", "--overlay", dir, "--check" }, moved) == 0)
 end
 
 local function test_two_items_never_follow_one_todo()

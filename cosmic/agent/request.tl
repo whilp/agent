@@ -73,7 +73,7 @@ function Request.held_policy(s: Types.Session): Sandbox.Policy?, string
 end
 
 --- The paths a call by code of `name` with `input` touches: its tool's, where it is one code may call
---- ([`Tools.for_code`]) and says; none for a host call of the agent (history, store, mcp). Nil and why where they fail.
+--- ([`Tools.for_code`]) and says; none for a host call of the agent (history, git, github, mcp). Nil and why where they fail.
 function Request.code_paths(s: Types.Session, name: string, input: Tools.Object): {Tools.Touch}?, string
   local t = Tools.find(s.tools, name)
   local paths = if t ~= nil and Tools.for_code(t) then t.paths else nil end

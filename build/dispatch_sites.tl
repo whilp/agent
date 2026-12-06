@@ -22,7 +22,8 @@
 --- processor even where it runs no kernel.
 ---
 --- Entering a vendored library's dispatched code is not enforced
---- (mbedtls's AES-NI, SHA-NI and Arm instructions, xz's carry-less CRCs):
+--- (AWS-LC's AES, SHA and carry-less multiply instructions, xz's
+--- carry-less CRCs):
 --- those paths compute the same output as the portable ones, so a test that
 --- hashes or compresses incidentally does not depend on the processor,
 --- and enforcing them put half the suite under a processor key. A module
@@ -67,32 +68,55 @@ local record dispatch_sites
   failure: function(reaches: {Reach}, hits: {string:{integer:boolean}}): string
 end
 
-local AESNI <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aesni.c"
-local AESCE <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aesce.c"
-local SHA256 <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/sha256.c"
-local SHA512 <const> = "vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/sha512.c"
-
 local sites: {string:dispatch_sites.Site} = {
-  -- mbedtls's AES-NI: cpuid leaf 1, ECX bits 25 and 1 ...
-  [AESNI] = { lines = "47d2248fdd65bde3", reads = { x86_64 = { "aes", "pclmulqdq" } } },
-  -- ... which aesni.h names.
-  ["vendor/mbedtls/tf-psa-crypto/drivers/builtin/src/aesni.h"] = { lines = "52e680e7c3f51daa",
-    reads = {} },
-  -- mbedtls's AES instructions: HWCAP_ASIMD and HWCAP_AES, and it runs
-  -- pmull, which the kernel lists with aes.
-  [AESCE] = { lines = "bb97ae0e43fe952e", reads = { aarch64 = { "asimd", "aes", "pmull" } } },
-  -- mbedtls's Armv8 SHA-2 instructions, chosen at run time
-  -- (build/dispatched_features_test.tl's `test_the_sha_instructions_are_chosen_at_run_time`): HWCAP_SHA2 and
-  -- HWCAP_SHA512, and on Apple sysctl (hw.optional.armv8_2_sha512; SHA-256
-  -- is assumed there).
-  [SHA256] = { lines = "348fc7a6aafc5db0", reads = { aarch64 = { "sha2" } } },
-  [SHA512] = { lines = "08b640331951aadd", reads = { aarch64 = { "sha512" } } },
-  -- patch/mbedtls's SHA-NI SHA-256: cpuid leaf 7 EBX bit 29, with the
-  -- SSSE3 and SSE4.1 bits of leaf 1 its shuffles and blends need ...
-  ["patch/mbedtls/04-sha256-ni.txt"] = { lines = "a2bc2eeb6868491a",
-    reads = { x86_64 = { "sha_ni", "sse4_1", "ssse3" } } },
-  -- ... and the header that declares __get_cpuid_count.
-  ["patch/mbedtls/03-sha256-ni-select.txt"] = { lines = "bfdef8b0c7ebba67", reads = {} },
+  -- AWS-LC's processor features, which its assembly and C choose code by
+  -- (AES-NI and VAES, carry-less multiply, SHA-NI, AVX2 and AVX-512, MULX
+  -- and ADX, and on Arm AES, PMULL, SHA-1, SHA-2, SHA-512 and SHA-3).
+  -- cpu_intel.c asks cpuid, and checks that the system saves the vector
+  -- state (OSXSAVE, then XCR0's bits 1 and 2, and 5 to 7 for AVX-512:
+  -- `osxsave`, `xcr0_ymm`, `xcr0_zmm`) before it keeps an AVX bit; it
+  -- stores every bit it keeps in OPENSSL_ia32cap_P, which the assembly
+  -- reads. The OPENSSL_ia32cap variable that would mask those bits is not
+  -- read (patch/aws-lc/), nor is OPENSSL_armcap on Arm.
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_intel.c"] = { lines = "a4699dca49e28159", reads = { x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512bw", "avx512cd", "avx512dq",
+    "avx512f", "avx512ifma", "avx512vl", "bmi1", "bmi2", "movbe", "osxsave", "pclmulqdq", "sha_ni", "sse4_1", "ssse3",
+    "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm" } } },
+  -- Its accessors (CRYPTO_is_AESNI_capable and the like) name the bits.
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/internal.h"] = { lines = "24d5860ac85709ac", reads = { x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512bw", "avx512cd", "avx512f",
+    "avx512ifma", "avx512vl", "bmi1", "bmi2", "movbe", "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes",
+    "vpclmulqdq" },
+    aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  -- The Arm detectors: HWCAP and HWCAP2 on Linux and the BSDs, sysctl on
+  -- Apple's, Windows' own call and QNX's. None is run for a core that
+  -- targets another system, and each sets the same features.
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_linux.c"] = { lines = "baa977436cfe19fd", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_apple.c"] = { lines = "9736dece2170e5cd", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_freebsd.c"] = { lines = "b56766c0f5dc7cf5", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_netbsd.c"] = { lines = "b59ae0558145e8c9", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_openbsd.c"] = { lines = "3cb9926c80f769ea", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_qnx.c"] = { lines = "bebb3ca7a4486d75", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_sysreg.c"] = { lines = "c1546ad40e917acd", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_win.c"] = { lines = "22b2fb55c06728df", reads = { aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" } } },
+  -- Files that name or configure the detectors and read no feature: the
+  -- shared Arm and 32-bit Arm headers and sources (no core targets 32-bit
+  -- Arm), the getauxval wrapper, POWER's, and the one that calls them.
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64.c"] = { lines = "1e09476568b78c86", reads = {} },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64.h"] = { lines = "60983c29555b7aa0", reads = {} },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_arm_freebsd.c"] = { lines = "87534a33fcfb0a97", reads = {} },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_arm_linux.c"] = { lines = "d2d6298bf04968ea", reads = {} },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_arm_linux.h"] = { lines = "fa44b5324213ad3b", reads = {} },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_getauxval_linux.h"] = { lines = "2d11ed42c022515d", reads = {} },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpu_ppc64le.c"] = { lines = "66e886e7766ea668", reads = {} },
+  ["vendor/aws-lc/crypto/fipsmodule/cpucap/cpucap.c"] = { lines = "a841f548d0afc3ce", reads = {} },
+  -- Entropy, the library's start-up and its objects: they ask what the
+  -- processor can do for no choice of code (urandom.c for the
+  -- instruction that fills the entropy pool, which no output depends on).
+  ["vendor/aws-lc/crypto/crypto.c"] = { lines = "41dbe6d4e25808b4", reads = {} },
+  ["vendor/aws-lc/crypto/fipsmodule/bcm.c"] = { lines = "7355850c4d9be605", reads = {} },
+  ["vendor/aws-lc/crypto/rand_extra/urandom.c"] = { lines = "b37d61558f3c00f7", reads = {} },
+  ["vendor/aws-lc/include/openssl/arm_arch.h"] = { lines = "45f9d7835a3f3992", reads = {} },
+  ["vendor/aws-lc/include/openssl/crypto.h"] = { lines = "e9a2b97bc74907be", reads = {} },
+  ["vendor/aws-lc/ssl/crypto_policy.cc"] = { lines = "9ddc95052144f31c", reads = {} },
   -- xz's CRC32 and CRC64 by carry-less multiply: cpuid leaf 1, ECX
   -- bits 1, 9 and 19.
   ["vendor/xz/src/liblzma/check/crc_x86_clmul.h"] = { lines = "3df82a3bd7e3826c",
@@ -130,16 +154,16 @@ local sites: {string:dispatch_sites.Site} = {
   -- test starts asks the processor for its key, so any module that runs
   -- the tool hits the function, and holding them would put all of those
   -- under a processor key.
-  ["core/syscalls.c"] = { lines = "ca81dc6e0278af50", reads = {} },
-  ["core/syscalls.h"] = { lines = "297b223c6bbcbc65", reads = {} },
-  ["core/cpu_features_test.tl"] = { lines = "3532478522195952", reads = {} },
+  ["core/syscalls.c"] = { lines = "be3b2d5473f3fd76", reads = {} },
+  ["core/syscalls.h"] = { lines = "1d8faeee072d437f", reads = {} },
+  ["core/cpu_features_test.tl"] = { lines = "7eba1f2265c5c868", reads = {} },
   -- The int8 dot product of [`Vector.corpus`]: VNNI in its AVX-512 (256-bit
-  -- forms) and AVX encodings, by cpuid leaf 7. It also asks cpuid leaf 1
-  -- for OSXSAVE and xgetbv for the state the system saves, which are the
-  -- system's and no feature of the processor.
+  -- forms) and AVX encodings, by cpuid leaf 7, where cpuid leaf 1's
+  -- OSXSAVE and xgetbv's XCR0 say the system saves that state
+  -- (`osxsave`, `xcr0_ymm`, `xcr0_zmm`).
   -- `vector_kernel` tells which kernel is in use, or switches to one.
   ["core/vector.c"] = { lines = "cd0767ce3aa41c0c",
-    reads = { x86_64 = { "avx512f", "avx512vl", "avx512_vnni", "avx_vnni" } },
+    reads = { x86_64 = { "avx512f", "avx512vl", "avx512_vnni", "avx_vnni", "osxsave", "xcr0_ymm", "xcr0_zmm" } },
     answers = { "vector_kernel" } },
   -- The processor count on Apple (sysctlbyname("hw.ncpu")): no feature.
   ["vendor/sqlite/sqlite3.c"] = { lines = "7b27815aae63deac", reads = {} },

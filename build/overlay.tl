@@ -24,7 +24,7 @@
 --- raw value. A change to a template, the C core or the build is not seen at all. `cosmic fix` and `cosmic test` are
 --- what check a change before it is committed.
 
-local Compile = require("build.compile")
+local Compile = require("cmd.cosmic.compile")
 local Compiled = require("cosmic.internal.compiled")
 local Env = require("cosmic.env")
 local exit_status = require("build.exit_status")

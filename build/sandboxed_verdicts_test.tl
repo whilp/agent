@@ -526,6 +526,14 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
   local deadline = Clock.monotonic_ns() + 30000000000
   local found = ""
   local ended = false
+  -- A look that fails says nothing (nil), and the directory is passed over this time: a stat there failed once with
+  -- EINVAL on macOS (run 46188127064), cause unknown. The last such failure goes in the message if none is found.
+  local failed = ""
+  local function there(path: string): boolean?
+    local status, err = Fs.status(path)
+    if status == nil then failed = path .. ": " .. tostring(err) end
+    return if status == nil then nil else status.exists end
+  end
   while found == "" and not ended and Clock.monotonic_ns() < deadline do
     local now, _ = handle:try_wait()
     ended = now ~= nil and now.finished
@@ -533,14 +541,14 @@ local function run_then(tmp: string, root: string, env: {string:string}, out: st
     for _, entry in ipairs(listed_names or {}) do
       for _, sub in ipairs({ "/real", "/tmp", "" }) do
         local dir = tmp .. "/t/" .. entry .. sub
-        if assert(Fs.status(dir .. "/started")).exists and not assert(Fs.status(dir .. "/stop")).exists then
+        if there(dir .. "/started") == true and there(dir .. "/stop") == false then
           found = dir
         end
       end
     end
     if found == "" then assert(Clock.sleep(20000000)) end
   end
-  assert(found ~= "" or ended, "the test never started")
+  assert(found ~= "" or ended, "the test never started" .. (if failed == "" then "" else "; last failed look: " .. failed end))
   if found ~= "" then then_do(found) end
   local result = assert(handle:wait(Clock.seconds(60)))
   assert(Fs.close(fd))

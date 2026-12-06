@@ -403,6 +403,12 @@ local record Http
     low_speed_ns?: integer
     --- Whether curl logs the transfer to standard error.
     verbose?: boolean
+    --- True to take an https server, or https proxy, that offers no
+    --- hybrid ML-KEM key exchange, over TLS 1.2 too: its key exchange is
+    --- classical, so a recording of the transfer is open to a future
+    --- quantum computer. False by default, which fails such a handshake,
+    --- the error naming this option.
+    classical?: boolean
     --- Whether to ask for a compressed body and decode it: the request
     --- carries `Accept-Encoding: zstd, gzip, deflate` unless `headers`
     --- names an Accept-Encoding of its own, and the body is read through
@@ -950,6 +956,7 @@ local function raw_options(given: Http.Options, sent?: Sent,
     low_speed_bytes = opts.low_speed_bytes,
     low_speed_seconds = counted(opts.low_speed_ns, SECOND, 65535 * SECOND, "low_speed_ns"),
     verbose = opts.verbose,
+    classical = opts.classical,
     script = script,
     pin = pin_of(opts),
     ca_blob = blob,
@@ -1422,7 +1429,7 @@ local DIGESTS_CALLER <const> = 4
 --- them, so the first mismatch reported is the same each time: sha256,
 --- sha512 and sha3-256 first.
 local DIGEST_RANKS <const>: {string:integer} = {
-  ["sha256"] = 1, ["sha512"] = 2, ["sha3-256"] = 3, ["md5"] = 4, ["sha1"] = 5,
+  ["sha256"] = 1, ["sha512"] = 2, ["sha3-256"] = 3, ["unsafe-md5"] = 4, ["unsafe-sha1"] = 5,
   ["sha224"] = 6, ["sha384"] = 7, ["sha3-224"] = 8, ["sha3-384"] = 9, ["sha3-512"] = 10,
 }
 

@@ -1,13 +1,16 @@
 #include "hash.h"
 
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <openssl/err.h>
 
 #include "check.h"
 #include "crypto.h"
 #include "fail.h"
 #include "lauxlib.h"
 #include "lib/sha1.h"
-#include "psa/crypto.h"
 
 #define HASHER_TYPE "cosmic.hash.hasher"
 
@@ -16,8 +19,8 @@
 struct hasher {
   bool keyed;
   union {
-    psa_hash_operation_t hash;
-    psa_mac_operation_t mac;
+    EVP_MD_CTX hash;
+    HMAC_CTX mac;
   } operation;
   /* Set once `digest` has run, setup failed, or the hasher was closed
    * or collected: every method past that point is an error rather than
@@ -41,9 +44,9 @@ static struct hasher *new_hasher (lua_State *L, bool keyed) {
   struct hasher *h = lua_newuserdatauv(L, sizeof *h, 0);
   h->keyed = keyed;
   if (keyed) {
-    h->operation.mac = (psa_mac_operation_t)PSA_MAC_OPERATION_INIT;
+    HMAC_CTX_init(&h->operation.mac);
   } else {
-    h->operation.hash = (psa_hash_operation_t)PSA_HASH_OPERATION_INIT;
+    EVP_MD_CTX_init(&h->operation.hash);
   }
   h->finished = false;
   luaL_setmetatable(L, HASHER_TYPE);
@@ -52,18 +55,18 @@ static struct hasher *new_hasher (lua_State *L, bool keyed) {
 
 static void abort_hasher (struct hasher *h) {
   if (h->keyed) {
-    psa_mac_abort(&h->operation.mac);
+    HMAC_CTX_cleanup(&h->operation.mac);
   } else {
-    psa_hash_abort(&h->operation.hash);
+    EVP_MD_CTX_cleanup(&h->operation.hash);
   }
   h->finished = true;
 }
 
 /* Returns, for the hasher on top of the stack set up with `status`, the
  * hasher and "" on success, otherwise nil and a message. */
-static int started (lua_State *L, struct hasher *h, psa_status_t status) {
-  if (status != PSA_SUCCESS) {
-    h->finished = true;
+static int started (lua_State *L, struct hasher *h, bool ok) {
+  if (!ok) {
+    abort_hasher(h);
     lua_pushnil(L);
     lua_pushstring(L, "hash: the hasher failed to start");
     return 2;
@@ -71,26 +74,36 @@ static int started (lua_State *L, struct hasher *h, psa_status_t status) {
   return cosmic_succeeded(L);
 }
 
+/* Raises for `name`, which names no digest algorithm: for "md5" and
+ * "sha1", the name that does, which says they are broken. */
+static _Noreturn void no_algorithm (lua_State *L, const char *name) {
+  if (strcmp(name, "md5") == 0 || strcmp(name, "sha1") == 0) {
+    luaL_error(L,
+               "hash: \"%s\" is broken, its collisions practical: name it "
+               "\"unsafe-%s\" where a format needs it",
+               name, name);
+  }
+  luaL_error(L, "hash: no such digest algorithm");
+  abort();
+}
+
 static int hash_hasher (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
-  psa_algorithm_t alg = cosmic_hash_algorithm(name);
-  if (alg == PSA_ALG_NONE) {
-    return luaL_error(L, "hash: no such digest algorithm");
-  }
+  const EVP_MD *md = cosmic_hash_algorithm(name);
+  if (md == NULL) no_algorithm(L, name);
   struct hasher *h = new_hasher(L, false);
-  return started(L, h, psa_hash_setup(&h->operation.hash, alg));
+  return started(L, h, EVP_DigestInit_ex(&h->operation.hash, md, NULL) == 1);
 }
 
 static int hash_hmac_hasher (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   size_t key_len;
   const char *key = luaL_checklstring(L, 2, &key_len);
-  psa_algorithm_t alg = cosmic_hash_algorithm(name);
-  if (alg == PSA_ALG_NONE) {
-    return luaL_error(L, "hash: no such digest algorithm");
-  }
+  const EVP_MD *md = cosmic_hash_algorithm(name);
+  if (md == NULL) no_algorithm(L, name);
   struct hasher *h = new_hasher(L, true);
-  return started(L, h, cosmic_hmac_setup(&h->operation.mac, alg, key, key_len));
+  return started(L, h,
+                 cosmic_hmac_setup(&h->operation.mac, md, key, key_len) == 0);
 }
 
 static int hasher_update (lua_State *L) {
@@ -98,10 +111,9 @@ static int hasher_update (lua_State *L) {
   size_t len;
   const unsigned char *data =
       (const unsigned char *)luaL_checklstring(L, 2, &len);
-  psa_status_t status =
-      h->keyed ? psa_mac_update(&h->operation.mac, data, len)
-             : psa_hash_update(&h->operation.hash, data, len);
-  if (status != PSA_SUCCESS) {
+  int ok = h->keyed ? HMAC_Update(&h->operation.mac, data, len)
+                    : EVP_DigestUpdate(&h->operation.hash, data, len);
+  if (ok != 1) {
     abort_hasher(h);
     return luaL_error(L, "hash: the hasher failed"); /* throws: an update failure
                                                    here is not a shape a
@@ -114,11 +126,12 @@ static int hasher_digest (lua_State *L) {
   struct hasher *h = checked_hasher(L);
   unsigned char out[COSMIC_DIGEST_MAX];
   size_t out_len = 0;
-  psa_status_t status =
-      h->keyed ? psa_mac_sign_finish(&h->operation.mac, out, sizeof out, &out_len)
-             : psa_hash_finish(&h->operation.hash, out, sizeof out, &out_len);
-  h->finished = true;
-  if (status != PSA_SUCCESS) {
+  unsigned int finished = 0;
+  int ok = h->keyed ? HMAC_Final(&h->operation.mac, out, &finished)
+                    : EVP_DigestFinal_ex(&h->operation.hash, out, &finished);
+  out_len = finished;
+  abort_hasher(h); /* releases the context; the hasher is finished */
+  if (ok != 1) {
     lua_pushnil(L);
     lua_pushstring(L, "hash: the hasher failed to finish");
     return 2;
@@ -186,13 +199,12 @@ static int hash_equal (lua_State *L) {
 /* An algorithm nobody has heard of is an argument-shape error and
  * raises; the library refusing a hash it advertises is a bug, and
  * raises too. Neither is a runtime failure a caller could handle. */
-static int hashed (lua_State *L, int status, const unsigned char *digest,
-                   size_t len) {
-  if (status == -1) {
-    return luaL_error(L, "hash: no such digest algorithm");
-  }
+static int hashed (lua_State *L, const char *name, int status,
+                   const unsigned char *digest, size_t len) {
+  if (status == -1) no_algorithm(L, name);
   if (status != 0) {
-    return luaL_error(L, "hash: the digest failed with status %d", status);
+    ERR_clear_error();
+    return luaL_error(L, "hash: the digest failed");
   }
   lua_pushlstring(L, (const char *)digest, len);
   return 1;
@@ -205,7 +217,7 @@ static int hash_digest (lua_State *L) {
   unsigned char digest[COSMIC_DIGEST_MAX];
   size_t digest_len = 0;
   int status = cosmic_digest(name, data, len, digest, &digest_len);
-  return hashed(L, status, digest, digest_len);
+  return hashed(L, name, status, digest, digest_len);
 }
 
 static int hash_hmac (lua_State *L) {
@@ -217,7 +229,7 @@ static int hash_hmac (lua_State *L) {
   unsigned char mac[COSMIC_DIGEST_MAX];
   size_t mac_len = 0;
   int status = cosmic_hmac(name, key, key_len, data, len, mac, &mac_len);
-  return hashed(L, status, mac, mac_len);
+  return hashed(L, name, status, mac, mac_len);
 }
 
 static uint64_t load_le64 (const unsigned char *p) {

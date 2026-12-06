@@ -51,7 +51,6 @@ local function test_a_version_1_database_gains_what_version_2_adds(tmp: string)
   local again = assert(Sessions.open(path))
   assert(assert(assert(again:rows("PRAGMA user_version"))[1]):integer(1) == 11)
   assert(assert(Sessions.load(again, id)).model == "m")
-  assert(Sessions.keep(again, id, "k", "1"))
   assert(again:close())
 end
 
@@ -97,24 +96,18 @@ local function test_an_archived_session_is_listed_last()
   assert(db:close())
 end
 
---- What a session keeps under a key is its own, in place of what was there, let go with no value, and held to 256KB a
---- key and 1MB a session.
-local function test_a_fork_holds_all_its_session_kept()
+--- A fork holds its session's messages and its tools' outputs, and whether its last turn ended.
+local function test_a_fork_holds_its_sessions_messages_and_outputs()
   local db = assert(Sessions.open(":memory:"))
   local a = assert(Sessions.start(db, "/a", "m", 0))
   assert(Sessions.add(db, a, { role = "user", content = "hi" }, "m"))
   assert(Sessions.output(db, a, { tool = "run", input = "{}", text = "out", is_error = false, call = "c1" }))
-  assert(Sessions.keep(db, a, "k", "[1]"))
   assert(Sessions.mark(db, a, 0, false))
   local b = assert(Sessions.fork(db, a, "/b", "n", 1))
   local loaded = assert(Sessions.load(db, b))
   assert(#loaded.messages == 1 and loaded.model == "n" and not loaded.ended)
   local answer = assert(Sessions.answer(db, b, "c1"))
   assert(answer.text == "out" and not answer.is_error)
-  assert(Sessions.kept(db, b, "k") == "[1]")
-  -- The fork's own changes stay in the fork.
-  assert(Sessions.keep(db, b, "k", "[2]"))
-  assert(Sessions.kept(db, a, "k") == "[1]")
   local none, none_why = Sessions.fork(db, 999, "/c", "m", 2)
   assert(none == nil and none_why:find("no session 999", 1, true) ~= nil, none_why)
   -- A fork from a prompt: the messages before it, no outputs, its last turn ended, a child of the one given.
@@ -123,38 +116,9 @@ local function test_a_fork_holds_all_its_session_kept()
   local c = assert(Sessions.fork(db, a, "/a", "m", 3, 2, a))
   local cut = assert(Sessions.load(db, c))
   assert(#cut.messages == 2 and cut.ended, tostring(#cut.messages))
-  assert(Sessions.answer(db, c, "c1") == nil and Sessions.kept(db, c, "k") == "[1]")
+  assert(Sessions.answer(db, c, "c1") == nil)
   local rows = assert(db:rows("SELECT parent FROM sessions WHERE id = ?1", { { integer = c } }))
   assert(rows[1]!:integer(1) == a)
-end
-
-local function test_a_session_keeps_values_by_key_within_its_limits()
-  local db = assert(Sessions.open(":memory:"))
-  local a = assert(Sessions.start(db, "/", "m", 0))
-  local b = assert(Sessions.start(db, "/", "m", 0))
-  assert(Sessions.keep(db, a, "k", "[1]") and Sessions.keep(db, a, "k", "[2]") and Sessions.keep(db, b, "k", "3"))
-  assert(Sessions.kept(db, a, "k") == "[2]" and Sessions.kept(db, b, "k") == "3")
-  local none, none_why = Sessions.kept(db, a, "other")
-  assert(none == nil and none_why == "")
-  assert(Sessions.keep(db, a, "k"))
-  assert(Sessions.kept(db, a, "k") == nil)
-  local big, big_why = Sessions.keep(db, a, "big", string.rep("x", 256 * 1024 + 1))
-  assert(not big and big_why:find("more than the 256KB a key holds", 1, true) ~= nil, big_why)
-  local chunk = string.rep("y", 200 * 1024)
-  for i = 1, 5 do
-    assert(Sessions.keep(db, a, "part" .. tostring(i), chunk))
-  end
-  local over, over_why = Sessions.keep(db, a, "part6", chunk)
-  assert(not over and over_why:find("past the 1MB it may keep", 1, true) ~= nil, over_why)
-  assert(Sessions.kept(db, a, "part6") == nil)
-  -- Put again in place of itself, a value counts once.
-  assert(Sessions.keep(db, a, "part5", chunk))
-  -- Keys count too: what is left is less than a value of its size, once its key is counted.
-  local left = 1024 * 1024 - 5 * (#"part1" + #chunk)
-  local keyed, keyed_why = Sessions.keep(db, a, "x", string.rep("z", left))
-  assert(not keyed and keyed_why:find("past the 1MB", 1, true) ~= nil, keyed_why)
-  assert(Sessions.keep(db, a, "x", string.rep("z", left - 1)))
-  assert(db:close())
 end
 
 local function test_a_request_keeps_its_shape_build_and_cache_miss()
@@ -258,12 +222,11 @@ local function test_a_cleared_session_keeps_its_number_and_moves_its_messages()
   assert(Sessions.output(db, a, { tool = "run", input = "{}", text = "out", is_error = false, call = "c1" }))
   assert(Sessions.rename(db, a, "work"))
   assert(Sessions.set_config(db, a, { role = Sessions.META }))
-  assert(Sessions.keep(db, a, "k", "[1]"))
   local into = assert(Sessions.clear(db, a, 5))
   assert(#assert(Sessions.load(db, a)).messages == 0)
   assert(#assert(Sessions.load(db, into)).messages == 1)
   assert(Sessions.answer(db, a, "c1") == nil and assert(Sessions.answer(db, into, "c1")).text == "out")
-  assert(Sessions.kept(db, a, "k") == "[1]" and Sessions.meta(db, "/a") == a)
+  assert(Sessions.meta(db, "/a") == a)
   local list = assert(Sessions.list(db, "/a", 10))
   assert(list[1]!.id == a and list[1]!.name == "work" and list[2]!.id == into and list[2]!.archived == true)
   assert(list[2]!.name == "cleared from #" .. tostring(a))

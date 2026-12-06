@@ -362,7 +362,7 @@ module's declaration when it was earned. These are not checked:
 - a project outside cosmic's tree, whose C is not there to read.
 
 Entering a vendored library's dispatched code is not checked. That code
-is mbedtls's AES-NI, SHA-NI and Arm instructions, and xz's carry-less
+is AWS-LC's AES-NI, SHA-NI and Arm instructions, and xz's carry-less
 CRCs. Those paths compute the same output as the portable ones. So a
 test that hashes or compresses incidentally does not depend on the
 processor. Holding them to it put half the suite under a processor
@@ -1030,7 +1030,7 @@ the full contract.
   drew and is held to those. The weekly `fuzz.yml` sets 120, for the
   properties whose every input costs a tenth of a second or more.
   Prefer it to a `max_iters` guessed from a measurement. Where it is set,
-  a test's deadline is ten times it (30 s at least) unless `--timeout` or
+  a test's deadline is ten times it (10 s at least) unless `--timeout` or
   `COSMIC_TEST_TIMEOUT` names one, and a deadline named no longer than
   it is refused: a property must have time to shrink and report what
   failed.
@@ -1231,7 +1231,7 @@ stands on the verdicts of a run without it.
 
 ### time
 
-Each test has 30 seconds, or ten times `FUZZ_SECONDS` where that is set
+Each test has 10 seconds, as in CI, or ten times `FUZZ_SECONDS` where that is set
 and longer (the fuzz tests, below). `--timeout <seconds>` or
 `COSMIC_TEST_TIMEOUT` sets another for the run. The limit a test ran under is part of its key.
 

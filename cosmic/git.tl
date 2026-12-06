@@ -1269,7 +1269,7 @@ local function read_index(path: string): (Index) | (nil, Failure)
   if #data < 32 or data:sub(1, 4) ~= "DIRC" then return refuse("not an index file", path) end
   local body = data:sub(1, -21)
   local sum = data:sub(-20)
-  if sum ~= string.rep("\0", 20) and Hash.digest("sha1", body) ~= sum then
+  if sum ~= string.rep("\0", 20) and Hash.digest("unsafe-sha1", body) ~= sum then
     return refuse("index checksum mismatch", path)
   end
   local version, count = string.unpack(">I4I4", data, 5)
@@ -1382,7 +1382,7 @@ local function index_bytes(entries: {Entry}, now: integer, version: integer): st
     end
   end
   local body = table.concat(parts)
-  return body .. Hash.digest("sha1", body)
+  return body .. Hash.digest("unsafe-sha1", body)
 end
 
 --- The offset from UTC of the local zone at `time` (Unix seconds), as
@@ -1808,7 +1808,7 @@ local function pack_index(entries: {PackEntry}, crcs: {integer}, checksum: strin
   end
   parts[#parts + 1] = checksum
   local idx = table.concat(parts)
-  return idx .. Hash.digest("sha1", idx)
+  return idx .. Hash.digest("unsafe-sha1", idx)
 end
 
 local class Repository is Git.Repo
@@ -3561,7 +3561,7 @@ local class Repository is Git.Repo
       parts[#parts + 1] = packed
     end
     local body = table.concat(parts)
-    return body .. Hash.digest("sha1", body), #oids
+    return body .. Hash.digest("unsafe-sha1", body), #oids
   end
 
   function push(self, url: string, updates: {Git.Update}, opts: Git.PushOptions): (true) | (nil, Failure)
@@ -3789,7 +3789,7 @@ local class Repository is Git.Repo
     if version ~= 2 and version ~= 3 then return refuse("pack version " .. tostring(version)) end
     local limit = #pack - 20
     local checksum = pack:sub(-20)
-    if Hash.digest("sha1", pack:sub(1, limit)) ~= checksum then
+    if Hash.digest("unsafe-sha1", pack:sub(1, limit)) ~= checksum then
       return refuse("the pack's checksum is not its bytes'")
     end
     local entries: mut {PackEntry} = {}

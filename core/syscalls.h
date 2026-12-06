@@ -444,6 +444,16 @@ COSMIC_SYSCALL(executable, 0);
 COSMIC_SYSCALL(getenv, 1);
 
 /*
+ * --- Sets one variable of this process's environment, or unsets it where `value` is nil. A child started after with no environment of its own is handed it, and `getenv` and `environ` read it; one started before keeps what it had. A name that is empty or holds "=", or a name or value that holds a NUL, is EINVAL. Not safe beside another thread that reads the environment: cosmic runs Lua on one.
+ * ---@param name string the variable to set
+ * ---@param value? string its value, or nil to unset it
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(setenv, 2);
+
+/*
  * --- Reads the whole environment as a name-to-value map.
  * ---@return {string:string} environment every variable the process has
  */
@@ -636,6 +646,16 @@ COSMIC_SYSCALL(execve, 3);
 COSMIC_SYSCALL(kill, 2);
 
 /*
+ * --- How this process takes a signal, and, given `to`, sets it: "default" (the system's action, which for these ends the process) or "ignore". Answers the disposition it found, "caught" where a handler takes it. Only SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1 and SIGUSR2 are asked of; another signal is EINVAL. A signal a handler takes cannot be set, EBUSY, nor SIGINT or SIGTERM while a signal guard is open ([`Signal.guard`]), whose close restores what its open found. A child is started with SIGINT and SIGTERM at their default, whatever this process does with them; it inherits an ignored SIGHUP, SIGQUIT, SIGUSR1 or SIGUSR2, as exec keeps an ignore.
+ * ---@param signal integer the signal number
+ * ---@param to? string "default" or "ignore", or nil to ask only
+ * ---@return string|nil disposition what it was before this call: "default", "ignore" or "caught"; nil on failure
+ * ---@return string error what went wrong, when disposition is nil
+ * ---@return integer errno the error number, when disposition is nil
+ */
+COSMIC_SYSCALL(disposition, 2);
+
+/*
  * --- A new descriptor for what `fd` names: the lowest one free, closed on exec.
  * ---@param fd integer the descriptor to copy
  * ---@return integer|nil copy the new descriptor, or nil on failure
@@ -679,7 +699,7 @@ COSMIC_SYSCALL(cpu_count, 0);
 COSMIC_SYSCALL(memory_available, 0);
 
 /*
- * --- The processor's features the core's own and vendored code may choose code by, each by the name Linux's /proc/cpuinfo lists it under, in byte order: on x86_64 "aes", "avx512_vnni", "avx512f", "avx512vl", "avx_vnni", "pclmulqdq", "sha_ni", "sse4_1" and "ssse3", from cpuid; on aarch64 "aes", "asimd", "crc32", "pmull", "sha2" and "sha512", from the auxiliary vector's hardware capabilities on Linux and sysctlbyname's hw.optional names on Darwin. Those this processor lacks are left out, and every one on any other machine.
+ * --- The processor's features the core's own and vendored code may choose code by, each by the name Linux's /proc/cpuinfo lists it under, in byte order: on x86_64 those cosmic dispatches on, from cpuid ("aes", "avx2", "avx512f", "pclmulqdq" and the like), with "osxsave" (cpuid's OSXSAVE), "xcr0_ymm" (`avx` with XCR0's AVX state) and "xcr0_zmm" (`avx512f` with XCR0's AVX-512 state), which /proc/cpuinfo does not list; on aarch64 "aes", "asimd", "crc32", "pmull", "sha2" and "sha512", from the auxiliary vector's hardware capabilities on Linux and sysctlbyname's hw.optional names on Darwin. Those this processor lacks are left out, and every one on any other machine.
  * ---@return {string} features the features this processor has
  */
 COSMIC_SYSCALL(cpu_features, 0);
@@ -1022,6 +1042,17 @@ COSMIC_SYSCALL(chmodat, 3);
 COSMIC_SYSCALL(flock, 3);
 
 /*
+ * --- Which process holds an fcntl lock (`F_SETLK`, the kind SQLite takes) on the bytes `start` to `start + length` of the file `fd` is open on that a write lock there would wait for: `fcntl(F_GETLK)`. 0 where none does, and -1 where the holder is an open file description's lock (Linux's `F_OFD_SETLK`), which no one process owns. This process's own locks are never named, since none of them excludes another of its own. A `length` of 0 reaches to the end of the file, however far it grows. Beware closing `fd`: closing any descriptor of a file drops every fcntl lock this process holds on it, those another descriptor (a SQLite connection's) took included, so a caller that asks of a file it also has open elsewhere keeps the descriptor open.
+ * ---@param fd integer the descriptor, open on the file to ask about
+ * ---@param start integer the first byte, from the file's start
+ * ---@param length integer how many bytes, 0 for all from `start` on
+ * ---@return integer|nil pid the holder's process id, 0 for none or -1 for an open file description's lock; nil on failure
+ * ---@return string error what went wrong, when pid is nil
+ * ---@return integer errno the error number, when pid is nil
+ */
+COSMIC_SYSCALL(lock_holder, 3);
+
+/*
  * --- How a `flock` of the file `fd` is open on stands to fcntl locks, SQLite's among them: "apart" where the two are kept apart, so neither excludes the other, as Linux keeps them on a local filesystem; "shared" where they are in one list, and a whole-file flock conflicts with an fcntl lock of another owner, even another open of this same process -- as Darwin and the BSDs keep them, and as Linux's clients of SMB, and of NFS but where it is mounted with local_lock "flock" or "all", make a flock a whole-file fcntl lock.
  * ---@param fd integer the descriptor, open on the file to ask about
  * ---@return string|nil kind "apart" or "shared", or nil on failure
@@ -1042,6 +1073,21 @@ COSMIC_SYSCALL(flock_kind, 1);
  * ---@return integer errno the error number, when ok is false
  */
 COSMIC_SYSCALL(access, 2);
+
+/*
+ * --- The two ends of a new pipe, each closed on exec.
+ * ---@class Pipe
+ * ---@field reader integer the end to read from
+ * ---@field writer integer the end to write to
+ */
+
+/*
+ * --- Makes a pipe whose ends are both closed on exec. Either end can be handed to a child as one of its standard streams, which `spawn` copies into place without close-on-exec.
+ * ---@return Pipe|nil pipe the two ends, or nil on failure
+ * ---@return string error what went wrong, when pipe is nil
+ * ---@return integer errno the error number, when pipe is nil
+ */
+COSMIC_SYSCALL(pipe, 0);
 
 /*
  * --- Makes a named pipe at `path`, with the permission bits `mode` less
@@ -1153,6 +1199,7 @@ COSMIC_SYSCALL(poll, 3);
  * ---@field SIGPIPE integer a write to a pipe nobody reads
  * ---@field SIGTERM integer request termination
  * ---@field SIGUSR1 integer the first user-defined signal
+ * ---@field SIGUSR2 integer the second user-defined signal
  * ---@field POLLIN integer for `poll`: there is data to read, or a connection to accept
  * ---@field POLLOUT integer for `poll`: a write would not wait
  * ---@field POLLERR integer for `poll`: the descriptor is in error
@@ -1215,6 +1262,7 @@ COSMIC_CONSTANT(SIGKILL)
 COSMIC_CONSTANT(SIGPIPE)
 COSMIC_CONSTANT(SIGTERM)
 COSMIC_CONSTANT(SIGUSR1)
+COSMIC_CONSTANT(SIGUSR2)
 COSMIC_CONSTANT(POLLIN)
 COSMIC_CONSTANT(POLLOUT)
 COSMIC_CONSTANT(POLLERR)

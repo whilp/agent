@@ -407,7 +407,9 @@ re-runs that run's failed jobs once, so one flaky test does not cost the
 prerelease; a second failure stands. After a red push run, it opens the
 issue "main is red", naming the run and its commit, where the bot has none
 open, so a break on main is seen within minutes; the next green push run
-comments which run passed and closes it. It reads the triggering run's
+comments which run passed and closes it. A push run of a commit that is no
+longer main's tip, a re-run of an older run that ends out of order, leaves
+the issue as it is. It reads the triggering run's
 `EVENT`, `CONCLUSION`, `ATTEMPT`, `RUN_ID`, `BRANCH` and `HEAD_SHA`, with `REPOSITORY` and
 `GH_TOKEN`; [`ci/prerelease_follow_test.tl`] drives it against a
 fake client.
@@ -759,7 +761,8 @@ the run used since its start and named by their digest
 ([`ci/cache_trim.tl`]), so a run that reached only what it restored
 saves nothing new; the zig build outputs, once per vendor and core part
 and leg, pruned to what a current build reads first
-([`ci/zig_prune.tl`]); and the pinned zig and the driver's
+([`ci/zig_prune.tl`]), and apart (`<vendor>part-`) where assemble failed
+after the boot, so a red run still warms the next one; and the pinned zig and the driver's
 bootstrap, by their pins. A restore decides only how many tests stand,
 never whether a verdict or a compile is right: every row is keyed by its
 own inputs.

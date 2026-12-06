@@ -5,8 +5,8 @@
 --- the verb. These need `store`: building that program copies every
 --- `cosmic.*` module's rows from this program's own database
 --- ([`embed.database`] reads [`Store.databases()`]), and `docs` searches
---- them. Refreshing this program itself is in build/refresh_tool_test.tl,
---- and what needs neither in build/refresh_test.tl.
+--- them. Refreshing this program itself is in cmd/cosmic/refresh_tool_test.tl,
+--- and what needs neither in cmd/cosmic/refresh_test.tl.
 
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
@@ -20,7 +20,7 @@ local Test = require("cosmic.test")
 local artifact = require("build.artifact")
 local embed = require("build.embed")
 local invoke = require("cmd.cosmic.invoke")
-local refresh = require("build.refresh")
+local refresh = require("cmd.cosmic.refresh")
 local Clock = require("cosmic.clock")
 local support = require("build.test_support_fixture")
 
@@ -323,11 +323,11 @@ end
 return function(): integer
   for _, hex in ipairs({ %s }) do
     local der = (assert(Codec.unhex(hex)))
-    local hello = message(2, "\3\3" .. string.rep("B", 32) .. "\0" .. "\192\47" .. "\0")
+    local hello = message(2, "\3\3" .. string.rep("B", 32) .. "\0" .. "\192\48" .. "\0")
     local certificate = message(11, string.pack(">I3", #der + 3) .. string.pack(">I3", #der) .. der)
     local records = hello .. certificate
     local flight = "\22\3\3" .. string.pack(">I2", #records) .. records
-    local _, why = Http.open("https://cosmic.test/", { timeout_ns = 60000000000, script = { flight } })
+    local _, why = Http.open("https://cosmic.test/", { timeout_ns = 60000000000, classical = true, script = { flight } })
     print((tostring(why):gsub("\n", " ")))
   end
   return 0
@@ -351,10 +351,12 @@ local function presented(path: string): {string}
 end
 
 --- Whether `line`, what [`presenter`]'s program printed, says the chain
---- was trusted.
+--- was trusted: refused only after that, as no server's certificate (a
+--- root's key usage) or as one for another host. AWS-LC checks both
+--- only of a chain that leads to a trusted root.
 local function trusted(line: string): boolean
-  return line:find("Common Name", 1, true) ~= nil and line:find("distrust", 1, true) == nil and
-    line:find("not correctly signed", 1, true) == nil
+  return line:find("unsupported certificate purpose", 1, true) ~= nil or
+    line:find("Hostname mismatch", 1, true) ~= nil
 end
 
 --- `text`, NSS's certdata.txt, with ISRG Root X1 trusted for no server
@@ -371,11 +373,13 @@ end
 
 --- A root Mozilla trusts for no server certificate issued after a date
 --- refuses one issued after it, as the binary verifies a chain
---- (core/http.c's `cosmic_tls_distrust`), naming the root and the date,
---- and still trusts one issued before it. ISRG Root X1, dated 2020:
---- R11 (2024), which it issued, is refused; the root itself (2015),
---- presented as the server's certificate, is not. Undated, the program
---- trusts both.
+--- (core/http.c's `cosmic_roots_distrust`), naming the root and the date.
+--- ISRG Root X1, dated 2020: R11 (2024), which it issued, is refused;
+--- the root itself, presented as the server's certificate, is still
+--- trusted, and refused only as no server's certificate (AWS-LC checks
+--- that before any date). Undated, the program trusts both.
+--- TODO: show a certificate issued before the date trusted, once a
+--- test holds one that a dated carried root issued.
 local function test_a_root_s_distrust_date_refuses_what_it_issued_after(tmp: string)
   local file = tmp .. "/dated.txt"
   assert(Fs.write(file, isrg_dated((assert(Fs.read(bundle))))))

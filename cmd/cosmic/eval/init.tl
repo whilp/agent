@@ -1,7 +1,7 @@
 --- `cosmic eval`: runs fixed tasks through a tool's coding agent as `cosmic agent serve` runs a session, grades each
 --- run, and keeps what it spent ([`cmd.cosmic.eval.runner`], [`cmd.cosmic.eval.store`]). `run --replay` answers
 --- each turn from a recorded transcript with a stand-in model API ([`cmd.cosmic.eval.standin`]), so the harness is
---- checked at no cost. Its spec (build/verb_spec.tl) is `bare`: the lines and the report are its output.
+--- checked at no cost. Its spec (cmd/cosmic/verb_spec.tl) is `bare`: the lines and the report are its output.
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -18,7 +18,7 @@ local Time = require("cosmic.time")
 local Verb = require("cmd.cosmic.help.eval")
 local bare = require("build.bare")
 local plural = require("build.plural")
-local verb_spec = require("build.verb_spec")
+local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- What a report adds up for one round and tool.
 local record Sum
