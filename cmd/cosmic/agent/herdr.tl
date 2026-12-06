@@ -205,6 +205,15 @@ function Herdr.forget(token: string, pid: integer, time: integer): string
   return signed("pid=" .. tostring(pid) .. ":time=" .. tostring(time) .. ":clear=1", token)
 end
 
+--- What rewrites the echo of a pasted prompt: the terminal echoed its `lines` lines with the paste's marks
+--- (`^[[200~`), so this moves up over them, clears to the end of the screen and writes `prompt` after `mark`. A line
+--- wider than the terminal took two rows, which this does not count.
+---
+---     assert(Herdr.reecho(2, "> ", "a\nb") == "\27[2A\r\27[J> a\nb\n")
+function Herdr.reecho(lines: integer, mark: string, prompt: string): string
+  return "\27[" .. tostring(lines) .. "A\r\27[J" .. mark .. prompt .. "\n"
+end
+
 --- The prompt of `line`, a line read from the terminal, where it ends one: a line as it is, or the lines of a
 --- bracketed paste (`ESC[200~` ... `ESC[201~`, as `hc send` and the cosmic mod paste a prompt) joined by newlines.
 --- `held` keeps the lines of a paste not yet ended, between calls; nil until it ends.

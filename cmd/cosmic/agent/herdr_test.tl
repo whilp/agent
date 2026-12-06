@@ -104,6 +104,11 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
   assert(now["title"] == "Running 1 action" and now["running"] == true, tostring(now["title"]))
 end
 
+local function test_a_pasted_prompt_is_echoed_again_without_its_marks()
+  assert(Herdr.reecho(1, "> ", "hi") == "\27[1A\r\27[J> hi\n")
+  assert(Herdr.reecho(3, "> ", "a\nb\nc") == "\27[3A\r\27[J> a\nb\nc\n")
+end
+
 local function test_a_long_output_is_cut()
   local long = string.rep("é", Herdr.MOST_OUTPUT)
   local e = Herdr.entries({

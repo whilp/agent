@@ -690,12 +690,20 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       if not ok then r.complain("chat: the unfinished turn: " .. trouble) end
     end
     while true do
-      local line = table.remove(steers, 1) or table.remove(later, 1) or Session.next_line(r, s, "chat", "> ", keep)
+      local queued = table.remove(steers, 1) or table.remove(later, 1)
+      local line = queued or Session.next_line(r, s, "chat", "> ", keep)
+      local pasted = queued == nil and line ~= nil and line:sub(1, 6) == "\27[200~"
+      local read = 1
       if line ~= nil then line = Herdr.joined(pasting, line) end
       while line == nil and #pasting > 0 do
         local more = r.io.read_line("")
         if more == nil then break end
+        read = read + 1
         line = Herdr.joined(pasting, more)
+      end
+      -- The terminal echoed the paste with its marks: write the prompt again without them.
+      if pasted and line ~= nil and here ~= nil and r.io.tty() then
+        local _, _ = put(Herdr.reecho(read, "> ", line))
       end
       if line == nil or line == "/exit" then
         -- Ended by the person: herdr is not to start it again, and the mod shows it ended.
