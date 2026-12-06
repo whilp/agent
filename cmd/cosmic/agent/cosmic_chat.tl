@@ -201,6 +201,13 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       while #ats > #s.messages do table.remove(ats) end
       local at = Clock.now_ns() // Clock.seconds(1)
       while #ats < #s.messages do ats[#ats + 1] = at end
+      -- A turn resumed from a session that kept no times: its last message counts from when it is first shown, so
+      -- "Thinking" counts up from there rather than from each view.
+      local n = #ats
+      if state == "working" and n > 0 and ats[n] == 0 then
+        table.remove(ats)
+        ats[#ats + 1] = at
+      end
       -- Then the prompts typed during the turn that it has not taken yet, marked waiting.
       local messages, shown_ats = s.messages, ats
       local queued = waiting_prompts(steers, later)
@@ -225,7 +232,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = messages, ats = shown_ats, context = context, target = target, program = Base.tool_program(),
         title = chat_name, summary = summary, kind = ChatView.COSMIC,
-        note = told or (if halted then "Stopped." elseif stop_asked and state == "working" then "Stopping…" else nil end) },
+        note = told or (if halted then ChatView.STOPPED elseif stop_asked and state == "working" then ChatView.STOPPING else nil end) },
         now)
     end
     show_now = show

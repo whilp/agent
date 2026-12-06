@@ -111,6 +111,9 @@ local record ChatView
   UNNAMED: string
   --- The word the view's `doing` says while a turn waits on the model.
   THINKING: string
+  --- The view's note while a stop the person asked for takes effect, and once it has.
+  STOPPING: string
+  STOPPED: string
   --- The most bytes of a view file: the mod reads at most 1 MiB.
   MOST_BYTES: integer
   --- The bytes of whole turns that go to a page together ([`ChatView.next_page`]): the view keeps less than this
@@ -131,6 +134,8 @@ ChatView.MOST_BYTES = 900 * 1000
 ChatView.PAGE_BYTES = 128 * 1000
 ChatView.UNNAMED = "New chat"
 ChatView.THINKING = "Thinking"
+ChatView.STOPPING = "Stopping…"
+ChatView.STOPPED = "Stopped."
 
 --- `model` as people say it: "Opus 5.5" for claude-opus-5-5, also through OpenRouter (anthropic/claude-haiku-4.5)
 --- and in the older order (claude-3-5-sonnet-20241022); a dated id loses its date, a context mark ([1m]) its

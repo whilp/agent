@@ -339,7 +339,7 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
     if s.stopping then
       s.stopping = false
       s.error = nil
-      s.note = "stopped"
+      s.note = ChatView.STOPPED
     elseif o["is_error"] == true then
       s.error = Json.string_of(o["result"]) or Json.string_of(o["subtype"]) or "the turn failed"
     else
@@ -524,7 +524,11 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
         interrupt = true })
     end
     s.asks = {}
-    if s.state == "working" or s.state == "blocked" then s.stopping = true end
+    if s.state == "working" or s.state == "blocked" then
+      s.stopping = true
+      -- Said at once: the turn ends when Claude Code answers the interrupt, a moment later.
+      s.note = ChatView.STOPPING
+    end
     local id = "cosmic-" .. tostring(s.next_request)
     s.next_request = s.next_request + 1
     out[#out + 1] = encoded({ type = "control_request", request_id = id, request = { subtype = "interrupt" } })
