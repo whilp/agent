@@ -250,8 +250,11 @@ Select words to comment on them: a box opens where the selection
 ends. Enter keeps the comment for the next prompt (a chip in the line),
 and cmd-Enter sends it now, as for images. Markdown paints the words
 of the comments you have not sent yet; sent comments live only in the
-chat. Each one goes as a `[note /path start stop] words` line (byte
-offsets in the file, end not included), and the chat turns them into:
+chat. Each one goes as a `[note /path start stop "words"] comment`
+line (byte offsets in the file, end not included, and the words chosen
+as a JSON string). If the file changes before you send, the paint
+follows the words, and the chat finds them where they moved; words
+that are gone are named by bytes. The chat turns them into:
 
 ```text
 [comments on file /home/me/proj/notes.md (11 lines)]
@@ -260,8 +263,9 @@ offsets in the file, end not included), and the chat turns them into:
 
 ## comment on the chat itself
 
-Select words in a reply, or in one of your own prompts, and the same
-comment box opens where the selection ends. Enter keeps the comment as
+Select words in a reply, or in one of your own prompts, and a Comment
+button shows where the selection ends (so words selected to copy keep
+the keys); click it for the same comment box. Enter keeps the comment as
 a chip in the line ("reply" or "your prompt"); cmd-Enter sends it now.
 The words of comments you have not sent yet stay painted. Each goes as
 a `[quote reply|prompt "words"] comment` line (the words as a JSON
