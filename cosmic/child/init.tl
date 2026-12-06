@@ -2060,6 +2060,10 @@ local record PtyOptions
   rows?: integer
   --- Its width, set with `rows`.
   columns?: integer
+  --- False to start the terminal with no line discipline ([`Child.uncooked`]): keys reach the child at once and
+  --- nothing echoes, for a child that draws its own line but may not set its terminal (a sandbox refuses TCSETS).
+  --- Nil or true leaves the system's default, canonical with echo.
+  cooked?: boolean
 end
 
 local record Child
@@ -4012,6 +4016,29 @@ local class PtyHolder
   end
 end
 
+--- `state`, a terminal state from [`sys.tcgetattr`], with canonical input and echo off (ICANON, ECHO and ECHONL;
+--- ISIG stays, so Ctrl-C is still a signal): the same bytes where they were off, and nil where the state is not one
+--- of a system it knows the layout of (Linux's 60 bytes, macOS's 72). The state is opaque to Lua, so the local flags are read where
+--- each system's struct termios puts them.
+function Child.uncooked(state: string): string?
+  local at, width, lines, echo, echo_newline: integer, integer, integer, integer, integer
+  if #state == 60 then
+    -- Linux (musl and glibc): four 32-bit flags, then c_line and c_cc.
+    at, width, lines, echo, echo_newline = 13, 4, 0x2, 0x8, 0x40
+  elseif #state == 72 then
+    -- macOS: four 64-bit flags.
+    at, width, lines, echo, echo_newline = 25, 8, 0x100, 0x8, 0x10
+  else
+    return nil
+  end
+  local format = "<I" .. tostring(width)
+  local read = string.unpack(format, state, at)
+  if not (read is integer) then return nil end
+  local off = read & ~(lines | echo | echo_newline)
+  if off == read then return state end
+  return state:sub(1, at - 1) .. string.pack(format, off) .. state:sub(at + width)
+end
+
 --- Starts a program as [`Child.start`] does, with a pty of its own as the
 --- standard streams `pty.streams` names, and returns the child with the
 --- pty's master. This is the one start that gives a child under a
@@ -4066,6 +4093,15 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
     -- TODO: test this branch once the checked core has a fault point that
     -- makes TIOCSWINSZ fail on a fresh master, or a platform refuses it.
     if not sized then return nil, failure_of("child: pty size: " .. size_why) end
+  end
+  if pty.cooked == false then
+    local state, state_why = sys.tcgetattr(made.slave)
+    if state == nil then return nil, failure_of("child: pty mode: " .. state_why) end
+    local keys_at_once = Child.uncooked(state)
+    if keys_at_once ~= nil then
+      local set, set_why = sys.tcsetattr(made.slave, keys_at_once)
+      if not set then return nil, failure_of("child: pty mode: " .. tostring(set_why)) end
+    end
   end
   -- Darwin's start opens the slave by name to make it the controlling
   -- terminal, and its profile grants that path; Linux has no use for it.
