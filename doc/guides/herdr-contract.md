@@ -10,7 +10,8 @@ part, and the examples show one of each.
 
 The kit depends on this contract and nothing below it. The mod reads no
 file of cosmic's but the views and live files named here, runs no cosmic
-command but the four named here (`wait`, `attach`, `folder`, `shell`),
+command but the five named here (`wait`, `attach`, `folder`, `shell`,
+`doc`),
 and keeps no logic of its own about a conversation: what a chat is, how
 it is cut into entries, what its title or state is, and which functions
 the line offers are all cosmic's. The mod also uses herdr's own API
