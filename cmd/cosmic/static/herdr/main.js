@@ -62,6 +62,13 @@ const SKY_IN = 700;
 // The room left empty under the log's end: the bottom shade, and a line more, so the newest words come in clear of
 // the shade, just above the box (30% of the window was too much: Will).
 const END_ROOM = SHADE + 24;
+// The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
+// frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
+const LOG_TAIL = 60;
+// How near the log's top (px) a scroll draws the earlier entries.
+const NEAR_TOP = 200;
+// The most entries the log draws, however far back the person scrolls: past ~1000 a render outruns herdr's deadline.
+const MOST_DRAWN = 480;
 // Code: 14 px Plex Mono in a readonly editor sized to its lines, up to CODE_LINES (then it scrolls).
 const CODE_SIZE = 14;
 const CODE_LINE = 23; // the editor's line height at CODE_SIZE (measured)
@@ -196,6 +203,8 @@ export default class Cosmic extends View {
     this.copied = null; // the code view just copied, which says so for a moment
     this.overFold = null; // the run line under the pointer, whose start time and Copy show
     this.shown = {};
+    this.tail = LOG_TAIL; // how many of the shown chat's newest entries the log draws (grows on a scroll to its top)
+    this.grown = null; // the id of the entry that was first before the log drew more, to show it again
     this.note = this.dir ? "" : "this layout names no views folder: run cosmic agent herdr to install it";
     this.okNote = null; // a note that tells what was done (drawn dim), not what went wrong
     this.folders = {}; // space id -> the folder its new chats start in (/folder), kept beside the views
@@ -837,6 +846,16 @@ export default class Cosmic extends View {
     this.end = true;
     this.unseen = false;
     this.following = true;
+  }
+
+  // Near the log's top, draws LOG_TAIL more of the chat's earlier entries, if it has them.
+  drawEarlier(v, cx, asked) {
+    const all = v.entries ?? [];
+    if (this.grown !== null || all.length <= this.tail || this.tail >= MOST_DRAWN) return;
+    if (!asked && this.scroll.offset().y > NEAR_TOP) return;
+    this.grown = all[all.length - this.tail]?.id ?? null;
+    this.tail = Math.min(this.tail + LOG_TAIL, MOST_DRAWN);
+    cx.notify();
   }
 
   // Whether the log shows its end (within a line).
@@ -1617,12 +1636,21 @@ export default class Cosmic extends View {
   log(t, v, terminal, cx) {
     // [block, element]: hovering a block (a prompt, a reply) shows its own line of time and Copy, nothing else's.
     const rows = [];
-    if (v.earlier) rows.push([null, this.small(t, "Earlier entries not shown")]);
-    for (const e of v.entries ?? []) {
+    // Another chat starts again from its newest entries.
+    if (this.shown.terminal !== terminal) this.tail = LOG_TAIL;
+    const all = v.entries ?? [];
+    const from = Math.max(0, all.length - this.tail);
+    if (from > 0 && this.tail < MOST_DRAWN) {
+      rows.push([null, div().id("earlier").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.muted))
+        .on_click((_e, cx) => this.drawEarlier(v, cx, true))
+        .child(`Show ${from} earlier ${from === 1 ? "entry" : "entries"}`)]);
+    } else if (from > 0 || v.earlier) rows.push([null, this.small(t, "Earlier entries not shown")]);
+    for (const e of from > 0 ? all.slice(from) : all) {
       const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${e.id}` : null;
-      if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${e.id}`)]);
-      rows.push([block, this.entry(t, e, terminal)]);
-      if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`)]);
+      // Each row keyed by its entry, so rows keep their ids as earlier entries come in above them.
+      if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${e.id}`), `s:${e.id}`, e.id]);
+      rows.push([block, this.entry(t, e, terminal), `e:${e.id}`, e.id]);
+      if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`), `x:${e.id}`, e.id]);
     }
     const turn = null;
     // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
@@ -1634,7 +1662,7 @@ export default class Cosmic extends View {
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v, live);
     // Hovering a block shows its time and Copy line; leaving the log hides it.
-    const children = rows.map(([n, row], i) => this.measure().id(`row${i}`).child(row)
+    const children = rows.map(([n, row, key], i) => this.measure().id(key ? `row${key}` : `row${i}`).child(row)
       .on_hover((over, cx) => {
         if (over && this.hovered !== n) { this.hovered = n; cx.notify(); }
       }));
@@ -1650,6 +1678,12 @@ export default class Cosmic extends View {
         for (const wait of [120, 280]) { await cx.sleep(wait); this.scroll.scroll_to_item(mark); cx.notify(); }
       });
     }
+    if (this.grown !== null) {
+      // More rows came in above: the entry that was first shows again (at the log's foot), the new ones over it.
+      const first = rows.findIndex((row) => row[3] === this.grown);
+      this.grown = null;
+      if (first > 0) this.scroll.scroll_to_item(first);
+    }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       // Scrolling down to the end reads what the mark pointed at.
       // The person scrolling decides whether the log follows: it does again once they reach the end. The offset moves
@@ -1657,6 +1691,7 @@ export default class Cosmic extends View {
       .on_scroll_wheel((_e, cx) => cx.spawn(async (cx) => {
         await cx.sleep(30);
         this.following = this.atEnd();
+        this.drawEarlier(v, cx);
         if (this.following && this.unseen) { this.unseen = false; cx.notify(); }
       }))
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
