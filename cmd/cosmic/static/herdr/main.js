@@ -652,6 +652,12 @@ export default class Cosmic extends View {
           cx.notify();
           return;
         }
+        // Enter with the keys at the root does what it does in the line (an ask's first choice on an empty line).
+        if (!this.lineFocused && e.key === "enter" && this.mode === "chat") {
+          this.submit(cx);
+          cx.stop_propagation();
+          return;
+        }
         const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
         if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
@@ -942,7 +948,9 @@ export default class Cosmic extends View {
         .child(v_flex().rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
           .child(this.asked(t, v))
           .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
-            .child(div().flex_1().text_size(16).child(Input.new(this.line)))
+            // A click on the line is the line's: the root's own click handler would take the keys back.
+            .child(div().flex_1().text_size(16).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .child(Input.new(this.line)))
             .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v))))
         .child(v_flex().px(16).gap(2).child(facts).child(crumbs)));
   }
