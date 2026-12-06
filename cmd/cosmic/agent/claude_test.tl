@@ -2,6 +2,7 @@
 --- as cosmic answers Claude Code. The lines are the shapes Claude Code 2.1.337 wrote in print mode.
 
 local Claude = require("cmd.cosmic.agent.claude")
+local Herdr = require("cmd.cosmic.agent.herdr")
 local Json = require("cosmic.json")
 
 local ID <const> = "2f1c0e7a-0000-4000-8000-000000000000"
@@ -145,6 +146,24 @@ local function test_the_transcript_gives_the_conversation_back()
   }, "\n")
   local messages, ats = Claude.history(text)
   assert(#messages == 3 and #ats == 3, tostring(#messages))
+end
+
+local function test_a_long_chat_holds_only_the_newest_messages()
+  local s = Claude.new(ID)
+  local keep = Herdr.MOST_MESSAGES
+  local _ = Claude.typed(s, "fix the build", 1)
+  local _, _ = Claude.take(s, line({ type = "assistant", message = { id = "m1", role = "assistant", content = {
+    { type = "tool_use", id = "toolu_old", name = "Bash", input = { command = "ls" } } } } }))
+  s.asked["toolu_old"] = { answer = "allowed", at = 1 }
+  for i = 3, 2 * keep + 1 do
+    local _ = Claude.typed(s, "more " .. tostring(i), i)
+  end
+  assert(#s.messages == keep, tostring(#s.messages))
+  assert(s.dropped == keep + 1 and s.title == "fix the build" and s.asked["toolu_old"] == nil)
+  assert(s.ats[#s.ats] == 2 * keep + 1)
+  -- The view's ids still count from the chat's first message.
+  local e = Herdr.entries(s.messages, s.ats, s.asked, s.dropped)
+  assert((Json.object_of(e[#e]) or {})["id"] == tostring(2 * keep + 1))
 end
 
 local function test_claude_code_starts_in_print_mode_asking_cosmic()

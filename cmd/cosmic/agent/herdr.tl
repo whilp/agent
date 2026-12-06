@@ -51,6 +51,10 @@ local record Herdr
     messages: {Json.Value}
     --- When each message came, in seconds since 1970, by its place in `messages`; 0 where not known.
     ats?: {integer}
+    --- How many messages came before `messages` and were let go: the entries' ids count them.
+    dropped?: integer
+    --- The chat's title, where the caller keeps it (its first prompt may have been let go); else the first prompt's.
+    title?: string
     --- How the person answered each permission asked, by the tool call's id: {answer, said, at} ([`Herdr.entries`]).
     asked?: {string: Json.Value}
     --- The input tokens of the last request, cache reads and writes too: how full the context is.
@@ -525,7 +529,9 @@ end
 ---
 ---     local e = Herdr.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
-function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}): {Json.Value}, boolean
+function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer):
+  {Json.Value}, boolean
+  local offset = dropped or 0
   local out: mut {Json.Value} = {}
   local saids: mut {string: Json.Value} = {}
   local calls: mut {string: mut {string: Json.Value}} = {}
@@ -550,10 +556,10 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
     end
     if role == "user" and content is string then
       local text = said_by_person(content)
-      if text ~= nil then you(tostring(i), text) end
+      if text ~= nil then you(tostring(i + offset), text) end
     elseif role == "user" or role == "assistant" then
       for b, one in ipairs(Json.array_of(content) or {}) do
-        local id = tostring(i) .. "." .. tostring(b)
+        local id = tostring(i + offset) .. "." .. tostring(b)
         local block = Json.object_of(one) or {}
         local kind = block["type"]
         local text = Json.string_of(block["text"])
@@ -613,7 +619,7 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
       end
     end
   end
-  return Json.array(group_runs(out, ended, saids)), first > 1
+  return Json.array(group_runs(out, ended, saids)), first > 1 or offset > 0
 end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
@@ -622,18 +628,23 @@ end
 --- first prompt's first words (else `#<session>`, else "new"), `place` the last name of `cwd`, `share` the context's
 --- share of its target (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and
 --- `earlier` whether older entries are left out. `perf` ([`Herdr.open`]) goes in as given.
-function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): string
-  local name: string? = nil
-  for _, m in ipairs(v.messages) do
+--- A chat's title: the first words of its first prompt that make a name ([`Name.from_prompt`]), or nil.
+function Herdr.named(messages: {Json.Value}): string?
+  for _, m in ipairs(messages) do
     local message = Json.object_of(m)
     local content = if message ~= nil and message["role"] == "user" then message["content"] else nil end
     local first = Json.object_of((Json.array_of(content) or {})[1])
     local text = if content is string then content elseif first ~= nil then Json.string_of(first["text"]) else nil end
     if text ~= nil then
-      name = Name.from_prompt(text)
-      if name ~= nil then break end
+      local name = Name.from_prompt(text)
+      if name ~= nil then return name end
     end
   end
+  return nil
+end
+
+function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): string
+  local name = v.title or Herdr.named(v.messages)
   local session = v.session
   local title = name or (if session ~= nil then "#" .. tostring(session) else "new" end)
   local functions: mut {Json.Value} = {}
@@ -665,7 +676,7 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   end
   -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go,
   -- half of them at a time. Each text is cut at MOST_TEXT, so the newest entries always fit.
-  local entries, earlier = Herdr.entries(v.messages, v.ats, v.asked)
+  local entries, earlier = Herdr.entries(v.messages, v.ats, v.asked, v.dropped)
   local dropped = 0
   while true do
     local kept: mut {Json.Value} = {}

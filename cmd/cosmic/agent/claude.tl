@@ -75,6 +75,11 @@ local record Claude
     mut asked: mut {string: Json.Value}
     --- The records of `asked` not yet saved, as JSON lines {use, answer, said, at}.
     mut unsaved: mut {string}
+    --- How many of the oldest messages were let go: cosmic holds only the newest the view draws, as Claude Code
+    --- holds the conversation itself.
+    mut dropped: integer
+    --- The chat's title, kept before its first prompt is let go.
+    mut title?: string
   end
 
   --- What [`Claude.argv`] starts Claude Code with.
@@ -104,7 +109,8 @@ local MAX_LINE <const> = 16 * 1024 * 1024
 --- A new chat of Claude Code session `session`, with no messages.
 function Claude.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
-    state = "idle", context = 0, cost = 0, stopping = false, asked = {}, unsaved = {} }
+    state = "idle", context = 0, cost = 0, stopping = false, asked = {}, unsaved = {},
+    dropped = 0 }
 end
 
 --- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, and its
@@ -135,6 +141,36 @@ local function now_seconds(): integer
   return Clock.now_ns() // Clock.seconds(1)
 end
 
+--- Lets the oldest messages go once `s` holds twice what the view draws (Herdr.MOST_MESSAGES), down to that many;
+--- the title and the count of messages let go stay, and so do the answers to asks of the messages kept.
+function Claude.trim(s: State)
+  local keep = Herdr.MOST_MESSAGES
+  if #s.messages <= 2 * keep then return end
+  if s.title == nil then s.title = Herdr.named(s.messages) end
+  local gone = #s.messages - keep
+  local uses: mut {string: boolean} = {}
+  for i = 1, gone do
+    for _, one in ipairs(Json.array_of((Json.object_of(s.messages[i]) or {})["content"]) or {}) do
+      local block = Json.object_of(one) or {}
+      local use = Json.string_of(block["id"])
+      if block["type"] == "tool_use" and use ~= nil then uses[use] = true end
+    end
+  end
+  local messages: mut {Json.Value} = {}
+  local ats: mut {integer} = {}
+  for i, m in ipairs(s.messages) do
+    if i > gone then
+      messages[#messages + 1] = m
+      ats[#ats + 1] = s.ats[i] or 0
+    end
+  end
+  s.messages, s.ats = messages, ats
+  s.dropped = s.dropped + gone
+  for use in pairs(uses) do
+    s.asked[use] = nil
+  end
+end
+
 --- Adds `message` to the conversation, at `at`. Claude Code writes each block of a reply as a message of its own with
 --- the reply's id: a block of the reply the conversation ends with joins it.
 local function add(s: State, message: {string: Json.Value}, at: integer)
@@ -160,6 +196,7 @@ local function add(s: State, message: {string: Json.Value}, at: integer)
   end
   s.messages[#s.messages + 1] = kept
   s.ats[#s.ats + 1] = at
+  Claude.trim(s)
 end
 
 --- The answer to Claude Code's control request `id`: `response` where given, else an error saying `why`.
@@ -400,6 +437,7 @@ function Claude.typed(s: State, line: string, at?: integer): {string}
   local when = at or now_seconds()
   s.messages[#s.messages + 1] = { role = "user", content = line }
   s.ats[#s.ats + 1] = when
+  Claude.trim(s)
   s.state = "working"
   s.error = nil
   s.note = nil
@@ -436,8 +474,9 @@ function Claude.ask_view(s: State): Json.Value?
 end
 
 --- The conversation of a Claude Code transcript (its session JSONL): its prompts and replies in order, a reply's blocks
---- joined, a subagent's left out, and when each came.
-function Claude.history(text: string): {Json.Value}, {integer}
+--- joined, a subagent's left out, and when each came; the newest only ([`Claude.trim`]), with how many older ones were
+--- let go and the chat's title.
+function Claude.history(text: string): {Json.Value}, {integer}, integer, string?
   local s = Claude.new("")
   for line in text:gmatch("[^\n]+") do
     local o = Json.object_of((Json.decode(line)))
@@ -447,7 +486,7 @@ function Claude.history(text: string): {Json.Value}, {integer}
       if message ~= nil then add(s, message, 0) end
     end
   end
-  return s.messages, s.ats
+  return s.messages, s.ats, s.dropped, s.title
 end
 
 --- Where Claude Code keeps session `id`'s transcript: under its config directory (CLAUDE_CONFIG_DIR, else
@@ -517,11 +556,12 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
     local path = Claude.transcript(r.io.env, here, id)
     local text = if path ~= nil then (Fs.read(path)) else nil end
     if text ~= nil then
-      local messages, ats = Claude.history(text)
+      local messages, ats, dropped, title = Claude.history(text)
       for i, m in ipairs(messages) do
         s.messages[#s.messages + 1] = m
         s.ats[#s.ats + 1] = ats[i] or 0
       end
+      s.dropped, s.title = dropped, title
     end
   end
   local program = tool_program()
@@ -560,7 +600,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
     local state = if s.state == "blocked" then "working" else s.state end
     v.show({ terminal = v.terminal, cwd = here, model = s.model, effort = got.values["--effort"], state = state,
       error = s.error or s.note, live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages,
-      ats = s.ats, asked = s.asked, context = s.context, target = target, agent = "claude", ask = Claude.ask_view(s),
+      ats = s.ats, asked = s.asked, dropped = s.dropped, title = s.title, context = s.context, target = target, agent = "claude", ask = Claude.ask_view(s),
       program = program }, now)
   end
   local reported = ""
