@@ -110,6 +110,12 @@ export default class Cosmic extends View {
     this.line = InputState.new({ placeholder: "Message cosmic, or / for functions" });
     this.line.on("change", (_e, cx) => { this.typed = this.line.value(); cx.notify(); });
     this.line.on("submit", (_e, cx) => this.submit(cx));
+    // Typing anywhere in the pane types in the line: a click elsewhere leaves the keys with the root, which hands
+    // the first printable key to the line.
+    this.lineFocused = false;
+    this.line.on("focus", () => { this.lineFocused = true; });
+    this.line.on("blur", () => { this.lineFocused = false; });
+    this.handle = cx.focus_handle();
     if (checking()) return;
     cx.spawn(async (cx) => this.follow(cx));
     // herdr's palette and picker keys, in the cosmic layout (keys.json "layout:cosmic"), open the line instead.
@@ -635,7 +641,17 @@ export default class Cosmic extends View {
         const w = size.width / zoom, h = size.height / zoom;
         if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; cx.notify(); }
       })
+      .track_focus(this.handle)
+      .on_mouse_down("left", () => { if (!this.lineFocused) this.handle.focus(); })
       .on_key_down((e, cx) => {
+        const m = e.modifiers ?? {};
+        if (!this.lineFocused && e.key.length === 1 && !m.control && !m.platform && !m.alt) {
+          this.setLine(this.typed + (e.key_char ?? e.key));
+          this.line.focus();
+          cx.stop_propagation();
+          cx.notify();
+          return;
+        }
         const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
         if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
