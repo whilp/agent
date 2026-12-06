@@ -16,7 +16,7 @@
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { shared, window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
-  commands, settings, terminals, setAgentOrder, exec, themes, knownAgents } from "herdr";
+  commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles } from "herdr";
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
@@ -119,6 +119,7 @@ export default class Cosmic extends View {
     this.shown = {};
     this.note = "";
     this.typed = "";
+    this.files = []; // the paths the next prompt attaches (the + glyph, a drop), shown as chips in the line
     this.pick = 0; // the row Enter and Tab take
     this.mode = "chat"; // what the log shows: the chat, the tabs of the shown space ("tabs"), or the spaces
     this.at = 0; // the list row Enter opens
@@ -227,6 +228,12 @@ export default class Cosmic extends View {
   // The room at each side of the column, px: in a narrow window, enough for the input box's 17 px hang and a gap.
   side() {
     return this.narrow() ? 30 : 24;
+  }
+
+  // How far the input box hangs out left of the column, so what is typed starts where the replies do: its border and
+  // padding, and the + glyph with its gap where the window leaves room for it (else the text moves right of it).
+  hang() {
+    return this.size.w >= MEASURE + 2 * (RING + 32) ? 1 + 6 + RING + 8 : 17;
   }
 
   // The transcript column's left and right edges, px.
@@ -447,14 +454,65 @@ export default class Cosmic extends View {
     if (!terminal) return this.start(text, cx);
     // A chat that asks (bridge mode) reports blocked, which hc send refuses to type into lest it answer a dialog on
     // the screen; a cosmic chat has no screen dialog, and what is typed is its answer.
-    const r = await hc(["send", "--force", terminal, text]);
+    const sent = this.attached(terminal, text);
+    if (sent === null) return cx.notify();
+    const r = await hc(["send", "--force", terminal, sent]);
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
+    if (r.code === 0 && sent !== text) this.files = [];
     cx.notify();
+  }
+
+  // `text` with the files to attach as `[attach /path]` lines before it: cosmic reads each where the chat runs
+  // (Attach.expand), so only paths go, never bytes. Null, with a note, where the chat cannot read them: the picker and
+  // a drop give this machine's paths, and a chat on another machine reads its own.
+  attached(terminal, text) {
+    // A function (an ask's /allow) takes no files: they wait for the next prompt.
+    if (this.files.length === 0 || text.startsWith("/")) return text;
+    if (terminal ? machineOf(terminal) : spaces().find((sp) => sp.active)?.machine) {
+      this.note = "files attach only to chats on this machine";
+      return null;
+    }
+    return this.files.map((p) => `[attach ${p}]\n`).join("") + text;
+  }
+
+  // Adds `paths` (absolute, from the picker or a drop) to the files the next prompt attaches. cosmic copies each
+  // first (`cosmic agent herdr attach`) into its data folder, where a chat held in its sandbox can read it; a file
+  // it could not copy keeps its own path, and the chat says why it cannot read it.
+  attach(paths, cx) {
+    const given = (paths ?? []).filter((p) => typeof p === "string" && p.startsWith("/") && !p.includes("\n"));
+    if (given.length === 0) return;
+    this.line.focus();
+    cx.spawn(async (cx) => {
+      let copies = given;
+      try {
+        const r = await exec(this.argv[0], ["agent", "herdr", "attach", ...given]);
+        const got = r.code === 0 ? JSON.parse(r.stdout).paths : null;
+        if (Array.isArray(got) && got.length === given.length) copies = got;
+        else this.note = (r.stderr || "cosmic could not copy the files").trim().split("\n").pop();
+      } catch (e) {
+        this.note = `cosmic could not copy the files: ${e}`;
+      }
+      for (const p of copies) if (!this.files.includes(p)) this.files.push(p);
+      cx.notify();
+    });
+  }
+
+  // The + glyph: herdr's file picker, several at once.
+  pickFiles(cx) {
+    cx.spawn(async (cx) => {
+      const got = await pickFiles({ prompt: "Attach to the prompt", multiple: true }).catch(() => null);
+      if (got) this.attach(got, cx);
+    });
   }
 
   // A new chat in a tab of the space shown, or in a space of its own where none is open.
   // `argv`, where a function gives one (/claude), starts another program than the layout's.
   start(task, cx, argv) {
+    if (this.files.length > 0) {
+      task = this.attached(null, task ?? "");
+      if (task === null) return cx.notify();
+      this.files = [];
+    }
     let using = argv ?? this.argv;
     // On another machine the tool is the one its PATH finds, not this machine's path to it.
     if (spaces().find((sp) => sp.active)?.machine && using[0]?.includes("/")) using = ["cosmic", ...using.slice(1)];
@@ -485,7 +543,11 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => this.send(asking.choices[0].call, cx));
       return;
     }
-    if (!text.trim()) return;
+    if (!text.trim() && this.files.length === 0) return;
+    if (!text.trim()) {
+      cx.spawn(async (cx) => this.send("", cx));
+      return;
+    }
     // Enter on a row the line names only in part takes that row, as a click does.
     const rows = this.rows(this.views[this.target()] ?? null);
     const row = rows[this.pick];
@@ -796,6 +858,8 @@ export default class Cosmic extends View {
         if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; cx.notify(); }
       })
       .track_focus(this.handle)
+      // Files dropped anywhere on the window are attached to the next prompt.
+      .on_drop((e, cx) => this.attach(e.paths, cx))
       .on_mouse_down("left", () => { if (!this.lineFocused) this.handle.focus(); })
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
@@ -813,7 +877,10 @@ export default class Cosmic extends View {
           return;
         }
         const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
-        if (e.key === "escape" && rows.length > 0) {
+        if (e.key === "backspace" && !this.typed && this.files.length > 0 && this.mode === "chat") {
+          // Backspace on an empty line takes back the last file, as it would a character.
+          this.files.pop();
+        } else if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
         } else if (e.key === "escape" && list) {
           if (this.typed) this.setLine("");
@@ -979,6 +1046,8 @@ export default class Cosmic extends View {
     // start where the replies, the line and the lines under it do.
     if (e.kind === "you") return div().ml(-16).pl(14).border_l(2).border_color(t.input)
       .when(!!e.asked, (el) => el.child(div().pb(4).text_size(12).text_color(t.dim).truncate().child(`OK? ${e.asked}`)))
+      .when((e.files ?? []).length > 0, (el) => el.child(this.chips(t, e.files, false, key)
+        .when((e.parts ?? []).length > 0, (c) => c.pb(8))))
       .child(this.parts(t, e, key));
     if (e.kind === "said") return this.parts(t, e, key);
     if (e.kind === "runs") return this.runs(t, e, terminal);
@@ -1113,9 +1182,11 @@ export default class Cosmic extends View {
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
         // The box hangs out by its border and padding, so what is typed starts where the replies do.
-        .child(v_flex().ml(-17).rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
+        .child(v_flex().ml(-this.hang()).rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
           .child(this.asked(t, v))
-          .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
+          .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
+          .child(h_flex().pl(6).pr(6).py(6).gap(8).items_center()
+            .child(this.plus(t))
             // A click on the line is the line's: the root's own click handler would take the keys back.
             .child(div().flex_1().text_size(16).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .child(Input.new(this.line)))
@@ -1139,7 +1210,7 @@ export default class Cosmic extends View {
     // As wide as the input box, hung out as the box is: its dot sits in the margin, so its title starts at the
     // same left edge as the rest; it takes no more height than the line it stands for, so nothing moves.
     const dot = { error: t.blocked, warning: t.working, success: t.done, info: t.accent }[n.level] ?? t.accent;
-    return h_flex().id("toast").ml(-17).h(FOOT_LINE + 6).my(-3).pl(6).pr(10).gap(5).items_center().text_size(12)
+    return h_flex().id("toast").ml(-this.hang()).h(FOOT_LINE + 6).my(-3).pl(6).pr(10).gap(5).items_center().text_size(12)
       .cursor_pointer().min_w(0).hover((s) => s.opacity(0.8))
       .on_click(() => {
         if (n.action?.name) run(n.action.name, n.action.args ?? {});
@@ -1159,7 +1230,7 @@ export default class Cosmic extends View {
     const code = (ask.code?.text ?? "").split("\n");
     const shown = code.slice(0, ASK_LINES).join("\n") + (code.length > ASK_LINES ? "\n…" : "");
     const more = ask.waiting > 1 ? `${ask.waiting - 1} more waiting` : "";
-    return v_flex().px(16).pt(10).pb(8).gap(8).border_b(1).border_color(t.input)
+    return v_flex().pl(this.hang() - 1).pr(16).pt(10).pb(8).gap(8).border_b(1).border_color(t.input)
       .child(h_flex().gap(8).items_center().text_size(14)
         .child(div().flex_none().text_color(t.blocked).child("OK?"))
         .child(div().flex_none().text_color(t.dim).child(ask.tool ?? ""))
@@ -1178,6 +1249,42 @@ export default class Cosmic extends View {
       .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(i === 0 ? `${c.call} (Enter)` : c.call)
       .on_click((_e, cx) => cx.spawn(async (cx) => this.send(c.call, cx)))
       .child(c.label)));
+  }
+
+  // The + glyph, left in the line's box: a ring as the send ring's, with a plus, that opens the file picker.
+  plus(t) {
+    const c = RING / 2;
+    const r = c - STROKE;
+    const circle = PathBuilder.stroke(STROKE).move_to(c, STROKE).arc_to(r, r, 0, false, true, c, RING - STROKE)
+      .arc_to(r, r, 0, false, true, c, STROKE).build();
+    const glyph = PathBuilder.stroke(1.5).move_to(c - 5, c).line_to(c + 5, c).move_to(c, c - 5).line_to(c, c + 5).build();
+    return div().id("attach").relative().size(RING).flex_none().cursor_pointer()
+      .tooltip("attach files (or drop them here)")
+      .on_hover((over, cx) => { this.overPlus = over; cx.notify(); })
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => this.pickFiles(cx))
+      .child(layer(circle, t.input))
+      .child(layer(glyph, this.overPlus ? t.foreground : t.muted));
+  }
+
+  // Files as chips: each its name and size; in the line (`removable`) with a × that takes it back, in the log with
+  // its path on hover and, where cosmic did not take it, why. `files` are paths (the line) or the view's files.
+  chips(t, files, removable, key = "line") {
+    if (!files || files.length === 0) return div();
+    return h_flex().flex_wrap().gap(6).children(files.map((f, i) => {
+      const file = typeof f === "string" ? { name: f.split("/").filter(Boolean).pop() ?? f, path: f } : f;
+      const about = [file.size, file.why].filter(Boolean).join(", ");
+      return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(8).border(1)
+        .border_color(file.why ? t.blocked : t.input).text_size(14).max_w(280)
+        .tooltip(about ? `${file.path} (${about})` : file.path)
+        .child(div().min_w(0).truncate().child(file.name))
+        .when(!!file.size, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(file.size)))
+        .when(removable, (el) => el.child(div().id(`unfile-${i}`).flex_none().text_color(t.dim).cursor_pointer()
+          .hover((s) => s.text_color(t.foreground))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { this.files.splice(i, 1); cx.notify(); })
+          .child("×")));
+    }));
   }
 
   // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns

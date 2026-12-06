@@ -115,6 +115,44 @@ The line takes prompts, cosmic's functions and herdr's commands:
   at `/rename ` and close tab at `/close`. On macOS the same keys with
   Cmd do the same.
 
+## attach files
+
+The + at the left of the input box opens the system's file picker; pick
+one file or several. Files dropped anywhere on the window attach too.
+Each shows as a chip in the box, with its size; its × (or Backspace on
+an empty line) takes it back. The next prompt carries them, and a prompt
+of files alone is sent as it is. A function (`/allow`) leaves them for
+the next prompt.
+
+The mod sends only paths, never bytes. It first runs `cosmic agent
+herdr attach`, which copies each file into
+`<data>/agent/herdr-files/` (copies go after 7 days): a chat runs held
+in a sandbox that reaches its data folder but not your files. The copies'
+paths go as `[attach /path]` lines before the prompt, and the chat reads
+each file, in a cosmic chat and in bridge mode alike:
+
+- An image (PNG, JPEG, GIF or WebP, at most 3.75 MiB) goes to the model
+  as an image. A model that takes no images refuses it, and the chat
+  says so.
+- A text file of at most 256 KB goes in the prompt, with its path.
+- Any other file (a larger text, a PDF, a binary) is named with its
+  path and size, so the model can read it itself where its tools reach.
+
+The prompt keeps one line for each file, such as `[attached image
+/home/me/shot.png (PNG, 120 KB)]`. The log draws those lines as chips
+above your words, never the file's bytes; hover over a chip for its
+path, and a file the chat could not take has a border in the theme's warning color and says why.
+
+herdr gives a mod no image from the clipboard, so a pasted screenshot
+does not attach: save it as a file, and pick or drop it. A path typed in
+the line is only words; the + and a drop are the ways to attach.
+
+Files attach only to chats on this machine. The picker and a drop give
+this machine's paths, and a chat on another machine reads that
+machine's files, so the mod says "files attach only to chats on this
+machine" and keeps the chips. Copy the file there and name its path in
+the prompt instead.
+
 ## read a chat
 
 - Your prompts have a rule on their left. A turn's time shows when you
@@ -212,7 +250,7 @@ cosmic agent chat ──OSC 7501──▶ herdr-core: working, idle, error
                   ──writes────▶ <data>/agent/herdr/<terminal>.json (the view)
                   ──writes────▶ <data>/agent/herdr/<terminal>.live.json (words streaming in)
 mod ──watches, reads──▶ those files, draws them
-mod ──hc send──▶ the chat's terminal (the line's prompts)
+mod ──hc send──▶ the chat's terminal (the line's prompts, files as [attach /path] lines)
 
 held chat (Linux sandbox) ──lines──▶ <data>/agent/herdr-reports/<terminal>.{lines,calls}
 outer process ──reads──▶ them: signs the OSC reports, runs hc for the calls
@@ -255,7 +293,7 @@ outer process ──reads──▶ them: signs the OSC reports, runs hc for the 
 A chat in herdr knows it: its prompt names its terminal and the calls its
 runs reach herdr with.
 
-- `Host.terminals()` lists the terminals, and `Host.terminal_read(t, lines)`
+- [`Host.terminals()`] lists the terminals, and `Host.terminal_read(t, lines)`
   reads one's screen.
 - `Host.terminal_start(task, name)` starts a helper: a cosmic chat in a
   terminal of its own, a child of this one, with the parent's model. The
@@ -306,3 +344,5 @@ every 10 seconds, so the lag from write to screen can be read.
   it is yours. Delete it and run `cosmic agent herdr`.
 - **The mod shows an error.** `herdr-app check ~/.config/herdr-app/mods/cosmic`
   checks it, and the mod's `console.log` goes to herdr-app's log.
+
+[`Host.terminals()`]: ../../cosmic/agent/host.tl
