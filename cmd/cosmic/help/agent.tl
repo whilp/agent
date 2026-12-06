@@ -54,6 +54,11 @@
 --- - `herdr attach PATH...` copies files into `<data>/agent/herdr-files/`,
 ---   where a chat held in its sandbox can read them, and prints their new
 ---   paths as JSON: the mod runs it for the files a prompt attaches.
+--- - `herdr attach --to box/t3 PATH...` also sends the copies to the
+---   chat's machine (`hc put`), where cosmic stages them, and prints the
+---   paths there. `herdr fetch --on box PATH` copies an image from that
+---   machine to this one, where herdr draws it: the mod runs it for the
+---   chips of a chat on another machine.
 --- - `herdr doc PATH` prints the text file at PATH as JSON, with its kind
 ---   (Markdown, code and its language, or text) and when it changed: the
 ---   mod runs it to open a file's chip in its reader.
@@ -354,6 +359,8 @@ local command: Flags.Command = {
         "wait prints the views that changed, for the mod on another machine",
       usage = "[wait [--since ms] [--timeout s]]",
       spec = { ["--since"] = { value = "ms", about = "wait: name the views changed at or after this time (the last wait's now)" },
+        ["--to"] = { value = "chat", about = "attach: the chat the files go to; on another machine (box/t3), they are sent there" },
+        ["--on"] = { value = "machine", about = "fetch: the machine the image is on" },
         ["--timeout"] = { value = "s", about = "wait: return after this many seconds with nothing changed (default 50)" } } },
     bridge = bridge,
     new = { about = "a new chat as the defaults say (cosmic agent default): cosmic's chat or bridge mode; words given are the first prompt",

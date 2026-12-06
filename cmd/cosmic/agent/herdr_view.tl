@@ -597,7 +597,9 @@ function HerdrView.doc(path: string, text: string?, why: string, mtime: integer)
   return out
 end
 
-function HerdrView.attached(copies: {string}, read: Attach.Read): {string: Json.Value}
+--- `lines`, where given, are what the prompt's `[attach]` lines name in place of the copies: the copies made on the
+--- chat's machine, where it is another ([`HerdrView.input`]); the chips stay this machine's copies, which it draws.
+function HerdrView.attached(copies: {string}, read: Attach.Read, lines?: {string}): {string: Json.Value}
   local files: mut {Json.Value} = {}
   for _, copy in ipairs(copies) do
     local head, _ = read(copy, 256 * 1024)
@@ -610,7 +612,24 @@ function HerdrView.attached(copies: {string}, read: Attach.Read): {string: Json.
     end
     files[#files + 1] = one
   end
-  return { paths = Json.array(copies), files = Json.array(files) }
+  return { paths = Json.array(lines or copies), files = Json.array(files) }
+end
+
+--- What `cosmic agent herdr fetch --on MACHINE PATH` prints: where herdr finds a copy here of the image at `path` on
+--- that machine (`copy`, read with `read`), as a chip of a chat there draws it: {path, asset, width, height}; else
+--- {path, error}.
+---
+---     local got = HerdrView.fetched("/w/a.png", nil, function(_p: string, _m: integer): string?, string return nil, "" end, "gone")
+---     assert(got["error"] == "gone" and got["path"] == "/w/a.png")
+function HerdrView.fetched(path: string, copy: string?, read: Attach.Read, why?: string): {string: Json.Value}
+  if copy == nil then return { path = path, error = why or "no copy" } end
+  local head, _ = read(copy, 256 * 1024)
+  local w, h = Attach.dimensions(head or "")
+  local asset = Attach.asset(copy)
+  if w == nil or h == nil or asset == nil then
+    return { path = path, error = "not an image cosmic can show" }
+  end
+  return { path = path, asset = asset, width = w, height = h }
 end
 
 --- What a chat reads of a prompt the mod types (doc/guides/herdr-contract.md, "what the mod types"): {attach = the

@@ -181,8 +181,10 @@ const PIN = 20;
 const NOTE_W = 280;
 // Comments on images as the prompt's lines (doc/guides/herdr.md, comments): cosmic tells the model where each
 // points and gives it the image (Attach.expand). One line each: its words end at the line's end.
+// A file's path as the chat reads it: an attached file's copy on the chat's machine (`line`), else its own.
+const sentPath = (file) => file.line ?? file.path;
 const pointLines = (points) => points.map((pt) => pt.kind === "chat" ? `[quote ${pt.who} ${JSON.stringify(pt.quote)}] ${pt.text}\n`
-  : pt.kind === "text" ? `[note ${pt.file.path} ${pt.start} ${pt.stop}] ${pt.text}\n` : `[point ${pt.file.path} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
+  : pt.kind === "text" ? `[note ${sentPath(pt.file)} ${pt.start} ${pt.stop}] ${pt.text}\n` : `[point ${sentPath(pt.file)} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
 // What a comment on the chat's own words names: whose words they are.
 const whose = (who) => who === "prompt" ? "your prompt" : "reply";
 // The UTF-8 bytes of `s`: cosmic counts a text comment's place in bytes, a selection comes in UTF-16 units.
@@ -240,6 +242,8 @@ export default class Cosmic extends View {
       try { this.folders = text ? JSON.parse(text) : {}; } catch (_e) { this.folders = {}; }
     }).catch(() => {});
     this.typed = "";
+    this.fetched = {}; // machine:path -> where herdr finds a copy here of an image of a chat there; null while asked, "" for none
+    this.toFetch = new Set(); // machine:path of the images to fetch at the next draw
     this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
     this.popped = null; // the image shown over the chat (a chip clicked): {path, width, height}
     this.zoom = null; // how the popped image shows: {path, z, ox, oy}, z its scale, ox/oy its corner in the view
@@ -716,6 +720,34 @@ export default class Cosmic extends View {
     return on ? baseName(p) : p;
   }
 
+  // Where image() finds the picture of `file`, an image of the chat on screen: the view's asset, for a chat on this
+  // machine; for one on another, a copy here that cosmic fetches once (`cosmic agent herdr fetch`), null till then.
+  asset(file) {
+    const on = machineOf(this.target() ?? "");
+    if (!on || !file?.path) return file?.asset ?? null;
+    const key = `${on}:${file.path}`;
+    if (this.fetched[key] === undefined) { this.fetched[key] = null; this.toFetch.add(key); }
+    return this.fetched[key] || null;
+  }
+
+  // Fetches the images asset() asked for (a draw cannot wait for them), and draws again as each comes.
+  fetchAssets(cx) {
+    for (const key of this.toFetch) {
+      this.toFetch.delete(key);
+      const on = key.slice(0, key.indexOf(":"));
+      const path = key.slice(on.length + 1);
+      cx.spawn(async (cx) => {
+        try {
+          const r = await exec(this.program(null), ["agent", "herdr", "fetch", "--on", on, path], { timeout: 80000 });
+          this.fetched[key] = JSON.parse(r.stdout || "{}").asset ?? "";
+        } catch (_e) {
+          this.fetched[key] = "";
+        }
+        cx.notify();
+      });
+    }
+  }
+
   // The chats cosmic writes views of, in herdr's agent order.
   chats() {
     return agents().filter((a) => this.mine(a));
@@ -782,31 +814,38 @@ export default class Cosmic extends View {
   attached(terminal, text) {
     // A function (an ask's /allow) takes no files: they wait for the next prompt.
     if ((this.files.length === 0 && this.points.length === 0) || text.startsWith("/")) return text;
-    if (terminal ? machineOf(terminal) : spaces().find((sp) => sp.active)?.machine) {
-      this.note = "files attach only to chats on this machine";
+    // Files go to the chat they were attached for (cosmic sent them to its machine); another chat on another
+    // machine cannot read them.
+    if (this.files.length > 0 && this.filesFor !== terminal && (machineOf(this.filesFor ?? "") || machineOf(terminal ?? ""))) {
+      this.note = "these files were attached for another chat: take them off and attach them again";
       return null;
     }
-    return this.files.map((f) => `[attach ${f.path}]\n`).join("") + pointLines(this.points) + text;
+    return this.files.map((f) => `[attach ${sentPath(f)}]\n`).join("") + pointLines(this.points) + text;
   }
 
-  // Adds `paths` (absolute, from the picker or a drop) to the files the next prompt attaches. cosmic copies each
-  // first (`cosmic agent herdr attach`) into its data folder, where a chat held in its sandbox can read it; a file
-  // it could not copy keeps its own path, and the chat says why it cannot read it.
+  // Adds `paths` (absolute, from the picker or a drop) to the files the next prompt attaches, for the chat on
+  // screen. cosmic copies each first (`cosmic agent herdr attach --to`) where that chat can read it: into its data
+  // folder, held in its sandbox or not, and on its machine where that is another. The chips are this machine's
+  // copies; the prompt names each as `paths` gives it (`line`). A file it could not copy for a chat here keeps its
+  // own path, and the chat says why it cannot read it.
   attach(paths, cx) {
     const given = (paths ?? []).filter((p) => typeof p === "string" && p.startsWith("/") && !p.includes("\n"));
     if (given.length === 0) return;
+    const to = this.mode === "chat" ? this.target() : null;
+    if (this.files.length > 0 && this.filesFor !== to) { this.note = "the files attached are another chat's: send or take them off first"; return cx.notify(); }
     this.line.focus();
     cx.spawn(async (cx) => {
-      let copies = given.map((path) => ({ path }));
+      let copies = machineOf(to ?? "") ? [] : given.map((path) => ({ path }));
       try {
-        const r = await exec(this.program(null), ["agent", "herdr", "attach", ...given]);
+        const r = await exec(this.program(null), ["agent", "herdr", "attach", ...(to ? ["--to", to] : []), ...given]);
         const out = r.code === 0 ? JSON.parse(r.stdout) : null;
         const got = out?.files ?? out?.paths?.map((path) => ({ path }));
-        if (Array.isArray(got) && got.length === given.length) copies = got;
+        if (Array.isArray(got) && got.length === given.length) copies = got.map((f, i) => ({ ...f, line: out.paths?.[i] ?? f.path }));
         else this.note = (r.stderr || "cosmic could not copy the files").trim().split("\n").pop();
       } catch (e) {
         this.note = `cosmic could not copy the files: ${e}`;
       }
+      if (copies.length > 0) this.filesFor = to;
       for (const f of copies) if (!this.files.some((had) => had.path === f.path)) this.files.push(f);
       cx.notify();
     });
@@ -878,6 +917,11 @@ export default class Cosmic extends View {
 
   start(task, cx, argv, closing) {
     if (this.files.length > 0) {
+      // A new chat on another machine has no address yet to send the files to: they go with a prompt to it later.
+      if (spaces().find((sp) => sp.active)?.machine) {
+        this.note = "files go to a chat on another machine once it has started: send them with its next prompt";
+        return cx.notify();
+      }
       task = this.attached(null, task ?? "");
       if (task === null) return cx.notify();
       this.files = [];
@@ -1588,7 +1632,8 @@ export default class Cosmic extends View {
 
   render(cx) {
     frame = {};
-    try { return this.drawn(cx); } finally { frame = null; }
+    // The images the draw asked for go after it ([`asset`]).
+    try { return this.drawn(cx); } finally { frame = null; this.fetchAssets(cx); }
   }
 
   drawn(cx) {
@@ -2316,14 +2361,16 @@ export default class Cosmic extends View {
       const name = file.name ?? String(file.path).split("/").filter(Boolean).pop() ?? file.path;
       const about = [file.size, file.why].filter(Boolean).join(", ");
       // An image cosmic copied pops out over the chat on a click ([`pop`]).
-      const opens = (file.kind === "image" && file.width > 0 && file.height > 0 && !!file.asset) || (file.kind === "text" && !file.why);
+      // The line's files are this machine's copies; the log's are the chat's, fetched here where it is on another.
+      const asset = removable ? file.asset : this.asset(file);
+      const opens = (file.kind === "image" && file.width > 0 && file.height > 0 && !!asset) || (file.kind === "text" && !file.why);
       const popped = this.popped?.path === file.path;
       return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(RADIUS).border(1)
         .border_color(file.why ? t.blocked : popped ? t.accent : t.input).text_size(14).max_w(280)
         .tooltip(about ? `${file.path} (${about})` : file.path)
         .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { this.showFile(popped ? null : file, cx); }))
+          .on_click((_e, cx) => { this.showFile(popped ? null : { ...file, asset }, cx); }))
         .child(div().min_w(0).truncate().child(name))
         .when(!!file.size, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(file.size)))
         .when(removable, (el) => el.child(div().id(`unfile-${i}`).flex_none().text_color(t.dim).cursor_pointer()
@@ -2616,7 +2663,6 @@ export default class Cosmic extends View {
   sendPoints(points, cx) {
     const terminal = this.target();
     if (!terminal) { this.note = "open a chat first"; return cx.notify(); }
-    if (machineOf(terminal)) { this.note = "comments go only to chats on this machine"; return cx.notify(); }
     this.popped = null;
     this.line.focus();
     this.toEnd();
@@ -2634,7 +2680,8 @@ export default class Cosmic extends View {
   // A sent prompt's comments, as chips: a click pops out the image with that prompt's pins on it.
   sentPoints(t, points, key) {
     return h_flex().flex_wrap().gap(6).children(points.map((pt, i) => {
-      const opens = pt.kind === "text" || (!!pt.asset && pt.width > 0 && pt.height > 0);
+      const asset = this.asset(pt);
+      const opens = pt.kind === "text" || (!!asset && pt.width > 0 && pt.height > 0);
       const where = pt.kind === "chat" ? `${whose(pt.who)}, on "${pt.quote}"` : pt.kind === "text" ? `${pt.name} line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}, on "${pt.quote}"`
         : `${pt.name} at ${pt.x}, ${pt.y}`;
       return h_flex().id(`sent-${key}-${i}`).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
@@ -2643,7 +2690,7 @@ export default class Cosmic extends View {
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             if (pt.kind === "text") return this.showFile({ path: pt.path, name: pt.name, kind: "text" }, cx);
-            this.popped = { path: pt.path, name: pt.name, kind: "image", width: pt.width, height: pt.height, asset: pt.asset,
+            this.popped = { path: pt.path, name: pt.name, kind: "image", width: pt.width, height: pt.height, asset,
               pins: points.filter((o) => o.path === pt.path) };
             this.zoom = null;
             cx.notify();

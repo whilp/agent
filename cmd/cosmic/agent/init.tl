@@ -105,6 +105,7 @@ local Assets = require("cosmic.web.assets")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Login = require("cmd.cosmic.agent.login")
 local Held = require("cmd.cosmic.agent.held")
@@ -230,11 +231,18 @@ local function herdr_wait(r: Run, got: Flags.Parsed): integer
   end
 end
 
---- `cosmic agent herdr attach PATH...`: for the mod's + glyph and drops. Copies the files into
+--- The machine of chat address `to` (`box/t3`), nil where it is this one's (`t3`).
+local function machine_of(to?: string): string?
+  if to == nil then return nil end
+  return to:match("^(.+)/[^/]+$")
+end
+
+--- `cosmic agent herdr attach [--to CHAT] PATH...`: for the mod's + glyph and drops. Copies the files into
 --- <data>/agent/herdr-files ([`Attach.stage`]), where a chat held in its sandbox can read them, and prints
 --- [`HerdrView.attached`] as JSON (doc/guides/herdr-contract.md, `attach`). A link in herdr-app's home ([`Attach.LINK`])
---- points at the copies, so the mod can draw an image.
-local function herdr_attach(r: Run, paths: {string}): integer
+--- points at the copies, so the mod can draw an image. Where CHAT is on another machine (`box/t3`), each copy also
+--- goes there (`hc put`), and cosmic there stages it as this does (`hc exec`): the paths the prompt names are those.
+local function herdr_attach(r: Run, paths: {string}, to?: string): integer
   local data, why = Fs.data_dir("cosmic", { environment = r.environment })
   if data == nil then
     r.complain("herdr attach: " .. tostring(why))
@@ -244,9 +252,66 @@ local function herdr_attach(r: Run, paths: {string}): integer
   local copies = Attach.stage(dir, paths, Clock.now_ns() // 1000000)
   local home = Herdr.app_home(r.io.env)
   if home ~= nil then link_files(home, data) end
-  local text, _ = Json.encode(HerdrView.attached(copies, Attach.read))
+  local machine = machine_of(to)
+  local lines: {string}? = nil
+  if machine ~= nil and to ~= nil then
+    local there: mut {string} = {}
+    for _, copy in ipairs(copies) do
+      local put, put_why = Herdr.hc_out({ "put", to, copy }, 60)
+      if put == nil then
+        r.complain("herdr attach: could not send " .. copy .. " to " .. machine .. ": " .. put_why)
+        return Base.FAILED
+      end
+      -- hc prints {path, bytes} where its output is no terminal, the path alone where it is.
+      local answer = Json.object_of((Json.decode(put)))
+      there[#there + 1] = if answer ~= nil then Json.string_of(answer["path"]) or "" else (put:gsub("%s+$", "")) end
+    end
+    local args: mut {string} = { "exec", "--on", machine, "--timeout", "60", "cosmic", "agent", "herdr", "attach" }
+    for _, p in ipairs(there) do
+      args[#args + 1] = p
+    end
+    local out, out_why = Herdr.hc_out(args, 70)
+    local got = if out ~= nil then Json.object_of((Json.decode(out))) else nil end
+    local staged = if got ~= nil then Json.array_of(got["paths"]) else nil end
+    if staged == nil or #staged ~= #copies then
+      r.complain("herdr attach: cosmic on " .. machine .. " could not take the files: " .. (if out_why ~= "" then out_why else tostring(out) end))
+      return Base.FAILED
+    end
+    local named: mut {string} = {}
+    for _, p in ipairs(staged) do
+      named[#named + 1] = Json.string_of(p) or ""
+    end
+    lines = named
+  end
+  local text, _ = Json.encode(HerdrView.attached(copies, Attach.read, lines))
   r.io.out(text or "{}")
   return Base.OK
+end
+
+--- `cosmic agent herdr fetch --on MACHINE PATH`: for the mod's chips of a chat on another machine, whose images are
+--- there. Copies the image at PATH there (`hc exec ... cat`, at most 8 MB) beside this machine's copies, where herdr
+--- draws it, and prints [`HerdrView.fetched`].
+local function herdr_fetch(r: Run, machine: string, path: string): integer
+  local data, why = Fs.data_dir("cosmic", { environment = r.environment })
+  if data == nil then
+    r.complain("herdr fetch: " .. tostring(why))
+    return Base.FAILED
+  end
+  local home = Herdr.app_home(r.io.env)
+  if home ~= nil then link_files(home, data) end
+  local bytes, fetch_why = Herdr.hc_out({ "exec", "--on", machine, "--timeout", "60", "cat", path }, 70)
+  local copy: string? = nil
+  if bytes ~= nil and #bytes > 0 then
+    local name = path:match("([^/]+)$") or "picture"
+    local to = data .. "/agent/" .. Attach.FOLDER .. "/fetched/" .. Hash.hex_sha256(machine .. ":" .. bytes):sub(1, 24) .. "/" .. name
+    local made, _ = Fs.mkdirs(Fs.dirname(to), 0x1c0)
+    local wrote, _ = Fs.write(to, bytes, 0x180)
+    if made and wrote then copy = to end
+  end
+  local out = HerdrView.fetched(path, copy, Attach.read, if bytes == nil then fetch_why else "could not keep a copy" end)
+  local text, _ = Json.encode(out)
+  r.io.out(text or "{}")
+  return if out["error"] == nil then Base.OK else Base.FAILED end
 end
 
 --- `cosmic agent herdr doc PATH`: for the mod's reader. Prints [`HerdrView.doc`]: the text file at PATH as it is
@@ -312,10 +377,14 @@ local function herdr(r: Run, got: Flags.Parsed): integer
     return herdr_doc(r, got.words[2])
   end
   if #got.words > 1 and got.words[1] == "attach" then
-    return herdr_attach(r, { table.unpack(got.words, 2) })
+    return herdr_attach(r, { table.unpack(got.words, 2) }, got.values["--to"])
+  end
+  local on = got.values["--on"]
+  if #got.words == 2 and got.words[1] == "fetch" and on ~= nil then
+    return herdr_fetch(r, on, got.words[2])
   end
   if #got.words > 0 then
-    r.complain("herdr: takes no words but wait, attach, folder and shell; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
+    r.complain("herdr: takes no words but wait, attach, fetch, folder, doc and shell; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
     return REFUSED
   end
   return herdr_install(r, false)

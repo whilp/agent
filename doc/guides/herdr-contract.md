@@ -10,13 +10,12 @@ part, and the examples show one of each.
 
 The kit depends on this contract and nothing below it. The mod reads no
 file of cosmic's but the views and live files named here, runs no cosmic
-command but the five named here (`wait`, `attach`, `folder`, `shell`,
-`doc`),
-and keeps no logic of its own about a conversation: what a chat is, how
-it is cut into entries, what its title or state is, and which functions
-the line offers are all cosmic's. The mod also uses herdr's own API
-(`agents()`, `spaces()`, `hc send`, and the rest), which is herdr's
-contract, not cosmic's.
+command but the six named here (`wait`, `attach`, `fetch`, `folder`,
+`shell`, `doc`), and keeps no logic of its own about a conversation:
+what a chat is, how it is cut into entries, what its title or state is,
+and which functions the line offers are all cosmic's. The mod also uses
+herdr's own API (`agents()`, `spaces()`, `hc send`, and the rest), which
+is herdr's contract, not cosmic's.
 
 This page enforces itself. Its schema and examples are files of one
 doctest. The code at the end holds each example to its part, then
@@ -51,13 +50,18 @@ added here first, or the doctest fails.
 - **The live file** (`live`): the model's words streaming in, at most
   every 150 ms, beside the view. The mod shows it only while its `seq` is
   above the view's `perf.seq`. An empty file is no stream.
-- **The commands** (`wait`, `attach`, `folder`, `shell`, `doc`): `cosmic agent herdr wait`
-  follows the views on another machine, which the mod cannot watch;
-  `cosmic agent herdr attach` copies a file the person attaches to where
-  a sandboxed chat can read it; `cosmic agent herdr folder` says where a
-  folder the person names is, for a space's new chats; `cosmic agent
-  herdr shell` finds or starts a chat's shell; `cosmic agent herdr doc`
-  gives a text file the reader opens. Each prints one JSON object.
+- **The commands** (`wait`, `attach`, `fetch`, `folder`, `shell`,
+  `doc`): `cosmic agent herdr wait` follows the views on another
+  machine, which the mod cannot watch; `cosmic agent herdr attach`
+  copies a file the person attaches to where a sandboxed chat can read
+  it, and with `--to` a chat on another machine sends it there; `cosmic
+  agent herdr fetch` copies an image of a chat on another machine here,
+  where herdr draws it; `cosmic agent herdr folder` says where a folder
+  the person names is, for a space's new chats; `cosmic agent herdr
+  shell` finds or starts a chat's shell; `cosmic agent herdr doc` gives
+  a text file the reader opens. Each prints one JSON object. The mod
+  runs `wait`, `folder`, `shell` and `doc` on the chat's machine, by the
+  program's last name there, and `attach` and `fetch` here.
 - **The toast** (`toast`): what the toast mod passes the cosmic mod
   through `shared("cosmic.toast")`.
 - **The kit's version**: [`Herdr.KIT_VERSION`], kept in
@@ -1052,7 +1056,7 @@ the chat reads of one.
       }
     },
     "attach": {
-      "description": "`cosmic agent herdr attach PATH...`: each file copied where the chat can read it, in order. paths are the copies, which the mod sends as the prompt's [attach] lines; files are the same copies as the line's chips take them.",
+      "description": "`cosmic agent herdr attach [--to CHAT] PATH...`: each file copied where the chat can read it, in order. paths are what the mod sends as the prompt's [attach] lines: the copies, or where CHAT is on another machine the copies cosmic made there; files are this machine's copies as the line's chips take them.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1098,6 +1102,31 @@ the chat reads of one.
           "$ref": "#/$defs/asset"
         }
       }
+    },
+    "fetch": {
+      "description": "`cosmic agent herdr fetch --on MACHINE PATH`: a copy here of the image at PATH on that machine, where herdr draws it (asset), and its pixels; or why there is none. The mod draws a chip of a chat on another machine from it, in place of the view's asset.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "asset", "width", "height"],
+          "properties": {
+            "path": { "type": "string" },
+            "asset": { "$ref": "#/$defs/asset" },
+            "width": { "type": "integer" },
+            "height": { "type": "integer" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "error"],
+          "properties": {
+            "path": { "type": "string" },
+            "error": { "type": "string" }
+          }
+        }
+      ]
     },
     "folder": {
       "description": "`cosmic agent herdr folder PATH`: the folder a space's new chats start in, as an absolute path (~ is home, a relative path is under home), or why it is none.",
@@ -1511,6 +1540,17 @@ A toast:
 }
 ```
 
+What `cosmic agent herdr fetch --on box /home/me/shop/shot.png` prints:
+
+```teal file=contract/14-fetch.json
+{
+  "path": "/home/me/shop/shot.png",
+  "asset": "cosmic-files/fetched/0f3a9c2b1d4e5f60718293a4/shot.png",
+  "width": 1280,
+  "height": 800
+}
+```
+
 What `cosmic agent herdr folder ~/src/api` prints:
 
 ```teal file=contract/08-folder.json
@@ -1814,6 +1854,16 @@ end)
 holds("attach", attached, "attach")
 local first = assert(Json.object_of(assert(Json.array_of(attached["files"]))[1]))
 assert(first["width"] == 1280 and first["asset"] == "cosmic-files/1-1/shot.png")
+local sent = HerdrView.attached({ copy }, function(_path: string, _: integer): string?, string return png, "" end,
+  { "/home/bx/.local/share/cosmic/agent/herdr-files/2-1/shot.png" })
+holds("attach", sent, "attach to a chat on another machine")
+assert(Json.array_of(sent["paths"])![1] ~= Json.object_of(Json.array_of(sent["files"])![1])!["path"])
+local fetched_copy = "/home/me/.local/share/cosmic/agent/herdr-files/fetched/ab/shot.png"
+holds("fetch", HerdrView.fetched("/home/bx/shot.png", fetched_copy, function(_p: string, _m: integer): string?, string
+  return png, ""
+end), "fetch")
+holds("fetch", HerdrView.fetched("/nope.png", nil, function(_p: string, _m: integer): string?, string return nil, "" end,
+  "cat: /nope.png: No such file"), "fetch")
 local function dirs(path: string): boolean return path == "/home/me/src/api" end
 local api = HerdrView.folder("~/src/api", "/home/me", dirs)
 holds("folder", api, "folder")
@@ -1848,6 +1898,7 @@ print("commands")
 11-view.json
 12-page.json
 13-input.json
+14-fetch.json
 chat views
 bridge views
 layout

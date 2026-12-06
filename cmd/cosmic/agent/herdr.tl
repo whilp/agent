@@ -169,7 +169,7 @@ local record Herdr
   EVERY_NS: integer
 end
 
-Herdr.KIT_VERSION = 43
+Herdr.KIT_VERSION = 44
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -529,6 +529,21 @@ end
 
 --- `hc` with `args`, run here (outside a sandbox, where it reaches herdr-core): what it printed (stdout, then
 --- stderr), and its exit code.
+--- What `hc` with `args` writes to standard output, whole (bytes: `hc exec` passes a program's output through),
+--- within `limit` seconds; nil and why where it fails.
+function Herdr.hc_out(args: {string}, limit: integer): string?, string
+  local found, why = Proc.find("hc")
+  if found == nil then return nil, "no hc on PATH: " .. tostring(why) end
+  local result, trouble = Child.run({ found, table.unpack(args) }, { timeout_ns = Clock.seconds(limit), stdout = "capture",
+    stderr = "capture" })
+  if result == nil then return nil, tostring(trouble) end
+  if result.code ~= 0 then
+    local said = ((result.stderr or "") .. (result.stdout or "")):gsub("%s+$", "")
+    return nil, if said ~= "" then said else "hc " .. (args[1] or "") .. " failed" end
+  end
+  return result.stdout or "", ""
+end
+
 function Herdr.hc(args: {string}): (string, integer)
   local found, why = Proc.find("hc")
   if found == nil then return "no hc on PATH: " .. tostring(why), 127 end
