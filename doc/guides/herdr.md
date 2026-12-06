@@ -190,10 +190,11 @@ the prompt instead.
   corner of a code block (its code), on an open run line (its code), and
   on a run's output.
   The clipboard gets plain text.
-- A new chat opens on a sky: a full starfield fades in, then all of it
-  but "cosmic" (in Plex Mono stars, where the line's box is) fades out,
-  and its stars drift apart to show the box. The first key you press
-  cuts it short and lands in the line.
+- A new chat opens in five steps: black; a full starfield fades in;
+  "cosmic" (in Plex Mono stars) shows in the middle as the rest fades,
+  with no box yet; the word slides down to where the line's box is; its
+  stars drift apart to the sides and the box fades in. The first key
+  you press cuts it short and lands in the line.
 - The ring around the send mark fills as the chat uses its context, up
   to `CONTEXT_TARGET`. Hover over it, and the line under the box says
   what it does and how much context the chat uses. Stars come in from the edges as it fills, and a

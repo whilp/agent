@@ -90,11 +90,14 @@ const SKY_FLOOR = 0.05;
 const WORD_PITCH = 4; // px between the stars that spell cosmic (sampled from Plex Mono at 80 px every 4 px)
 const WORD_SKY = 320; // stars in the full sky the word comes out of
 const WORD_IN = 450; // ms the full sky takes to fade in
-const WORD_HOLD = 500; // ms it stays before all but the word fades
-const WORD_FADE = 1400; // ms the rest of the sky takes to fade out
-const WORD_DRIFT = 2400; // ms the word's stars take to drift out when the chat begins
+const WORD_FADE = 1200; // ms the rest of that sky takes to fade as the word shows
+const WORD_SHOWS = 700; // ms the word takes to show in the middle
+const WORD_SLIDE = 900; // ms it takes to slide down to the box
+const WORD_DRIFT = 2400; // ms its stars take to drift apart to the sides
+const WORD_REVEAL = 750; // ms from the start: the word shows in the middle
+const WORD_DOWN = 2150; // ms from the start: it slides down
+const WORD_APART = 3250; // ms from the start: its stars drift apart and the box shows
 const BOX_CENTER_FROM_FOOT = 80; // px from the window's foot to the middle of the line's box
-const WORD_SHOW = 1600; // ms the word stands alone where the box is, before it drifts apart to show it
 // A chat that has nothing to show yet: no entries, no turn running, nothing failed or waiting.
 const fresh = (v) => (v.entries ?? []).length === 0 && v.state === "idle" && !v.error && !v.ask && !v.note;
 // The first MOST_ROWS of `rows`, the rest counted in `more`.
@@ -1385,7 +1388,9 @@ export default class Cosmic extends View {
         // The box hangs out by its border and padding, so what is typed starts where the replies do.
         .child(v_flex().id("box").ml(-this.hang())
           // Hidden while the word stands where it is; it fades in as the word's stars drift apart.
-          .opacity(this.boxHidden(terminal) ? 0 : 1).transition("opacity", { duration: 700, delay: 250, easing: "ease-out" })
+          .opacity(this.boxHidden(terminal) ? 0 : 1)
+          // Gone at once when a new chat opens; back slowly as the word's stars drift apart.
+          .when(!this.boxHidden(terminal), (el) => el.transition("opacity", { duration: 700, delay: 250, easing: "ease-out" }))
           .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
@@ -1648,53 +1653,53 @@ export default class Cosmic extends View {
     return !!this.spell && this.spell.key === (terminal ?? "none") && !this.spell.leaving;
   }
 
-  // An empty chat's sky spells "cosmic" in stars, in Plex Mono, in three steps (Will): a full sky fades in, quickly;
-  // all of it but "cosmic" fades out; when the chat begins, cosmic's stars drift out beside the column and fade.
-  // Each step is a new target for native transitions, so the mod only draws three times.
+  // An empty chat opens in five steps (Will): black; a full sky fades in, quickly; "cosmic", in Plex Mono stars,
+  // shows in the middle as the rest of that sky fades; it slides down to where the line's box is; its stars drift
+  // apart to the sides, and the box fades in where it stood. Each step is a new target for native transitions, so
+  // the mod draws only at the steps. The first key goes straight to the last step, and lands in the line.
   word(t, view, terminal) {
     const empty = this.mode === "chat" && (!view || fresh(view));
     const key = terminal ?? "none";
     const now = Date.now();
-    // Once per empty chat: the word comes, then leaves on its own (or at the first key), showing the line.
+    // Once per empty chat.
     if (this.spell?.key !== key) {
       this.spell = empty ? { key, at: now, leaving: 0 } : null;
-      if (this.spell) {
-        this.later?.(30);
-        this.later?.(WORD_IN + WORD_HOLD + 20);
-        this.later?.(WORD_IN + WORD_HOLD + WORD_SHOW + 20);
-      }
+      if (this.spell) for (const ms of [30, WORD_REVEAL, WORD_DOWN, WORD_APART]) this.later?.(ms + 20);
     }
-    if (this.spell && !this.spell.leaving && (!empty || this.typed || now - this.spell.at >= WORD_IN + WORD_HOLD + WORD_SHOW)) {
+    if (this.spell && !this.spell.leaving && (!empty || this.typed || now - this.spell.at >= WORD_APART)) {
       this.spell.leaving = now;
       this.later?.(WORD_DRIFT + 100);
     }
     if (!this.spell || this.size.w <= 0 || (this.spell.leaving && now - this.spell.leaving > WORD_DRIFT)) return [];
     const since = now - this.spell.at;
-    const stage = this.spell.leaving ? "out" : since < 25 ? "dark" : since < WORD_IN + WORD_HOLD ? "sky" : "word";
+    const stage = this.spell.leaving ? "apart" : since < 25 ? "black" : since < WORD_REVEAL ? "sky"
+      : since < WORD_DOWN ? "middle" : "down";
     const seed = seedOf(view?.session ?? terminal ?? "cosmic");
     const star = (id, x, y, size, opacity, i) => div().id(id).absolute().left(x - size / 2).top(y - size / 2).size(size)
       .opacity(opacity)
       .child(div().size_full().rounded(size / 2).bg(t.foreground).loop("opacity", { ...TWINKLE[i % TWINKLE.length], to: 1 }));
-    // The sky: everywhere, in at once, then out, leaving the word.
-    const sky = stage === "out" ? [] : scattered(WORD_SKY, this.size.w, this.size.h, seed).map(([x, y, size], i) =>
-      star(`sky${key}-${i}`, x, y, size, stage === "sky" ? 0.8 : 0, i)
+    // The full sky: in at once, out as the word shows.
+    const sky = stage === "apart" || stage === "down" ? [] : scattered(WORD_SKY, this.size.w, this.size.h, seed)
+      .map(([x, y, size], i) => star(`sky${key}-${i}`, x, y, size, stage === "sky" ? 0.8 : 0, i)
         .transition("opacity", stage === "sky" ? { duration: WORD_IN, easing: "ease-out" }
           : { duration: WORD_FADE, easing: "ease-in-out" }));
     const { dots, cols, rows } = spelled();
     const pitch = WORD_PITCH;
-    // Where the line's box is (Will): the word stands in for it, and its stars drifting apart show the box.
     const [left, right] = this.column();
     const x0 = (left + right) / 2 - ((cols - 1) * pitch) / 2;
-    const y0 = this.size.h - BOX_CENTER_FROM_FOOT - ((rows - 1) / 2) * pitch;
-    const out = stage === "out";
+    const half = ((rows - 1) / 2) * pitch;
+    // In the middle of the window, then where the line's box is.
+    const y0 = stage === "down" || stage === "apart" ? this.size.h - BOX_CENTER_FROM_FOOT - half : this.size.h / 2 - half;
     const word = dots.map(([c, r], i) => {
-      const [x, y] = out ? drift(i, this.size.w, this.size.h, this.column(), seed) : [x0 + c * pitch, y0 + r * pitch];
-      return star(`word${key}-${i}`, x, y, 2, stage === "dark" || out ? 0 : 0.9, i)
-        .transition("left", { duration: WORD_DRIFT, easing: "ease-out" })
-        .transition("top", { duration: WORD_DRIFT, easing: "ease-out" })
-        .transition("opacity", out ? { duration: WORD_DRIFT - 400, delay: 400, easing: "ease-in" }
-          : { duration: WORD_IN, easing: "ease-out" });
+      const [x, y] = stage === "apart" ? drift(i, this.size.w, this.size.h, this.column(), seed) : [x0 + c * pitch, y0 + r * pitch];
+      const shown = stage === "middle" || stage === "down" ? 0.9 : 0;
+      const move = stage === "apart" ? { duration: WORD_DRIFT, easing: "ease-out" } : { duration: WORD_SLIDE, easing: "ease-in-out" };
+      return star(`word${key}-${i}`, x, y, 2, shown, i)
+        .transition("left", move).transition("top", move)
+        .transition("opacity", stage === "apart" ? { duration: WORD_DRIFT - 400, delay: 400, easing: "ease-in" }
+          : { duration: WORD_SHOWS, easing: "ease-out" });
     });
     return [...sky, ...word];
   }
+
 }
