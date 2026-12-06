@@ -128,7 +128,6 @@ export default class Cosmic extends View {
     this.note = "";
     this.typed = "";
     this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
-    this.attachAt = ["left", "right", "swap", "hover", "bare"].includes(p.attach) ? p.attach : "right";
     this.popped = null; // the image shown over the chat (a chip clicked): {path, width, height}
     this.pick = 0; // the row Enter and Tab take
     this.mode = "chat"; // what the log shows: the chat, the tabs of the shown space ("tabs"), or the spaces
@@ -240,20 +239,14 @@ export default class Cosmic extends View {
   }
 
   // How far the input box hangs out left of the column, so what is typed starts where the replies do: its border and
-  // padding, and the + glyph with its gap where the window leaves room for it (else the text moves right of it).
+  // padding.
   hang() {
-    return this.attachAt === "left" && this.size.w >= MEASURE + 2 * (RING + 32) ? 1 + 6 + RING + 8 : 17;
+    return 17;
   }
 
-  // Where the + stands (layout prop `attach`): "left" in the box, "right" beside the send ring, "swap" in the send
-  // ring itself while the line is empty, "hover" beside the send ring while the pointer is on the box, "bare" beside
-  // the send ring as a plus with no ring.
-  plusAt(v) {
-    if (v?.ask) return "none";
-    const at = this.attachAt;
-    if (at === "swap") return !this.typed.trim() && this.files.length === 0 ? "ring" : "none";
-    if (at === "hover") return this.overBox || this.files.length > 0 ? "right" : "none";
-    return at === "left" ? "left" : at === "bare" ? "bare" : "right";
+  // The send ring is a + (the file picker) while there is nothing to send: no words and no files.
+  plusing(v) {
+    return !v?.ask && !this.typed.trim() && this.files.length === 0;
   }
 
   // The transcript column's left and right edges, px.
@@ -1271,17 +1264,14 @@ export default class Cosmic extends View {
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
         // The box hangs out by its border and padding, so what is typed starts where the replies do.
-        .child(v_flex().id("box").ml(-this.hang()).rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
+        .child(v_flex().ml(-this.hang()).rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
-          .on_hover((over, cx) => { if (this.overBox !== over) { this.overBox = over; cx.notify(); } })
-          .child(h_flex().pl(this.plusAt(v) === "left" ? 6 : 16).pr(6).py(6).gap(8).items_center()
-            .when(this.plusAt(v) === "left", (el) => el.child(this.plus(t)))
+          .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
             // A click on the line is the line's: the root's own click handler would take the keys back.
             .child(div().flex_1().text_size(16).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .child(Input.new(this.line)))
-            .when(this.plusAt(v) === "right" || this.plusAt(v) === "bare", (el) => el.child(this.plus(t, this.plusAt(v) === "bare")))
-            .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusAt(v) === "ring"))))
+            .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusing(v)))))
         .child(v_flex().gap(2).child(facts).child(crumbs)));
   }
 
@@ -1340,22 +1330,6 @@ export default class Cosmic extends View {
       .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(i === 0 ? `${c.call} (Enter)` : c.call)
       .on_click((_e, cx) => cx.spawn(async (cx) => this.send(c.call, cx)))
       .child(c.label)));
-  }
-
-  // The + glyph, left in the line's box: a ring as the send ring's, with a plus, that opens the file picker.
-  plus(t, bare = false) {
-    const c = RING / 2;
-    const r = c - STROKE;
-    const circle = PathBuilder.stroke(STROKE).move_to(c, STROKE).arc_to(r, r, 0, false, true, c, RING - STROKE)
-      .arc_to(r, r, 0, false, true, c, STROKE).build();
-    const glyph = PathBuilder.stroke(1.5).move_to(c - 5, c).line_to(c + 5, c).move_to(c, c - 5).line_to(c, c + 5).build();
-    return div().id("attach").relative().size(RING).flex_none().cursor_pointer()
-      .tooltip("attach files (or drop them here)")
-      .on_hover((over, cx) => { this.overPlus = over; cx.notify(); })
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => this.pickFiles(cx))
-      .when(!bare, (el) => el.child(layer(circle, t.input)))
-      .child(layer(glyph, this.overPlus ? t.foreground : t.muted));
   }
 
   // Files as chips: each its name and size; in the line (`removable`) with a × that takes it back, in the log with

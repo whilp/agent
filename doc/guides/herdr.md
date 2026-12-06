@@ -117,11 +117,9 @@ The line takes prompts, cosmic's functions and herdr's commands:
 
 ## attach files
 
-The + beside the send ring opens the system's file picker; pick one
-file or several. The layout's `attach` prop moves it: `right` (the
-default), `left` (in the box, before the line), `swap` (the send ring is
-a + while the line is empty), `hover` (it shows while the pointer is on
-the box) or `bare` (a plus with no ring). Files dropped anywhere on the window attach too.
+While the line is empty, the send ring shows a + in place of ↵: click
+it to open the system's file picker, and pick one file or several. Once
+you type or attach, it is the send ring again. Files dropped anywhere on the window attach too.
 Each shows as a chip in the box, with its size; its × (or Backspace on
 an empty line) takes it back. The next prompt carries them, and a prompt
 of files alone is sent as it is. A function (`/allow`) leaves them for
