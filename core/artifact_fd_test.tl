@@ -127,6 +127,7 @@ local cases: {string: function(at: integer, fd: integer)} = {
   peer = function(_: integer, fd: integer) socket.peer(fd) end,
   peer_gone = function(_: integer, fd: integer) socket.peer_gone(fd) end,
   connected = function(_: integer, fd: integer) socket.connected(fd) end,
+  reset_on_close = function(_: integer, fd: integer) socket.reset_on_close(fd) end,
   shutdown = function(_: integer, fd: integer) socket.shutdown(fd, "both") end,
   wait = function(_: integer, fd: integer) socket.wait(fd, false, 0) end,
   poll = function(_: integer, fd: integer) sys.poll({ fd }, { sys.POLLIN }, 0) end,
@@ -196,8 +197,8 @@ end
 --- -- elsewhere in the map, or with no such environment, it is refused
 --- -- and only by a process that may still run this program: a
 --- sandboxed worker whose module does not declare `tool`, as this one
---- does not, is held from running it (build/confine.tl's
---- `forbid_running`), and refused it even so. That a relaunch's own map
+--- does not, is held from running it (build/test_hold.tl), and refused
+--- it even so. That a relaunch's own map
 --- is taken, every start of this program through [`Test.cosmic`]
 --- shows -- core/syscalls_test.tl hands one to [`process.spawn`] itself,
 --- a `#!` line and `setsid` among them -- and every worker `cosmic test`

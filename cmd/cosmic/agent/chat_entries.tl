@@ -326,11 +326,14 @@ function Entries.marked(mark: string, text: string): string
   return table.concat(out, "\n")
 end
 
---- What a cosmic run does, from the Host functions it calls, in order, each with its first string argument:
---- "find ., read_range money.tl, read nope.txt". Past three, "and N more". Nil when it calls none.
+--- What a cosmic run does, from the Host, Fs and Shell functions it calls, in order, each with its first string
+--- argument: "find ., lines money.tl, read nope.txt". Past three, "and N more". Nil when it calls none.
 ---
----     assert(Entries.lua_summary('print(Host.read("a.tl"))\nHost.write("b", "x")') == "read a.tl, write b")
+---     assert(Entries.lua_summary('print(Fs.read("a.tl")!)\nHost.write("b", "x")') == "read a.tl, write b")
 ---     assert(Entries.lua_summary("print(1)") == nil)
+--- The modules whose calls [`Entries.lua_summary`] names: the agent's own, and those a snippet reads and writes files with.
+local FILE_CALLS <const>: {string: boolean} = { Host = true, Fs = true, Shell = true }
+
 function Entries.lua_summary(code: string): string?
   local calls: mut {string} = {}
   local seen: mut {string: boolean} = {}
@@ -340,20 +343,19 @@ function Entries.lua_summary(code: string): string?
       calls[#calls + 1] = one
     end
   end
-  for name, rest in code:gmatch("Host%.([%a_][%w_]*)%s*(%b())") do
-    local first = rest:match('^%(%s*"([^"\n]*)"') or rest:match("^%(%s*'([^'\n]*)'")
-    add(if first ~= nil and first ~= "" then name .. " " .. first else name end)
+  for module, name, rest in code:gmatch("%f[%w_]([%a]+)%.([%a_][%w_]*)%s*(%b())") do
+    if FILE_CALLS[module] == true then
+      local first = rest:match('^%(%s*"([^"\n]*)"') or rest:match("^%(%s*'([^'\n]*)'")
+      add(if first ~= nil and first ~= "" then name .. " " .. first else name end)
+    end
   end
-  -- What a snippet runs and the files it reads and writes say what it does, where it calls no Host function.
+  -- What a snippet runs says what it does, where it calls no Host, Fs or Shell function.
   if #calls == 0 then
     for program in code:gmatch('Child%.run%s*%(?%s*{%s*argv%s*=%s*{%s*"([^"\n]+)"') do
       add("run " .. program)
     end
     for program in code:gmatch('Child%.run%s*%(?%s*{%s*"([^"\n]+)"') do
       add("run " .. program)
-    end
-    for verb, path in code:gmatch('Fs%.([%a_]+)%s*%(%s*"([^"\n]+)"') do
-      add(verb .. " " .. path)
     end
   end
   if #calls == 0 then return nil end

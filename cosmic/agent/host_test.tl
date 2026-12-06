@@ -68,7 +68,7 @@ local function test_check_reads_a_data_file_by_its_type(tmp: string)
   Test.raises(function() Host.check(tmp .. "/none.json") end, "host: check: ")
   -- A write makes the directories its path needs.
   Host.write(tmp .. "/made/deep/x.txt", "x\n")
-  assert(Host.read(tmp .. "/made/deep/x.txt") == "x\n")
+  assert(Fs.read(tmp .. "/made/deep/x.txt")! == "x\n")
   -- A type named in the call stands in for the extension.
   Host.write(tmp .. "/answer.txt", { "name,n", "a,1" })
   Host.check(tmp .. "/answer.txt", "csv")
@@ -76,66 +76,29 @@ local function test_check_reads_a_data_file_by_its_type(tmp: string)
   Test.raises(function() Host.check(tmp .. "/answer.txt", "yaml") end, "no type yaml; the types are tl, json")
 end
 
---- The helpers a snippet composes, named for the commands they do as: find, read, edit, grep, sed, wc, sort, uniq; each
---- raises where it fails, so a snippet needs no assert.
-local function test_the_helpers_do_as_their_commands_do(tmp: string)
+--- Host.write and Host.edit change files, each raising where it fails, so a snippet needs no assert.
+local function test_write_and_edit_change_files(tmp: string)
   assert(Fs.mkdirs(tmp .. "/d/sub"))
   Host.write(tmp .. "/d/a.tl", { "local x = 1", "-- TODO one" })
   Host.write(tmp .. "/d/sub/b.tl", "-- TODO two\nlast")
   Host.write(tmp .. "/d/c.md", {})
-  local files = Host.find(tmp .. "/d", ".tl")
-  assert(#files == 2 and files[1] == tmp .. "/d/a.tl" and files[2] == tmp .. "/d/sub/b.tl", table.concat(files, " "))
-  assert(#Host.find(tmp .. "/d") == 3 and Host.read(tmp .. "/d/c.md") == "")
-  local lines = Host.lines(tmp .. "/d/sub/b.tl")
-  assert(#lines == 2 and lines[2] == "last")
-  local hits = Host.grep("TODO", files, "plain")
-  assert(#hits == 2 and hits[2].path == files[2] and hits[2].line == 1 and hits[2].text == "-- TODO two")
-  -- A pattern is a regular expression, not a Lua pattern: `|` alternates, `\w` is a word character, `%a` is text.
-  assert(#Host.grep([[^local \w+]], files) == 1)
-  assert(#Host.grep("TODO|^local", files) == 3 and #Host.grep("^local %a+", files) == 0)
-  assert(#Host.grep("(?i)todo two", files) == 1)
-  assert(#Host.find(tmp .. "/d/", "") == 3 and Host.find(tmp .. "/d/")[1] == files[1])
-  Host.write(tmp .. "/d/crlf.txt", "a\r\nb\r\n")
-  assert(Host.lines(tmp .. "/d/crlf.txt")[1] == "a" and assert(Host.grep("a$", { tmp .. "/d/crlf.txt" })[1]).text == "a")
+  assert(Fs.read(tmp .. "/d/a.tl")! == "local x = 1\n-- TODO one\n" and Fs.read(tmp .. "/d/c.md")! == "")
+  assert(Fs.read(tmp .. "/d/sub/b.tl")! == "-- TODO two\nlast")
   -- Host.write writes text: raw bytes (a digest) are refused, and nothing is written.
   Test.raises(function() Host.write(tmp .. "/d/raw.txt", "ok\255") end, "byte 3 is not UTF-8 text")
   assert(not Fs.status(tmp .. "/d/raw.txt")!.exists)
   Host.write(tmp .. "/d/utf8.txt", "caf\u{E9}")
-  -- A Lua pattern is read where syntax is "lua": `%(` is a paren, `%a` a letter; a malformed one raises.
-  assert(#Host.grep("^local %a+", files, "lua") == 1 and #Host.grep("TODO|^local", files, "lua") == 0)
-  Test.raises(function() Host.grep("%", files, "lua") end, "host: grep: %: ")
-  Test.raises(function() Host.grep("[a", files) end, "host: grep: [a: ")
-  Test.raises(function() Host.grep([[(a)\1]], files) end, "host: grep: ")
-  Test.raises(function() Host.grep("x", { tmp .. "/nope" }) end, "host: grep: ")
-  Test.raises(function() Host.read(tmp .. "/nope") end, "host: read: ")
-  Test.raises(function() Host.find(tmp .. "/nope") end, "host: find: ")
-  -- grep finds no line past the last newline.
-  assert(#Host.grep("^$", { tmp .. "/d/crlf.txt" }) == 0)
-  -- read_range reads lines first..last; grep_context adds the lines around a match, once each.
-  Host.write(tmp .. "/d/r.txt", "1\n2\n3\n4\n5\n6\n7\n8\n")
-  assert(Host.read_range(tmp .. "/d/r.txt", 3, 5) == "3\n4\n5" and Host.read_range(tmp .. "/d/r.txt", 7) == "7\n8")
-  assert(Host.read_range(tmp .. "/d/r.txt", 9, 12) == "")
-  Test.raises(function() Host.read_range(tmp .. "/d/r.txt", 0) end, "host: read_range: bad range")
-  local around = Host.grep_context("^[35]$", { tmp .. "/d/r.txt" }, 1, "re")
-  local seen: mut {string} = {}
-  for _, h in ipairs(around) do
-    seen[#seen + 1] = tostring(h.line) .. (if h.context then "c" else "m" end)
-  end
-  assert(table.concat(seen, " ") == "2c 3m 4c 5m 6c", table.concat(seen, " "))
-  assert(#Host.grep_context("^9$", { tmp .. "/d/r.txt" }, 2) == 0)
-  assert(Host.grep_context("^1$", { tmp .. "/d/r.txt" }, 0)[1]!.text == "1")
-  assert(Host.show({ a = 1, b = { "x" } }):find('"a"', 1, true) ~= nil and Host.show(7) == "7")
   -- edit replaces text that is in the file once, keeps CRLF, and changes nothing where any edit misses.
   Host.write(tmp .. "/d/e.txt", "one teh\r\ntwo\r\n")
   assert(Host.edit(tmp .. "/d/e.txt", { { old = "teh", new = "the" }, { old = "two", new = "2" } }) == 2)
-  assert(Host.read(tmp .. "/d/e.txt") == "one the\r\n2\r\n", Host.read(tmp .. "/d/e.txt"))
+  assert(Fs.read(tmp .. "/d/e.txt")! == "one the\r\n2\r\n", Fs.read(tmp .. "/d/e.txt")!)
   Test.raises(function()
     Host.edit(tmp .. "/d/e.txt", { { old = "one", new = "1" }, { old = "nope", new = "x" } })
   end,
     "host: edit: Could not find edits[2] in " .. tmp .. "/d/e.txt. The old must match exactly")
   Test.raises(function() Host.edit(tmp .. "/d/e.txt", { { old = "\n", new = "" } }) end, "Found more than one occurrence")
   Test.raises(function() Host.edit(tmp .. "/d/nope", { { old = "a", new = "b" } }) end, "host: edit: ")
-  assert(Host.read(tmp .. "/d/e.txt") == "one the\r\n2\r\n")
+  assert(Fs.read(tmp .. "/d/e.txt")! == "one the\r\n2\r\n")
   Test.raises(function()
     Host.edit(tmp .. "/d/e.txt", { { old = "one", new = "1" }, { old = "one the", new = "x" } })
   end,
@@ -145,7 +108,7 @@ local function test_the_helpers_do_as_their_commands_do(tmp: string)
   local edits: mut {Host.Replacement} = {}
   edits[#edits + 1] = { old = "2", new = "two" }
   assert(Fs.symlink("e.txt", tmp .. "/d/link.txt"))
-  assert(Host.edit(tmp .. "/d/link.txt", edits) == 1 and Host.read(tmp .. "/d/e.txt") == "one the\r\ntwo\r\n")
+  assert(Host.edit(tmp .. "/d/link.txt", edits) == 1 and Fs.read(tmp .. "/d/e.txt")! == "one the\r\ntwo\r\n")
   local target, _ = Fs.readlink(tmp .. "/d/link.txt")
   assert(target == "e.txt", target)
 end

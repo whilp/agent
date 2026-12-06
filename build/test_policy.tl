@@ -32,12 +32,10 @@
 --- - `lua` and `standalone` say what the worker holds the processes of
 ---   its test to (a hold of the store, not of the sandbox) and need no
 ---   field.
-
--- TODO: let a worker hold itself with [`Sandbox.restrict`] to what its
--- module declares, with the runner's own reads (the store, the core, the
--- report) granted only to the start: today the worker is held from its
--- first instruction by the whole policy it is started under, which is all
--- that it and its test may reach.
+---
+--- A worker whose module does not declare `tool` then holds itself to
+--- this policy but for the runner's own read of the store, which only
+--- its start needed ([`build.test_hold`]).
 
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
@@ -208,6 +206,14 @@ end
 function test_policy.held(policy: Sandbox.Policy): string
   local merged, why = Sandbox.union(policy)
   if merged == nil then return tostring(why) end
+  return test_policy.held_merged(merged)
+end
+
+--- [`test_policy.held`] of a policy [`Sandbox.union`] has merged already: the runner merges a worker's policy once
+--- for this and [`build.test_hold`]'s `of_merged` both.
+--- @param merged the policy of a worker as [`Sandbox.union`] returned it: an unmerged one's profiles are not counted
+--- @return why, "" for nothing
+function test_policy.held_merged(merged: Sandbox.Policy): string
   local setup = merged.setup or {}
   local file = false
   for _, kind in ipairs(merged.isolate or {}) do
@@ -221,21 +227,6 @@ function test_policy.held(policy: Sandbox.Policy): string
   return "past the most a start takes: " .. plural.count(held, "path") .. " held, the most is " ..
     tostring(most) .. (if file then " (the sandbox's /proc is one more)" else "" end) ..
     "; grant a directory above them instead"
-end
-
---- The paths `policy` lets a worker run, as its profiles resolve: those of
---- its grants with `x`.
---- @param policy the policy of a worker
---- @return the paths, in the policy's order, nil and why where it does not merge
---- @return why, where it does not
-function test_policy.runs(policy: Sandbox.Policy): {string}?, string
-  local merged, why = Sandbox.union(policy)
-  if merged == nil then return nil, tostring(why) end
-  local out: mut {string} = {}
-  for _, grant in ipairs(Sandbox.paths(merged)) do
-    if grant.letters:find("x", 1, true) then out[#out + 1] = grant.path end
-  end
-  return out, ""
 end
 
 return test_policy

@@ -3,12 +3,14 @@
 
 local Audio = require("cosmic.agent.audio")
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Provider = require("cosmic.agent.provider")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
+local Stream = require("cosmic.stream")
 local Streamed = require("cosmic.agent.stream")
 local Tools = require("cosmic.agent.tools")
 local Types = require("cosmic.agent.types")
@@ -240,41 +242,26 @@ local function kept_headers(h: {string: string}): string
   return text or "{}"
 end
 
-local function count_of(v?: Json.Value): integer?
-  if v is integer then return v end
-  if v is number then return math.tointeger(v) end
-  return nil
-end
-
 --- Opens a request with Http.open.
-local function open(url: string, opts: Http.OpenOptions): Types.Reply?, string
+local function open(url: string, opts: Http.OpenOptions): (Types.Reply) | (nil, Failure)
   local res, why = Http.open(url, opts)
-  if res == nil then return nil, tostring(why) end
-  return {
-    status = res.status, headers = res.headers,
-    read = function(): string?, string
-      local piece, failed = res:read()
-      if piece == nil then return nil, tostring(failed) end
-      if piece == false then return nil, "" end
-      return piece, ""
-    end,
-    close = function() local _, _ = res:close() end,
-  }, ""
+  if res == nil then return nil, why end
+  return { status = res.status, headers = res.headers, body = res }
 end
 
 --- Fills in `r` with what `reply` says it used, and what that cost.
 local function counted(s: Types.Session, r: Sessions.Request, reply: {string: Json.Value})
   local usage, _ = Json.to_object(reply["usage"])
   if usage == nil then return end
-  r.input_tokens = count_of(usage["input_tokens"]) or 0
-  r.output_tokens = count_of(usage["output_tokens"]) or 0
-  r.cache_read = count_of(usage["cache_read_input_tokens"]) or 0
-  local write = count_of(usage["cache_creation_input_tokens"]) or 0
+  r.input_tokens = Json.integer_of(usage["input_tokens"]) or 0
+  r.output_tokens = Json.integer_of(usage["output_tokens"]) or 0
+  r.cache_read = Json.integer_of(usage["cache_read_input_tokens"]) or 0
+  local write = Json.integer_of(usage["cache_creation_input_tokens"]) or 0
   r.cache_write_5m, r.cache_write_1h = write, 0
   local split, _ = Json.to_object(usage["cache_creation"])
   if split ~= nil then
-    r.cache_write_5m = count_of(split["ephemeral_5m_input_tokens"]) or 0
-    r.cache_write_1h = count_of(split["ephemeral_1h_input_tokens"]) or 0
+    r.cache_write_5m = Json.integer_of(split["ephemeral_5m_input_tokens"]) or 0
+    r.cache_write_1h = Json.integer_of(split["ephemeral_1h_input_tokens"]) or 0
   end
   -- A provider that reports the cost of a request (OpenRouter) has no price table here.
   local reported = usage["cost"]
@@ -348,17 +335,13 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
     timeout_ns = Http.FOREVER, low_speed_bytes = 1, low_speed_ns = Clock.minutes(2),
     connect_timeout_ns = Clock.seconds(30),
     retry = { attempts = 4, statuses = { 429, 500, 502, 503, 504, 529 } } })
-  if got == nil then return failed(send_why) end
+  if got == nil then return failed(tostring(send_why)) end
   r.status, r.headers, r.request_id = got.status, kept_headers(got.headers), got.headers["request-id"]
+  local reader = got.body
   if got.status ~= 200 then
-    local parts: mut {string} = {}
-    while true do
-      local chunk, _ = got.read()
-      if chunk == nil then break end
-      parts[#parts + 1] = chunk
-    end
-    got.close()
-    local said = table.concat(parts)
+    local read, read_why = Stream.read_all(reader)
+    local _, _ = reader:close()
+    local said = read or ("the body could not be read: " .. tostring(read_why))
     -- An id the API will not diagnose against (another model's, or one
     -- gone) is no reason to fail: the request goes again naming none.
     local named = s.last_reply
@@ -371,14 +354,9 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
     return failed(provider.explain(got.status, said))
   end
   if warming ~= nil then
-    local parts: mut {string} = {}
-    while true do
-      local chunk, _ = got.read()
-      if chunk == nil then break end
-      parts[#parts + 1] = chunk
-    end
-    got.close()
-    local said = table.concat(parts)
+    local said, read_why = Stream.read_all(reader)
+    local _, _ = reader:close()
+    if said == nil then return failed("the reply could not be read: " .. tostring(read_why)) end
     r.reply = said
     local reply, bad = Json.decode_object(said)
     if reply == nil then return failed("the reply is not a JSON object: " .. tostring(bad)) end
@@ -399,20 +377,20 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
   local words_so_far: mut {string} = {}
   local stopped_here = false
   s.cut = nil
-  local function read(): string?, string
+  local function read(): (string | false) | (nil, Failure)
     local stopping = s.stopping
     local now = Clock.monotonic_ns()
     if stopping ~= nil and now - asked_at >= STOP_EVERY then
       asked_at = now
       if stopping() then
         stopped_here = true
-        return nil, "stopped by the user"
+        return nil, Failure.new("stopped by the user")
       end
     end
-    local chunk, read_why = got.read()
+    local chunk, read_why = reader:read()
     if chunk == nil then return nil, read_why end
-    raw[#raw + 1] = chunk
-    return chunk, ""
+    if chunk ~= false then raw[#raw + 1] = chunk end
+    return chunk
   end
   -- The blocks whose tool call input has begun, told once each.
   local calling: mut {integer: boolean} = {}
@@ -449,8 +427,8 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
           if not slept then return end
           if stopping() then
             stopped, stopped_here = true, true
-            local reader = tasks["reader"]
-            if reader ~= nil then reader:cancel() end
+            local reading = tasks["reader"]
+            if reading ~= nil then reading:cancel() end
             return
           end
         end
@@ -458,7 +436,7 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
     end)
     if stopped then reply, stream_why = nil, "stopped by the user" end
   end
-  got.close()
+  local _, _ = reader:close()
   local message = reply
   if message == nil then
     r.reply = table.concat(raw)
@@ -614,21 +592,17 @@ local function ask_namer(s: Types.Session, system: string, words: string, tokens
   local got, why = send((namer.base_url or provider.base_url) .. provider.path, { method = "POST",
     headers = provider.headers(signed), body = text, timeout_ns = Clock.seconds(60),
     connect_timeout_ns = Clock.seconds(30) })
-  if got == nil then return nil, why end
+  if got == nil then return nil, tostring(why) end
+  local reader = got.body
   if got.status ~= 200 then
-    local pieces: mut {string} = {}
-    while true do
-      local chunk, _ = got.read()
-      if chunk == nil then break end
-      pieces[#pieces + 1] = chunk
-    end
-    got.close()
-    return nil, provider.explain(got.status, table.concat(pieces))
+    local said, read_why = Stream.read_all(reader)
+    local _, _ = reader:close()
+    return nil, provider.explain(got.status, said or ("the body could not be read: " .. tostring(read_why)))
   end
-  local reply, stream_why = provider.message(function(): string?, string
-    return got.read()
+  local reply, stream_why = provider.message(function(): (string | false) | (nil, Failure)
+    return reader:read()
   end)
-  got.close()
+  local _, _ = reader:close()
   if reply == nil then return nil, stream_why end
   local blocks, _ = Json.to_array(reply["content"])
   local name: string? = nil

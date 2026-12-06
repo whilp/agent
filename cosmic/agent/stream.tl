@@ -6,13 +6,15 @@
 ---
 ---     local message, why = Stream.message(read, function(piece) first = Clock.now_ns() end)
 
+local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
-local Sse = require("cosmic.sse")
+local Sse = require("cosmic.web.sse")
 
 local record Stream
-  --- Reads the next bytes of the stream: nil and "" at its end, nil and
-  --- why where it failed.
-  type Read = function(): string?, string
+  --- Reads the next bytes of the stream: `false` at its end, nil and a
+  --- failure where it failed, as a [`cosmic.stream`] Reader's `read`
+  --- does ([`Sse.read`] takes it as it is).
+  type Read = function(): (string | false) | (nil, Failure)
 
   --- One piece of a content block as it streams in.
   record Piece
@@ -51,7 +53,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
     if event == nil then return false, "a streamed event is not JSON: " .. tostring(bad) end
     local kind = event["type"]
     local at = event["index"]
-    local index = if at is integer then at elseif at is number then math.tointeger(at) or -1 else -1 end
+    local index = Json.integer_of(at) or -1
     if kind == "message_start" then
       message = copy(event["message"])
       for k, v in pairs(copy(message["usage"])) do
@@ -119,8 +121,12 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
     return true, ""
   end
 
-  local ok, read_why = Sse.read(read, act, function(): boolean return stopped end)
-  if ok == nil then return nil, read_why end
+  local ok, why = Sse.read(read, function(data: string): (boolean) | (nil, Failure)
+    local fine, act_why = act(data)
+    if not fine then return nil, Failure.new(act_why) end
+    return not stopped
+  end, { partial = true, max_bytes = 64 * 1024 * 1024 })
+  if ok == nil then return nil, why.message end
   if not started then return nil, "the stream ended before its message began" end
   if not stopped then return nil, "the stream ended before its message did" end
   local content: mut {Json.Value} = {}

@@ -21,9 +21,7 @@ local type _ = require("cmd.cosmic.verb_list")
 local sys = require("cosmic.sys")
 
 -- No test here starts a host program: run's worker is cosmic itself.
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
-Test.policy{ profiles = { "cosmic" }, grants = { { path = "build", letters = "r" } }, env = { "PATH", "TMPDIR" } }
+Test.policy{ profiles = { "cosmic" }, env = { "PATH", "TMPDIR" } }
 
 local type Api = agent_fixture.Api
 
@@ -215,7 +213,7 @@ local function test_ask_and_chat()
   assert(r.code == Flags.REFUSED and r.err:find("--effort") ~= nil, r.err)
   r = cli({ "ask", "x" }, KEYED, { text_reply("no", "refusal") })
   assert(r.code == Flags.FAILED and r.err:find("refused") ~= nil, r.err)
-  r = cli({ "ask", "x" }, KEYED, { { content = { run_call("t", "print(Host.read(\"/no/such/file\"))") },
+  r = cli({ "ask", "x" }, KEYED, { { content = { run_call("t", "print(Fs.read(\"/no/such/file\")!)") },
     stop_reason = "tool_use" }, text_reply("gone") })
   assert(r.code == 0 and r.err:find("```error\n", 1, true) ~= nil, r.err)
   -- run is the one tool, and it names Host.bash only with --commands.
@@ -486,6 +484,7 @@ local function test_the_sandbox_on_the_command_line()
   -- starts no session.
   local held = cli({ "policy" }, { XDG_DATA_HOME = assert(Fs.absolute(".")) .. "/data" }, {})
   assert(held.code == Flags.REFUSED and held.err:find("keeps its sessions", 1, true) ~= nil, held.err)
+  assert(not assert(Fs.status(assert(Fs.absolute(".")) .. "/data/cosmic")).exists, "a refused run makes no data directory")
   local before = cli({ "sessions" }, KEYED, {})
   local refused = cli({ "ask", "--grant", "/no/such/path", "x" }, KEYED, {})
   assert(refused.code == Flags.REFUSED and cli({ "sessions" }, KEYED, {}).out == before.out, refused.err)

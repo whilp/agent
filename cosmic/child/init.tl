@@ -183,6 +183,11 @@ local record Unveil
   --- absolute name it is bound at in the child's root instead of its
   --- own: not /, and no link to it is made there. Nil for none.
   at?: {string:string}
+  --- Where /proc is given and the kernel refuses the child a procfs of
+  --- its own (a container masking parts of /proc), whether its root
+  --- shows the host's /proc instead, read-only: the host's processes
+  --- and state. Nil or false fails the start there.
+  host_proc?: boolean
 end
 
 --- What a child, and every process it starts, is held to from its exec
@@ -785,15 +790,11 @@ local function cancelled_by(signal: integer): string
 end
 
 --- The [`Failure`] a public function returns for the words its body
---- gave: kind "timeout" for [`Poll.TIMEOUT`], "cancelled" for
---- [`Poll.CANCELLED`] and for a signal a guard caught
---- ([`cancelled_by`]), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why:find("child: cancelled by signal ", 1, true) == 1 then
-    return Failure.cancelled(why)
-  end
-  return Failure.new(why)
+--- gave, as [`Failure.of_words`] makes it, but "cancelled" too for a
+--- signal a guard caught ([`cancelled_by`]).
+local function child_failure(why: string): Failure
+  if why:find("child: cancelled by signal ", 1, true) == 1 then return Failure.cancelled(why) end
+  return Failure.of_words(why)
 end
 
 --- Every pid a handle owns until the handle has settled it. Pids, not
@@ -1428,7 +1429,7 @@ end
 --- [`end_child`], its failure a [`Failure`].
 local function settled(self: Handle): (Result) | (nil, Failure)
   local r, why = end_child(self)
-  if r == nil then return nil, failure_of(why) end
+  if r == nil then return nil, child_failure(why) end
   return r
 end
 
@@ -1561,13 +1562,13 @@ local class PipeReader is Stream.Reader
     end
     local pipe = self.pipe
     if pipe.consuming then error("child: output is already being consumed", 2) end
-    if self.failed ~= "" then return nil, failure_of(self.failed) end
-    if self.closed then return nil, failure_of(closed_reader) end
+    if self.failed ~= "" then return nil, child_failure(self.failed) end
+    if self.closed then return nil, child_failure(closed_reader) end
     if pipe.size ~= 0 then return take_chunk(pipe, max_bytes or CHUNK) end
     local chunk, why = waiting_read(self, max_bytes)
     if chunk == nil then
       if why == "" then return false end
-      return nil, failure_of(why)
+      return nil, child_failure(why)
     end
     return chunk
   end
@@ -1604,14 +1605,15 @@ local class FeedWriter is Stream.Writer
   mut into?: Stream.Writer
 
   function write(self, data: string): (true) | (nil, Failure)
-    if self.closed then return nil, failure_of(closed_writer) end
+    if self.closed then return nil, child_failure(closed_writer) end
     -- Only a settled child's stdin is closed from under its writer.
-    if self.child._feed_fd ~= self.fd then return nil, failure_of(EXITED) end
+    if self.child._feed_fd ~= self.fd then return nil, child_failure(EXITED) end
     local ok, why = assert(self.into):write(data)
     if ok then return true end
-    -- The words of a signal the child's guard caught come up through
-    -- the stream's wait, which knows only its own: kind them here.
-    if why.kind == "other" then return nil, failure_of(why.message) end
+    -- The words of a signal the child's guard caught ("child: cancelled
+    -- by signal N") come up through the stream's wait, which knows only
+    -- the wait words: kind them here.
+    if why.kind == "other" then return nil, child_failure(why.message) end
     return nil, why
   end
 
@@ -1622,7 +1624,7 @@ local class FeedWriter is Stream.Writer
     child._feed_fd = nil
     Poll.closing(fd)
     local ok, trouble = sys.close(fd)
-    if not ok then return nil, failure_of(trouble) end
+    if not ok then return nil, child_failure(trouble) end
     return true
   end
 
@@ -1834,6 +1836,13 @@ local class Handle
   --- `capture_limit`, waits forever -- read the outputs as the input
   --- goes in, or bound the child with a timeout.
   stdin_stream: Stream.Writer?
+  --- Under a policy held by Landlock, each grant whose name led elsewhere
+  --- when the start opened it -- through a link, `..` or a doubled slash --
+  --- by the name the start was given, to the path the grant's rule is on:
+  --- the one resolution that made the rule. Empty where every grant is
+  --- where it is named; nil for a start held by no grants (no policy,
+  --- `nest`, or macOS).
+  resolved: {string:string}?
   mut _feed_fd: integer?
   --- A descriptor readable once the child has exited (`exit_watch`),
   --- until its status is claimed; -1 where there is none, so that
@@ -1891,7 +1900,7 @@ local class Handle
     if timeout_ns == nil and self._deadline == nil and Innermost.active() == nil and not self._streams and
         not self._input_fd and self._relay == nil and not through_run() then
       local status, trouble = exited(self, true)
-      if not status then return nil, failure_of(trouble) end
+      if not status then return nil, child_failure(trouble) end
       return settled(self)
     end
     local deadline: integer?
@@ -1928,11 +1937,11 @@ local class Handle
       local _, ended_trouble = end_child(self)
       if ended_trouble ~= "" then
         -- `why` names the module already.
-        return nil, failure_of(why .. "; " .. (ended_trouble:gsub("^child: ", "")))
+        return nil, child_failure(why .. "; " .. (ended_trouble:gsub("^child: ", "")))
       end
-      return nil, failure_of(why)
+      return nil, child_failure(why)
     end
-    if why ~= "" then return nil, failure_of(why) end
+    if why ~= "" then return nil, child_failure(why) end
     return settled(self)
   end
 
@@ -1964,11 +1973,11 @@ local class Handle
     local _, _ = pump(watching({ self }), 0)
     local status, trouble = exited(self)
     if status == nil then
-      if trouble ~= "" then return nil, failure_of(trouble) end
+      if trouble ~= "" then return nil, child_failure(trouble) end
       if not overdue(self) then return { finished = false } end
     end
     local r, settle_trouble = end_child(self)
-    if r == nil then return nil, failure_of(settle_trouble) end
+    if r == nil then return nil, child_failure(settle_trouble) end
     return { finished = true, result = r }
   end
 
@@ -1993,7 +2002,7 @@ local class Handle
     closing_outputs(self)
     if not self._closed then
       local r, trouble = end_child(self)
-      if not r then return nil, failure_of(trouble) end
+      if not r then return nil, child_failure(trouble) end
     end
     end_streamed(self)
     return true
@@ -2015,13 +2024,13 @@ end
 
 --- A handle for `pid`, owning it until it settles.
 local function make_handle(pid: integer, process_group: boolean, limit: integer,
-                           deadline: integer?): Handle
+                           deadline: integer?, resolved?: {string:string}): Handle
   local h: Handle = {
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
     _explicit_close = false, _drain_next = 1, _deadline = deadline, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
     _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _relay = nil, _handover = nil,
-    _seatbelt = nil,
+    _seatbelt = nil, resolved = resolved,
   }
   -- Owned only once the handle is made, with its finalizer, so the finalizer covers the child from then.
   owned[pid] = true
@@ -2141,7 +2150,8 @@ local function validate(argv: {string}, opts: Options)
     error("child: opts is required, with timeout_ns: a limit, or Child.FOREVER for none", 3)
   end
   for i, value in ipairs(argv) do
-    without_nul(value, "argv[" .. tostring(i) .. "]")
+    -- The name is spelled only for a word that holds a NUL: a runner starts thousands of children.
+    if value:find("\0", 1, true) then without_nul(value, "argv[" .. tostring(i) .. "]") end
   end
   local cwd = opts.cwd
   if cwd == "" then
@@ -2411,7 +2421,9 @@ end
 --- its start but no further than the hard one. "" where the limit
 --- leaves them room.
 local function descriptor_limit_hint(slots: {integer:integer}): string
-  local top, count = 2, 0
+  -- Where a root binds the database from a descriptor the start copies
+  -- that one above too: one more counted, as for one handed.
+  local top, count = 2, 1
   for number in pairs(slots) do
     count = count + 1
     if number > top then top = number end
@@ -2721,18 +2733,31 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local database: string = named_database and named_database.path -- checked: nil_not_allowed
   local found, relaunch_trouble = core_of(argv, opts, merged, user, base, Rules.paths(merged))
   if found == nil and relaunch_trouble ~= "" then return nil, relaunch_trouble end
-  -- A core on a database is started by path with no descriptor, so
-  -- `nest` may run it: the root binds the core and the database read-only
-  -- (no `w`, no `c`), and once the child makes a user namespace of its own
-  -- the kernel locks those binds (MNT_LOCK_READONLY, MNT_LOCKED).
+  -- A core on a database is started with no descriptor, so `nest` may
+  -- run it: the root binds the core and the database read-only (no `w`,
+  -- no `c`), and once the child makes a user namespace of its own the
+  -- kernel locks those binds (MNT_LOCK_READONLY, MNT_LOCKED). The
+  -- database is bound from the descriptor the start would have handed
+  -- (this process's own, on a relaunch of a core on a database), or one
+  -- opened here ([`Hold.database_fd`]), never from the path again: what
+  -- the child opens there is the file this process holds, and hashed.
   -- A portable artifact hands its artifact and core as descriptors, which
   -- [`nest_descriptors`] must refuse: a file open for reading alone may be
   -- opened again for writing through /proc/self/fd where its owner may.
   -- Under `nest` it is handed none, and its startup opens the artifact by
   -- its path and the core by itself (core/startup.c's [`by_path`]), in the
   -- root, which binds both read-only and locks the binds as a database's.
+  local database_bound: integer? = nil
   if found ~= nil and nest and found.argv[2] == "--database" then
-    found = without_database_fd(found)
+    local stripped, handed = without_database_fd(found)
+    found = stripped
+    local bound_at = assert(found.argv[3], "a database start names its database")
+    if handed == nil then
+      local opened, open_trouble = Hold.database_fd(bound_at)
+      if opened == nil then return nil, "sandbox: database " .. bound_at .. ": " .. open_trouble end
+      handed = opened
+    end
+    database_bound = handed
   elseif found ~= nil and nest and next(found.fds) ~= nil then
     found = by_path(found)
     -- It opens its artifact itself, which the root then must hold. This
@@ -2876,8 +2901,25 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     if unheld ~= "" then return nil, "sandbox: " .. unheld end
   end
   if file then
-    local made, root_trouble = root_of(merged, base, idmap, nest, tmp_exec)
+    local held: {string:integer}? = nil
+    if database_bound ~= nil and relaunch ~= nil then
+      held = { [assert(relaunch.argv[3])] = database_bound }
+    end
+    local made, root_trouble = root_of(merged, base, idmap, nest, tmp_exec, held)
     if made == nil then return nil, "sandbox: " .. root_trouble end
+    -- The hash below is of that descriptor, so the root must bind from it.
+    if database_bound ~= nil then
+      local from_it = false
+      for _, bind in ipairs(made.binds or {}) do
+        if bind.fd == database_bound then from_it = true end
+      end
+      if not from_it then
+        local named_db = if relaunch ~= nil then relaunch.argv[3] else nil end
+        return nil, "sandbox: the database " .. tostring(named_db) .. " is not bound " ..
+          "from the descriptor it was checked through: grant it at its own real path, with no " ..
+          "`from`, and not idmapped"
+      end
+    end
     root = made
   end
   -- Under `isolate` file the program runs from where the host has it, so
@@ -3027,10 +3069,21 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local sockets: mut {string} = {}
   if unix then sockets[#sockets + 1] = "unix" end
   if inet or online then sockets[#sockets + 1] = "inet" end
+  -- A network namespace of its own with loopback is told by the one it is not, this process's, and the addresses
+  -- it gives: the child's own [`Sandbox.restrict`] compares them with its own before it leaves sockets to this hold.
+  local looped = Rules.loopback(merged)
+  if #looped > 0 then
+    local outside, _ = sys.readlink("/proc/self/ns/net")
+    if outside ~= nil then
+      env["COSMIC_SANDBOX_OUTSIDE_NET"] = outside .. " " .. table.concat(looped, " ")
+    end
+  end
   -- Under `nest` no ruleset holds the paths: the kernel refuses a mount to
   -- a process Landlock holds, so the root, which only the grants are bound
   -- into, does ([`nest_unheld`]).
-  local sandbox: raw_process.Sandbox = { grants = if not nest then grants else nil end, promises = promises,
+  -- `resolved` is the table spawn fills with the grants' resolutions.
+  local sandbox: raw_process.Sandbox = { grants = if not nest then grants else nil end,
+    resolved = if not nest then {} else nil end, promises = promises,
     rlimits = rlimits,
     sockets = sockets, offline = inet or unix, online = online, strict = file or proc or inet or unix,
     proc = proc and not file, user = if user ~= nil and drop == nil then user.uid else nil end,
@@ -3055,8 +3108,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if relaunch ~= nil and database ~= nil then -- checked: compare_disjoint
     -- A start that hands the database as a descriptor hashes that
     -- descriptor, which the core then reads; a `nest` start, which hands
-    -- none, hashes the path its root binds.
-    local holds, held_why = database_holds(assert(setup_of(merged).database), relaunch)
+    -- none, hashes the descriptor its root binds the database from.
+    local holds, held_why = database_holds(assert(setup_of(merged).database), relaunch, database_bound)
     if not holds then return nil, "sandbox: " .. held_why end
   end
   -- What spawn is handed, counted once every path the start adds is in:
@@ -3504,7 +3557,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     local streams: {integer: integer | string} = { [0] = opts.stdin, [1] = opts.stdout, [2] = opts.stderr } -- checked: nil_not_allowed*3
     for number, stream in pairs(streams) do
       if stream is integer and isatty(stream) then
-        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs the verb's pty relay")
+        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs a pty relay: run it with HeldRun.run (cosmic.sandbox.held_run)")
       end
     end
   end
@@ -3540,7 +3593,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       local fd = slots[number] or number
       if not (pty ~= nil and pty.streams[number] == true) and isatty(fd) then
         unwire(wiring, false)
-        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs the verb's pty relay")
+        return refuse("start: sandbox: terminal stdio[" .. tostring(number) .. "] needs a pty relay: run it with HeldRun.run (cosmic.sandbox.held_run)")
       end
     end
     for number, fd in pairs(slots) do
@@ -3549,7 +3602,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       if not looked and not tostring(terminal):find("retained", 1, true) then error(terminal, 0) end
       if looked and terminal then
         unwire(wiring, false)
-        return refuse("start: sandbox: terminal fds[" .. tostring(number) .. "] needs the verb's pty relay")
+        return refuse("start: sandbox: terminal fds[" .. tostring(number) .. "] is a terminal, which a held program may not hold: pass a pipe")
       end
     end
   end
@@ -3589,7 +3642,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       noexec_scratch = opts_sandbox.noexec_scratch == true, user = opts_sandbox.user,
       group = opts_sandbox.group }
     if given ~= nil then
-      sandbox.unveil = { reads = given.reads or {}, writes = given.writes or {}, at = given.at } -- checked: condition_type, field_fixed, literal_needs_type
+      sandbox.unveil = { reads = given.reads or {}, writes = given.writes or {}, at = given.at, host_proc = given.host_proc } -- checked: condition_type, field_fixed, literal_needs_type
     end
   end
   local credentials: raw_process.Credentials?
@@ -3773,7 +3826,8 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   local deadline: integer?
   local timeout = opts.timeout_ns
   if timeout ~= Child.FOREVER then deadline = now() + timeout end
-  local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline)
+  local h = make_handle(pid, grouped, opts.capture_limit or DEFAULT_CAPTURE_LIMIT, deadline,
+    if sandbox ~= nil then sandbox.resolved else nil end)
   if held ~= nil and held.tmp ~= "" then h._tmp = held.tmp end
   if held ~= nil and held.seatbelt == true then h._seatbelt = held.sandbox.seatbelt end -- checked: field_fixed
   if #wiring.streams > 0 then h._streams = wiring.streams end -- checked: field_fixed
@@ -3880,7 +3934,7 @@ end
 function Child.start(argv: {string}, opts: Options): (Handle) | (nil, Failure)
   validate(argv, opts)
   local started, why = start(argv, opts)
-  if started == nil then return nil, failure_of(why) end
+  if started == nil then return nil, child_failure(why) end
   return started
 end
 
@@ -4101,7 +4155,7 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
     error("child: a pty's rows and columns are each in 0..65535", 2)
   end
   local made, why = sys.openpty()
-  if made == nil then return nil, failure_of("child: pty: " .. why) end
+  if made == nil then return nil, child_failure("child: pty: " .. why) end
   -- Closes both ends where the start raises, or fails; the slave on any
   -- return, the master unless the caller is to have it.
   local holding <close>: PtyHolder = { master = made.master, slave = made.slave, keep = false, keep_slave = false }
@@ -4109,15 +4163,15 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
     local sized, size_why = sys.setwinsize(made.master, rows, columns)
     -- TODO: test this branch once the checked core has a fault point that
     -- makes TIOCSWINSZ fail on a fresh master, or a platform refuses it.
-    if not sized then return nil, failure_of("child: pty size: " .. size_why) end
+    if not sized then return nil, child_failure("child: pty size: " .. size_why) end
   end
   if pty.cooked == false then
     local state, state_why = sys.tcgetattr(made.slave)
-    if state == nil then return nil, failure_of("child: pty mode: " .. state_why) end
+    if state == nil then return nil, child_failure("child: pty mode: " .. state_why) end
     local keys_at_once = Child.uncooked(state)
     if keys_at_once ~= nil then
       local set, set_why = sys.tcsetattr(made.slave, keys_at_once)
-      if not set then return nil, failure_of("child: pty mode: " .. tostring(set_why)) end
+      if not set then return nil, child_failure("child: pty mode: " .. tostring(set_why)) end
     end
   end
   -- Darwin's start opens the slave by name to make it the controlling
@@ -4125,11 +4179,11 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
   local slave_path: string?
   if streams[0] == true and holds_by_seatbelt() then
     local found, name_why = sys.ttyname(made.slave)
-    if found == nil then return nil, failure_of("child: pty: " .. name_why) end
+    if found == nil then return nil, child_failure("child: pty: " .. name_why) end
     slave_path = found
   end
   local started, trouble = start(argv, opts, { slave = made.slave, streams = streams, name = slave_path })
-  if started == nil then return nil, failure_of(trouble) end
+  if started == nil then return nil, child_failure(trouble) end
   holding.keep = true
   holding.keep_slave = pty.keep_slave == true
   return { child = started, master = made.master, slave = if holding.keep_slave then made.slave else -1 end }
@@ -4162,7 +4216,7 @@ function Child.wait_any(handles: {Handle}, timeout_ns?: integer): (Handle) | (ni
         local _, _ = end_child(h)
         return h
       end
-      if trouble ~= "" then return nil, failure_of(trouble) end
+      if trouble ~= "" then return nil, child_failure(trouble) end
       if overdue(h) then
         local _, _ = end_child(h)
         return h
@@ -4175,7 +4229,7 @@ function Child.wait_any(handles: {Handle}, timeout_ns?: integer): (Handle) | (ni
     local left = slice(soonest, handles)
     if left ~= nil then
       local _, cancelled = pump(watching(handles), left, true)
-      if cancelled ~= "" then return nil, failure_of(cancelled) end
+      if cancelled ~= "" then return nil, child_failure(cancelled) end
     elseif deadline ~= nil and now() >= deadline then
       return nil, Failure.timeout(Poll.TIMEOUT)
     end
@@ -4292,11 +4346,11 @@ local function run_checked(argv: {string}, opts: Options): (Result) | (nil, Fail
     if waited ~= nil and waited.kind == "cancelled" then
       return nil, Failure.cancelled(cleanup_trouble)
     end
-    return nil, failure_of(cleanup_trouble)
+    return nil, child_failure(cleanup_trouble)
   end
   if r then return r end
   if waited ~= nil then return nil, waited end
-  return nil, failure_of(start_trouble)
+  return nil, child_failure(start_trouble)
 end
 
 --- Runs a program -- one executable path -- to completion and returns its

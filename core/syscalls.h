@@ -287,7 +287,7 @@ COSMIC_SYSCALL(remove_tree, 1);
 COSMIC_SYSCALL(rename, 2);
 
 /*
- * --- Opens the directory `path` names, reached with no link anywhere on it, its last part included: a link met is ELOOP, a part that is no directory ENOTDIR. Each part is opened from the one before it, so a link a process swaps in on the path meanwhile is met, not followed. The descriptor is for the *at calls below (`openat`, `fstatat`, `mkdirat`, `renameat`, `unlinkat`), which act on one name in it; on Linux it is an O_PATH descriptor, which reads nothing itself.
+ * --- Opens the directory `path` names, reached with no link anywhere on it, its last part included: a link met is ELOOP, a part that is no directory ENOTDIR. Each part is opened from the one before it, so a link a process swaps in on the path meanwhile is met, not followed. The descriptor is for the *at calls below (`openat`, `fstatat`, `mkdirat`, `renameat`, `unlinkat`, `rmdirat`, `symlinkat`), which act on one name in it; on Linux it is an O_PATH descriptor, which reads nothing itself.
  * ---@param path string the directory
  * ---@return integer|nil fd the descriptor, or nil on failure
  * ---@return string error what went wrong, when fd is nil
@@ -358,6 +358,27 @@ COSMIC_SYSCALL(renameat, 3);
  * ---@return integer errno the error number, when ok is false
  */
 COSMIC_SYSCALL(unlinkat, 2);
+
+/*
+ * --- Removes the empty directory `name` from the directory `dir` holds, never a link or a file (ENOTDIR). A name with "/", or "." or "..", is EINVAL.
+ * ---@param dir integer a directory's descriptor, from `open_dir`
+ * ---@param name string one name in it
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(rmdirat, 2);
+
+/*
+ * --- Makes `name`, in the directory `dir` holds, a symbolic link holding `target`. A name with "/", or "." or "..", is EINVAL.
+ * ---@param target string the link's contents
+ * ---@param dir integer a directory's descriptor, from `open_dir`
+ * ---@param name string one name in it
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(symlinkat, 3);
 
 /*
  * --- Sets a path's permission bits. The program's own file named through a
@@ -699,7 +720,7 @@ COSMIC_SYSCALL(cpu_count, 0);
 COSMIC_SYSCALL(memory_available, 0);
 
 /*
- * --- The processor's features the core's own and vendored code may choose code by, each by the name Linux's /proc/cpuinfo lists it under, in byte order: on x86_64 those cosmic dispatches on, from cpuid ("aes", "avx2", "avx512f", "pclmulqdq" and the like), with "osxsave" (cpuid's OSXSAVE), "xcr0_ymm" (`avx` with XCR0's AVX state) and "xcr0_zmm" (`avx512f` with XCR0's AVX-512 state), which /proc/cpuinfo does not list; on aarch64 "aes", "asimd", "crc32", "pmull", "sha2" and "sha512", from the auxiliary vector's hardware capabilities on Linux and sysctlbyname's hw.optional names on Darwin. Those this processor lacks are left out, and every one on any other machine.
+ * --- The processor's features the core's own and vendored code may choose code by, each by the name Linux's /proc/cpuinfo lists it under, in byte order: on x86_64 those cosmic dispatches on, from cpuid ("aes", "avx2", "avx512f", "pclmulqdq" and the like), with "osxsave" (cpuid's OSXSAVE), "xcr0_ymm" (`avx` with XCR0's AVX state) and "xcr0_zmm" (`avx512f` with XCR0's AVX-512 state), which /proc/cpuinfo does not list, "xsave" (cpuid's XSAVE) and "genuine_intel" (cpuid's vendor GenuineIntel, which /proc/cpuinfo writes as its vendor_id); on aarch64 "aes", "asimd", "crc32", "pmull", "sha2" and "sha512", from the auxiliary vector's hardware capabilities on Linux and sysctlbyname's hw.optional names on Darwin. Those this processor lacks are left out, and every one on any other machine.
  * ---@return {string} features the features this processor has
  */
 COSMIC_SYSCALL(cpu_features, 0);

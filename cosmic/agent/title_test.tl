@@ -6,6 +6,8 @@ local agent_fixture = require("build.agent_fixture")
 local Anthropic = require("cosmic.agent.anthropic")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local type Failure = require("cosmic.failure")
+local Stream = require("cosmic.stream")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Provider = require("cosmic.agent.provider")
 local Test = require("cosmic.test")
@@ -35,15 +37,10 @@ end
 local function replying(status: integer, text: string): Seen
   local urls: mut {string} = {}
   local bodies: mut {string} = {}
-  local function send(url: string, opts: Http.OpenOptions): Agent.Reply?, string
+  local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     urls[#urls + 1] = url
     bodies[#bodies + 1] = opts.body or ""
-    local left: string? = text
-    return { status = status, headers = {}, close = function() end, read = function(): string?, string
-      local piece = left
-      left = nil
-      return piece, ""
-    end }, ""
+    return { status = status, headers = {}, body = Stream.from_string(text) }
   end
   return { urls = urls, bodies = bodies, send = send }
 end

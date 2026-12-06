@@ -1363,6 +1363,13 @@ local function parse_table(): Ast.Exp
   return { kind = "Table", id = 0, first = open, last = S.pos - 1, items = items }
 end
 
+--- The keywords that begin a statement where they follow a whole expression on a later line (a `function` there
+--- declares one), which no expression continues with.
+local BEGINS_STATEMENT <const>: {string: boolean} = {
+  ["local"] = true, ["global"] = true, ["return"] = true, ["if"] = true, ["for"] = true, ["while"] = true,
+  ["repeat"] = true, ["do"] = true, ["break"] = true, ["continue"] = true, ["goto"] = true, ["function"] = true,
+}
+
 local function parse_if_expression(): Ast.Exp
   local first = S.pos
   advance()
@@ -1397,12 +1404,11 @@ local function parse_if_expression(): Ast.Exp
     -- around the statement. An error at the token after it is told as this expression's missing `end` ([`report`]).
     S.lent_if, S.lent_end = first, S.pos
   end
-  if S.text ~= "end" and S.kind ~= "$EOF$" and begins_line(S.pos) then
+  if else_value.kind ~= "Error" and S.text ~= "end" and S.kind ~= "$EOF$" and begins_line(S.pos) then
     -- A token on a later line cannot continue the `else` value, so the `end` belongs right after it: blame that token.
     local last = S.pos - 1
     local ends = S.yends[last] or S.ys[last]
-    local k = S.text
-    local what = if k == "local" or k == "return" or k == "if" or k == "for" or k == "while" or k == "function" then
+    local what = if S.kind == "keyword" and BEGINS_STATEMENT[S.text] == true then
       "; " .. shown(S.pos) .. " begins a statement, which cannot continue an expression"
       else "" end
     local text = S.texts[last] or ""

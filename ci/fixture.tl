@@ -8,7 +8,7 @@ local Project = require("cosmic.project")
 local ArtifactRow = require("ci.artifact_row")
 local Sqlite = require("cosmic.sqlite")
 local Runner = require("ci.runner")
-local Plural = require("ci.plural")
+local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
 -- Candidate scripts, applications, and decoder executions normally finish in
@@ -194,7 +194,7 @@ end
 
 function Fixture.small(path: string, limit: integer): string
   local size = assert(Fs.stat(path)).size
-  assert(size <= limit, path .. ": expected at most " .. Plural.count(limit, "byte") ..
+  assert(size <= limit, path .. ": expected at most " .. String.counted(limit, "byte") ..
       ", found " .. tostring(size))
   return Fixture.read(path)
 end
@@ -290,11 +290,6 @@ end
 function Fixture.source_tree(tree: string)
   local copied, trouble = Fs.copy_tree(Fixture.required("COSMIC_FIXTURE_SOURCE"), tree)
   assert(copied, "source tree: " .. tostring(trouble))
-end
-
---- Everything of the artifact `path` ahead of its database.
-function Fixture.head(path: string): string
-  return ArtifactRow.apart(Fixture.read(path)).head
 end
 
 --- The `meta` rows of the database `path` carries, by key.

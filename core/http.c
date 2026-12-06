@@ -447,10 +447,9 @@ static const char *load_roots (lua_State *L) {
     const unsigned char *der = sqlite3_column_blob(stmt, 0);
     int len = sqlite3_column_bytes(stmt, 0);
     if (der == NULL || len <= 0) continue;
-    /* TODO: have core/allocation_test.tl refuse these reads' allocations
-     * (AWS-LC allocates through the checked heap, but no test walks this
-     * path); until then an allocation failure is told from a certificate
-     * it cannot read only by the error it queues. */
+    /* An allocation failure is told from a certificate AWS-LC cannot
+     * read only by the error it queues: core/allocation_test.tl walks
+     * this load and fails a store that drops a root for want of memory. */
     ERR_clear_error();
     X509 *crt = read_der(der, (size_t)len);
     if (crt == NULL) {
@@ -1555,7 +1554,6 @@ struct request {
   const char *body;   /* NULL: none */
   size_t body_len;
   int follow;
-  int verbose;
   const char *unix_socket; /* NULL: the network */
   const char *ca_blob; /* NULL: the trust store; else the PEM to trust */
   size_t ca_blob_len;
@@ -1731,7 +1729,6 @@ static CURLcode configure (struct transfer *t, const struct request *r,
   SET(CURLOPT_TIMEOUT_MS, r->timeout_ms);
   SET(CURLOPT_LOW_SPEED_LIMIT, r->low_speed_bytes);
   SET(CURLOPT_LOW_SPEED_TIME, r->low_speed_seconds);
-  SET(CURLOPT_VERBOSE, r->verbose ? 1L : 0L);
   /* Servers and CDNs refuse a request with none; a header the caller
    * sets by that name replaces it. */
   SET(CURLOPT_USERAGENT, "cosmic");
@@ -1922,7 +1919,6 @@ static int http_open (lua_State *L) {
   r.pin = opt_string(L, "pin", &pin_len); /* index 9 */
   r.follow = opt_boolean(L, "follow", 1);
   int wait = opt_boolean(L, "wait", 1);
-  r.verbose = opt_boolean(L, "verbose", 0);
   r.classical = opt_boolean(L, "classical", 0);
   r.redirect_protocols = opt_redirect_protocols(L, r.url);
   r.max_redirects = opt_integer(L, "max_redirects", 10, MAX_REDIRECTS);
@@ -2184,9 +2180,8 @@ static const luaL_Reg handle_methods[] = {
  * X.509 certificate, as [`load_roots`] reads each of `ca_roots`; false
  * and why when it does not. What `cosmic refresh` holds a
  * new bundle to, so a root the binary would drop is refused before it
- * is written. Raises when AWS-LC had no memory to read it.
- * TODO: have core/allocation_test.tl walk this read too, as the TODO
- * in load_roots says. */
+ * is written. Raises when AWS-LC had no memory to read it, which
+ * core/allocation_test.tl walks. */
 static int http_check_certificate (lua_State *L) {
   size_t len;
   const char *der = luaL_checklstring(L, 1, &len);

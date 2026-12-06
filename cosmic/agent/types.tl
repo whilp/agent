@@ -14,24 +14,23 @@ local Provider = require("cosmic.agent.provider")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local Tools = require("cosmic.agent.tools")
 local Worker = require("cosmic.agent.worker")
 
 local record Types
-  --- An open reply: its status and headers, and its body read a piece at a time.
+  --- An open reply: its status and headers, and its body, which the agent reads to its end and closes.
   record Reply
     --- The HTTP status.
     status: integer
     --- The reply's headers, by lowercase name.
     headers: {string: string}
-    --- The next bytes of the body: nil and "" at its end, nil and why where it failed.
-    read: function(): string?, string
-    --- Ends the reply, its connection given back.
-    close: function()
+    --- The body: an [`Http.Response`] itself, or [`Stream.from_string`] in a test.
+    body: Stream.Reader
   end
 
   --- Opens one request: Http.open's work, so a test can stand in.
-  type Send = function(url: string, opts: Http.OpenOptions): Reply?, string
+  type Send = function(url: string, opts: Http.OpenOptions): (Reply) | (nil, Failure)
 
   --- The most one turn ([`Types.Session.prompt`], or `resume`) may
   --- spend: each field nil for no limit. The first limit reached ends the

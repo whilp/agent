@@ -102,6 +102,10 @@ struct spawn_plan {
   /* The size of the /tmp of a strict root's own, or 0 for none. */
   unsigned long tmp_bytes;
   int tmp_exec;
+  /* Whether a root that is not strict may show the host's /proc,
+   * read-only, where the kernel refuses a procfs of its own
+   * (core/sandbox_root.c's `place_proc`). */
+  int host_proc;
   /* Whether a unix socket is allowed below Landlock ABI 9 on the strength
    * of the root alone (core/sandbox_rules.c's [`grants_ruleset`], a `u` grant): `build_root` (core/sandbox_root.c) then
    * fails the start for a path it binds that is a directory, or a socket
@@ -124,6 +128,13 @@ struct spawn_plan {
   const int *unveiled_idmap;
   int *idmap_fds;
   int *idmap_failed;
+  /* Each path's descriptor, which the root binds in place of the path
+   * (a mount of /proc/self/fd/N), or -1; NULL where none has one. The
+   * child pins each above its own descriptors into `bind_fds` before it
+   * places any (core/sandbox_root.c's [`spawn_child`]), so no placing lands
+   * on one, and the copies close on exec. */
+  const int *unveiled_fd;
+  int *bind_fds;
   int unveil_count;
   const char *uid_map;
   const char *gid_map;
@@ -268,7 +279,7 @@ _Noreturn int spawn_child (void *argument);
 bool root_shows_no_socket (char *const *resolved, const char *const *at, int count,
                            const int *source, int top);
 
-int grants_ruleset (const char *const *paths, const unsigned *letters, int count,
+int grants_ruleset (const char *const *paths, const unsigned *letters, char *targets, int count,
                     int inet, int unix_bound, int offline, int unix_tmp, char *message,
                     size_t room, int *error, unsigned *held);
 

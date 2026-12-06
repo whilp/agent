@@ -335,7 +335,9 @@ void staged_message (int stage, int number, const char *path, char *message,
              "this sandbox's own /proc was refused (%s): a container's runtime masks parts of "
              "/proc, and a user namespace may mount a procfs only where all of it is visible: "
              "run the container with --security-opt systempaths=unconfined (Docker, Podman), "
-             "or on a host with no masked /proc; a sandbox never falls back to the host's /proc",
+             "or on a host with no masked /proc; a policy's sandbox never shows the host's "
+             "/proc, and another shows it, read-only, only where its unveil asks (`host_proc`; "
+             "COSMIC_SANDBOX_HOST_PROC=1 asks it of the tests' confinement)",
              what);
   } else if (stage == STAGE_NAMESPACE) {
     snprintf(message, room,
@@ -520,6 +522,9 @@ static int drop_capabilities (void) {
  * read-only even where given to write, since what it holds to write is
  * the host's (/proc/sys, other processes' entries) -- unless `strict`,
  * a policy's sandbox, which has no fallback: a refusal is STAGE_PROC's.
+ * The host's /proc is bound only where the caller opts in (`host_proc`,
+ * unveil's): otherwise a refused procfs fails the start as STAGE_PROC
+ * too, so no sandbox shows the host's processes and state unasked.
  * `own` says whether the procfs is the child's own. 0, or an errno.
  * TODO: keep a child from setting its own audit login id
  * (/proc/self/loginuid), which it may while that is unset (the kernel
@@ -530,21 +535,16 @@ static int drop_capabilities (void) {
  * Landlock rule on /proc files, or a seccomp filter able to tell the
  * path -- or on setting it from here to the parent's own, which the
  * kernel only lets a process holding CAP_AUDIT_CONTROL do.
- * TODO: refuse the sandbox where the kernel refuses a procfs of its
- * own (EPERM, which build.confine's `unconfinable` falls back on and
- * `must_confine` fails), rather than bind the host's, as a policy's
- * (`strict`) already does, once
- * no container the tree is tested in masks /proc: CI's Linux legs run
- * with systempaths=unconfined (.github/scripts/leg-container.sh), but a
- * developer's docker may not. Meanwhile a child with the host's /proc
- * cannot confine one of its own (EROFS writing its uid_map there), and
- * sees the host's processes and state, whose pids are not the ones it
- * is in (it is pid 2 of its own namespace). */
-static int place_proc (const char *target, int *own, int strict) {
+ * A child given the host's /proc (opted in) cannot confine one of its
+ * own (EROFS writing its uid_map there), and sees the host's processes
+ * and state, whose pids are not the ones it is in (it is pid 2 of its
+ * own namespace). */
+static int place_proc (const char *target, int *own, int strict, int host_proc) {
   *own = mount("proc", target, "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, "subset=pid") == 0;
   if (*own) return 0;
   if (strict) return staged(STAGE_PROC, errno);
   if (errno != EPERM && errno != EINVAL) return errno;
+  if (!host_proc) return staged(STAGE_PROC, errno);
   if (mount("/proc", target, NULL, MS_BIND | MS_REC, NULL) != 0) return errno;
   struct cosmic_mount_attr attr = { COSMIC_MOUNT_ATTR_RDONLY, 0, 0, 0 };
   if (syscall(SYS_mount_setattr, AT_FDCWD, target, AT_RECURSIVE, &attr, sizeof attr) != 0)
@@ -583,6 +583,12 @@ static int place_proc (const char *target, int *own, int strict) {
  * does a socket that `unix_ok` (one flag a path) does not name, a `u`
  * grant's. It fails as STAGE_KIND, the path having changed kind since the
  * caller looked, so a path swapped for one in between is not the sandbox's.
+ * A path with a descriptor in `bound_fds` (not -1) is bound from the file
+ * that descriptor holds, reopened by the descriptor's own name here, in
+ * the child's mount namespace, whose binds a mount of the parent's refuses;
+ * both that name and the path must still be that file (device and inode),
+ * or the start fails (ESTALE), so the root shows the file the caller
+ * holds, at the name it gave, or nothing.
  * TODO: remove the directory an unmapped child's root is built on once
  * the child ends: its root and its /tmp are that directory, in its
  * parent's TMPDIR, which `spawn`, returning at the child's exec, leaves
@@ -594,8 +600,10 @@ static int place_proc (const char *target, int *own, int strict) {
  * and kernel stay what `uname` returns, which no key holds. */
 static int build_root (const char *root, char *const *paths, char *const *names,
                        const char *const *at, const int *writable, const int *noexec,
-                       const int *idmapped, int count, int mapped, int noexec_scratch, int strict,
-                       unsigned long tmp_bytes, int tmp_exec, int unix_guard, const int *unix_ok,
+                       const int *idmapped, const int *bound_fds, int count, int mapped,
+                       int noexec_scratch, int strict,
+                       unsigned long tmp_bytes, int tmp_exec, int host_proc, int unix_guard,
+                       const int *unix_ok,
                        int *own) {
   int number = 0;
   *own = 0;
@@ -656,15 +664,59 @@ static int build_root (const char *root, char *const *paths, char *const *names,
     /* A procfs of its own holds nothing of the host's to bind: a path
      * placed beneath /proc besides it is not there. */
     if (own_proc && strncmp(placed, "/proc/", 6) == 0) continue;
+    /* A path handed with a descriptor is the file that descriptor holds,
+     * which the caller may have checked: it is bound, not the file the
+     * path names now. The descriptor's mount is the parent's namespace's,
+     * which a bind refuses (EINVAL) from this one, so the file is opened
+     * again here by the name the kernel gives the descriptor and bound
+     * from that only where it is the same file (device and inode): a name
+     * that leads elsewhere by now fails the start (ESTALE). */
+    int bound_fd = bound_fds != NULL ? bound_fds[i] : -1;
+    int reopened = -1;
+    char source[32];
+    const char *from = paths[i];
     struct stat st;
-    if (stat(paths[i], &st) != 0) return errno;
+    if (bound_fd >= 0) {
+      char named[PATH_MAX];
+      struct stat was;
+      if ((number = held_name(bound_fd, source, sizeof source)) != 0) return number;
+      ssize_t got = readlink(source, named, sizeof named);
+      if (got < 0) return errno;
+      if ((size_t)got >= sizeof named) return ENAMETOOLONG;
+      named[got] = '\0';
+      if (fstat(bound_fd, &was) != 0) return errno;
+      /* The path too, so the file is placed at the name the caller gave
+       * and at no other a link swapped in since leads to. */
+      struct stat at_path;
+      if (stat(paths[i], &at_path) != 0) return errno;
+      if (at_path.st_dev != was.st_dev || at_path.st_ino != was.st_ino) return ESTALE;
+      reopened = open(named, O_PATH | O_CLOEXEC);
+      if (reopened < 0) return errno;
+      if (fstat(reopened, &st) != 0 || st.st_dev != was.st_dev || st.st_ino != was.st_ino) {
+        close(reopened);
+        return ESTALE;
+      }
+      if ((number = held_name(reopened, source, sizeof source)) != 0) {
+        close(reopened);
+        return number;
+      }
+      from = source;
+    } else if (stat(paths[i], &st) != 0) {
+      return errno;
+    }
     int length = snprintf(target, sizeof target, "%s%s", root, placed);
-    if (length < 0 || (size_t)length >= sizeof target) return ENAMETOOLONG;
+    if (length < 0 || (size_t)length >= sizeof target) {
+      if (reopened >= 0) close(reopened);
+      return ENAMETOOLONG;
+    }
     int held;
-    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), &held)) != 0) return number;
-    if (at[i] == NULL && strcmp(paths[i], "/proc") == 0) {
+    if ((number = make_target(target, strlen(root), S_ISDIR(st.st_mode), &held)) != 0) {
+      if (reopened >= 0) close(reopened);
+      return number;
+    }
+    if (at[i] == NULL && bound_fd < 0 && strcmp(paths[i], "/proc") == 0) {
       close(held);
-      number = place_proc(target, &own_proc, strict);
+      number = place_proc(target, &own_proc, strict, host_proc);
       if (number != 0) return number;
       continue;
     }
@@ -675,10 +727,11 @@ static int build_root (const char *root, char *const *paths, char *const *names,
                           COSMIC_MOVE_MOUNT_F_EMPTY_PATH | COSMIC_MOVE_MOUNT_T_EMPTY_PATH);
       number = moved != 0 ? errno : 0;
     } else if ((number = held_name(held, held_path, sizeof held_path)) == 0 &&
-               mount(paths[i], held_path, NULL, MS_BIND | MS_REC, NULL) != 0) {
+               mount(from, held_path, NULL, MS_BIND | MS_REC, NULL) != 0) {
       number = errno;
     }
     close(held);
+    if (reopened >= 0) close(reopened);
     if (number != 0) return number;
     /* A path in the host's /proc is its state, read-only whoever asks:
      * /proc itself too, bound at another name (`at`). */
@@ -749,7 +802,7 @@ static int build_root (const char *root, char *const *paths, char *const *names,
 static int mount_proc_only (int *own) {
   *own = 0;
   if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) return errno;
-  int number = place_proc("/proc", own, 1);
+  int number = place_proc("/proc", own, 1, 0);
   return number;
 }
 
@@ -1065,9 +1118,10 @@ static _Noreturn int start_program (void *argument) {
     failure = staged(STAGE_ROOT,
                      build_root(plan->root_dir, plan->resolved_paths, plan->given_names,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
-                                plan->idmap_fds,
+                                plan->idmap_fds, plan->unveiled_fd != NULL ? plan->bind_fds : NULL,
                                 plan->unveil_count, start->mapped, plan->noexec_scratch,
-                                plan->strict, plan->tmp_bytes, plan->tmp_exec, plan->unix_guard, plan->unveiled_unix, &own_proc));
+                                plan->strict, plan->tmp_bytes, plan->tmp_exec, plan->host_proc,
+                                plan->unix_guard, plan->unveiled_unix, &own_proc));
   }
   if (!failure) failure = drop_capabilities();
   /* Then it gives root up for good, its groups first, while it may.
@@ -1444,6 +1498,15 @@ _Noreturn int spawn_child (void *argument) {
   if (!failure && plan->confine >= 0) {
     confined = fcntl(plan->confine, F_DUPFD_CLOEXEC, top + 2);
     if (confined < 0) failure = errno;
+  }
+  /* The descriptors a root binds paths from, before the exec-status
+   * descriptor takes top + 1, which one may be: [`build_root`] reads the
+   * copies, which close on exec. */
+  for (int i = 0; !failure && plan->unveiled_fd != NULL && i < plan->unveil_count; i++) {
+    plan->bind_fds[i] = -1;
+    if (plan->unveiled_fd[i] < 0) continue;
+    plan->bind_fds[i] = fcntl(plan->unveiled_fd[i], F_DUPFD_CLOEXEC, top + 2);
+    if (plan->bind_fds[i] < 0) failure = errno;
   }
   /* The relay's channel too, which [`relay_listeners`] closes. */
   int relayed = -1;

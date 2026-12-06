@@ -24,7 +24,6 @@ local RuntimeSetup = require("ci.runtime_setup")
 local State = require("ci.state")
 local SuiteOutput = require("ci.suite_output")
 local ZigRestat = require("ci.zig_restat")
-local Plural = require("ci.plural")
 local String = require("cosmic.string")
 
 local record Orchestration
@@ -102,7 +101,7 @@ local function hash(path: string): string return Hash.hex_sha256(read(path)) end
 local function write(path: string, data: string) assert(Fs.write(path, data)) end
 --- The events whose run a suite may stand on verdicts in (`stands`): a
 --- push, main's or a branch's, a pull request's run, and the merge queue's run, which restores main's
---- verdicts (ci.yml's "restore test verdicts") and so runs only what its
+--- verdicts (.github/actions/leg-verdicts' "restore test verdicts") and so runs only what its
 --- merge moved from what main's last run reached; main's push of each
 --- leg takes that leg's queue verdicts of its commit too
 --- (ci/queue_verdicts.tl). ci.yml gives main's daily scheduled
@@ -130,7 +129,7 @@ local standing_events: {string:boolean} = { push = true, pull_request = true, me
 --- The run's event (COSMIC_CI_EVENT) is in `standing_events`: a push,
 --- main's as much as another branch's, a pull request's, or the merge queue's. Each
 --- restores the newest cache main saved of its leg, host and host
---- features (ci.yml's "name the leg's host").
+--- features (.github/actions/leg-verdicts' "name the leg's host").
 ---
 --- ci.yml gives the daily scheduled run and a manual run `push` too.
 --- The weekly scheduled run and a manual run with `every_test` keep
@@ -1671,12 +1670,9 @@ end
 --- each C function (build/test.tl): that check
 --- is held on this core by the linux-x86_64 leg's whole native suite in every
 --- run, since a checked run enters no C function a plain one does not:
---- the tests that run differently in a checked run only skip there
---- (build/type_watch.tl's `checked`), and the ones that need it
---- (`TypeWatch.during`) skip in every run until the compile writes the checks
---- of returns and fields.
---- That holds while build/type_watch.tl's `during` skips a checked run (the TODO
---- there).
+--- the tests that run differently in a checked run only skip there.
+--- A test that runs in a checked run and no plain one would end that, and this
+--- phase must then make the check itself.
 local function phase_checked_narrowing(p: PlatformContext): integer
   if p.target ~= "x86_64-linux-musl" then return 0 end
   local c = p.operation
@@ -1711,8 +1707,8 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
   if status == 0 and (wraps == nil or wraps == "0" or checks == "0") then
     local _, _ = Fs.put(Fs.stderr, "checked narrowing: the compile wrote " ..
-        Plural.count(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
-        Plural.count(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
+        String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
+        String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
     return 1
   end
   return status
@@ -2491,7 +2487,7 @@ local function provenance_impl(c: Context, products: string, expected: integer):
     end
   end
   assert(count > 0, "no product to compare")
-  assert(count == expected, "expected " .. Plural.count(expected, "product") .. ", found " .. tostring(count))
+  assert(count == expected, "expected " .. String.counted(expected, "product") .. ", found " .. tostring(count))
   return step(c, "provenance comparison", function(): boolean, string
     return true, ""
   end)

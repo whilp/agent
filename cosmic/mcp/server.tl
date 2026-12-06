@@ -79,6 +79,7 @@ local Json = require("cosmic.json")
 local JsonSchema = require("cosmic.jsonschema")
 local Mcp = require("cosmic.mcp")
 local Net = require("cosmic.net")
+local Origin = require("cosmic.web.origin")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Sandbox = require("cosmic.sandbox")
@@ -88,15 +89,6 @@ local String = require("cosmic.string")
 local Url = require("cosmic.url")
 local wire = require("cosmic.mcp.wire")
 local type HttpServer = require("cosmic.http.server")
-
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
 
 local record McpServer
   --- What a handler knows of the request it handles.
@@ -292,9 +284,10 @@ local record McpServer
     --- servers (the protected resource metadata, served at
     --- `/.well-known/oauth-protected-resource` and the endpoint's path).
     oauth?: OAuth
-    --- The origins a browser's request may come from, each as
-    --- `scheme://host[:port]`; a request whose `Origin` is not one is
-    --- refused 403. Nil or empty for none: a request with no `Origin`,
+    --- The origins a browser's request may come from, each an http or
+    --- https `scheme://host[:port]` (another raises when the handler is
+    --- made); a request whose `Origin` is not one, compared in
+    --- [`Origin.normalize`]'s spelling, is refused 403. Nil or empty for none: a request with no `Origin`,
     --- which a browser always sends where it matters, is let through
     --- to `authorize`.
     origins?: {string}
@@ -1523,7 +1516,7 @@ local class WaitingReader is Stream.Reader
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if Poll.in_task() then
       local ok, why = Poll.readable(self.fd)
-      if not ok then return nil, failure_of(why.message) end
+      if not ok then return nil, Failure.of_words(why.message) end
     end
     return self.inner:read(max_bytes)
   end
@@ -1843,13 +1836,13 @@ local function mismatch(self: State, req: HttpServer.Request, message: wire.Mess
   return ""
 end
 
---- Whether `origin`, an `Origin` header, is one of `allowed`.
-local function allowed_origin(origin: string, allowed: {string}): boolean
-  local lower = origin:lower()
-  for _, o in ipairs(allowed) do
-    if o:lower() == lower then return true end
-  end
-  return false
+--- Whether `origin`, an `Origin` header, is in `allowed`, a set of origins
+--- in [`Origin.normalize`]'s spelling, as the web framework's CORS and CSRF
+--- checks compare them: `https://Example.com:443` is `https://example.com`.
+--- A header that is no origin ("null", a repeated header) is none.
+local function allowed_origin(origin: string, allowed: {string:boolean}): boolean
+  local normal = Origin.normalize(origin)
+  return normal ~= nil and allowed[normal] == true
 end
 
 --- How long an event stream goes with nothing to say before it says a comment, so a proxy between keeps the
@@ -1913,7 +1906,7 @@ local class EventReader is Stream.Reader
         end
         local ok, why = self.notifier:wait(math.max(wait_ns, 0))
         if ok then break end
-        if why.kind ~= "timeout" then return nil, failure_of(why.message) end
+        if why.kind ~= "timeout" then return nil, Failure.of_words(why.message) end
         if Clock.monotonic_ns() >= quiet_ns then return ": working\n\n" end
       end
     end
@@ -2008,9 +2001,7 @@ local function protected(oauth: McpServer.OAuth, path: string): Protected
   if #oauth.authorization_servers < 1 then
     error("mcp: handler: oauth.authorization_servers is empty", 4)
   end
-  local host = if parts.host:find(":", 1, true) ~= nil and parts.host:sub(1, 1) ~= "[" then
-    "[" .. parts.host .. "]" else parts.host end
-  local origin = parts.scheme .. "://" .. host .. (if parts.port ~= nil then ":" .. tostring(parts.port) else "" end)
+  local origin = Url.origin(parts.scheme, parts.host, parts.port)
   local metadata_path = "/.well-known/oauth-protected-resource" .. (if at == "/" then "" else at end)
   local doc: mut {string: Json.Value} = { resource = oauth.resource,
     authorization_servers = wire.strings(oauth.authorization_servers),
@@ -2071,7 +2062,15 @@ end
 --- The handler [`McpServer.Instance.handler`] returns.
 local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServer.Request): HttpServer.Reply
   local path = spec.path or "/mcp"
-  local origins = spec.origins or {}
+  local origins: mut {string:boolean} = {}
+  for _, each in ipairs(spec.origins or {}) do
+    local normal = if each is string then Origin.normalize(each) else nil end
+    if normal == nil then
+      error("mcp: handler: origins: " .. Json.quote(tostring(each)) ..
+          " is not an http or https origin, scheme://host[:port]", 3)
+    end
+    origins[normal] = true
+  end
   local authorize = spec.authorize
   local oauth = spec.oauth
   if (authorize == nil) == (oauth == nil) then
@@ -2228,7 +2227,13 @@ local function listening(parsed: Flags.Parsed, at: string): (Listening) | (nil, 
     return nil, Failure.new("--http needs --token-env NAME, the variable that holds the bearer token, or --anyone " ..
         "on a loopback host")
   end
-  return { address = address, spec = { authorize = authorize, origins = parsed.all["--origin"], path = parsed.values["--path"] } }
+  local origins = parsed.all["--origin"]
+  for _, each in ipairs(origins or {}) do
+    if Origin.normalize(each) == nil then
+      return nil, Failure.new("--origin " .. Json.quote(each) .. " is not an http or https origin, scheme://host[:port]")
+    end
+  end
+  return { address = address, spec = { authorize = authorize, origins = origins, path = parsed.values["--path"] } }
 end
 
 --- [`McpServer.Instance.main`].

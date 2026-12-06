@@ -175,7 +175,7 @@ local pulled = Host.git_pull()
 local state = Host.github_pr_state(7)
 local said = Host.github_comments(7)
 local url = Host.github_comment(7, "Done.")
-return { oid = pulled.oid, objects = pulled.objects, text = Host.read("c.txt"), state = state.state,
+return { oid = pulled.oid, objects = pulled.objects, text = Fs.read("c.txt")!, state = state.state,
   check = state.checks[1].conclusion, said = said[1].body, url = url }
 ]]
 
@@ -234,13 +234,13 @@ end
 local MERGE <const> = [[
 local Host = require("cosmic.agent.host")
 local merged = Host.git_merge()
-return { oid = merged.oid, result = merged.result, onto = merged.onto, c = Host.read("c.txt"), d = Host.read("d.txt") }
+return { oid = merged.oid, result = merged.result, onto = merged.onto, c = Fs.read("c.txt")!, d = Fs.read("d.txt")! }
 ]]
 
 local REBASE <const> = [[
 local Host = require("cosmic.agent.host")
 local rebased = Host.git_rebase()
-return { oid = rebased.oid, result = rebased.result, c = Host.read("c.txt"), d = Host.read("d.txt") }
+return { oid = rebased.oid, result = rebased.result, c = Fs.read("c.txt")!, d = Fs.read("d.txt")! }
 ]]
 
 --- A repository at `dir` whose origin's main (refs/remotes/origin/main) has a commit of c.txt that HEAD lacks, and

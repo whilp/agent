@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <sys/mman.h>
@@ -66,6 +67,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <sys/utsname.h>
 
 #include "check.h"
+#include "testing.h"
 #include "coverage.h"
 #include "fail.h"
 #include "fault.h"
@@ -632,6 +634,9 @@ struct spawn_options {
    * stack slots `grants_anchor` and `unveil_anchor` hold. */
   const char **grant_paths;
   unsigned *grant_letters;
+  /* Each grant's target, PATH_MAX bytes a grant: the path of the file its
+   * descriptor opened, which `grants_ruleset` writes, or "" for none. */
+  char *grant_targets;
   int grants_anchor;
   /* Each unveiled path, the name it is bound at instead of its own or
    * NULL, and what is said of it: `unveil_room` entries of each. */
@@ -644,6 +649,9 @@ struct spawn_options {
   int *unveiled_writable;
   int *unveiled_noexec;
   int *unveiled_idmap;
+  /* Each path's descriptor, which the root binds in place of the path
+   * resolved again, or -1 (a bind's `fd`). */
+  int *unveiled_fd;
   int idmapping;
   int offline;
   int online;
@@ -663,6 +671,10 @@ struct spawn_options {
   int proc_only;
   unsigned long tmp_bytes;
   int tmp_exec;
+  /* Whether an unveiling sandbox that is not strict may show the host's
+   * /proc, read-only, where the kernel refuses a procfs of its own
+   * (unveil's `host_proc`). */
+  int host_proc;
   /* The user and group an unveiled child gives root up for. */
   int dropping;
   uid_t drop_uid;
@@ -675,9 +687,10 @@ struct spawn_options {
 
 /* The name an unveiled path is bound at, the string at -1 (`what`
  * names it in an error): absolute, plain, not /, beneath no /.old (the
- * root's own, where the old root is put aside as it pivots), and not
- * one another path is bound at already. */
-static const char *bound_name (lua_State *L, const struct spawn_options *o, const char *what,
+ * root's own, where the old root is put aside as it pivots). That no
+ * other path is bound at it too is [`refuse_shared_names`]'s, once
+ * every name is read. */
+static const char *bound_name (lua_State *L, const char *what,
                                const char *refused, const char *old_refused) {
   const char *name = plain_string(L, -1, what);
   size_t length = strlen(name);
@@ -685,11 +698,44 @@ static const char *bound_name (lua_State *L, const struct spawn_options *o, cons
     luaL_argerror(L, 10, refused);
   if (strcmp(name, "/.old") == 0 || strncmp(name, "/.old/", 6) == 0)
     luaL_argerror(L, 10, old_refused);
-  for (int j = 0; j < o->unveil_count; j++) {
-    if (o->unveiled_at[j] != NULL && strcmp(o->unveiled_at[j], name) == 0)
-      luaL_argerror(L, 10, "two paths are bound at one name");
-  }
   return name;
+}
+
+/* An unveiled path by a key it sorts on (the name it is bound at, or
+ * its path), with its path and where it was given. */
+struct keyed_path {
+  const char *key;
+  const char *path;
+  int index;
+};
+
+/* By key, then by path. */
+static int compare_keyed (const void *a, const void *b) {
+  const struct keyed_path *x = a, *y = b;
+  int by_key = strcmp(x->key, y->key);
+  return by_key != 0 ? by_key : strcmp(x->path, y->path);
+}
+
+/* Raises where two of the unveiled paths `o` holds are bound at one
+ * name, but for one path given more than once that one entry of `at`
+ * names (`from_at`, NULL for none), which binds them all there: the
+ * names sorted once, in memory Lua owns, and each beside the next
+ * compared, so thousands of binds are not compared pair by pair. */
+static void refuse_shared_names (lua_State *L, const struct spawn_options *o, const char *from_at) {
+  struct keyed_path *bound = lua_newuserdatauv(L, ((size_t)o->unveil_count + 1) * sizeof *bound, 0);
+  size_t count = 0;
+  for (int i = 0; i < o->unveil_count; i++) {
+    if (o->unveiled_at[i] != NULL)
+      bound[count++] = (struct keyed_path){ o->unveiled_at[i], o->unveiled[i], i };
+  }
+  qsort(bound, count, sizeof *bound, compare_keyed);
+  for (size_t i = 1; i < count; i++) {
+    const struct keyed_path *a = &bound[i - 1], *b = &bound[i];
+    if (strcmp(a->key, b->key) != 0) continue;
+    if (from_at != NULL && from_at[a->index] && from_at[b->index] && strcmp(a->path, b->path) == 0) continue;
+    luaL_argerror(L, 10, "two paths are bound at one name");
+  }
+  lua_pop(L, 1);
 }
 
 /* Reads the sandbox's `unveil`, the table on top, into `o`. Raises for a
@@ -708,13 +754,14 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
   }
   if (wanted > UNVEIL_MAX) luaL_argerror(L, 10, "too many unveiled paths");
   size_t room = (size_t)wanted + 1;
-  char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 3 * sizeof(int)), 0);
+  char *block = lua_newuserdatauv(L, room * (2 * sizeof(char *) + 4 * sizeof(int)), 0);
   lua_replace(L, o->unveil_anchor);
   o->unveiled = (const char **)block;
   o->unveiled_at = o->unveiled + room;
   o->unveiled_writable = (int *)(o->unveiled_at + room);
   o->unveiled_noexec = o->unveiled_writable + room;
   o->unveiled_idmap = o->unveiled_noexec + room;
+  o->unveiled_fd = o->unveiled_idmap + room;
   o->unveil_room = (int)room;
   for (int w = 0; w < 2; w++) {
     lua_pushstring(L, w == 0 ? "reads" : "writes");
@@ -732,6 +779,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
         o->unveiled_writable[o->unveil_count] = w;
         o->unveiled_noexec[o->unveil_count] = 0;
         o->unveiled_idmap[o->unveil_count] = 0;
+        o->unveiled_fd[o->unveil_count] = -1;
         o->unveil_count++;
         lua_pop(L, 1);
       }
@@ -757,7 +805,7 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
       lua_rawget(L, -3);
       const char *bind_at = NULL;
       if (!lua_isnil(L, -1))
-        bind_at = bound_name(L, o, "the name a bind is at",
+        bind_at = bound_name(L, "the name a bind is at",
                              "a bind is at an absolute name, plain, and not /",
                              "a bind is at no name beneath /.old");
       int at = o->unveil_count;
@@ -771,10 +819,29 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
       lua_rawget(L, -6);
       o->unveiled_idmap[at] = lua_toboolean(L, -1);
       if (o->unveiled_idmap[at]) o->idmapping = 1;
+      /* A descriptor this process holds on the file: the root binds what
+       * it holds, which this process may have checked, not what the path
+       * names by the time the child resolves it. */
+      lua_pushliteral(L, "fd");
+      lua_rawget(L, -7);
+      o->unveiled_fd[at] = -1;
+      if (!lua_isnil(L, -1)) {
+        if (!lua_isinteger(L, -1)) luaL_argerror(L, 10, "a bind's fd must be a descriptor");
+        lua_Integer given = lua_tointeger(L, -1);
+        if (given < 0 || given > INT_MAX) luaL_argerror(L, 10, "a bind's fd must be a descriptor");
+        cosmic_argfd(L, 10, given);
+        int bind_fd = (int)given;
+        if (fcntl(bind_fd, F_GETFD) < 0) luaL_argerror(L, 10, "a bind's fd must be open");
+        if (o->unveiled_idmap[at]) luaL_argerror(L, 10, "a bind with an fd cannot be idmapped");
+#if !defined(__linux__)
+        luaL_argerror(L, 10, "a bind's fd is Linux's alone");
+#endif
+        o->unveiled_fd[at] = bind_fd;
+      }
       o->unveiled[at] = bind_path;
       o->unveiled_at[at] = bind_at;
       o->unveil_count++;
-      lua_pop(L, 6);
+      lua_pop(L, 7);
     }
   }
   lua_pop(L, 1);
@@ -793,29 +860,56 @@ static void read_unveil (lua_State *L, struct spawn_options *o) {
     o->tmp_exec = lua_toboolean(L, -1);
   }
   lua_pop(L, 1);
+  lua_pushliteral(L, "host_proc");
+  lua_rawget(L, -2);
+  if (!lua_isnil(L, -1)) {
+    if (!lua_isboolean(L, -1)) luaL_argerror(L, 10, "unveil's host_proc must be a boolean");
+    o->host_proc = lua_toboolean(L, -1);
+  }
+  lua_pop(L, 1);
   /* The name each path given is bound at instead of its own. */
   lua_pushliteral(L, "at");
   lua_rawget(L, -2);
   if (!lua_isnil(L, -1)) {
     if (!lua_istable(L, -1)) luaL_argerror(L, 10, "unveil's at must be a table");
+    /* The paths by name, sorted once, in memory Lua owns: each path `at`
+     * names is a search, and every path it names takes the name. */
+    int count = o->unveil_count;
+    struct keyed_path *sorted = lua_newuserdatauv(L, ((size_t)count + 1) * (sizeof *sorted + 1), 0);
+    char *from_at = (char *)(sorted + count + 1);
+    for (int i = 0; i < count; i++) {
+      sorted[i] = (struct keyed_path){ o->unveiled[i], o->unveiled[i], i };
+      from_at[i] = 0;
+    }
+    qsort(sorted, (size_t)count, sizeof *sorted, compare_keyed);
     lua_pushnil(L);
-    while (lua_next(L, -2) != 0) {
+    while (lua_next(L, -3) != 0) {
       const char *given = plain_string(L, -2, "a path unveil's at names");
-      const char *name = bound_name(L, o, "the name a path is bound at",
+      const char *name = bound_name(L, "the name a path is bound at",
                                     "a path is bound at an absolute name, plain, and not /",
                                     "a path is bound at no name beneath /.old");
+      size_t low = 0, high = (size_t)count;
+      while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (strcmp(sorted[middle].key, given) < 0) low = middle + 1;
+        else high = middle;
+      }
       int found = 0;
-      for (int i = 0; i < o->unveil_count; i++) {
-        if (strcmp(o->unveiled[i], given) == 0) {
-          o->unveiled_at[i] = name;
-          found = 1;
-        }
+      for (size_t i = low; i < (size_t)count && strcmp(sorted[i].key, given) == 0; i++) {
+        o->unveiled_at[sorted[i].index] = name;
+        from_at[sorted[i].index] = 1;
+        found = 1;
       }
       if (!found) luaL_argerror(L, 10, "unveil's at names a path not unveiled");
       lua_pop(L, 1);
     }
+    refuse_shared_names(L, o, from_at);
+    lua_pop(L, 1);
+    lua_pop(L, 1);
+    return;
   }
   lua_pop(L, 1);
+  refuse_shared_names(L, o, NULL);
 }
 
 /* Reads the sandbox's `relay`, the table on top, into `o`. Raises for a
@@ -989,10 +1083,12 @@ static int read_sandbox (lua_State *L, struct spawn_options *o) {
     lua_Integer given = (lua_Integer)lua_rawlen(L, -1);
     if (given > GRANT_MAX) return luaL_argerror(L, 10, "too many grants");
     size_t room = (size_t)given + 1;
-    char *block = lua_newuserdatauv(L, room * (sizeof(char *) + sizeof(unsigned)), 0);
+    char *block = lua_newuserdatauv(L, room * (sizeof(char *) + sizeof(unsigned) + PATH_MAX), 0);
     lua_replace(L, o->grants_anchor);
     o->grant_paths = (const char **)block;
     o->grant_letters = (unsigned *)(o->grant_paths + room);
+    o->grant_targets = (char *)(o->grant_letters + room);
+    for (size_t i = 0; i < room; i++) o->grant_targets[i * PATH_MAX] = '\0';
     o->grant_count = read_grants(L, lua_gettop(L), 10, o->grant_paths, o->grant_letters);
   }
   lua_pop(L, 1);
@@ -1135,6 +1231,145 @@ static int drop_held_names (const struct spawn_options *o, struct spawn_root *r)
   return 0;
 }
 
+/* One unveiled path's place in the root: the name it is placed at (its
+ * `at`, or its resolution) and that name's length, and where it was
+ * given, so a sort by length keeps the given order among equals. */
+struct placed_order {
+  size_t length;
+  int index;
+};
+
+static int compare_placed (const void *a, const void *b) {
+  const struct placed_order *x = a, *y = b;
+  if (x->length != y->length) return x->length < y->length ? -1 : 1;
+  return (x->index > y->index) - (x->index < y->index);
+}
+
+/* Moves the `count` elements of `size` bytes at `items` to the order
+ * `order` gives, through `scratch`, which holds them all. */
+static void permute (void *items, size_t size, const struct placed_order *order, int count, void *scratch) {
+  char *from = items, *to = scratch;
+  for (int i = 0; i < count; i++) memcpy(to + (size_t)i * size, from + (size_t)order[i].index * size, size);
+  memcpy(items, scratch, (size_t)count * size);
+}
+
+/* Each unveiled path with no link or `..` left in it, and the name it was
+ * given where that differs (less a trailing slash), in one block of their
+ * own lengths (`r->resolved`); then every path in the order it is placed,
+ * a shorter first, so one placed inside another lands on top of it. Each
+ * path is resolved once, and the order is a sort of cached lengths, so a
+ * start with thousands of grants does neither for every pair. Returns 0,
+ * or the errno it failed with. */
+static int resolve_unveiled (struct spawn_options *o, struct spawn_root *r) {
+  int count = o->unveil_count;
+  size_t used = 0, room = (size_t)count * 64;
+  size_t *at = malloc((size_t)count * 2 * sizeof *at);
+  char *block = malloc(room);
+  if (at == NULL || block == NULL) {
+    free(at);
+    free(block);
+    return ENOMEM;
+  }
+  r->resolved = block;
+  int failure = 0;
+  for (int i = 0; !failure && i < count; i++) {
+    char real[PATH_MAX];
+    if (realpath(o->unveiled[i], real) == NULL) {
+      failure = errno;
+      break;
+    }
+    size_t real_length = strlen(real);
+    size_t n = strlen(o->unveiled[i]);
+    while (n > 1 && o->unveiled[i][n - 1] == '/') n--;
+    if (n >= PATH_MAX) {
+      failure = ENAMETOOLONG;
+      break;
+    }
+    if (used + real_length + n + 2 > room) {
+      while (used + real_length + n + 2 > room) room *= 2;
+      char *grown = realloc(r->resolved, room);
+      if (grown == NULL) {
+        failure = ENOMEM;
+        break;
+      }
+      r->resolved = grown;
+    }
+    at[2 * i] = used;
+    memcpy(r->resolved + used, real, real_length + 1);
+    used += real_length + 1;
+    at[2 * i + 1] = used;
+    memcpy(r->resolved + used, o->unveiled[i], n);
+    r->resolved[used + n] = '\0';
+    used += n + 1;
+  }
+  if (failure) {
+    free(at);
+    return failure;
+  }
+  for (int i = 0; i < count; i++) {
+    r->resolved_paths[i] = r->resolved + at[2 * i];
+    char *name = r->resolved + at[2 * i + 1];
+    r->given_names[i] = o->unveiled_at[i] == NULL && plain_name(name) && strcmp(name, r->resolved_paths[i]) != 0
+                          ? name : NULL;
+  }
+  free(at);
+  struct placed_order *order = malloc((size_t)count * sizeof *order);
+  void *scratch = malloc((size_t)count * sizeof(char *));
+  if (order == NULL || scratch == NULL) {
+    free(order);
+    free(scratch);
+    return ENOMEM;
+  }
+  for (int i = 0; i < count; i++) {
+    order[i].length = strlen(o->unveiled_at[i] != NULL ? o->unveiled_at[i] : r->resolved_paths[i]);
+    order[i].index = i;
+  }
+  qsort(order, (size_t)count, sizeof *order, compare_placed);
+  permute(r->resolved_paths, sizeof *r->resolved_paths, order, count, scratch);
+  permute(r->given_names, sizeof *r->given_names, order, count, scratch);
+  permute(o->unveiled_at, sizeof *o->unveiled_at, order, count, scratch);
+  permute(o->unveiled_writable, sizeof *o->unveiled_writable, order, count, scratch);
+  permute(o->unveiled_noexec, sizeof *o->unveiled_noexec, order, count, scratch);
+  permute(o->unveiled_idmap, sizeof *o->unveiled_idmap, order, count, scratch);
+  permute(o->unveiled_fd, sizeof *o->unveiled_fd, order, count, scratch);
+  free(order);
+  free(scratch);
+  return 0;
+}
+
+#if defined(__linux__)
+/* Marks in `marks` each unveiled path (resolved, `resolved_paths`) that a
+ * `u` grant names once resolved: the socket a bind may show. Each `u`
+ * grant is resolved once and the resolutions sorted, so the marking is a
+ * lookup per path, not a resolution per pair. A grant that does not
+ * resolve marks nothing. Returns 0 or ENOMEM. */
+static int mark_unix_binds (const struct spawn_options *o, char *const *resolved_paths, int *marks) {
+  int found = 0;
+  for (int j = 0; j < o->grant_count; j++) found += (o->grant_letters[j] & GRANT_UNIX) != 0;
+  if (found == 0 || o->unveil_count == 0) return 0;
+  char **reals = calloc((size_t)found, sizeof *reals);
+  if (reals == NULL) return ENOMEM;
+  int count = 0, failure = 0;
+  for (int j = 0; !failure && j < o->grant_count; j++) {
+    char real[PATH_MAX];
+    if (!(o->grant_letters[j] & GRANT_UNIX) || realpath(o->grant_paths[j], real) == NULL) continue;
+    reals[count] = strdup(real);
+    if (reals[count] == NULL) failure = ENOMEM;
+    else count++;
+  }
+  if (!failure) {
+    qsort(reals, (size_t)count, sizeof *reals, compare_names);
+    for (int i = 0; i < o->unveil_count; i++) {
+      const char *key = resolved_paths[i];
+      if (count > 0 && bsearch(&key, reals, (size_t)count, sizeof *reals, compare_names) != NULL) marks[i] = 1;
+    }
+  }
+  for (int i = 0; i < count; i++) free(reals[i]);
+  free(reals);
+  return failure;
+}
+#endif
+
 /* What an unveiled child resolves in a root of its own is resolved here
  * first, while this process's filesystem is still the one its names
  * mean: each unveiled path with no link or `..` left in it, a shorter
@@ -1162,7 +1397,9 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
     if (length < 0 || (size_t)length >= sizeof r->path_abs) prepare_error = ENAMETOOLONG;
     path = r->path_abs;
   }
-  /* TODO: bind each path from the descriptor `grants_ruleset` (core/sandbox_rules.c) opened for
+  /* A bind with an `fd` is bound from that descriptor already (core/sandbox_root.c's
+   * `build_root`), which a policy's database is.
+   * TODO: bind each other path from the descriptor `grants_ruleset` (core/sandbox_rules.c) opened for
    * its grant (a mount of /proc/self/fd/<n>), not from its path
    * resolved again here, so a grant's one resolution makes the Landlock
    * rule, the bind and the report, as the sandbox design has it, once
@@ -1170,57 +1407,7 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
    * resolutions it made. A link a host process swaps in between the two
    * resolutions fails closed: the rule is on the file the grant named,
    * so Landlock refuses what the swapped path holds. */
-  if (!prepare_error && o->unveil_count > 0) {
-    r->resolved = malloc((size_t)o->unveil_count * 2 * PATH_MAX);
-    if (r->resolved == NULL) prepare_error = ENOMEM;
-    for (int i = 0; !prepare_error && i < o->unveil_count; i++) {
-      r->resolved_paths[i] = r->resolved + (size_t)i * 2 * PATH_MAX;
-      r->given_names[i] = NULL;
-      if (realpath(o->unveiled[i], r->resolved_paths[i]) == NULL) {
-        prepare_error = errno;
-        break;
-      }
-      /* The name given, less a trailing slash, where it differs. */
-      size_t n = strlen(o->unveiled[i]);
-      while (n > 1 && o->unveiled[i][n - 1] == '/') n--;
-      if (n >= PATH_MAX) {
-        prepare_error = ENAMETOOLONG;
-        break;
-      }
-      char *name = r->resolved_paths[i] + PATH_MAX;
-      memcpy(name, o->unveiled[i], n);
-      name[n] = '\0';
-      if (o->unveiled_at[i] == NULL && plain_name(name) && strcmp(name, r->resolved_paths[i]) != 0)
-        r->given_names[i] = name;
-    }
-    /* Each where it is placed, a shorter first, so one placed inside
-     * another lands on top of it. */
-    for (int i = 1; !prepare_error && i < o->unveil_count; i++) {
-      for (int j = i; j > 0 &&
-                      strlen(o->unveiled_at[j] != NULL ? o->unveiled_at[j] : r->resolved_paths[j]) <
-                      strlen(o->unveiled_at[j - 1] != NULL ? o->unveiled_at[j - 1] : r->resolved_paths[j - 1]);
-           j--) {
-        char *p = r->resolved_paths[j];
-        r->resolved_paths[j] = r->resolved_paths[j - 1];
-        r->resolved_paths[j - 1] = p;
-        char *q = r->given_names[j];
-        r->given_names[j] = r->given_names[j - 1];
-        r->given_names[j - 1] = q;
-        const char *a = o->unveiled_at[j];
-        o->unveiled_at[j] = o->unveiled_at[j - 1];
-        o->unveiled_at[j - 1] = a;
-        int w = o->unveiled_writable[j];
-        o->unveiled_writable[j] = o->unveiled_writable[j - 1];
-        o->unveiled_writable[j - 1] = w;
-        int x = o->unveiled_noexec[j];
-        o->unveiled_noexec[j] = o->unveiled_noexec[j - 1];
-        o->unveiled_noexec[j - 1] = x;
-        int m = o->unveiled_idmap[j];
-        o->unveiled_idmap[j] = o->unveiled_idmap[j - 1];
-        o->unveiled_idmap[j - 1] = m;
-      }
-    }
-  }
+  if (!prepare_error && o->unveil_count > 0) prepare_error = resolve_unveiled(o, r);
   if (!prepare_error && o->noexec_scratch) {
     for (int i = 0; i < o->unveil_count; i++) {
       const char *placed = o->unveiled_at[i] != NULL ? o->unveiled_at[i] : r->resolved_paths[i];
@@ -1314,7 +1501,7 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
 #if defined(__linux__)
     int stage = number >> STAGE_SHIFT;
     number &= (1 << STAGE_SHIFT) - 1;
-    if ((o->strict || stage == STAGE_RELAY || stage == STAGE_TRUNCATION) && stage != 0) {
+    if ((o->strict || stage == STAGE_RELAY || stage == STAGE_TRUNCATION || stage == STAGE_PROC) && stage != 0) {
       char message[PATH_MAX + 512];
       staged_message(stage, number, idmap_path[0] != '\0' ? idmap_path : NULL,
                      message, sizeof message);
@@ -1350,6 +1537,23 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
     return cosmic_fail(L, number);
   }
   lua_pushinteger(L, (lua_Integer)pid);
+  if (!o->granting || !lua_istable(L, 10)) return 1;
+  /* Each grant whose target is not its name -- a link, `..` or a doubled
+   * slash on the way, which the rule holds to where it led -- into the
+   * sandbox's `resolved` table, where it gives one. */
+  lua_pushliteral(L, "resolved");
+  lua_rawget(L, 10);
+  if (lua_istable(L, -1)) {
+    for (int i = 0; i < o->grant_count; i++) {
+      const char *target = o->grant_targets + (size_t)i * PATH_MAX;
+      if (target[0] == '\0' || strcmp(target, o->grant_paths[i]) == 0) continue;
+      /* Raw: a metamethod raising here would lose a child already started. */
+      lua_pushstring(L, o->grant_paths[i]);
+      lua_pushstring(L, target);
+      lua_rawset(L, -3);
+    }
+  }
+  lua_pop(L, 1);
   return 1;
 }
 
@@ -1414,12 +1618,15 @@ COSMIC_SYSCALL(spawn, 13) {
   if (!lua_isnoneornil(L, 11)) read_credentials(L, &o);
   /* What each unveiled path needs of the start itself. */
   size_t unveiled_room = (size_t)o.unveil_count + 1;
-  char *tail = lua_newuserdatauv(L, unveiled_room * (2 * sizeof(char *) + 2 * sizeof(int)), 0);
+  char *tail = lua_newuserdatauv(L, unveiled_room * (2 * sizeof(char *) + 3 * sizeof(int)), 0);
   lua_replace(L, tail_anchor);
   char **tail_resolved = (char **)tail;
   char **tail_given = tail_resolved + unveiled_room;
   int *idmap_fds = (int *)(tail_given + unveiled_room);
   int *unveiled_unix = idmap_fds + unveiled_room;
+  /* The child's copies of the binds' descriptors, which it pins above
+   * its own (core/sandbox_root.c's `spawn_child`). */
+  int *bind_fds = unveiled_unix + unveiled_room;
   /* The Landlock ruleset `grants` make, built below, or -1. */
   int confine = -1;
   /* An idmapped bind's mount descriptors, and the index of the path whose
@@ -1622,22 +1829,20 @@ COSMIC_SYSCALL(spawn, 13) {
                  close_range_works() &&
                  root_shows_no_socket(resolved_paths, o.unveiled_at, o.unveil_count, source, top);
   if (o.granting) {
-    /* A `u` grant's socket is the one a bind may show. */
-    for (int i = 0; i < o.unveil_count; i++) {
-      for (int j = 0; j < o.grant_count; j++) {
-        char real[PATH_MAX];
-        if ((o.grant_letters[j] & GRANT_UNIX) && realpath(o.grant_paths[j], real) != NULL &&
-            strcmp(real, resolved_paths[i]) == 0)
-          unveiled_unix[i] = 1;
-      }
+    /* A `u` grant's socket is the one a bind may show: each such grant
+     * resolved once, and each bind looked up among them. */
+    if (mark_unix_binds(&o, resolved_paths, unveiled_unix) != 0) {
+      grant_error = ENOMEM;
+      snprintf(grant_message, sizeof grant_message, "no memory to match the `u` grants to the root's binds");
+    } else {
+      long version = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+      unix_guard = o.strict && o.unveiling && !o.proc_only && o.offline && version < LANDLOCK_ABI_RESOLVE_UNIX &&
+                   (unix_tmp || (o.sockets & COSMIC_SOCKETS_UNIX) != 0);
+      confine = grants_ruleset(o.grant_paths, o.grant_letters, o.grant_targets, o.grant_count,
+                               (o.sockets & COSMIC_SOCKETS_INET) != 0, o.strict && o.unveiling && !o.proc_only,
+                               o.offline, unix_tmp, grant_message, sizeof grant_message, &grant_error,
+                               &held);
     }
-    long version = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
-    unix_guard = o.strict && o.unveiling && !o.proc_only && o.offline && version < LANDLOCK_ABI_RESOLVE_UNIX &&
-                 (unix_tmp || (o.sockets & COSMIC_SOCKETS_UNIX) != 0);
-    confine = grants_ruleset(o.grant_paths, o.grant_letters, o.grant_count,
-                             (o.sockets & COSMIC_SOCKETS_INET) != 0, o.strict && o.unveiling && !o.proc_only,
-                             o.offline, unix_tmp, grant_message, sizeof grant_message, &grant_error,
-                             &held);
   }
   if (nesting && unix_tmp) {
     held |= COSMIC_HELD_UNIX;
@@ -1680,7 +1885,7 @@ COSMIC_SYSCALL(spawn, 13) {
 #endif
     .unveiling = o.unveiling, .offline = o.offline, .noexec_scratch = o.noexec_scratch,
     .relay_channel = o.relay_channel, .relay_ports = { o.relay_ports[0], o.relay_ports[1] },
-    .strict = o.strict, .proc_only = o.proc_only, .tmp_bytes = o.tmp_bytes, .tmp_exec = o.tmp_exec, .unix_guard = unix_guard,
+    .strict = o.strict, .proc_only = o.proc_only, .tmp_bytes = o.tmp_bytes, .tmp_exec = o.tmp_exec, .host_proc = o.host_proc, .unix_guard = unix_guard,
     .unveiled_unix = unveiled_unix,
     .sockets = o.sockets,
     .unveiled_noexec = o.unveiled_noexec, .root_dir = root_dir,
@@ -1688,6 +1893,7 @@ COSMIC_SYSCALL(spawn, 13) {
     .unveiled_writable = o.unveiled_writable, .unveil_count = o.unveil_count,
     .unveiled_idmap = o.idmapping ? o.unveiled_idmap : NULL, .idmap_fds = o.idmapping ? idmap_fds : NULL,
     .idmap_failed = &idmap_failed,
+    .unveiled_fd = o.unveiled_fd, .bind_fds = bind_fds,
     .uid_map = uid_map, .gid_map = gid_map, .unmap_root = unmap_root,
     .dropping = o.dropping, .drop_uid = o.drop_uid, .drop_gid = o.drop_gid,
     .outer_uid_map = outer_uid_map, .outer_gid_map = outer_gid_map,
@@ -1890,13 +2096,18 @@ COSMIC_SYSCALL(relaunch, 2) {
   }
   if (artifact->split) {
     /* A core run against a database starts again as it was: the core and
-     * the database's absolute path, with no descriptor and no environment
-     * to hand on. */
-    lua_createtable(L, 0, 3);
+     * the database's absolute path, and the descriptor this process reads
+     * the database through, which the child reads in place of opening the
+     * path again (core/startup.c's `cosmic_startup_database`). */
+    lua_createtable(L, 0, 4);
     lua_pushstring(L, physical);
     lua_setfield(L, -2, "path");
     lua_pushstring(L, artifact->logical_path);
     lua_setfield(L, -2, "database");
+    if (artifact->database_held) {
+      lua_pushinteger(L, artifact->database_fd);
+      lua_setfield(L, -2, "database_fd");
+    }
     set_cwd(L);
     return 1;
   }
@@ -2448,4 +2659,49 @@ COSMIC_SYSCALL(child_signal_read, 1) {
 COSMIC_SYSCALL(child_signal_fd, 0) {
   lua_pushinteger(L, child_signal_read_end);
   return 1;
+}
+
+/* The thread [`with_thread`] starts: it waits on the read end of a pipe
+ * until its write end is closed, every signal blocked, so each still
+ * reaches the Lua thread. */
+static void *waiting_thread (void *arg) {
+  int fd = (int)(intptr_t)arg;
+  char byte;
+  while (read(fd, &byte, 1) < 0 && errno == EINTR) {
+  }
+  return NULL;
+}
+
+/* testing.with_thread(f): f's results, called while this process has a
+ * second thread, which has ended by the time this returns or raises. */
+static int with_thread (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TFUNCTION);
+  lua_settop(L, 1);
+  luaL_checkstack(L, 2, NULL); /* nothing below allocates once it starts */
+  int ends[2];
+  if (pipe(ends) != 0)
+    return luaL_error(L, "with_thread: %s", cosmic_errno_describe(errno, NULL));
+  sigset_t all, was;
+  sigfillset(&all);
+  pthread_sigmask(SIG_BLOCK, &all, &was);
+  pthread_t thread;
+  int started = pthread_create(&thread, NULL, waiting_thread, (void *)(intptr_t)ends[0]);
+  pthread_sigmask(SIG_SETMASK, &was, NULL);
+  if (started != 0) {
+    close(ends[0]);
+    close(ends[1]);
+    return luaL_error(L, "with_thread: %s", cosmic_errno_describe(started, NULL));
+  }
+  lua_pushvalue(L, 1);
+  int status = lua_pcall(L, 0, LUA_MULTRET, 0);
+  close(ends[1]);
+  pthread_join(thread, NULL);
+  close(ends[0]);
+  if (status != LUA_OK) return lua_error(L);
+  return lua_gettop(L) - 1;
+}
+
+void cosmic_add_test_thread (lua_State *L) {
+  lua_pushcfunction(L, with_thread);
+  lua_setfield(L, -2, "with_thread");
 }

@@ -21,10 +21,11 @@
 --- warming: the provider's cache is its own.
 
 local Auth = require("cosmic.agent.auth")
+local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
-local Sse = require("cosmic.sse")
 local Provider = require("cosmic.agent.provider")
 local Stream = require("cosmic.agent.stream")
+local Sse = require("cosmic.web.sse")
 
 local record OpenRouter
   --- OpenRouter's chat completions API.
@@ -234,9 +235,7 @@ local STOPS <const>: {string: string} = { stop = "end_turn", tool_calls = "tool_
   content_filter = "refusal", function_call = "tool_use" }
 
 local function count(v?: Json.Value): integer
-  if v is integer then return v end
-  if v is number then return math.tointeger(v) or 0 end
-  return 0
+  return Json.integer_of(v) or 0
 end
 
 --- What an error object says, as the provider wrote it.
@@ -292,7 +291,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
         local tc, _ = Json.to_object(item)
         if tc ~= nil then
           local given = tc["index"]
-          local at = if given is integer then given elseif given is number then math.tointeger(given) or n - 1 else n - 1 end
+          local at = Json.integer_of(given) or n - 1
           local call = calls[at]
           local c_id = tc["id"]
           -- Some providers send each parallel call whole, all at one index: a new id is a new call.
@@ -335,8 +334,12 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     return true, ""
   end
 
-  local ok, read_why = Sse.read(read, act, function(): boolean return done end)
-  if ok == nil then return nil, read_why end
+  local ok, why = Sse.read(read, function(data: string): (boolean) | (nil, Failure)
+    local fine, act_why = act(data)
+    if not fine then return nil, Failure.new(act_why) end
+    return not done
+  end, { partial = true, max_bytes = 64 * 1024 * 1024 })
+  if ok == nil then return nil, why.message end
   if not started then return nil, "the stream ended before its message began" end
   if not done and finish == nil then return nil, "the stream ended before its message did" end
   local content: mut {Json.Value} = {}

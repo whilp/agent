@@ -795,7 +795,10 @@ function test_sandbox.plan(root: string, scratch: string, effective: test_inputs
   -- A test that needed a service of the host's on its loopback fails,
   -- rather than standing on a verdict that service gave.
   return {
-    sandbox = { unveil = { reads = reads, writes = writes, at = at }, offline = true },
+    -- The host's /proc, read-only, where the kernel refuses a procfs of
+    -- the worker's own, only where the run opts in.
+    sandbox = { unveil = { reads = reads, writes = writes, at = at,
+      host_proc = Env.read("COSMIC_SANDBOX_HOST_PROC") == "1" }, offline = true },
     env = test_sandbox.environment(environment, effective),
     over = over,
     trouble = if refused ~= "" then refused elseif made then "" else "a cache it declares: " .. trouble end,
@@ -855,7 +858,7 @@ end
 
 --- Whether a worker given `writes` to write -- the host caches its
 --- module declares, as `cache_writes` gives them -- can be kept from
---- running `programs`, this very program ([`confine.forbid_running`]):
+--- running `programs`, this very program ([`build.test_hold`]):
 --- not where one of them is beneath a path it may write, by its name or
 --- where it resolves -- where COSMIC_PORTABLE_CACHE names a directory
 --- beneath another cache, say -- since a core another cosmic extracts

@@ -193,8 +193,8 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
     "function<T>(p1?: string, p2?: string, p3?: {string: T}): ((function(...: any): any...)?, string?)")
   same("StandardLibrary", "collectgarbage", "function(p1?: StandardLibrary.CollectGarbageCommand): number",
     "function(StandardLibrary.CollectGarbageStep, p2?: integer): boolean",
-    "function(StandardLibrary.CollectGarbageMode, p2?: integer, p3?: integer, p4?: integer): string",
-    "function(StandardLibrary.CollectGarbageSetValue, integer): number",
+    "function(StandardLibrary.CollectGarbageMode): string",
+    "function(StandardLibrary.CollectGarbageParamOption, StandardLibrary.CollectGarbageParam, p3?: integer): integer",
     "function(StandardLibrary.CollectGarbageIsRunning): boolean", "function(string, p2?: number): number | string | boolean")
   same("io", "read", "function(): string?", "function(...: FileNumberMode): number...",
     "function(...: integer | FileStringMode): string...", "function(...: integer | FileMode): number | string...",
@@ -320,13 +320,16 @@ local function test_collectgarbage_step_answers_whether_the_cycle_ended_and_a_se
   local r = lines_have({
     { source = "local ended = collectgarbage(\"step\", 0)", codes = "" },
     { source = "local kb = collectgarbage(\"count\")", codes = "" },
-    { source = "local old = collectgarbage(\"setpause\", 100)", codes = "" },
+    { source = "local old = collectgarbage(\"param\", \"pause\", 100)", codes = "" },
+    { source = "local now = collectgarbage(\"param\", \"stepmul\")", codes = "" },
     { source = "local mode = collectgarbage(\"incremental\")", codes = "" },
-    { source = "local other = collectgarbage(\"generational\", 20, 100)", codes = "" },
+    { source = "local other = collectgarbage(\"generational\")", codes = "" },
+    { source = "local gone = collectgarbage(\"setpause\", 100)", codes = "" },
   })
   assert(Types.display(Programs.var(r, "ended")) == "boolean" and Types.display(Programs.var(r, "kb")) == "number" and
-      Types.display(Programs.var(r, "old")) == "number" and Types.display(Programs.var(r, "mode")) == "string" and
-      Types.display(Programs.var(r, "other")) == "string")
+      Types.display(Programs.var(r, "old")) == "integer" and Types.display(Programs.var(r, "now")) == "integer" and
+      Types.display(Programs.var(r, "mode")) == "string" and Types.display(Programs.var(r, "other")) == "string" and
+      Types.display(Programs.var(r, "gone")) ~= "number", "5.4's setpause is no longer declared")
 end
 
 local function test_pcall_and_xpcall_are_declared_for_the_arities_and_answers_the_tree_uses_and_no_more()
@@ -461,6 +464,41 @@ local function test_the_lowered_declarations_are_the_golden_ones()
     more = more + 1
   end
   assert(more == 0, "the golden has " .. tostring(more) .. " more lines than the declarations: refresh it with `bin/cosmic lang/stdlib_golden.tl`")
+end
+
+--- Each member declared for a library the runtime has is there at run time: a declaration with no function behind it type
+--- checks and then fails when called (math.pow and math.cosh did).
+local function test_each_declared_library_member_is_in_the_runtime()
+  -- A chunk loaded with no environment of its own reads copies of the libraries, short of math.random, so each library
+  -- is handed in as `lib`.
+  local function has<V>(env: {string: V}, field: string): boolean
+    local probe = assert(load("return lib." .. field .. " ~= nil", "=probe", "t", env))
+    return tostring(probe()) == "true"
+  end
+  local libraries: {string: function(field: string): boolean} = {
+    math = function(field: string): boolean return has({ lib = math }, field) end,
+    string = function(field: string): boolean return has({ lib = string }, field) end,
+    table = function(field: string): boolean return has({ lib = table }, field) end,
+    utf8 = function(field: string): boolean return has({ lib = utf8 }, field) end,
+    coroutine = function(field: string): boolean return has({ lib = coroutine }, field) end,
+  }
+  local library: string? = nil
+  local checked = 0
+  for line in Programs.dump(prelude(), stdlib()):gmatch("[^\n]+") do
+    local name = line:match("^global (%S+) record$")
+    if name ~= nil then
+      library = if libraries[name] ~= nil then name else nil end
+    elseif line:match("^%S") ~= nil then
+      library = nil
+    end
+    local field = line:match("^  field ([%w_]+):")
+    if library ~= nil and field ~= nil then
+      assert(libraries[library]!(field), "lang/stdlib.d.tl declares " .. library .. "." .. field ..
+          ", which the runtime does not have: delete the declaration")
+      checked = checked + 1
+    end
+  end
+  assert(checked > 80, "too few library members checked: " .. tostring(checked))
 end
 
 local function test_an_enum_or_a_union_of_enums_calls_the_functions_of_string()

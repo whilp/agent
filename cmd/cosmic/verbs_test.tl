@@ -9,11 +9,6 @@ local Cli = require("cmd.cosmic.cli")
 local Fs = require("cosmic.fs")
 local invoke = require("cmd.cosmic.invoke")
 local verb_cases = require("cmd.cosmic.verb_cases")
-local Test = require("cosmic.test")
-
--- The worker starts with every module it loads, one grant each, and a start takes 512 at most. The
--- directory of build/ stands for its files, which keeps the count under that as the tree grows.
-Test.policy{ grants = { { path = "build", letters = "r" } } }
 
 local passthrough = verb_cases.passthrough
 local surplus = verb_cases.surplus
@@ -52,7 +47,7 @@ end
 --- --worker` is `test` refusing an option it does not know. So is the
 --- probe of the sandbox, `test --sandbox-probe`.
 local function test_dispatch_starts_no_worker(tmp: string)
-  for _, mode in ipairs({ "--worker", "--worker-no-tool", "--worker-held", "--sandbox-probe" }) do
+  for _, mode in ipairs({ "--worker", "--worker-no-tool", "--sandbox-probe" }) do
     local result = invoke.run({ "test", mode, tmp, "a_test", "test_a", tmp .. "/tmp",
       tmp .. "/children" }, { cwd = tmp })
     local err = result.stderr

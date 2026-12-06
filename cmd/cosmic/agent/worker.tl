@@ -402,9 +402,16 @@ end
 
 --- The modules a snippet may use with no require that are the agent's own, each by the name it is given (the standard
 --- library's, `Fs` and `Json` among them, are bound by the checker): where a snippet reads a field of one
---- ([`Host.read`]), the require goes before its first line, on that line, so the lines the checker tells of stay the
---- snippet's own.
-local PRELUDE <const>: {{string}} = { { "Host", "cosmic.agent.host" } }
+--- ([`Host.edit`], [`Fs.read`]), the require goes before its first line, on that line, so the lines the checker tells of
+--- stay the snippet's own. Fs and Shell, a snippet's file calls, are bound so even where it may load no other module of
+--- the standard library (`--modules none`); where it may, the checker binds them as it binds the rest. They write,
+--- rename and remove files too, within what the sandbox lets a snippet write, as Host.write does, but tell the agent
+--- no change.
+local PRELUDE <const>: {{string}} = { { "Host", "cosmic.agent.host" }, { "Fs", "cosmic.fs", "lib" },
+  { "Shell", "cosmic.shell", "lib" } }
+
+--- The modules a snippet may require whatever its modules: the agent's own, and those it reads files with.
+local ALWAYS <const>: {string: boolean} = { ["cosmic.agent.host"] = true, ["cosmic.fs"] = true, ["cosmic.shell"] = true }
 
 --- Whether `line` is a reply to a call, not a request: an object with a `call_id` and no `code` at its top. A reply
 --- may hold either word deeper in its value (a column named `code`), so the line is decoded, not searched.
@@ -500,11 +507,11 @@ function worker.main(given: {string}, make: function(options: worker.CheckerOpti
     loads = given,
     teal = modules.teal,
     allow = function(name: string): boolean
-      return name == "cosmic.agent.host" or name:find("^mcp%.[%w_]+$") ~= nil
+      return ALWAYS[name] == true or name:find("^mcp%.[%w_]+$") ~= nil
     end,
     prelude = PRELUDE,
     words = {
-      own = { "Host", "the MCP servers' modules" },
+      own = { "Host", "Fs", "Shell", "the MCP servers' modules" },
       flag = "cosmic agent --modules",
       check = function(file: string): string return "Host.check(" .. Json.quote(file) .. ")" end,
     },

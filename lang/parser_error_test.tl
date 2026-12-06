@@ -225,6 +225,18 @@ local function test_an_if_expression_with_its_end_keeps_the_error_after_it()
   assert(tostring(e.code) == "statement_after_return", e.msg)
 end
 
+local function test_an_if_expression_with_no_else_is_not_told_of_an_else_value()
+  local parsed = parse("local function f(c: boolean)\n  local x = if c then 1\n  local y = 2\nend", "tl")
+  for _, e in ipairs(parsed.errors) do
+    assert(not tostring(e.msg):find("`else` value", 1, true), e.msg)
+  end
+end
+
+local function test_an_else_value_with_its_end_on_a_later_line_parses()
+  local parsed = parse("local function f(c: boolean): integer\n  return if c then 1\n    else 2\n  end\nend\n", "tl")
+  assert(#parsed.errors == 0, "unexpected error")
+end
+
 local function test_a_one_line_if_expression_with_its_end_parses()
   local parsed = parse("local function f(c: boolean): string\n  local x = if c then \"a\" else \"b\" end\n  return print(\"a\" .. if c then x else \"y\" end .. \"z\")\nend\n", "tl")
   assert(#parsed.errors == 0, "unexpected error")

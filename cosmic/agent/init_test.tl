@@ -6,11 +6,13 @@ local Agent = require("cosmic.agent")
 local agent_fixture = require("build.agent_fixture")
 local Auth = require("cosmic.agent.auth")
 local Clock = require("cosmic.clock")
+local type Failure = require("cosmic.failure")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Sqlite = require("cosmic.sqlite")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
 
@@ -345,17 +347,11 @@ local function test_warm_sends_the_last_request_again_asking_for_nothing()
   local bodies: mut {{string: Json.Value}} = {}
   local status, answer = 200, assert(Json.encode({ id = "msg_warm", model = "claude-sonnet-5-5", content = Json.array(),
     stop_reason = "max_tokens", usage = { input_tokens = 0, output_tokens = 0, cache_read_input_tokens = 1000000 } }))
-  s.send = function(url: string, opts: Http.OpenOptions): Agent.Reply?, string
+  s.send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     assert(url == "https://api.test/v1/messages" and opts.method == "POST")
     local body = assert(Json.decode_object(opts.body or ""))
     bodies[#bodies + 1] = body
-    local whole: string? = answer
-    return { status = status, headers = { ["request-id"] = "req_w" }, close = function() end,
-      read = function(): string?, string
-        local piece = whole
-        whole = nil
-        return piece, ""
-      end }, ""
+    return { status = status, headers = { ["request-id"] = "req_w" }, body = Stream.from_string(answer) }
   end
   local seen: mut {Sessions.Request} = {}
   s.on = function(e: Agent.Event)
@@ -528,4 +524,38 @@ local function test_a_turn_left_unfinished_is_resumed()
   local _, fine = api({ text_reply("fine") })
   s.send = fine
   assert(s:prompt("again") and s.restarts == 0)
+end
+
+--- An Http.Response is a reply's body as it is: a streamed reply and a failed one, each read from a canned
+--- connection by Http.open, come back as the agent reads a test's Stream.from_string.
+local function test_an_http_response_is_read_as_a_replys_body()
+  local events: {string} = {
+    '{"type":"message_start","message":{"id":"msg_h","model":"m","usage":{"input_tokens":3}}}',
+    '{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+    '{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"over http"}}',
+    '{"type":"content_block_stop","index":0}',
+    '{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}',
+    '{"type":"message_stop"}',
+  }
+  local wire = ""
+  for _, e in ipairs(events) do
+    wire = wire .. "data: " .. e .. "\n\n"
+  end
+  local streamed = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: " .. tostring(#wire) ..
+    "\r\n\r\n" .. wire
+  local refused = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 46\r\n\r\n" ..
+    '{"error":{"type":"authentication_error","x":1}}'
+  local script = streamed
+  local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+    local res = Http.open(url, { method = opts.method, headers = opts.headers, body = opts.body,
+      timeout_ns = opts.timeout_ns, script = { script } })!
+    return { status = res.status, headers = res.headers, body = res }
+  end
+  local s = Agent.new({ sign = keyed("k"), base_url = "http://api.test", system = "sys", cwd = scratch(), send = send })
+  local ok, why = s:prompt("hi")
+  local last = assert(Json.encode(s.messages[#s.messages]!))
+  assert(ok and last:find("over http", 1, true) ~= nil, why .. " " .. last)
+  script = refused
+  local again, failed = s:prompt("again")
+  assert(not again and failed:find("HTTP 401: {\"error\":{\"type\":\"authentication_error\"", 1, true) ~= nil, failed)
 end

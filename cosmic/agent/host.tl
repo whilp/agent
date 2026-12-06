@@ -78,10 +78,11 @@
 ---     for _, u in ipairs(Host.usage({ everywhere = true, by = { "model" } })) do print(u.model, u.cost) end
 ---     print(Host.budget("openrouter").balance)
 ---
---- [`Host.find`], [`Host.grep`] (regular expressions, [`cosmic.regex`]) and [`Host.lines`] are [`cosmic.shell`]'s calls, run in the snippet's own process,
---- raising where they fail. For the rest of what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), a snippet
---- requires the module of the same work: [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is read with
---- [`Host.read`] and changed with [`Host.edit`] (exact text) or [`Host.write`] (the whole of it).
+--- A snippet reads files with the standard library, in its own process: [`Fs.read`], and [`Shell.find`], [`Shell.lines`]
+--- and [`Shell.grep`], each taken with `!` (`local text = Fs.read(path)!`), which raises where it fails. For the rest of
+--- what a command does (sed, wc, sort, uniq, sqlite3, sha256sum), it requires the module of the same work:
+--- [`cosmic.shell`], [`cosmic.sqlite`], [`cosmic.hash`]. A file is changed with [`Host.edit`] (exact text) or
+--- [`Host.write`] (the whole of it), which tell the agent what changed.
 ---
 --- Outside a worker no agent replies, and each call raises so.
 
@@ -99,7 +100,6 @@ local type Doc = require("cosmic.doc")
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Proc = require("cosmic.proc")
-local Regex = require("cosmic.regex")
 local Shell = require("cosmic.shell")
 local Json = require("cosmic.json")
 local McpModule = require("cosmic.agent.mcp_module")
@@ -293,30 +293,11 @@ local record Host
     checks_why?: string
   end
 
-  --- How [`Host.grep`] reads its pattern: `re` a regular expression (RE2), `lua` a Lua pattern (`%d+`, `%(`), `plain` text.
-  enum Syntax
-    "re"
-    "lua"
-    "plain"
-  end
-
-  --- A line [`Host.grep`] found ([`Shell.Hit`]).
   --- One replacement of [`Host.edit`]: `old`, which the file holds once, becomes `new`.
   type Replacement = Edit.Replacement
 
+  --- A line [`Host.uses`] found ([`Shell.Hit`]).
   type Hit = Shell.Hit
-
-  --- A line of [`Host.grep_context`]: a match, or (`context`) a line near one.
-  record ContextHit
-    --- The file, as the list given named it.
-    path: string
-    --- Its number, from 1.
-    line: integer
-    --- The line, without its newline (or a `\r` before one).
-    text: string
-    --- True for a line shown only as context, false for a line that holds the pattern.
-    context: boolean
-  end
 
   --- What [`Host.search`] found.
   record Searched
@@ -436,6 +417,16 @@ local function objects(name: string, args: Json.Value): ({{string: Json.Value}})
   return out
 end
 
+-- Every Host call but those that return a string to print raises where it fails, so a snippet needs no assert: what
+-- raises ends the snippet, and the error is what it gives back. A failure whose message already names its call
+-- ("host: ...", "mcp: ...") is raised with `!`.
+
+--- Raises `why` as the failure of the call `name`, at the line of the snippet that called the Host function that
+--- calls this.
+local function raise(name: string, why: Failure | string): never
+  error("host: " .. name .. ": " .. tostring(why), 3)
+end
+
 --- The MCP servers the agent was given: each one's `name`, `reached` ("sandboxed", "unsandboxed" or "http") and
 --- `description` where the config gives one. None where it was given none.
 local function servers_of(): ({{string: Json.Value}}) | (nil, Failure)
@@ -446,19 +437,6 @@ end
 --- more. The first call to a server starts it.
 local function tools_of(server: string): ({{string: Json.Value}}) | (nil, Failure)
   return objects("mcp.tools", { server = server })
-end
-
---- What the MCP server `server` replied for the tool `tool` called with `arguments`: its `content` (a list of blocks, a text one
---- `{type = "text", text = ...}`), its `structuredContent` where it gives one, and `isError` true where the tool ran
---- and failed. A call the server refused, or one that got no reply, is a failure. The agent replies with at most 512KB.
-local function mcp_of(server: string, tool: string, arguments?: {string: Json.Value}): ({string: Json.Value}) | (nil, Failure)
-  local answer, why = Host.call("mcp.call", { server = server, tool = tool, arguments = arguments or {} })
-  if answer == nil then return nil, why end
-  local result, result_why = Json.to_object(answer)
-  if result == nil then
-    return nil, Failure.new("host: mcp.call: the agent's reply is no object: " .. tostring(result_why))
-  end
-  return result
 end
 
 --- `value` with each null member taken out, as the client reads a null: absent.
@@ -486,8 +464,12 @@ end
 --- its `structuredContent`. A tool that ran and failed (`isError`) is a failure, its text the message, as is a call the
 --- server refused or one that got no reply. The functions of `require("mcp.<server>")` call it ([`cosmic.agent.mcp_module`]).
 local function tool_of(server: string, tool: string, arguments?: {string: Json.Value}): (Host.Result) | (nil, Failure)
-  local answer, why = mcp_of(server, tool, arguments)
-  if answer == nil then return nil, why end
+  local reply, why = Host.call("mcp.call", { server = server, tool = tool, arguments = arguments or {} })
+  if reply == nil then return nil, why end
+  local answer, answer_why = Json.to_object(reply)
+  if answer == nil then
+    return nil, Failure.new("host: mcp.call: the agent's reply is no object: " .. tostring(answer_why))
+  end
   local content: mut {{string: Json.Value}} = {}
   local texts: mut {string} = {}
   for _, item in ipairs(Json.array_of(answer["content"]) or {}) do
@@ -507,19 +489,6 @@ local function tool_of(server: string, tool: string, arguments?: {string: Json.V
   return { text = text, content = content, structured = without_nulls(structured) }
 end
 
---- The `structuredContent` the MCP server `server` replied for the tool `tool` called with `arguments`, its null members taken out,
---- as [`Host.tool`] calls it: for a tool that lists an `outputSchema`, which the client holds its result to. A result
---- with none is a failure.
-local function structured_of(server: string, tool: string, arguments?: {string: Json.Value}): (Json.Value) | (nil, Failure)
-  local result, why = tool_of(server, tool, arguments)
-  if result == nil then return nil, why end
-  local structured = result.structured
-  if structured == nil then
-    return nil, Failure.new("mcp: " .. server .. "." .. tool .. ": the tool answered no structuredContent")
-  end
-  return structured
-end
-
 --- How many bytes of a tool's description a found tool holds.
 local ABOUT <const> = 160
 
@@ -532,38 +501,36 @@ end
 --- The tools of the MCP servers that best fit `query`, best first, ranked by BM25 over each tool's name, description
 --- and server, each word of the query matched as a stem or a word's start: a word in none is let go. A server that
 --- cannot list its tools is passed over and named in `skipped`; the search fails where none could, or none is
---- configured. Each server it searches is started, as [`Host.tools`] starts it.
-local function search_of(query: string, options?: Host.SearchOptions): (Host.Searched) | (nil, Failure)
+--- configured. Each server it searches is started, as [`Host.tools`] starts it. Raises where it fails, as "host: search: ...".
+function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
   local words: mut {string} = {}
   -- What is no space and no ASCII punctuation is a word's, so a letter beyond ASCII stays one.
   for word in query:gmatch("[^%s%p]+") do
     words[#words + 1] = "\"" .. word .. "\"*"
   end
-  if #words == 0 then return nil, Failure.new("host: search: the query has no word to look for") end
+  if #words == 0 then raise("search", "the query has no word to look for") end
   local opts: Host.SearchOptions = options or {}
   local limit = opts.limit or 8
   if limit < 1 then
-    return nil, Failure.new("host: search: limit is " .. tostring(limit) .. ", below 1")
+    raise("search", "limit is " .. tostring(limit) .. ", below 1")
   end
   local names: mut {string} = {}
   if opts.server ~= nil then
     names[1] = opts.server
   else
-    local servers, why = servers_of()
-    if servers == nil then return nil, why end
-    for _, server in ipairs(servers) do
+    for _, server in ipairs(servers_of()!) do
       local name = server["name"]
       if name is string then names[#names + 1] = name end
     end
     if #names == 0 then
-      return nil, Failure.new("host: search: the agent was given no MCP server")
+      raise("search", "the agent was given no MCP server")
     end
   end
   local db, db_why = Sqlite.memory()
-  if db == nil then return nil, Failure.new("host: search: " .. tostring(db_why)) end
+  if db == nil then raise("search", db_why) end
   local made, made_why = db:exec("CREATE VIRTUAL TABLE tools USING fts5(name, description, server, " ..
       "tool UNINDEXED, fn UNINDEXED, about UNINDEXED, teal UNINDEXED, tokenize = 'porter unicode61')")
-  if not made then return nil, Failure.new("host: search: " .. tostring(made_why)) end
+  if not made then raise("search", made_why) end
   local skipped: mut {string} = {}
   -- TODO: keep each server's tools for the session, until it says they changed (notifications/tools/list_changed):
   -- each search lists every server's anew.
@@ -578,16 +545,16 @@ local function search_of(query: string, options?: Host.SearchOptions): (Host.Sea
         local put, put_why = db:run("INSERT INTO tools (name, description, server, tool, fn, about, teal) " ..
             "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)", { { text = spoken(fn.tool) }, { text = description },
               { text = server }, { text = fn.tool }, { text = fn.name }, { text = about }, { text = fn.teal } })
-        if not put then return nil, Failure.new("host: search: " .. tostring(put_why)) end
+        if not put then raise("search", put_why) end
       end
     end
   end
   if #skipped == #names then
-    return nil, Failure.new("host: search: no server listed its tools: " .. table.concat(skipped, "; "))
+    raise("search", "no server listed its tools: " .. table.concat(skipped, "; "))
   end
   local rows, why = db:rows("SELECT server, tool, fn, about, teal FROM tools WHERE tools MATCH ?1 " ..
       "ORDER BY bm25(tools, 5.0, 1.0, 2.0) LIMIT ?2", { { text = table.concat(words, " OR ") }, { integer = limit } })
-  if rows == nil then return nil, Failure.new("host: search: " .. tostring(why)) end
+  if rows == nil then raise("search", why) end
   local found: mut {Host.Found} = {}
   for _, row in ipairs(rows) do
     found[#found + 1] = { server = row:text(1), tool = row:text(2), name = row:text(3), about = row:text(4),
@@ -613,17 +580,17 @@ local MOST_SECONDS <const> = 24 * 24 * 60 * 60
 
 --- Runs `command` with bash, or sh where there is none, in the snippet's own sandbox and directory: what it wrote to standard output and standard error, together, and how it ended. A command that exits other
 --- than 0 still gives a result, `ok` false; a call fails for a command that could not start, or for a timeout
---- outside 1 to 24 days. A command still running when the snippet ends ends with its worker.
-local function bash_of(command: string, options?: Host.BashOptions): (Host.Ran) | (nil, Failure)
+--- outside 1 to 24 days, which raise as "host: bash: ...". A command still running when the snippet ends ends with its
+--- worker. It runs only where the session has commands (--commands).
+function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
   local seconds = if options ~= nil then options.timeout else nil end
   if seconds ~= nil and (seconds < 1 or seconds > MOST_SECONDS) then
-    return nil, Failure.new("host: bash: timeout is " .. tostring(seconds) .. ": give 1 to " ..
-        String.counted(MOST_SECONDS, "second"))
+    raise("bash", "timeout is " .. tostring(seconds) .. ": give 1 to " .. String.counted(MOST_SECONDS, "second"))
   end
   local found, _ = Proc.find("bash")
   local res, why = Child.run({ found or "/bin/sh", "-c", command }, { stdin = "null", stdout = "capture",
     stderr = "stdout", timeout_ns = if seconds ~= nil then Clock.seconds(seconds) else Child.FOREVER end })
-  if res == nil then return nil, Failure.new("host: bash: " .. tostring(why)) end
+  if res == nil then raise("bash", why) end
   return { output = String.as_utf8(res.stdout or ""), cut = res.truncated, code = res.code, signal = res.signal,
     ok = res.ok, timed_out = res.timed_out }
 end
@@ -669,44 +636,6 @@ function Host.docs(query: string): string
   local text, text_why = Docs.text(view, query)
   if text == nil then return "host: docs: " .. tostring(text_why) end
   return text
-end
-
--- The helpers below raise where they fail, so a snippet needs no assert: what raises ends the snippet, and the
--- error is what it gives back.
-
---- Raises `why` as the failure of the call `name`, at the snippet's line.
-local function raise(name: string, why: Failure): never
-  error("host: " .. name .. ": " .. tostring(why), 3)
-end
-
---- Every file under `dir` ([`Shell.find`]); raises where `dir` cannot be walked.
-function Host.find(dir: string, suffix?: string): mut {string}
-  local found, why = Shell.find(dir, suffix)
-  if found == nil then raise("find", why) end
-  return found
-end
-
---- The text of the file `path`, whole. Raises where it cannot be read.
-function Host.read(path: string): string
-  local text, why = Fs.read(path)
-  if text == nil then error("host: read: " .. tostring(why), 2) end
-  return text
-end
-
---- The lines `first` to `last` (both counted from 1, inclusive; to the end of the file where `last` is nil) of the
---- file `path`, as a string of those lines joined by newlines, with no newline at the end. A range past the end
---- gives what is there (an empty string where nothing is); `first` below 1 or past `last` raises. Raises where `path`
---- cannot be read. It reads the middle of a file that a cut output would lose.
-function Host.read_range(path: string, first: integer, last?: integer): string
-  if first < 1 or (last ~= nil and last < first) then
-    error("host: read_range: bad range " .. tostring(first) .. ".." .. tostring(last), 2)
-  end
-  local picked: mut {string} = {}
-  for n, line in ipairs(Host.lines(path)) do
-    if last ~= nil and n > last then break end
-    if n >= first then picked[#picked + 1] = line end
-  end
-  return table.concat(picked, "\n")
 end
 
 --- Raises where `path` (or the file `file` a link at it names) is inside a `.git` directory: the agent changes a
@@ -757,7 +686,7 @@ end
 function Host.edit(path: string, edits: {Host.Replacement}): integer
   refuse_git("edit", path, linked(path))
   local made, why = Edit.file(path, edits)
-  if made == nil then error("host: edit: " .. tostring(why), 2) end
+  if made == nil then raise("edit", why) end
   local hears = noted
   if hears ~= nil then
     -- A copy, so a list the snippet changes after the call shows what was written.
@@ -805,7 +734,7 @@ end
 --- Every place under `paths` (all of the tree where none) that refers to `symbol`, as `cosmic uses` finds them: a
 --- name as declared (`Money.format`) or by its last part (`format`), or a file (`doc/a.md`), which only links name.
 --- It reads what the checker resolved, not text, so a word in prose or a field of the same name elsewhere is no
---- use; a comment's link to it is. Each is a line of [`Host.grep`]'s shape, the file's line as `text`. None where
+--- use; a comment's link to it is. Each is a line of [`Shell.grep`]'s shape, the file's line as `text`. None where
 --- nothing refers to it; raises where the tree does not build. `uses` builds the tree first where no build has.
 function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
   local args: mut {string} = { symbol }
@@ -837,7 +766,8 @@ function Host.uses(symbol: string, paths?: {string}): mut {Host.Hit}
 end
 
 --- Each exported function under `paths` (all of the tree where none) that no code outside its own file uses, tests
---- left out, as `cosmic uses --unused` finds them: what could be local or dropped, as `Module.name` (`Text.center`),
+--- left out, as `cosmic uses --unused` finds them (a `main` left out too): what could be local or dropped, as
+--- `Module.name` (`Text.center`),
 --- in file and line order; raises where the tree does not build.
 function Host.unused(paths?: {string}): mut {string}
   local args: mut {string} = { "--unused" }
@@ -848,7 +778,7 @@ function Host.unused(paths?: {string}): mut {string}
   if not ran.ok or ran.cut then error("host: unused: " .. ran.output, 2) end
   local names: mut {string} = {}
   for line in ran.output:gmatch("[^\n]+") do
-    local name = line:match("^[^:]+:%d+: ([%w_.]+)$")
+    local name = line:match("^[^:]+:%d+: ([%w_.]+) %(used [^)]*%)$")
     if name ~= nil then names[#names + 1] = name end
   end
   return names
@@ -875,7 +805,7 @@ end
 --- directory is in no repository.
 function Host.git_status(): Git.Status
   local status, why = repo_here("git_status"):status()
-  if status == nil then error("host: git_status: " .. tostring(why), 2) end
+  if status == nil then raise("git_status", why) end
   return status
 end
 
@@ -887,7 +817,7 @@ end
 ---     end
 function Host.git_log(limit?: integer, from?: string): {Git.Commit}
   local commits, why = repo_here("git_log"):log({ limit = limit, from = from })
-  if commits == nil then error("host: git_log: " .. tostring(why), 2) end
+  if commits == nil then raise("git_log", why) end
   return commits
 end
 
@@ -898,7 +828,7 @@ end
 --- directory is in no repository.
 function Host.git_diff(paths?: {string}): string
   local text, why = repo_here("git_diff"):diff(paths)
-  if text == nil then error("host: git_diff: " .. tostring(why), 2) end
+  if text == nil then raise("git_diff", why) end
   return text
 end
 
@@ -1190,13 +1120,6 @@ function Host.test(paths?: {string}): Host.Ran
   return ran
 end
 
---- The lines of the file `path` ([`Shell.lines`]); raises where it cannot be read.
-function Host.lines(path: string): mut {string}
-  local lines, why = Shell.lines(path)
-  if lines == nil then raise("lines", why) end
-  return lines
-end
-
 --- Writes `text` to the file `path`, in place of what it held, as `>` does; a list of lines is written one a line, each ending
 --- in a newline. It writes text: where the text is not UTF-8 (a raw digest, say), it raises naming the first byte that
 --- is not, and writes nothing; Fs.write writes any bytes. A directory the path needs and lacks is made. Raises too where it cannot be
@@ -1215,79 +1138,12 @@ function Host.write(path: string, text: string | {string})
     if not made then error("host: write: " .. tostring(made_why), 2) end
   end
   local ok, why = Fs.write(path, body)
-  if not ok then error("host: write: " .. tostring(why), 2) end
+  if not ok then raise("write", why) end
   local hears = noted
   if hears ~= nil then
     local _, newlines = body:gsub("\n", "")
     hears({ path = path, lines = newlines + (if body ~= "" and body:sub(-1) ~= "\n" then 1 else 0 end) })
   end
-end
-
---- The lines of `paths` that hold `pattern`, read by `syntax` ([`Host.Syntax`]; "re" unless given): a regular expression
---- ([`cosmic.regex`]'s syntax, which is RE2's: `\d`, `\bword\b`, `a|b`, `(?i)`), "lua" a Lua pattern (`%d+`, `%(`), or
---- "plain" text, as `grep -nP` finds them: in the order of `paths`, then of lines. A line is searched without its
---- newline or a `\r` before it, so `^` and `$` hold at its ends. Raises where a file cannot be read or the pattern is
---- malformed.
-function Host.grep(pattern: string, paths: {string}, syntax?: Host.Syntax): mut {Host.Hit}
-  if syntax == "plain" then
-    local hits, why = Shell.grep(pattern, paths, true)
-    if hits == nil then raise("grep", why) end
-    return hits
-  end
-  local out: mut {Host.Hit} = {}
-  if syntax == "lua" then
-    local checked, bad = pcall(function(): boolean
-      local _ = ("").find("", pattern)
-      return true
-    end)
-    if not checked then raise("grep", Failure.new(pattern .. ": " .. tostring(bad))) end
-    for _, path in ipairs(paths) do
-      local lines, why = Shell.lines(path)
-      if lines == nil then raise("grep", why) end
-      for i, held in ipairs(lines) do
-        if held:find(pattern) ~= nil then out[#out + 1] = { path = path, line = i, text = held } end
-      end
-    end
-    return out
-  end
-  local compiled, bad = Regex.compile(pattern)
-  if compiled == nil then raise("grep", Failure.new(pattern .. ": " .. tostring(bad))) end
-  for _, path in ipairs(paths) do
-    local lines, why = Shell.lines(path)
-    if lines == nil then raise("grep", why) end
-    for i, held in ipairs(lines) do
-      if compiled:test(held) then out[#out + 1] = { path = path, line = i, text = held } end
-    end
-  end
-  return out
-end
-
---- Like [`Host.grep`], with the `context` lines before and after each match too, each as a hit whose `context` is
---- true. A line is listed once, where the contexts of two matches overlap; the lines come in the order of `paths`, then
---- of lines. Raises as [`Host.grep`] does, and where `context` is below 0.
-function Host.grep_context(pattern: string, paths: {string}, context: integer, syntax?: Host.Syntax): mut {Host.ContextHit}
-  if context < 0 then error("host: grep_context: context below 0", 2) end
-  local out: mut {Host.ContextHit} = {}
-  for _, path in ipairs(paths) do
-    local found = Host.grep(pattern, { path }, syntax)
-    if #found > 0 then
-      local matched: mut {integer: boolean} = {}
-      for _, h in ipairs(found) do
-        matched[h.line] = true
-      end
-      local lines = Host.lines(path)
-      local reach = 0
-      for _, h in ipairs(found) do
-        local from = math.max(h.line - context, reach + 1)
-        local to = math.min(h.line + context, #lines)
-        for n = from, to do
-          out[#out + 1] = { path = path, line = n, text = lines[n] or "", context = matched[n] == nil }
-        end
-        if to > reach then reach = to end
-      end
-    end
-  end
-  return out
 end
 
 --- `value` as text to read, whatever its type: a record (a git status, a log's commit, a session's message) is a
@@ -1310,9 +1166,7 @@ end
 --- The rows of one read-only SQLite statement on the agent's sessions.db, whose tables [`cosmic.agent.sessions`]
 --- names (`?1` is the session's id); at most 512KB of JSON, so narrow a large one with LIMIT and OFFSET. Raises where it fails, as "host: ...".
 function Host.history(query: string): {Host.Row}
-  local value, why = history_of(query)
-  if value == nil then error(tostring(why), 2) end
-  return value
+  return objects("history", { query = query })!
 end
 
 --- The typed reads' way to sessions.db: one history call a statement.
@@ -1535,7 +1389,7 @@ local OUTPUT_PART <const> = 64 * 1024
 --- name the outputs of the session it was copied from. Raises where it fails, as "host: output: ...".
 function Host.output(id: integer): string
   local function rows_of(query: string): {Host.Row}
-    local rows, why = history_of(query)
+    local rows, why = objects("history", { query = query })
     if rows == nil then error("host: output: " .. tostring(why):gsub("^host: history: ", ""), 3) end
     return rows
   end
@@ -1562,49 +1416,31 @@ end
 --- code. Raises where the call is refused or the tool's result is an error, as "host: use: ...".
 function Host.use(name: string, input?: {string: Json.Value}): string
   local none: {string: Json.Value} = {}
-  local answer, why = Host.call("use", { name = name, input = input or none })
-  if answer == nil then error(tostring(why), 2) end
+  local answer = Host.call("use", { name = name, input = input or none })!
   if not (answer is string) then error("host: use: the agent's reply is no text", 2) end
   return answer
 end
 
 --- The tools the MCP server `server` offers, as it lists them; the first call to a server starts it. Raises where it fails, as "host: ...".
 function Host.tools(server: string): {{string: Json.Value}}
-  local value, why = tools_of(server)
-  if value == nil then error(tostring(why), 2) end
-  return value
+  return tools_of(server)!
 end
 
 --- What the MCP server `server` replied for the tool `tool` called with `arguments`, read: its text, blocks and
 --- `structuredContent`; a tool that ran and failed (`isError`) raises with its text. Raises where it fails, as "host: ...".
 function Host.tool(server: string, tool: string, arguments?: {string: Json.Value}): Host.Result
-  local value, why = tool_of(server, tool, arguments)
-  if value == nil then error(tostring(why), 2) end
-  return value
+  return tool_of(server, tool, arguments)!
 end
 
---- The `structuredContent` the MCP server `server` replied for the tool `tool` called with `arguments`, its nulls
---- taken out; a result with none raises. Raises where it fails, as "host: ...".
+--- The `structuredContent` the MCP server `server` replied for the tool `tool` called with `arguments`, its null
+--- members taken out, as [`Host.tool`] calls it: for a tool that lists an `outputSchema`, which the client holds its
+--- result to. A result with none raises, as does a call that fails, as [`Host.tool`] does.
 function Host.structured(server: string, tool: string, arguments?: {string: Json.Value}): Json.Value
-  local value, why = structured_of(server, tool, arguments)
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
---- The MCP tools that best fit `query`, best first, across the servers (or `options.server`), with the
---- servers that could not list theirs in `skipped`. Raises where it fails, as "host: ...".
-function Host.search(query: string, options?: Host.SearchOptions): Host.Searched
-  local value, why = search_of(query, options)
-  if value == nil then error(tostring(why), 2) end
-  return value
-end
-
---- Runs `command` with bash in the snippet's sandbox and directory, where the session has commands: its output and how it
---- ended. A command that exits other than 0 still gives a result, `ok` false; one that cannot start raises. Raises where it fails, as "host: ...".
-function Host.bash(command: string, options?: Host.BashOptions): Host.Ran
-  local value, why = bash_of(command, options)
-  if value == nil then error(tostring(why), 2) end
-  return value
+  local structured = tool_of(server, tool, arguments)!.structured
+  if structured == nil then
+    error("mcp: " .. server .. "." .. tool .. ": the tool answered no structuredContent", 2)
+  end
+  return structured
 end
 
 --- Ends the turn with `text` as the reply to the user, once the snippet has run to its end: no request asks the model

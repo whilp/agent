@@ -41,7 +41,7 @@ local Fs = require("cosmic.fs")
 local fanout = require("build.compile_fanout")
 local build_paths = require("build.paths")
 local Proc = require("cosmic.proc")
-local type Sandbox = require("cosmic.sandbox")
+local Sandbox = require("cosmic.sandbox")
 local Sqlite = require("cosmic.sqlite")
 local Failure = require("cosmic.failure")
 local Store = require("cosmic.store")
@@ -58,6 +58,7 @@ local confine = require("build.confine")
 local shared_compiles = require("build.shared_compiles")
 local shared_verdicts = require("build.shared_verdicts")
 local test_inputs = require("build.test_inputs")
+local test_hold = require("build.test_hold")
 local test_policy = require("build.test_policy")
 local test_sandbox = require("build.test_sandbox")
 local host_program = require("build.host_program")
@@ -369,7 +370,8 @@ local harness_own <const>: {string} = { "build.test_sandbox", "build.test_policy
 --- paths among them) and `check`, which cosmic.sandbox exports under its
 --- own name, and cosmic.sandbox's `loaders`, `reach` and `user_id`, decide
 --- what a worker started under a policy may reach, and
---- [`test_policy.runs`] merges a policy through them. Their other requires
+--- the runner merges a worker's policy through them (`police`, for
+--- [`test_policy.held_merged`] and [`test_hold.of_merged`]). Their other requires
 --- are not walked, and none of those decides a grant: cosmic.sandbox.seatbelt
 --- compiles a profile only on macOS, where no worker is sandboxed, so it
 --- is not held (build/harness_epoch_test.tl's `unheld_split` says so too).
@@ -931,7 +933,7 @@ end
 
 --- Whether a sandboxed worker of `m`'s tests can be kept from running
 --- this program where its module does not declare `tool`
---- ([`confine.forbid_running`]): not where it may write a directory
+--- ([`build.test_hold`]): not where it may write a directory
 --- the program is in ([`test_sandbox.forbiddable`]), since a core another
 --- cosmic extracts there after the worker holds itself could not be
 --- run. The cores a portable cosmic extracts, where the program's own
@@ -1005,7 +1007,7 @@ end
 --- to running anything but this program where it may not run it
 --- ([`tool_use`]); and otherwise to running anything, which holds it to
 --- making no root of its own, since the kernel refuses every mount under
---- a ruleset.
+--- a ruleset: its policy's start puts that one up.
 local function hold_of(rec: Recording, m: Module): worker.Hold
   if not rec.sandbox or rec.effective[m.path].nests == true then return "none" end -- checked: nil_not_allowed
   return if tool_use(rec, m) == "forbidden" then "forbid" else "mounts" end
@@ -1387,6 +1389,22 @@ local function address_stores(rec: Recording, modules: {Module},
   return true, ""
 end
 
+--- The name a sealed database of the closure store `name` (its address, and `-compiler` for one that holds the
+--- compiler's identity) is kept under, with `key` ([`sealed_key`]) and `digest`, the SHA-256 of its bytes, which a
+--- run checks again before it takes one.
+local function kept_name(name: string, key: string, digest: string): string
+  return name .. "." .. key .. "." .. digest .. ".db"
+end
+
+--- The closure store's name, its key and its digest of a name [`kept_name`] wrote; nil for any other name, such as
+--- one written aside and cut short.
+local function kept_parts(entry: string): (string, string, string) | (nil)
+  local name, key, digest = entry:match("^(%x+)%.(%x+)%.(%x+)%.db$")
+  if name == nil then name, key, digest = entry:match("^(%x+%-compiler)%.(%x+)%.(%x+)%.db$") end
+  if name == nil or key == nil or digest == nil then return nil end
+  return name, key, digest
+end
+
 --- Takes out of the stores directory every entry no module of this run
 --- names ([`address_stores`]): a closure edited since, or a module gone,
 --- leaves a store nothing will ask for again, and one cut short (a
@@ -1399,6 +1417,21 @@ local function sweep_stores(rec: Recording)
     named[address .. ".db"] = true
   end
   named[base_name(assert(rec.base_store))] = true
+  -- The sealed databases kept of a store no module names are not asked for again either.
+  local kept = build_paths.resolve(rec.root).sealed
+  local kept_listed, _ = Fs.list(kept)
+  for _, entry in ipairs(kept_listed or {}) do
+    -- A name as [`kept_name`] writes it, and no other: one cut short (`.building`) is taken out too, once an hour
+    -- old, since a run beside this one may be writing it.
+    local of, _, _ = kept_parts(entry)
+    local address = if of ~= nil then (of:gsub("%-compiler$", "")) else nil end
+    local cut_short = entry:match("%.building$") ~= nil
+    local st, _ = sys.lstat(kept .. "/" .. entry)
+    local fresh = cut_short and st ~= nil and Clock.now_ns() // 1000000000 - st.mtime < 3600
+    if not fresh and (address == nil or named[address .. ".db"] ~= true) then
+      local _, _ = Fs.remove(kept .. "/" .. entry)
+    end
+  end
   local listed, _ = Fs.list(directory)
   for _, entry in ipairs(listed or {}) do
     -- One kept aside for a report ([`mismatch_path`]) stays until removed.
@@ -1719,7 +1752,7 @@ local function sealing_for(rec: Recording): Sealing?, string
   local path = directory .. "/program.db"
   local written, write_trouble = Fs.write(path, database)
   if not written then return fail(tostring(write_trouble)) end
-  rec.sealing = { directory = directory, program = path }
+  rec.sealing = { directory = directory, program = path, program_digest = hex_sha256(database), wholes = {} }
   return rec.sealing, ""
 end
 
@@ -2073,6 +2106,133 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
   return true, ""
 end
 
+--- What a kept sealed database's name says of how it is made: moved when what [`write_sealed`] reads of its inputs
+--- changes in a way [`sealed_key`] does not digest (a new input), so no database kept before is taken.
+local sealed_kept_format <const> = "sealed-kept 1"
+
+--- What the projection `whole` holds that a sealed database is made of: [`base_fill`] reads only the paths of its
+--- modules, so the SHA-256 of those, in order (build/sealed_kept_test.tl holds that a module the tree gains moves
+--- it). Taken once a run for each path, as [`write_base`]'s base is: a run's projection does not change while it
+--- runs. Nil and why where it cannot be read.
+local function whole_digest(sealing: Sealing, whole: string): string?, string
+  local kept = sealing.wholes[whole]
+  if kept ~= nil then return kept, "" end
+  local db, open_trouble = Sqlite.open(whole)
+  if db == nil then return nil, whole .. ": " .. tostring(open_trouble) end
+  local rows, trouble = db:rows("SELECT path FROM modules ORDER BY path")
+  local _, _ = db:close()
+  if rows == nil then return nil, whole .. ": " .. tostring(trouble) end
+  local paths: mut {string} = {}
+  for i, row in ipairs(rows) do
+    paths[i] = row:text(1)
+  end
+  local digest = hex_sha256(table.concat(paths, "\n"))
+  sealing.wholes[whole] = digest
+  return digest, ""
+end
+
+--- The key a sealed database is kept by between runs: the SHA-256 of all [`write_sealed`] makes it of. That is the
+--- program's own database, which holds the code that writes it (this module, [`worker.loads`] and the statements)
+--- and every row it copies; what it reads of the projection `whole` ([`whole_digest`]); the bytes of the closure
+--- store at `store`; whether it holds the compiler's identity and the image's; and the meta rows it holds, which hold
+--- the core that writes it. Nil and why where one of those cannot be read.
+local function sealed_key(rec: Recording, sealing: Sealing, store: string, whole: string, with_compiler: boolean,
+                          with_image: boolean): string?, string
+  local meta, meta_trouble = test_key.sealed_meta(with_compiler, with_image, Store.meta)
+  if meta == nil then return nil, meta_trouble end
+  local of_whole, whole_trouble = whole_digest(sealing, whole)
+  if of_whole == nil then return nil, whole_trouble end
+  local of_store = declared_key.store_digest(digests_of(rec), store)
+  if of_store == "missing" then return nil, store .. ": no closure store there" end
+  local parts: mut {string} = { sealed_kept_format, sealing.program_digest, of_whole, of_store,
+    if with_compiler then "compiler" else "" end, if with_image then "image" else "" end }
+  for _, pair in ipairs(meta) do
+    parts[#parts + 1] = pair[1] or ""
+    parts[#parts + 1] = pair[2] or ""
+  end
+  return hex_sha256(table.concat(parts, "\0")), ""
+end
+
+--- A name to write `path` aside under, no other process's: a run beside this one writes the same file aside too.
+local function aside_of(path: string): string
+  return string.format("%s.%d-%d.building", path, sys.getpid(), Clock.monotonic_ns())
+end
+
+--- Writes `bytes` to `to`, aside and moved into place, with `mode`. True, or false and why.
+local function put_in_place(bytes: string, to: string, mode: integer): boolean, string
+  local aside = aside_of(to)
+  local wrote, write_trouble = Fs.write(aside, bytes, mode)
+  if not wrote then
+    local _, _ = Fs.remove(aside)
+    return false, tostring(write_trouble)
+  end
+  -- Whatever the umask took of `mode`.
+  local set, chmod_trouble = sys.chmod(aside, mode)
+  if not set then
+    local _, _ = Fs.remove(aside)
+    return false, aside .. ": " .. tostring(chmod_trouble)
+  end
+  local moved, move_trouble = Fs.rename(aside, to)
+  if not moved then
+    local _, _ = Fs.remove(aside)
+    return false, tostring(move_trouble)
+  end
+  return true, ""
+end
+
+--- The directory the sealed databases of the tree at `root` are kept in, made where it is not there (0700: no other
+--- user writes there, nor reads what is copied out for one), or nil where it cannot be made or is not this user's
+--- own directory: a database taken from it would stand for its inputs in every run after.
+local function kept_directory_of(root: string): string?
+  local directory = build_paths.resolve(root).sealed
+  local made, _ = Fs.mkdirs(directory, 0x1c0)
+  if not made then return nil end
+  local st, _ = sys.lstat(directory)
+  if st == nil or st.kind ~= "dir" or st.uid ~= sys.getuid() then return nil end
+  return directory
+end
+
+--- The bytes of the sealed database of `name` kept by `key` in `directory`, where one is there whose bytes are what
+--- its name says: a regular file of this user's, not a link. Nil otherwise.
+local function kept_bytes(sealing: Sealing, directory: string, name: string, key: string): string?
+  -- Listed once a run: what this run keeps since is of keys it has looked up already.
+  local listed = sealing.kept_listed
+  if listed == nil then
+    local found, _ = Fs.list(directory)
+    listed = found or {}
+    sealing.kept_listed = listed
+  end
+  for _, entry in ipairs(listed) do
+    local of, by, digest = kept_parts(entry)
+    if of == name and by == key and digest ~= nil then
+      local path = directory .. "/" .. entry
+      local st, _ = sys.lstat(path)
+      if st ~= nil and st.kind == "file" and st.uid == sys.getuid() then
+        local bytes, _ = Fs.read(path)
+        if bytes ~= nil and hex_sha256(bytes) == digest then return bytes end
+      end
+    end
+  end
+  return nil
+end
+
+--- Keeps `bytes`, the sealed database of `name` made by `key`, in `directory`, and then takes out any kept before of
+--- the same name: a name's closure store is edited, or the program moves, and the one kept before is not asked for
+--- again. A failure to keep it costs only the next run's write, and is not said.
+local function keep_sealed(directory: string, name: string, key: string, bytes: string)
+  local digest = hex_sha256(bytes)
+  local entry_name = kept_name(name, key, digest)
+  local put, _ = put_in_place(bytes, directory .. "/" .. entry_name, 0x180) -- 0o600
+  if not put then return end
+  local listed, _ = Fs.list(directory)
+  for _, entry in ipairs(listed or {}) do
+    local of, _, _ = kept_parts(entry)
+    if of == name and entry ~= entry_name then
+      local _, _ = Fs.remove(directory .. "/" .. entry)
+    end
+  end
+end
+
 --- The path of the sealed database a worker of `m`'s tests runs on, made
 --- where it is not there yet in the run's directory ([`sealing_for`]), once
 --- per closure store however many modules share it: the modules of its
@@ -2098,9 +2258,28 @@ local function sealed_for(rec: Recording, m: Module): string?, string
   local store, store_trouble = given_store(rec, m)
   if store == nil then return nil, store_trouble end
   local path = sealing.directory .. "/" .. name .. ".db"
-  local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler,
-    reads_image(rec, m))
+  local with_image = reads_image(rec, m)
+  -- One made of the same inputs by a run before is copied in its place: the copy is the run's own, so a worker
+  -- that could write to its database writes to none another run takes.
+  local key, _ = sealed_key(rec, sealing, store, projection_of(rec), with_compiler, with_image)
+  local kept_directory = if key ~= nil then kept_directory_of(rec.root) else nil end
+  if key ~= nil and kept_directory ~= nil then
+    local bytes = kept_bytes(sealing, kept_directory, name, key)
+    if bytes ~= nil then
+      local put, put_trouble = put_in_place(bytes, path, 0x1a4) -- 0o644, as write_sealed leaves one
+      if not put then return nil, "its sealed database: " .. put_trouble end
+      rec.sealed_reused = rec.sealed_reused + 1
+      rec.sealed_reused_bytes = rec.sealed_reused_bytes + #bytes
+      rec.sealed[name] = path
+      return path, ""
+    end
+  end
+  local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler, with_image)
   if not written then return nil, "its sealed database: " .. trouble end
+  if key ~= nil and kept_directory ~= nil then
+    local bytes, _ = Fs.read(path)
+    if bytes ~= nil then keep_sealed(kept_directory, name, key, bytes) end
+  end
   local wrote, stat_trouble = sys.stat(path)
   if wrote == nil then return nil, "its sealed database: " .. path .. ": " .. stat_trouble end
   rec.sealed_written = rec.sealed_written + 1
@@ -3092,7 +3271,8 @@ local record Starting
   mut sealed?: string
   mut hold: worker.Hold
   mut policy?: Sandbox.Policy
-  mut runs: {string}
+  --- The restriction a worker held "forbid" puts up ([`build.test_hold`]), as `--hold` carries it.
+  mut hold_text?: string
   --- How the worker itself is started: `start`, or the core on `sealed`.
   mut started: Proc.Relaunch
   mut relay?: worker.Relay
@@ -3215,7 +3395,7 @@ end
 --- How a sandboxed worker is held, and the policy it is started under.
 ---
 --- Sandboxed, a worker whose module does not declare `tool` may not
---- run this program ([`confine.forbid_running`]): what it would run
+--- run this program ([`build.test_hold`]): what it would run
 --- is no input of its test's key; and one whose module does not
 --- declare `nests` may not make a root of its own ([`hold_of`]), which
 --- every process it starts learns from its environment
@@ -3229,10 +3409,10 @@ local function police(s: Starting): Prepared?
   s.env = given
   -- The grants hold the worker from its first instruction, but the core it
   -- is started from must be run to start it, so a worker whose module does
-  -- not declare `tool` still puts up the ruleset that forbids it running
-  -- the program again ([`worker.run`]'s `forbid_running`).
-  -- A worker that may run the program has nothing to forbid: the ruleset
-  -- the policy puts up already refuses it every mount.
+  -- not declare `tool` still restricts itself from running the program
+  -- again ([`build.test_hold`]).
+  -- A worker that may run the program has nothing more to put up: the
+  -- ruleset the policy puts up already refuses it every mount.
   if s.hold == "mounts" then s.hold = "none" end
   local made, made_trouble = policy_of(s.rec, s.job)
   if made == nil then
@@ -3241,16 +3421,21 @@ local function police(s: Starting): Prepared?
   local sealed = s.sealed
   made.setup = { tmp = (made.setup or {}).tmp, database = if sealed ~= nil then { path = sealed } else nil end } -- checked: field_fixed
   s.policy = made
-  local held = test_policy.held(made)
+  -- Merged once for both checks: a merge is most of what they cost, about 1 ms a worker.
+  local merged, merge_trouble = Sandbox.union(made)
+  if merged == nil then
+    return cannot("its sandbox " .. tostring(merge_trouble), false, nil)
+  end
+  local held = test_policy.held_merged(merged)
   if held ~= "" then
     return cannot("its sandbox " .. held, false, nil)
   end
   if s.hold == "forbid" then
-    local ran, ran_trouble = test_policy.runs(made)
-    if ran == nil then
-      return cannot(ran_trouble, true, nil)
+    local hold_text, text_trouble = test_hold.encode(test_hold.of_merged(merged))
+    if hold_text == nil then
+      return cannot(text_trouble, true, nil)
     end
-    s.runs = ran
+    s.hold_text = hold_text
   end
   return nil
 end
@@ -3350,7 +3535,7 @@ function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
   end
   local s: Starting = {
     rec = rec, job = job, start = start, scratch = scratch, effective = effective, -- checked: nil_not_allowed
-    env = worker_view(), root = rec.root, inside = scratch, hold = "none", runs = {}, started = start,
+    env = worker_view(), root = rec.root, inside = scratch, hold = "none", started = start,
   }
   local failed = if rec.sandbox then place_sandboxed(s) else place_unsandboxed(s) end
   if failed ~= nil then return failed end
@@ -3379,7 +3564,7 @@ function test_key.prepare(rec: Recording, job: Job, forks?: {string}): Prepared
     start = s.started, env = s.env, root = s.root, cwd = s.cwd, module_path = job.m.path,
     name = job.name, scratch = s.inside, own_scratch = job.own_scratch, needs = test_inputs.canonical(job.m.inputs),
     hold = s.hold, store = s.attached, closure = rec.closures[job.m.path], tree = rec.tree_names, -- checked: index_may_be_nil
-    policy = s.policy, runs = s.runs, checks = rec.checks, profile = rec.profile, bench = rec.bench,
+    policy = s.policy, hold_text = s.hold_text, checks = rec.checks, profile = rec.profile, bench = rec.bench,
     program = if plan ~= nil then plan.program else nil end,
   })
   return { command = command, trouble = "", refused = false, unavailable = nil, relay = relay }

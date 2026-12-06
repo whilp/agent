@@ -67,8 +67,9 @@ local record identity
     writer: string
   end
 
-  --- What names the lexer this process runs, which the code hashes `code_hashes` keeps are of: the boot hash of the
-  --- tool, or nil where none is carried (a boot, a test's worker), which keeps none. A test sets it to reach the cache.
+  --- What names the lexer this process runs, which the code hashes `code_hashes` keeps are of: the image hash of the
+  --- tool and the hash of its build.code_text, or nil where none is carried (a boot, a test's worker), which keeps
+  --- none. A test sets it to reach the cache.
   mut lexed_by: function(): string?
 end
 
@@ -376,7 +377,7 @@ local function seed_paths(root: string): {string}?, string
 end
 
 --- The hash of a seed file's code text ([`build.code_text`]), kept in `code_hashes` by the hash of its bytes as hash_of
---- keeps a module's: a stage lexed the seed's 57 files each time, some half a second.
+--- keeps a module's: a stage lexed every seed file each time, some half a second.
 local function seed_code_hash(db: Database, bytes: string, path: string): string
   local by = identity.lexed_by()
   local key = "seed " .. Hash.hex_sha256(bytes)
@@ -542,16 +543,26 @@ local function requires_in(db: Database): function(string): {string}?, string
   end
 end
 
--- The lexer is the seed's (lang/lexer.tl is in build/seed.txt), which the image hash covers: a rebuild that changes
--- only modules lexes alike, so its cached code hashes stand. The boot hash, which moves with every module of the tool,
--- threw them all away at each rebuild, and each lexed the compiler's three hundred modules again.
-identity.lexed_by = function(): string? return Store.meta("image_hash") end
+-- The lexer is the seed's (lang/lexer.tl is in build/seed.txt), which the image hash covers, and build.code_text, which
+-- is not: the key is both, the image hash and the hash of the running tool's own build.code_text bytecode. A rebuild
+-- that changes neither lexes alike, so its cached code hashes stand. The boot hash, which moves with every module of
+-- the tool, threw them all away at each rebuild, and each lexed the compiler's three hundred modules again.
+local lexer_key: string? = nil
+identity.lexed_by = function(): string?
+  if lexer_key == nil then
+    local image = Store.meta("image_hash")
+    local code_text, _ = Store.bytecode("build.code_text")
+    if image == nil or code_text == nil then return nil end
+    lexer_key = image .. " " .. Hash.hex_sha256(code_text)
+  end
+  return lexer_key
+end
 
 --- The hash of the code of each of `names` the tree holds, by path: the hash of a module's code text
 --- ([`build.code_text`]), so that an edit to a comment or to layout moves no identity, and of a declaration's source.
 --- Then `extra`, an SQL expression.
 ---
---- A module's hash is kept in `code_hashes` by its source's hash and the boot hash of the tool that lexed it, whose
+--- A module's hash is kept in `code_hashes` by its source's hash and the key of the tool that lexed it, whose
 --- lexer the hash is of ([`identity.lexed_by`]), so a build of an unchanged tree lexes nothing.
 local function hash_of(db: Database, names: {string}, extra: string): string?, string
   local slots: mut {string} = {}

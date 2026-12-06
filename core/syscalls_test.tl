@@ -1205,19 +1205,6 @@ local function test_sandbox_platform_answers_true_on_linux_alone()
   end
 end
 
---- Where the platform has no Landlock, a hold on what may run is refused,
---- with the platform's errno. On Linux, whatever this host
---- refuses of it, it is core/syscalls_landlock_test.tl's, which requires
---- it: so this returns there, and checks only the platforms without one.
-local function test_a_hold_on_running_the_platform_lacks_is_refused(tmp: string)
-  if assert(sys.uname()).sysname == "Linux" then
-    Test.skip("a platform with a sandbox answers this where a test requires one")
-  end
-  local held, hold_trouble, hold_errno = process.landlock_restrict_execute({ tmp })
-  assert(not held and (hold_errno == sys.ENOSYS or hold_errno == sys.EOPNOTSUPP or
-    hold_errno == sys.EPERM), tostring(hold_trouble))
-end
-
 --- The calls that start and reap a child, and hold this process's
 --- signals while it does, are the raw process table's, and not the
 --- public [`cosmic.sys`]'s: a public `waitpid(-1)` would take the status
@@ -1231,7 +1218,7 @@ local function test_the_process_calls_are_off_the_public_table()
   for _, name in ipairs({ "spawn", "waitpid", "subreaper", "sandbox_inits", "children", "maps_id",
       "may_map_ids", "own_proc", "sandbox_platform", "relaunch",
       "ignore_sigpipe", "landlock_abi", "exit_watch",
-      "landlock_restrict_execute", "fork",
+      "fork",
       "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd" }) do
     assert(public[name] == nil, "cosmic.sys." .. name .. " is public")
     assert(type(raw[name]) == "function", name .. " is not in the raw process table")
@@ -1779,6 +1766,7 @@ local function test_a_policys_sandbox_fields_are_checked_before_a_start()
   says(refused_sandbox({ unveil = { tmp = "big" } }), "unveil's tmp is a size in bytes")
   says(refused_sandbox({ unveil = { tmp_exec = 1 } }), "unveil's tmp_exec must be a boolean")
   says(refused_sandbox({ unveil = { tmp_exec = true } }), "unveil's tmp_exec requires tmp")
+  says(refused_sandbox({ unveil = { host_proc = 1 } }), "unveil's host_proc must be a boolean")
 end
 
 local function test_unveils_binds_are_checked_before_a_start()
@@ -1793,6 +1781,22 @@ local function test_unveils_binds_are_checked_before_a_start()
   says({ { path = "/x", at = "/" } }, "a bind is at an absolute name")
   says({ { path = "/x", at = "/.old/y" } }, "no name beneath /.old")
   says({ { path = "/x", at = "/y" }, { path = "/z", at = "/y" } }, "two paths are bound at one name")
+  -- Every name is checked once all are read: a bind and an `at`, or two
+  -- `at`s, at one name are refused, and so is an `at` of no path given.
+  local function unveil_says(unveil: any, text: string)
+    local trouble = refused_sandbox({ unveil = unveil })
+    assert(trouble:find(text, 1, true), trouble)
+  end
+  unveil_says({ binds = { { path = "/x", at = "/y" }, { path = "/z" } }, at = { ["/z"] = "/y" } },
+    "two paths are bound at one name")
+  unveil_says({ binds = { { path = "/x" }, { path = "/z" } }, at = { ["/x"] = "/y", ["/z"] = "/y" } },
+    "two paths are bound at one name")
+  unveil_says({ binds = { { path = "/x" } }, at = { ["/z"] = "/y" } }, "unveil's at names a path not unveiled")
+  -- One path given twice, which one `at` binds at a name, is that one path:
+  -- what is refused is the field read after it.
+  local twice = refused_sandbox({ unveil = { binds = { { path = "/x" }, { path = "/x" } }, at = { ["/x"] = "/y" } },
+    noexec_scratch = "yes" })
+  assert(twice:find("noexec_scratch must be a boolean", 1, true), twice)
 end
 
 local function test_noexec_scratch_requires_a_boolean_and_unveiling()

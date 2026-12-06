@@ -137,3 +137,13 @@ local function test_reach_finds_a_selected_repository()
   local got = assert(GithubDevice.reach("ghu_a", "whilp", "agent", INSTALL, opts))
   assert(got.state == "yes")
 end
+
+local function test_reach_refuses_a_name_that_is_no_repository()
+  local sent: mut {Sent} = {}
+  local opts = fake({}, sent)
+  for _, pair in ipairs({ { "a", ".." }, { "a/b", "c" }, { "a", "b?x=1" }, { "", "b" } }) do
+    local got, why = GithubDevice.reach("ghu_a", assert(pair[1]), assert(pair[2]), INSTALL, opts)
+    assert(got == nil and why.message:find("not a repository", 1, true) ~= nil, tostring(why))
+  end
+  assert(#sent == 0, "no request is sent")
+end

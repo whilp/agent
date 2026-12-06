@@ -249,11 +249,8 @@ end
 local function count(input: Tools.Object, name: string): integer?, string
   local v = input[name]
   if v == nil then return nil, "" end
-  if v is integer then return v, "" end
-  if v is number and v == math.floor(v) then
-    local n = math.tointeger(v)
-    if n ~= nil then return n, "" end
-  end
+  local n = Json.integer_of(v)
+  if n ~= nil then return n, "" end
   return nil, name .. " must be an integer"
 end
 
@@ -1093,11 +1090,6 @@ function Tools.all(): mut {Tools.Tool}
   return out
 end
 
---- Runs `tool` on `input` in `context`.
-function Tools.call(tool: Tools.Tool, input: Tools.Object, context: Tools.Context): Tools.Result
-  return tool.run(input, context)
-end
-
 --- What a call of `name`, which none of `tools` is, is answered: that no tool has the name, and the names of those
 --- offered to the model, so its next call names one.
 ---
@@ -1111,8 +1103,8 @@ function Tools.unknown(tools: {Tools.Tool}, name: string): string
   return "Tool " .. name .. " not found: the tools are " .. table.concat(offered, ", ")
 end
 
---- Runs the first of `tools` named `name` on `input` in `context`, as
---- [`Tools.call`] does; one not there is an error result ([`Tools.unknown`]).
+--- What the first of `tools` named `name` answers for `input` in `context`; a name none of them has is an
+--- error result that lists the names offered ([`Tools.unknown`]).
 function Tools.dispatch(tools: {Tools.Tool}, name: string, input: Tools.Object, context: Tools.Context): Tools.Result
   local t = Tools.find(tools, name)
   if t == nil then return fail(Tools.unknown(tools, name)) end

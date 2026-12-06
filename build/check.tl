@@ -39,7 +39,9 @@ local record Check
     allow: function(name: string): boolean
     --- The holder's modules a snippet may use with no require, each {name, module} ("Host", "cosmic.agent.host"): where a
     --- snippet reads a field of one and binds no name of it, its require goes before the snippet's first line, on that
-    --- line, so the lines the checker tells of stay the snippet's own. Each must be one `allow` lets it require.
+    --- line, so the lines the checker tells of stay the snippet's own. Each must be one `allow` lets it require. A
+    --- third field "lib" ({"Fs", "cosmic.fs", "lib"}) marks a standard-library module, bound so only where a snippet
+    --- may load no other module of the standard library (where it may, the checker binds it as it binds the rest).
     prelude: {{string}}
     words: Words
   end
@@ -134,12 +136,13 @@ local function binds(code: string, name: string): boolean
 end
 
 --- The requires of each prelude module `code` reads a field of and does not bind itself (each it reads, where
---- `whole`), on one line: "" where it reads none.
-local function prelude_of(prelude: {{string}}, code: string, whole: boolean): string
+--- `whole`), on one line: "" where it reads none. A "lib" entry is bound only where `cosmic` is false.
+local function prelude_of(prelude: {{string}}, code: string, whole: boolean, cosmic: boolean): string
   local bound: mut {string} = {}
   for _, entry in ipairs(prelude) do
     local name, module = entry[1] or "", entry[2] or ""
-    if code:find("%f[%w_]" .. name .. "%s*[%.:]") ~= nil and (whole or not binds(code, name)) then
+    local let = entry[3] ~= "lib" or not cosmic
+    if let and code:find("%f[%w_]" .. name .. "%s*[%.:]") ~= nil and (whole or not binds(code, name)) then
       bound[#bound + 1] = "local " .. name .. " = require(\"" .. module .. "\") "
     end
   end
@@ -186,8 +189,8 @@ end
 --- snippet's.
 local function snippet_check(c: Check.State, code: string): Pipeline.Alone
   local kept, cosmic = c.kept, c.cosmic
-  local prelude = prelude_of(c.given.prelude, code, false)
-  local whole = prelude_of(c.given.prelude, code, true)
+  local prelude = prelude_of(c.given.prelude, code, false, c.cosmic)
+  local whole = prelude_of(c.given.prelude, code, true, c.cosmic)
   -- [`binds`] reads no comment or string apart: where it takes one for a binding and the snippet is refused for it,
   -- the whole prelude is tried.
   if whole ~= prelude then

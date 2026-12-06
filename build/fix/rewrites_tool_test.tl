@@ -25,7 +25,7 @@ local OTHER <const> = "local record other\nend\n\n--- Answers one.\nfunction oth
 local USER <const> = "local Other = require(\"other\")\n\nlocal n = Other.thing()\nprint(\"n=\" .. n)\n" ..
   "print(\"m=\" .. n) -- checked: concat_type\n"
 
---- The run tells each rewrite and writes it; a finding a marker holds is left. `--check` writes nothing.
+--- A map read by a field and an `or` of a boolean and an optional text in a condition are rewritten in place.
 local function test_a_map_field_and_a_mixed_condition_are_rewritten_in_a_file(tmp: string)
   local root = tmp .. "/mapped"
   assert(Fs.mkdirs(root))
@@ -40,6 +40,7 @@ local function test_a_map_field_and_a_mixed_condition_are_rewritten_in_a_file(tm
       text:find("row[\"name\"]", 1, true) ~= nil, text)
 end
 
+--- The run tells each rewrite and writes it; a finding a marker holds is left. `--check` writes nothing.
 local function test_a_refused_file_gets_the_checkers_rewrites(tmp: string)
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))

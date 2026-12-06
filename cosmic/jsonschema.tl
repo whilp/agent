@@ -13,8 +13,9 @@
 ---     assert(id:check("t7") and not id:check("x7"))
 ---
 --- A schema holds only the keywords this module asserts, so a value it allows is one the schema allows:
---- `type`, `enum`, `const`; `properties`, `required`, `additionalProperties`, `patternProperties`, `propertyNames`, `minProperties`, `maxProperties`, `dependentRequired`; `items`, `prefixItems`,
---- `minItems`, `maxItems`, `uniqueItems`, `contains`, `minContains`, `maxContains`; `minLength`, `maxLength`, `pattern`;
+--- `type`, `enum`, `const`; `properties`, `required`, `additionalProperties`, `patternProperties`,
+--- `propertyNames`, `minProperties`, `maxProperties`, `dependentRequired`; `items`, `prefixItems`, `minItems`,
+--- `maxItems`, `uniqueItems`, `contains`, `minContains`, `maxContains`; `minLength`, `maxLength`, `pattern`;
 --- `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`; `allOf`, `anyOf`, `oneOf`, `not`,
 --- `if`, `then`, `else`; and `$ref` to the schema's root (`#`), to one of its `$defs` (`#/$defs/name`), or to one
 --- of its `definitions`, the older name for them (`#/definitions/name`); the two are kept apart.
@@ -26,7 +27,8 @@
 --- `pattern` and the names of `patternProperties` are ECMAScript regular expressions, as JSON Schema says, matched
 --- anywhere in the string unless anchored. Each is read into a [`cosmic.regex`] pattern that matches the same strings:
 --- `.` stops at the four ECMAScript line ends, `\s` and `\S` are ECMAScript's white space (Unicode's, not ASCII's),
---- `\uHHHH` and `\u{H...}` are characters. What reads otherwise in the two, or does not run without backtracking, is
+--- `\uHHHH` and `\u{H...}` are characters. A string is read a character (a code point) at a time, as with ECMAScript's
+--- `u` flag, so `.` matches one emoji, and an escape of half a UTF-16 pair is refused. What reads otherwise in the two, or does not run without backtracking, is
 --- refused when the schema compiles, never read another way: backreferences, lookaround, `\cX`, `\p{...}`, an escape
 --- ECMAScript does not define (`\A`, `\z`), `(?` but for `(?:` and `(?<name>`, and `[:` in a class.
 --- So is a `$ref` anywhere else, or to a `$defs` or `definitions` entry the schema lacks, and `$anchor`.
@@ -78,6 +80,12 @@ local TYPES <const>: {string: boolean} = {
   null = true, boolean = true, object = true, array = true, number = true, integer = true, string = true,
 }
 
+--- One member of `patternProperties`: the names its pattern matches are checked by its schema.
+local record PatternProperty
+  pattern: Regex.Pattern
+  node: Node
+end
+
 --- One schema, compiled: a `true` or `false`, or the keywords of an object.
 local record Node
   --- For `true` and `false`: what every value is.
@@ -106,7 +114,7 @@ local record Node
   mut max_length?: integer
   mut pattern?: Regex.Pattern
   mut pattern_text?: string
-  mut pattern_properties?: {Regex.Pattern: Node}
+  mut pattern_properties?: {PatternProperty}
   mut minimum?: number
   mut maximum?: number
   mut exclusive_minimum?: number
@@ -222,7 +230,6 @@ function S.list(build: Build, value: Json.Value, name: string, at: string, depth
   return out
 end
 
---- The keyword `key` of `o`, read into `node`; nil, or a failure.
 --- ECMAScript's white space, as `\s` matches it, the members of a class.
 local SPACE <const> = "\\t\\n\\v\\f\\r \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}"
 
@@ -236,12 +243,23 @@ local function ecmascript(source: string): string?, string
   local out: mut {string} = {}
   local i, n = 1, #source
   local in_class = false
+  -- That the last member of the class is a set (`\d`, `\w`, `\s` and the rest): a `-` after it is a member in
+  -- ECMAScript, but would make a range of the set's last character in cosmic.regex.
+  local after_set = false
   while i <= n do
     local c = source:sub(i, i)
+    local was_set = after_set
+    after_set = false
     if c == "\\" then
       local e = source:sub(i + 1, i + 1)
       if e == "" then return nil, "it ends in a lone \\" end
       local step = 2
+      if in_class and e:match("^[dDwWs]$") ~= nil then
+        after_set = true
+        if source:sub(i - 1, i - 1) == "-" and source:sub(i - 2, i - 2) ~= "[" and source:sub(i - 2, i - 2) ~= "\\" then
+          return nil, "a range to \\" .. e .. " reads otherwise in cosmic.regex"
+        end
+      end
       if SAME[e] == true then
         out[#out + 1] = "\\" .. e
       elseif e == "b" or e == "B" then
@@ -271,6 +289,10 @@ local function ecmascript(source: string): string?, string
       elseif e == "u" then
         local braced = source:match("^{(%x+)}", i + 2)
         local four = source:match("^(%x%x%x%x)", i + 2)
+        local code = tonumber(braced or four or "", 16)
+        if code ~= nil and code >= 0xD800 and code <= 0xDFFF then
+          return nil, "\\u" .. (braced or four or "") .. " is half a UTF-16 pair; write the character as \\u{hex}"
+        end
         if braced ~= nil then
           out[#out + 1] = "\\x{" .. braced .. "}"
           step = 2 + #braced + 2
@@ -287,6 +309,9 @@ local function ecmascript(source: string): string?, string
       end
       i = i + step
     elseif in_class then
+      if c == "-" and was_set and source:sub(i + 1, i + 1) ~= "]" then
+        return nil, "a range from a set such as \\s reads otherwise in cosmic.regex"
+      end
       if c == "[" and source:sub(i + 1, i + 1) == ":" then
         return nil, "[: in a class reads as a POSIX class"
       end
@@ -343,6 +368,7 @@ local function regex_of(source: string, at: string, key: string): (Regex.Pattern
   return pattern
 end
 
+--- The keyword `key` of `o`, read into `node`; nil, or a failure.
 function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: string, value: Json.Value, at: string,
                    depth: integer): Failure?
   local here = at .. "/" .. token(key)
@@ -495,14 +521,20 @@ function S.keyword(build: Build, node: Node, o: {string: Json.Value}, key: strin
   elseif key == "patternProperties" then
     local members = Json.object_of(value)
     if members == nil then return fail(here, "patternProperties must be an object of schemas") end
-    local by: mut {Regex.Pattern: Node} = {}
-    for source, each in pairs(members) do
+    -- In the order of their sources, so the failure a value gets does not change from run to run.
+    local sources: mut {string} = {}
+    for source in pairs(members) do
+      sources[#sources + 1] = source
+    end
+    table.sort(sources)
+    local by: mut {PatternProperty} = {}
+    for _, source in ipairs(sources) do
       local at_ = here .. "/" .. token(source)
       local pattern, why = regex_of(source, at_, "patternProperties")
       if pattern == nil then return why end
-      local n, bad = S.compile(build, each, at_, depth + 1)
+      local n, bad = S.compile(build, members[source]!, at_, depth + 1)
       if n == nil then return bad end
-      by[pattern] = n
+      by[#by + 1] = { pattern = pattern, node = n }
     end
     node.pattern_properties = by
   elseif key == "uniqueItems" then
@@ -780,10 +812,10 @@ function S.object(build: Build, node: Node, v: {string: Json.Value}, path: strin
       if why ~= nil then return why end
     end
     local matched = false
-    for pattern, each in pairs(node.pattern_properties or {}) do
-      if pattern:test(name) then
+    for _, each in ipairs(node.pattern_properties or {}) do
+      if each.pattern:test(name) then
         matched = true
-        local why = S.check(build, each, member, at, depth + 1)
+        local why = S.check(build, each.node, member, at, depth + 1)
         if why ~= nil then return why end
       end
     end

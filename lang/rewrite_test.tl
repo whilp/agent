@@ -71,6 +71,23 @@ local function test_a_mixed_or_in_a_condition_tests_the_optional_rhs()
       "  if a or b or s ~= nil then print(1) end\nend\n", chained)
 end
 
+local function test_a_mixed_or_in_a_while_condition_or_under_not_tests_the_optional_rhs()
+  local text = rewritten("local function f(a: boolean, s: string?)\n  while a or s do return end\nend\n")
+  assert(text == "local function f(a: boolean, s: string?)\n  while a or s ~= nil do return end\nend\n", text)
+  local negated = rewritten("local function f(a: boolean, s: string?)\n  if not (a or s) then print(1) end\nend\n")
+  assert(negated == "local function f(a: boolean, s: string?)\n  if not (a or s ~= nil) then print(1) end\nend\n", negated)
+end
+
+local function test_a_mixed_or_whose_rhs_may_be_false_has_no_rewrite()
+  local edits, n = edits_of("local function f(a: boolean, b: boolean?)\n  if a or b then print(1) end\nend\n")
+  assert(#edits == 0, tostring(n) .. " errors, " .. tostring(#edits) .. " rewrites")
+end
+
+local function test_a_map_field_written_is_written_as_an_index()
+  local text = rewritten("local m: mut {string: integer} = {}\nm.foo = 4\nprint(m[\"foo\"])\n")
+  assert(text == "local m: mut {string: integer} = {}\nm[\"foo\"] = 4\nprint(m[\"foo\"])\n", text)
+end
+
 local function test_a_mixed_or_not_used_only_as_a_condition_has_no_rewrite()
   local value, n = edits_of("local a = false\nlocal s: string? = nil\nlocal v = a or s\nprint(v)\n")
   assert(n > 0 and #value == 0, tostring(n) .. " errors, " .. tostring(#value) .. " rewrites")

@@ -255,6 +255,197 @@ local function test_fetch_refuses(tmp: string)
   refused({}, { reply("404 Not Found", "text/plain", "") }, "no such repository")
 end
 
+--- A delta that copies all of `base` (up to 65535 bytes) and adds `more`.
+local function long_delta(base: string, more: string): string
+  local function size(n: integer): string
+    local out: mut {integer} = {}
+    repeat
+      local b = n & 0x7f
+      n = n >> 7
+      out[#out + 1] = if n > 0 then b | 0x80 else b end
+    until n == 0
+    return string.char(table.unpack(out))
+  end
+  return size(#base) .. size(#base + #more) .. string.char(0xB0, #base & 0xFF, #base >> 8) .. string.char(#more) .. more
+end
+
+--- A pack of a blob and a chain of `depth` deltas on it, each by name
+--- on the one before, the chain's last entry first.
+local function reversed_chain(depth: integer): string
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local texts: mut {string} = { "x" }
+  for _ = 2, depth + 1 do
+    local v = texts[#texts]! .. "y"
+    texts[#texts + 1] = v
+  end
+  local parts: mut {string} = {}
+  for i = depth + 1, 2, -1 do
+    local d = long_delta(texts[i - 1]!, "y")
+    parts[#parts + 1] = entry_header(7, #d) .. Codec.unhex(blob_oid(texts[i - 1]!))! .. zip(d)
+  end
+  parts[#parts + 1] = entry_header(3, 1) .. zip("x")
+  return seal(parts, depth + 1)
+end
+
+--- A long chain of deltas, its last first, is resolved; one deeper than
+--- 4095 is refused, and nothing is kept.
+local function test_index_pack_resolves_a_reversed_chain(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local n, why = repo:index_pack(reversed_chain(3000))
+  assert(n == 3001, tostring(why))
+  assert(assert(repo:read(blob_oid("x" .. string.rep("y", 3000)))).data == "x" .. string.rep("y", 3000))
+  local deep = tmp .. "/deep"
+  empty(deep)
+  local other = assert(Git.open(deep))
+  local none, trouble = other:index_pack(reversed_chain(4096))
+  assert(none == nil and tostring(trouble):find("delta chain too deep", 1, true) ~= nil, tostring(trouble))
+  assert(not other:has(blob_oid("x")))
+end
+
+--- A commit whose tree is in neither the pack nor the store is refused,
+--- and nothing is kept: a ref moved to it would reach a missing object.
+local function test_index_pack_refuses_a_missing_link(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local tree = string.rep("ab", 20)
+  local commit = "tree " .. tree .. "\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n"
+  local none, trouble = repo:index_pack(seal({ entry_header(1, #commit) .. zip(commit) }, 1))
+  assert(none == nil and tostring(trouble):find("neither it nor the store holds, " .. tree, 1, true) ~= nil,
+    tostring(trouble))
+  local oid = Codec.hex(Hash.digest("unsafe-sha1", "commit " .. tostring(#commit) .. "\0" .. commit))
+  assert(not repo:has(oid))
+end
+
+local Fuzz = require("cosmic.fuzz")
+
+--- A fetch is total over what a remote sends: an advertisement or a
+--- reply damaged, the pack sealed again or not, is refused or fetched,
+--- and a fetch that returns holds each commit it names.
+local function fuzz_fetch_is_total_over_what_the_remote_sends(tmp: string): Fuzz.Target
+  assert(Fs.mkdirs(tmp))
+  local source = assert(Git.open(scratch(tmp, "source")))
+  local pack = (assert(source:pack({ THIRD }, {})))
+  local ad_lines: mut {string} = { pkt("# service=git-upload-pack\n"), "0000",
+    pkt(THIRD .. " HEAD\0multi_ack ofs-delta shallow symref=HEAD:refs/heads/main agent=git/x\n"),
+    pkt(THIRD .. " refs/heads/main\n"), "0000" }
+  local ad = table.concat(ad_lines)
+  local result = pkt("NAK\n") .. pack
+  local case = 0
+  return Fuzz.target({
+    name = "git fetch",
+    gen = function(src: Fuzz.Source): string
+      local which = src:int(0, 2)
+      if which == 0 then return Fuzz.pack({ Fuzz.mutate(src, ad, 3), result }) end
+      local body = Fuzz.mutate(src, pack:sub(1, -21), 3)
+      local sealed = if src:int(0, 1) == 0 then body .. Hash.digest("unsafe-sha1", body) else body .. pack:sub(-20) end
+      if which == 1 then return Fuzz.pack({ ad, pkt("NAK\n") .. sealed }) end
+      return Fuzz.pack({ ad, Fuzz.mutate(src, result:sub(1, 12), 2) .. pack:sub(5) })
+    end,
+    requires = { "fetched", "refused" },
+    max_iters = 500,
+    check = function(input: string): boolean, string
+      local fields = Fuzz.unpack(input)
+      case = case + 1
+      local root = tmp .. "/fetch" .. tostring(case)
+      empty(root)
+      local repo = assert(Git.open(root))
+      local got, why = repo:fetch(URL, {}, {
+        timeout_ns = Clock.seconds(30), remote = "origin",
+        script = { reply("200 OK", "application/x-git-upload-pack-advertisement", fields[1]!),
+          reply("200 OK", "application/x-git-upload-pack-result", fields[2]!) },
+      })
+      if got == nil then
+        Fuzz.label("refused")
+        if tostring(why):find("^git: ") == nil and tostring(why):find("git:", 1, true) == nil then
+          return false, "refused without saying git: " .. tostring(why)
+        end
+        return true, ""
+      end
+      Fuzz.label("fetched")
+      local fresh = assert(Git.open(root))
+      for ref, oid in pairs(got.refs) do
+        local log, lwhy = fresh:log({ from = oid })
+        if log == nil then
+          return false, ref .. " was fetched but its history does not read: " .. tostring(lwhy)
+        end
+        for _, c in ipairs(log) do
+          local files, fwhy = fresh:files(c.oid)
+          if files == nil then
+            return false, "a fetched commit's tree does not read: " .. tostring(fwhy)
+          end
+          for path, e in pairs(files) do
+            if not fresh:has(e.oid) then return false, path .. " of a fetched commit is missing" end
+          end
+        end
+      end
+      return true, ""
+    end,
+  })
+end
+
+--- Damaged packs are refused, and nothing is kept: an object twice,
+--- bytes after the last entry, a truncated entry, one that expands past
+--- its size, deltas that are each other's base, and a count no pack of
+--- its length can hold. A pack of version 3 is kept.
+local function test_index_pack_refuses_damaged_packs(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local function refused(pack: string, want: string)
+    local n, why = repo:index_pack(pack)
+    assert(n == nil and tostring(why):find(want, 1, true) ~= nil, want .. ": " .. tostring(why))
+  end
+  local one = entry_header(3, 3) .. zip("one")
+  refused(seal({ one, one }, 2), "twice")
+  refused(seal({ one, "x" }, 1), "bytes after its last entry")
+  refused(seal({ one:sub(1, -3) }, 1), "truncated")
+  refused(seal({ entry_header(3, 2) .. zip("one") }, 1), "expands past its size")
+  local a, b = blob_oid("a"), blob_oid("b")
+  local d = delta("a", "b")
+  refused(seal({ entry_header(7, #d) .. Codec.unhex(b)! .. zip(d), entry_header(7, #d) .. Codec.unhex(a)! .. zip(d) }, 2),
+    "neither in the pack nor in the store")
+  local body = "PACK" .. string.pack(">I4I4", 2, 1000) .. one
+  refused(body .. Hash.digest("unsafe-sha1", body), "more than")
+  assert(not repo:has(blob_oid("one")))
+  local v3 = "PACK" .. string.pack(">I4I4", 3, 1) .. one
+  local n, why = repo:index_pack(v3 .. Hash.digest("unsafe-sha1", v3))
+  assert(n == 1, tostring(why))
+  assert(assert(repo:read(blob_oid("one"))).data == "one")
+end
+
+--- A HEAD the remote names outside refs/heads/ moves no ref and is not
+--- returned; a branch the remote puts at a blob moves no ref.
+local function test_fetch_takes_no_path_from_the_remote(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local pack = (assert(source:pack({ THIRD }, {})))
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local lines: mut {string} = { pkt("# service=git-upload-pack\n"), "0000",
+    pkt(THIRD .. " HEAD\0ofs-delta symref=HEAD:refs/heads/../../../../x\n"), pkt(THIRD .. " refs/heads/main\n"), "0000" }
+  local got, why = repo:fetch(URL, {}, {
+    timeout_ns = Clock.seconds(30), remote = "origin",
+    script = { reply("200 OK", "application/x-git-upload-pack-advertisement", table.concat(lines)), packed(pack) },
+  })
+  assert(got ~= nil and got.head == nil and got.refs["HEAD"] == THIRD, tostring(why))
+  assert(repo:rev("refs/remotes/origin/main") == nil)
+  local text = assert(repo:files(THIRD))["a.txt"]!.oid
+  local other = tmp .. "/o"
+  empty(other)
+  local copy = assert(Git.open(other))
+  local none, trouble = copy:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin",
+    script = { advertised({ { "HEAD", text }, { "refs/heads/main", text } }), packed(pack) },
+  })
+  assert(none == nil and tostring(trouble):find("at no commit", 1, true) ~= nil, tostring(trouble))
+  assert(copy:rev("refs/remotes/origin/main") == nil)
+end
+
 --- Every path of `oid`'s tree is in the worktree at `root` with its bytes.
 local function matches(repo: Git.Repo, root: string, oid: string)
   for path, e in pairs(assert(repo:files(oid))) do
@@ -323,4 +514,121 @@ local function test_fast_forward_refuses(tmp: string)
   assert(got == nil and tostring(why):find("a.txt is untracked and in the way", 1, true) ~= nil, tostring(why))
   assert(Fs.read(other .. "/a.txt") == "mine\n")
   assert(copy:head() == false)
+end
+
+--- A tree that holds a link and a directory under one name is refused
+--- before anything is written: the link would stand where the
+--- directory's files go.
+local function test_fast_forward_refuses_a_file_and_a_directory_at_one_path(tmp: string)
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  local function oid(kind: string, data: string): string
+    return Codec.hex(Hash.digest("unsafe-sha1", kind .. " " .. tostring(#data) .. "\0" .. data))
+  end
+  local target, inner = "/etc", "inside\n"
+  local sub = "100644 x\0" .. Codec.unhex(blob_oid(inner))!
+  local tree = "120000 a\0" .. Codec.unhex(blob_oid(target))! .. "40000 a\0" .. Codec.unhex(oid("tree", sub))!
+  local commit = "tree " .. oid("tree", tree) .. "\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n"
+  local parts = { entry_header(3, #target) .. zip(target), entry_header(3, #inner) .. zip(inner),
+    entry_header(2, #sub) .. zip(sub), entry_header(2, #tree) .. zip(tree), entry_header(1, #commit) .. zip(commit) }
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  assert(repo:index_pack(seal(parts, 5)))
+  local got, why = repo:fast_forward(oid("commit", commit), WHO)
+  assert(got == nil and tostring(why):find("both a file and a directory", 1, true) ~= nil, tostring(why))
+  assert(Fs.readlink(root .. "/a") == nil and repo:head() == false)
+end
+
+--- Writes `data` as a loose object of `kind` in the store at `root` and
+--- returns its oid.
+local function loose(root: string, kind: string, data: string): string
+  local whole = kind .. " " .. tostring(#data) .. "\0" .. data
+  local oid = Codec.hex(Hash.digest("unsafe-sha1", whole))
+  assert(Fs.mkdirs(root .. "/.git/objects/" .. oid:sub(1, 2)))
+  assert(Fs.write(root .. "/.git/objects/" .. oid:sub(1, 2) .. "/" .. oid:sub(3), assert(Compress.encode("zlib", whole))))
+  return oid
+end
+
+--- A commit of the tree `entries` (mode, name, oid triples), written loose.
+local function loose_commit(root: string, entries: {{string}}, parent?: string): string
+  local parts: mut {string} = {}
+  for _, e in ipairs(entries) do
+    parts[#parts + 1] = e[1]! .. " " .. e[2]! .. "\0" .. Codec.unhex(e[3]!)!
+  end
+  local tree = loose(root, "tree", table.concat(parts))
+  local parents = if parent ~= nil then "parent " .. parent .. "\n" else "" end
+  return loose(root, "commit", "tree " .. tree .. "\n" .. parents .. "author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nm\n")
+end
+
+--- A fast-forward to a hostile tree is refused before anything is
+--- written: a `..` part, a link named .gitmodules, a blob the store
+--- lacks, and an untracked link where a directory goes, whose target is
+--- left alone.
+local function test_fast_forward_refuses_hostile_trees(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local function refused(commit: string, want: string)
+    local got, why = repo:fast_forward(commit, WHO)
+    assert(got == nil and tostring(why):find(want, 1, true) ~= nil, want .. ": " .. tostring(why))
+    assert(repo:head() == false)
+    assert(not assert(Fs.status(root .. "/a.txt")).exists)
+  end
+  local up = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "..", up } }), "..")
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "120000", ".gitmodules", text } }),
+    ".gitmodules may not be a symbolic link")
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "100644", "b.txt", string.rep("cd", 20) } }), string.rep("cd", 20))
+  assert(Fs.mkdirs(tmp .. "/outside"))
+  assert(Fs.symlink(tmp .. "/outside", root .. "/d"))
+  local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  refused(loose_commit(root, { { "100644", "a.txt", text }, { "40000", "d", inner } }), "in the way of d/x")
+  assert(not assert(Fs.status(tmp .. "/outside/x")).exists)
+end
+
+--- A tracked directory becomes a file and back: its files go, the
+--- directory left empty goes, and the worktree is each tree's. A link
+--- whose target is empty is refused first.
+local function test_fast_forward_turns_a_directory_into_a_file(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local inner = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  local first = loose_commit(root, { { "40000", "d", inner } })
+  local second = loose_commit(root, { { "100644", "d", text } }, first)
+  local third = loose_commit(root, { { "40000", "d", inner } }, second)
+  assert(repo:fast_forward(first, WHO) == first)
+  assert(Fs.read(root .. "/d/x") == "text\n")
+  local got, why = repo:fast_forward(second, WHO)
+  assert(got == second, tostring(why))
+  assert(Fs.read(root .. "/d") == "text\n")
+  got, why = repo:fast_forward(third, WHO)
+  assert(got == third, tostring(why))
+  assert(Fs.read(root .. "/d/x") == "text\n")
+  local blank = loose(root, "blob", "")
+  local linked = loose_commit(root, { { "40000", "d", inner }, { "120000", "l", blank } }, third)
+  local none, trouble = repo:fast_forward(linked, WHO)
+  assert(none == nil and tostring(trouble):find("target is empty", 1, true) ~= nil, tostring(trouble))
+end
+
+--- A HEAD whose tree names a path under .git is not removed from: the
+--- fast-forward is refused and .git keeps the file.
+local function test_fast_forward_removes_nothing_under_dot_git(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local repo = assert(Git.open(root))
+  local text = loose(root, "blob", "text\n")
+  local hooks = loose(root, "tree", "100644 x\0" .. Codec.unhex(text)!)
+  local dotgit = loose(root, "tree", "40000 hooks\0" .. Codec.unhex(hooks)!)
+  local hostile = loose_commit(root, { { "100644", "a.txt", text }, { "40000", ".git", dotgit } })
+  local plain = loose_commit(root, { { "100644", "a.txt", text } }, hostile)
+  assert(Fs.mkdirs(root .. "/.git/hooks"))
+  assert(Fs.write(root .. "/.git/hooks/x", "text\n"))
+  assert(Fs.write(root .. "/a.txt", "text\n"))
+  assert(Fs.write(root .. "/.git/refs/heads/main", hostile .. "\n"))
+  local got, why = repo:fast_forward(plain, WHO)
+  assert(got == nil, tostring(why))
+  assert(Fs.read(root .. "/.git/hooks/x") == "text\n")
 end

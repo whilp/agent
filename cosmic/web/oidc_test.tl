@@ -4,6 +4,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
 local Jose = require("cosmic.jose")
@@ -63,6 +64,8 @@ local record Provider
   --- Whether its discovery document, and its keys, cannot be reached.
   mut discovery_down: boolean
   mut keys_down: boolean
+  --- The body its token endpoint answers 200 with, in place of a grant, where given.
+  mut token_body?: string
   --- What its token endpoint waits on before it returns, where given.
   mut hold?: Poll.Notifier
   --- The time, in seconds since the epoch.
@@ -94,12 +97,12 @@ end
 
 --- The provider's fetch.
 local function fetch_of(p: Provider): Web.OidcFetch
-  return function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+  return function(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
     p.fetched[url] = (p.fetched[url] or 0) + 1
     -- A redirect would take the fetch to a URL no check has seen.
     if opts.follow ~= false then error("a fetch of " .. url .. " follows redirects") end
     if url == ISSUER .. "/.well-known/openid-configuration" then
-      if p.discovery_down then return nil, "timed out" end
+      if p.discovery_down then return nil, Failure.timeout("timed out") end
       return json_body({
         issuer = p.discovered_issuer,
         authorization_endpoint = ISSUER .. "/authorize",
@@ -107,15 +110,15 @@ local function fetch_of(p: Provider): Web.OidcFetch
         authorization_response_iss_parameter_supported = p.iss_supported,
         jwks_uri = ISSUER .. "/jwks",
         end_session_endpoint = ISSUER .. "/logout",
-      }), ""
+      })
     end
     if url == ISSUER .. "/jwks" then
-      if p.keys_down then return nil, "timed out" end
+      if p.keys_down then return nil, Failure.timeout("timed out") end
       local jwks: mut {Json.Value} = {}
       for i, s in ipairs(p.published) do
         jwks[i] = Jose.jwk(s.key.public, s.kid)
       end
-      return json_body({ keys = Json.array(jwks) }), ""
+      return json_body({ keys = Json.array(jwks) })
     end
     if url == ISSUER .. "/token" and method == "POST" then
       local hold = p.hold
@@ -128,8 +131,10 @@ local function fetch_of(p: Provider): Web.OidcFetch
       p.form = seen
       p.authorization = (opts.headers or {})["Authorization"]
       if p.token_status ~= 200 then
-        return { status = p.token_status, body = "{}", headers = {} }, ""
+        return { status = p.token_status, body = "{}", headers = {} }
       end
+      local token_body = p.token_body
+      if token_body ~= nil then return { status = 200, body = token_body, headers = {} } end
       local claims: mut {string: Json.Value} = {
         iss = ISSUER, sub = "user-1", aud = CLIENT, exp = p.now + 300, iat = p.now, nonce = p.nonce,
         email = "ada@example.com", email_verified = true, name = "Ada", groups = Json.array({ "admins" }),
@@ -137,9 +142,9 @@ local function fetch_of(p: Provider): Web.OidcFetch
       for name, value in pairs(p.claims) do
         claims[name] = value
       end
-      return json_body({ id_token = Jose.sign(p.signer.key, claims, { kid = p.signer.kid }), token_type = "Bearer", access_token = "a" }), ""
+      return json_body({ id_token = Jose.sign(p.signer.key, claims, { kid = p.signer.kid }), token_type = "Bearer", access_token = "a" })
     end
-    return nil, "no such URL: " .. url
+    return nil, Failure.new("no such URL: " .. url)
   end
 end
 
@@ -361,6 +366,18 @@ local function test_the_provider_refusing_the_login()
   local again = start(client, p)
   p.token_status = 400
   assert(callback(client, again).status == 401)
+end
+
+--- A 200 that grants no token is a refusal too: an error, no access_token, a token_type not Bearer, or no JSON.
+local function test_a_reply_that_grants_no_token_is_refused()
+  local p = provider_new()
+  local client = browser(app_of(p))
+  for _, body in ipairs({ '{"error":"invalid_grant"}', '{"id_token":"x","token_type":"Bearer"}',
+      '{"id_token":"x","access_token":"a","token_type":"N_A"}', "not json" }) do
+    p.token_body = body
+    local res = callback(client, start(client, p))
+    assert(res.status == 401, body .. ": " .. tostring(res.status))
+  end
 end
 
 local function test_an_answer_from_another_issuer_is_refused()

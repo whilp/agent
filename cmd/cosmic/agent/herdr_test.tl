@@ -560,9 +560,9 @@ local function test_a_prompts_files_are_chips_not_pictures()
 end
 
 local function test_a_run_line_says_what_it_does_and_why_it_failed()
-  local code = 'for _, f in ipairs(Host.find(".")) do print(f) end\nprint(Host.read_range("money.tl", 1, 40))\n' ..
-    'print(Host.read("nope.txt"))'
-  assert(Entries.lua_summary(code) == "find ., read_range money.tl, read nope.txt")
+  local code = 'for _, f in ipairs(Shell.find(".")!) do print(f) end\nprint(Shell.lines("money.tl")![1])\n' ..
+    'print(Fs.read("nope.txt")!)'
+  assert(Entries.lua_summary(code) == "find ., lines money.tl, read nope.txt")
   assert(Entries.lua_summary('Host.a("1") Host.b() Host.c("3") Host.d("4") Host.e("5")') == "a 1, b, c 3 and 2 more")
   assert(Entries.lua_summary("print(1)") == nil)
   assert(Entries.failure("catalog.tl\nError: run.tl:5: host: read: nope.txt: No such file or directory") ==

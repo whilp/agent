@@ -14,20 +14,11 @@
 --- next, which is how a pipelined request is kept.
 
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Number = require("cosmic.number")
-local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
-
---- The [`Failure`] for the words a read failed with: kind "timeout" for
---- [`Poll.TIMEOUT`], "cancelled" for [`Poll.CANCELLED`] and for
---- "interrupted" (a signal a [`Signal.guard`] caught), else "other".
-local function failure_of(why: string): Failure
-  if why == Poll.TIMEOUT then return Failure.timeout(why) end
-  if why == Poll.CANCELLED or why == "interrupted" then return Failure.cancelled(why) end
-  return Failure.new(why)
-end
 
 local record wire
   --- The bounds one request is read under.
@@ -189,9 +180,6 @@ end
 --- What a single read of the source asks for at most.
 local CHUNK <const> = 64 * 1024
 
---- Characters of a token (RFC 9110 5.6.2): a method, a header's name.
-local TOKEN <const> = "^[%w!#$%%&'*+%-.^_`|~]+$"
-
 --- A byte no header value holds: a control other than HTAB, or DEL.
 local VALUE_CONTROL <const> = "[%z\1-\8\10-\31\127]"
 
@@ -315,26 +303,6 @@ local function without_crlf(text: string): (string) | (nil, Failure)
   return bare
 end
 
---- `text` without the spaces and tabs at either end. A pattern's
---- `^[ \t]*(.-)[ \t]*$` would do as much, in time that grows with the
---- square of a run of spaces: a head of nothing else would cost seconds.
-local function trimmed(text: string): string
-  local first = text:find("[^ \t]")
-  if first == nil then return "" end
-  local last = #text
-  while true do
-    local byte = text:byte(last)
-    if byte ~= 32 and byte ~= 9 then break end
-    last = last - 1
-  end
-  return text:sub(first, last)
-end
-
---- Whether `text` is a token (RFC 9110 5.6.2).
-function wire.token(text: string): boolean
-  return text:find(TOKEN) ~= nil
-end
-
 --- Whether `text` holds a byte no header value holds.
 function wire.controls(text: string): boolean
   return text:find(VALUE_CONTROL) ~= nil
@@ -350,7 +318,7 @@ function wire.field(text: string): (wire.Field) | (nil, Failure)
   local colon = text:find(":", 1, true)
   if colon == nil then return nil, Failure.new("a header line holds no ':'") end
   local name = text:sub(1, colon - 1)
-  if not name:find(TOKEN) then
+  if not Fields.token(name) then
     return nil, Failure.new("a header's name is no token (space before ':'?)")
   end
   local start = text:find("[^ \t]", colon + 1)
@@ -381,12 +349,12 @@ end
 --- empty ones dropped.
 function wire.members(value: string): {string}
   if not value:find(",", 1, true) then
-    local bare = trimmed(value)
+    local bare = Fields.trim(value)
     return if bare == "" then {} else { bare } end
   end
   local out: mut {string} = {}
   for member in value:gmatch("[^,]+") do
-    local bare = trimmed(member)
+    local bare = Fields.trim(member)
     if bare ~= "" then out[#out + 1] = bare end
   end
   return out
@@ -529,7 +497,7 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): wire.Read
   if method == nil or target == nil or version == nil then
     return refused(400, "the request line is not method, target and version")
   end
-  if not method:find(TOKEN) then return refused(400, "the method is no token") end
+  if not Fields.token(method) then return refused(400, "the method is no token") end
   if not version:find("^HTTP/%d%.%d$") then return refused(400, "the version is not HTTP/d.d") end
   if version ~= "HTTP/1.1" and version ~= "HTTP/1.0" then
     return refused(505, "this server speaks HTTP/1.1 and HTTP/1.0")
@@ -763,7 +731,7 @@ local class BodyReader is wire.Body
     if self.closed then return nil, Failure.new("http: the request body is closed") end
     local held = self.held
     if held ~= nil then return nil, held end
-    if self.failure ~= "" then return nil, failure_of(self.failure) end
+    if self.failure ~= "" then return nil, Failure.of_words(self.failure) end
     if self.state == "done" then return false end
     local most = max_bytes or CHUNK
     if most < 1 then error("http: read's max_bytes must be positive", 2) end
@@ -854,7 +822,7 @@ end
 --- writes itself.
 local function headers_trouble(headers: {string: string | {string}}): (true) | (nil, Failure)
   for name, value in pairs(headers) do
-    if not name:find(TOKEN) then
+    if not Fields.token(name) then
       return nil, Failure.new(("header %q: its name is no token"):format(name))
     end
     if value is string then
