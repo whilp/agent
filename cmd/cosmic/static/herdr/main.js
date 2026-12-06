@@ -93,7 +93,8 @@ const WORD_IN = 450; // ms the full sky takes to fade in
 const WORD_HOLD = 500; // ms it stays before all but the word fades
 const WORD_FADE = 1400; // ms the rest of the sky takes to fade out
 const WORD_DRIFT = 2400; // ms the word's stars take to drift out when the chat begins
-const FOOT_RESERVE = 110; // px the line and what is under it take at the window's foot
+const BOX_CENTER_FROM_FOOT = 80; // px from the window's foot to the middle of the line's box
+const WORD_SHOW = 1600; // ms the word stands alone where the box is, before it drifts apart to show it
 // A chat that has nothing to show yet: no entries, no turn running, nothing failed or waiting.
 const fresh = (v) => (v.entries ?? []).length === 0 && v.state === "idle" && !v.error && !v.ask && !v.note;
 // The first MOST_ROWS of `rows`, the rest counted in `more`.
@@ -1382,7 +1383,10 @@ export default class Cosmic extends View {
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
         // The box hangs out by its border and padding, so what is typed starts where the replies do.
-        .child(v_flex().ml(-this.hang()).rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
+        .child(v_flex().id("box").ml(-this.hang())
+          // Hidden while the word stands where it is; it fades in as the word's stars drift apart.
+          .opacity(this.boxHidden(terminal) ? 0 : 1).transition("opacity", { duration: 700, delay: 250, easing: "ease-out" })
+          .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
           .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
@@ -1639,6 +1643,11 @@ export default class Cosmic extends View {
     return div().flex_1();
   }
 
+  // Whether the word "cosmic" stands where the line's box is, so the box waits hidden.
+  boxHidden(terminal) {
+    return !!this.spell && this.spell.key === (terminal ?? "none") && !this.spell.leaving;
+  }
+
   // An empty chat's sky spells "cosmic" in stars, in Plex Mono, in three steps (Will): a full sky fades in, quickly;
   // all of it but "cosmic" fades out; when the chat begins, cosmic's stars drift out beside the column and fade.
   // Each step is a new target for native transitions, so the mod only draws three times.
@@ -1646,19 +1655,20 @@ export default class Cosmic extends View {
     const empty = this.mode === "chat" && (!view || fresh(view));
     const key = terminal ?? "none";
     const now = Date.now();
-    if (empty) {
-      if (this.spell?.key !== key || this.spell.leaving) {
-        this.spell = { key, at: now, leaving: 0 };
+    // Once per empty chat: the word comes, then leaves on its own (or at the first key), showing the line.
+    if (this.spell?.key !== key) {
+      this.spell = empty ? { key, at: now, leaving: 0 } : null;
+      if (this.spell) {
         this.later?.(30);
         this.later?.(WORD_IN + WORD_HOLD + 20);
+        this.later?.(WORD_IN + WORD_HOLD + WORD_SHOW + 20);
       }
-    } else if (this.spell?.key === key && !this.spell.leaving) {
+    }
+    if (this.spell && !this.spell.leaving && (!empty || this.typed || now - this.spell.at >= WORD_IN + WORD_HOLD + WORD_SHOW)) {
       this.spell.leaving = now;
       this.later?.(WORD_DRIFT + 100);
-    } else if (this.spell && (this.spell.key !== key || now - this.spell.leaving > WORD_DRIFT)) {
-      this.spell = null;
     }
-    if (!this.spell || this.size.w <= 0) return [];
+    if (!this.spell || this.size.w <= 0 || (this.spell.leaving && now - this.spell.leaving > WORD_DRIFT)) return [];
     const since = now - this.spell.at;
     const stage = this.spell.leaving ? "out" : since < 25 ? "dark" : since < WORD_IN + WORD_HOLD ? "sky" : "word";
     const seed = seedOf(view?.session ?? terminal ?? "cosmic");
@@ -1672,8 +1682,10 @@ export default class Cosmic extends View {
           : { duration: WORD_FADE, easing: "ease-in-out" }));
     const { dots, cols, rows } = spelled();
     const pitch = WORD_PITCH;
-    const x0 = (this.size.w - (cols - 1) * pitch) / 2;
-    const y0 = (this.size.h - FOOT_RESERVE) * 0.42 - (rows / 2) * pitch;
+    // Where the line's box is (Will): the word stands in for it, and its stars drifting apart show the box.
+    const [left, right] = this.column();
+    const x0 = (left + right) / 2 - ((cols - 1) * pitch) / 2;
+    const y0 = this.size.h - BOX_CENTER_FROM_FOOT - ((rows - 1) / 2) * pitch;
     const out = stage === "out";
     const word = dots.map(([c, r], i) => {
       const [x, y] = out ? drift(i, this.size.w, this.size.h, this.column(), seed) : [x0 + c * pitch, y0 + r * pitch];
