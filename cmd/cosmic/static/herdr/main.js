@@ -270,6 +270,8 @@ const star = (size, color) => div().relative().flex_none().size(size)
     [size / 2, size], [size * 0.37, size * 0.63], [0, size / 2], [size * 0.37, size * 0.37]], true).build(), color));
 // The set the ring draws (Will picks among them).
 const GLYPHS = "star";
+// Dots drawn on each side of the last-read rule: enough for the widest column.
+const RULE_DOTS = 160;
 const GLYPH_SETS = {
   arrow: {
     send: (c) => [up(c)],
@@ -2296,9 +2298,13 @@ export default class Cosmic extends View {
   }
 
   // The line where the person last stopped reading (Will): what follows is new to them.
+  // Dotted and quiet (Will): a run of 2 px dots on each side of the send ring's star, cut where the column ends.
   readRule(t) {
-    return h_flex().gap(8).items_center().text_size(12).text_color(t.accent)
-      .child(div().child("new")).child(div().flex_1().h(1).bg(t.accent));
+    const dots = (side) => h_flex().flex_1().min_w(0).overflow_hidden().gap(4).items_center()
+      .when(side === "left", (el) => el.justify_end())
+      .children(Array.from({ length: RULE_DOTS }, () => div().flex_none().size(2).rounded_full().bg(t.input)));
+    return h_flex().items_center().py(4)
+      .child(dots("left")).child(div().px(10).child(star(10, t.dim))).child(dots("right"));
   }
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
