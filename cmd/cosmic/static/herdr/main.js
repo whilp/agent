@@ -819,6 +819,8 @@ export default class Cosmic extends View {
     if (e.kind === "said") return this.parts(t, e, key);
     if (e.kind === "runs") return this.runs(t, e, terminal);
     if (e.kind === "picture") return this.small(t, "(picture)");
+    // herdr's note about a helper (it exited, its turn ended): a quiet line, without the hc command it suggests.
+    if (e.kind === "note") return this.small(t, (e.text ?? "").replace(/\s*Read: hc read \S+\s*$/, ""));
     return div();
   }
 
