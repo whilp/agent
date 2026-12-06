@@ -169,6 +169,11 @@ local function test_a_prompt_hc_relays_shows_the_persons_words_alone()
   local said = Json.object_of(entries[1]) or {}
   local part = Json.object_of((Json.array_of(said["parts"]) or {})[1]) or {}
   assert(said["kind"] == "you" and part["text"] == "where are we", tostring(part["text"]))
+  -- The lists show the same words: the chat's line and, before the namer, its title.
+  local view = Json.object_of((Json.decode(ChatView.view({ terminal = "t7", cwd = "/src", state = "idle",
+    messages = messages }, 9)))) or {}
+  assert(view["about"] == "where are we" and view["title"] == "Where are we", tostring(view["about"]) ..
+      " / " .. tostring(view["title"]))
 end
 
 local function test_a_background_tasks_notice_is_a_note_of_its_summary()

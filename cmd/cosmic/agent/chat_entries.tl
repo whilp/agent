@@ -683,7 +683,7 @@ function Entries.named(messages: {Json.Value}): string?
     local first = Json.object_of((Json.array_of(content) or {})[1])
     local text = if content is string then content elseif first ~= nil then Json.string_of(first["text"]) else nil end
     if text ~= nil then
-      local _, words = Attach.shown(text)
+      local _, words = Attach.shown(relayed(text))
       local name = Name.from_prompt(words)
       if name ~= nil then return name end
     end
