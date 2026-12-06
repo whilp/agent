@@ -41,13 +41,13 @@ added here first, or the doctest fails.
 - **The live file** (`live`): the model's words streaming in, at most
   every 150 ms, beside the view. The mod shows it only while its `seq` is
   above the view's `perf.seq`. An empty file is no stream.
-- **The commands** (`wait`, `attach`, `folder`, `shell`): `cosmic agent herdr wait`
+- **The commands** (`wait`, `attach`, `folder`, `shell`, `doc`): `cosmic agent herdr wait`
   follows the views on another machine, which the mod cannot watch;
   `cosmic agent herdr attach` copies a file the person attaches to where
   a sandboxed chat can read it; `cosmic agent herdr folder` says where a
   folder the person names is, for a space's new chats; `cosmic agent
-  herdr shell` finds or starts a chat's shell. Each prints one JSON
-  object.
+  herdr shell` finds or starts a chat's shell; `cosmic agent herdr doc`
+  gives a text file the reader opens. Each prints one JSON object.
 - **The toast** (`toast`): what the toast mod passes the cosmic mod
   through `shared("cosmic.toast")`.
 - **The kit's version**: [`Herdr.KIT_VERSION`], kept in
@@ -513,15 +513,13 @@ person had typed it.
       }
     },
     "point": {
-      "description": "A comment on an image: n its number in the prompt, x and y the pixel it points at in the image's own pixels, text its words.",
+      "description": "A comment on an image or a text file: n its number in the prompt, text its words. On an image, x and y the pixel it points at in the image's own pixels; on a text file (kind text), line and last_line the lines it covers and quote the words it is on, cut.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "n",
         "path",
         "name",
-        "x",
-        "y",
         "text"
       ],
       "properties": {
@@ -543,6 +541,18 @@ person had typed it.
         "text": {
           "type": "string"
         },
+        "kind": {
+          "const": "text"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "last_line": {
+          "type": "integer"
+        },
+        "quote": {
+          "type": "string"
+        },
         "width": {
           "type": "integer"
         },
@@ -551,6 +561,44 @@ person had typed it.
         },
         "asset": {
           "$ref": "#/$defs/asset"
+        }
+      }
+    },
+    "doc": {
+      "description": "`cosmic agent herdr doc PATH`: the text file the reader opens, as it is now (mtime in ms, to tell a change). kind markdown is drawn as Markdown; code is highlighted as lang; text is plain. A file that cannot be opened gives error instead.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "markdown",
+            "code",
+            "text"
+          ]
+        },
+        "lang": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "integer"
+        },
+        "mtime": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
         }
       }
     },
@@ -1303,6 +1351,19 @@ What `cosmic agent herdr shell t7` prints:
 }
 ```
 
+What `cosmic agent herdr doc /src/plan.md` prints:
+
+```teal file=contract/10-doc.json
+{
+  "path": "/src/plan.md",
+  "name": "plan.md",
+  "kind": "markdown",
+  "text": "# Plan\n\nship it\n",
+  "lines": 3,
+  "mtime": 1796528000123
+}
+```
+
 ## checking it
 
 Each example above is a file named after its part. This compiles the
@@ -1390,12 +1451,15 @@ local function kept(name: string): HerdrView.File
 end
 holds("view", HerdrView.view({ terminal = "t2", cwd = "/src", state = "idle", messages = {
   { role = "user", content = "[comments on image " .. seen .. " (1280x800)]\n1. at x=640, y=200 (50% across, 25% down): " ..
-    "bluer here\ndraw it" },
+    "bluer here\n[comments on file /src/plan.md (40 lines)]\n2. lines 3-4, on \"ship it\": why?\ndraw it" },
   { role = "assistant", content = Json.array({ use("e", "run", { code = "draw()" }) }) },
   { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "e", content = "wrote /tmp/a.png" } }) },
   { role = "assistant", content = Json.array({ { type = "text", text = "It is at /tmp/a.png." }, image() }) },
 } }, 1, nil, { block = function(_m: string, _d: string): HerdrView.File return kept("") end,
   path = function(_p: string): HerdrView.File return kept("a.png") end }), "a view with pictures")
+holds("doc", HerdrView.doc("/src/plan.md", "# Plan\n\nship it\n", "", 1796528000123), "a Markdown file")
+holds("doc", HerdrView.doc("/src/a.tl", "local x = 1\n", "", 1), "a code file")
+holds("doc", HerdrView.doc("/src/gone.md", nil, "no such file", 0), "a file not there")
 holds("live", HerdrView.live("Here:\n```sh\nls", 3, 1796528000300), "a live file")
 print("chat views")
 ```
@@ -1467,6 +1531,7 @@ print("commands")
 07-toast.json
 08-folder.json
 09-shell.json
+10-doc.json
 chat views
 bridge views
 layout

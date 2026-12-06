@@ -409,7 +409,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
   local function named_files(text: string, into?: mut {Json.Value}): mut {Json.Value}
     local files: mut {Json.Value} = into or {}
     if pictures == nil then return files end
-    for _, path in ipairs(Attach.named_images(text, Entries.MOST_PICTURES)) do
+    for _, path in ipairs(Attach.named_files(text, Entries.MOST_PICTURES)) do
       if #files >= Entries.MOST_PICTURES then break end
       local f = pictures.path(path)
       if f ~= nil then

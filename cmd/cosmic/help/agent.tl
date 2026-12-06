@@ -54,6 +54,9 @@
 --- - `herdr attach PATH...` copies files into `<data>/agent/herdr-files/`,
 ---   where a chat held in its sandbox can read them, and prints their new
 ---   paths as JSON: the mod runs it for the files a prompt attaches.
+--- - `herdr doc PATH` prints the text file at PATH as JSON, with its kind
+---   (Markdown, code and its language, or text) and when it changed: the
+---   mod runs it to open a file's chip in its reader.
 --- - `herdr shell CHAT` prints the address of the shell of the chat in
 ---   terminal CHAT, starting one in the chat's folder where none is live:
 ---   the mod runs it for /shell.

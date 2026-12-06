@@ -232,6 +232,32 @@ x and y are in the image's own pixels. Your sent prompt shows its
 comments as chips; a click pops the image out with those pins on it.
 Comments, like files, go only to chats on this machine.
 
+## read files in the chat, and comment on them
+
+A text file a reply or a run's output names by its absolute path
+(.md, .txt and code: .lua, .tl, .js, .ts, .py, .go, .rs, .c, .zig,
+.json, .yaml, .toml, .sh, .css, .html, .sql and a few more) shows as a
+chip when the chat can read it, it is UTF-8, and it is at most 1 MiB.
+cosmic does not copy it: the chip names the file itself.
+
+Click the chip to open the file in the reader, over the chat. The
+reader draws Markdown as Markdown, colors code by its language, and
+shows other text as it is. It reads the file again while it is open,
+so an edit the chat makes shows at once. `cosmic agent herdr doc PATH`
+prints what the reader gets.
+
+Select words to comment on them: a box opens where the selection
+ends. Enter keeps the comment for the next prompt (a chip in the line),
+and cmd-Enter sends it now, as for images. Markdown paints the words
+of the comments you have not sent yet; sent comments live only in the
+chat. Each one goes as a `[note /path start stop] words` line (byte
+offsets in the file, end not included), and the chat turns them into:
+
+```text
+[comments on file /home/me/proj/notes.md (11 lines)]
+1. line 8, on "Beans go in the middle bed.": use peas here instead
+```
+
 ## read a chat
 
 - Your prompts have a rule on their left. Hover over a prompt for its

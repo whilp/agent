@@ -249,6 +249,17 @@ local function herdr_attach(r: Run, paths: {string}): integer
   return Base.OK
 end
 
+--- `cosmic agent herdr doc PATH`: for the mod's reader. Prints [`HerdrView.doc`]: the text file at PATH as it is
+--- now, and when it changed, or why it cannot be read.
+local function herdr_doc(r: Run, path: string): integer
+  local text, why = Fs.read(path, Attach.DOC_MOST + 1)
+  local st, _ = Fs.stat(path)
+  local mtime = if st ~= nil then st.mtime * 1000 + st.mtime_ns // 1000000 else 0 end
+  local out, _ = Json.encode(HerdrView.doc(path, text, tostring(why), mtime))
+  r.io.out(out or "{}")
+  return Base.OK
+end
+
 --- `cosmic agent herdr folder PATH`: for the mod's /folder and /space NAME PATH. Prints [`HerdrView.folder`]:
 --- where the folder is, or why it is none.
 local function herdr_folder(r: Run, path: string): integer
@@ -296,6 +307,9 @@ local function herdr(r: Run, got: Flags.Parsed): integer
   if #got.words == 2 and got.words[1] == "shell" then return herdr_shell(r, got.words[2]) end
   if #got.words > 1 and got.words[1] == "folder" then
     return herdr_folder(r, table.concat(got.words, " ", 2))
+  end
+  if #got.words == 2 and got.words[1] == "doc" then
+    return herdr_doc(r, got.words[2])
   end
   if #got.words > 1 and got.words[1] == "attach" then
     return herdr_attach(r, { table.unpack(got.words, 2) })

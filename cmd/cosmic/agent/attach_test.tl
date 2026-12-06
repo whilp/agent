@@ -144,3 +144,23 @@ local function test_comments_tell_the_model_where_and_bring_the_image()
   local _, _, back = Attach.shown(alone)
   assert(#back == 1 and back[1].x == 1 and back[1].y == 2 and back[1].text == "here")
 end
+
+local function test_comments_on_a_text_file_name_its_lines_and_words()
+  local doc = "# Plan\n\nWe ship it \"soon\".\nThen more.\n"
+  local read = reader({ ["/d/plan.md"] = doc, ["/d/shot.png"] = PNG })
+  local s = doc:find("ship", 1, true)! - 1
+  local e = doc:find("more", 1, true)! + 3
+  local text, images = Attach.expand("[point /d/shot.png 1 2] here\n[note /d/plan.md " .. tostring(s) .. " " .. tostring(e) ..
+      "] why so long?\nplease", read)
+  assert(#images == 1)
+  local want = "[comments on image /d/shot.png (32x16)]\n1. at x=1, y=2 (3% across, 13% down): here\n" ..
+    "[comments on file /d/plan.md (4 lines)]\n2. lines 3-4, on \"ship it 'soon'. Then more\": why so long?\nplease"
+  assert(text == want, text)
+  local _, words, points = Attach.shown(text)
+  assert(words == "please" and #points == 2)
+  assert(points[2].kind == "text" and points[2].line == 3 and points[2].last_line == 4 and points[2].quote ==
+      "ship it 'soon'. Then more" and points[2].text == "why so long?")
+  local gone, _ = Attach.expand("[note /d/gone.md 1 5] hm", read)
+  assert(gone == "[comments on file /d/gone.md (not readable: /d/gone.md: No such file or directory)]\n1. bytes 1-5: hm", gone)
+  assert(#Attach.named_files("see /d/plan.md and /d/x.tl and /d/a.png", 8) == 3)
+end

@@ -417,6 +417,41 @@ function HerdrView.shell(address: string?, started: boolean, why?: string): {str
   return { shell = address, started = started }
 end
 
+-- The kind of text file each ending is, and the language the mod's code view knows it by.
+local DOC_LANGS <const>: {string: string} = { lua = "lua", tl = "lua", js = "javascript", mjs = "javascript",
+  ts = "typescript", py = "python", go = "go", rs = "rust", c = "c", h = "c", zig = "zig", json = "json",
+  yaml = "yaml", yml = "yaml", toml = "toml", sh = "bash", css = "css", html = "html", sql = "sql" }
+
+--- What `cosmic agent herdr doc PATH` prints (doc/guides/herdr-contract.md, `doc`): the text file at `path`, its
+--- `text` (nil and `why` where it could not be read), changed at `mtime` (ms), as the reader opens it: {path, name,
+--- kind = "markdown" (drawn as Markdown), "code" (with `lang`, highlighted) or "text", text, lines, mtime}; else
+--- {path, error}.
+---
+---     local d = HerdrView.doc("/a/plan.md", "# Plan\nship it\n", "", 7)
+---     assert(d["kind"] == "markdown" and d["lines"] == 2 and d["name"] == "plan.md")
+function HerdrView.doc(path: string, text: string?, why: string, mtime: integer): {string: Json.Value}
+  if text == nil then return { path = path, error = why } end
+  if #text > Attach.DOC_MOST then return { path = path, error = "it is more than 1 MB" } end
+  if text:find("\0", 1, true) ~= nil or utf8.len(text) == nil then
+    return { path = path, error = "it is not text" }
+  end
+  local ending = (path:match("%.(%w+)$") or ""):lower()
+  local lines = 0
+  for _ in text:gmatch("\n") do
+    lines = lines + 1
+  end
+  if text ~= "" and text:sub(-1) ~= "\n" then lines = lines + 1 end
+  local out: mut {string: Json.Value} = { path = path, name = path:match("([^/]+)/*$") or path, text = text,
+    lines = lines, mtime = mtime, kind = "text" }
+  if ending == "md" or ending == "markdown" then
+    out["kind"] = "markdown"
+  else
+    local lang = DOC_LANGS[ending]
+    if lang ~= nil then out["kind"], out["lang"] = "code", lang end
+  end
+  return out
+end
+
 function HerdrView.attached(copies: {string}, read: Attach.Read): {string: Json.Value}
   local files: mut {Json.Value} = {}
   for _, copy in ipairs(copies) do
