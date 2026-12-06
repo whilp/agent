@@ -289,8 +289,11 @@ local function herdr_attach(r: Run, paths: {string}, to?: string): integer
   return Base.OK
 end
 
+-- The most bytes `herdr fetch` copies.
+local FETCH_MOST <const> = 8 * 1024 * 1024
+
 --- `cosmic agent herdr fetch --on MACHINE PATH`: for the mod's chips of a chat on another machine, whose images are
---- there. Copies the image at PATH there (`hc exec ... cat`, at most 8 MB) beside this machine's copies, where herdr
+--- there. Copies the image at PATH there (`hc exec ... head`, at most 8 MB) beside this machine's copies, where herdr
 --- draws it, and prints [`HerdrView.fetched`].
 local function herdr_fetch(r: Run, machine: string, path: string): integer
   local data, why = Fs.data_dir("cosmic", { environment = r.environment })
@@ -301,16 +304,22 @@ local function herdr_fetch(r: Run, machine: string, path: string): integer
   local home = Herdr.app_home(r.io.env)
   if home ~= nil then link_files(home, data) end
   Attach.prune(data .. "/agent/" .. Attach.FOLDER, Clock.now_ns() // 1000000)
-  local bytes, fetch_why = Herdr.hc_out({ "exec", "--on", machine, "--timeout", "60", "cat", path }, 70)
+  -- One byte past the most tells a file that is too big without sending all of it.
+  local bytes, why_not = Herdr.hc_out({ "exec", "--on", machine, "--timeout", "60", "head", "-c",
+    tostring(FETCH_MOST + 1), path }, 70)
   local copy: string? = nil
-  if bytes ~= nil and #bytes > 0 then
+  if bytes ~= nil and #bytes > FETCH_MOST then
+    why_not = "it is more than 8 MB"
+  elseif bytes ~= nil and Attach.dimensions(bytes) == nil then
+    why_not = "not an image cosmic can show"
+  elseif bytes ~= nil then
     local name = path:match("([^/]+)$") or "picture"
     local to = data .. "/agent/" .. Attach.FOLDER .. "/fetched/" .. Hash.hex_sha256(machine .. ":" .. bytes):sub(1, 24) .. "/" .. name
     local made, _ = Fs.mkdirs(Fs.dirname(to), 0x1c0)
     local wrote, _ = Fs.write(to, bytes, 0x180)
-    if made and wrote then copy = to end
+    if made and wrote then copy = to else why_not = "could not keep a copy" end
   end
-  local out = HerdrView.fetched(path, copy, Attach.read, if bytes == nil then fetch_why else "could not keep a copy" end)
+  local out = HerdrView.fetched(path, copy, Attach.read, why_not)
   local text, _ = Json.encode(out)
   r.io.out(text or "{}")
   return if out["error"] == nil then Base.OK else Base.FAILED end

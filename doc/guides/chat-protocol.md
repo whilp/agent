@@ -93,9 +93,12 @@ line for each comment they make, in this order:
 - `[note PATH START STOP "QUOTE"] WORDS`: a comment on bytes START
   (from 0) to STOP (not included) of the text file at PATH, which held
   QUOTE (a JSON string) when the person chose it: the chat finds QUOTE
-  again, nearest START, where the file has changed since.
+  again, nearest START, where the file has changed since. QUOTE is at
+  most 4096 bytes: a longer choice sends `""`, and the chat reads the
+  bytes where they are now.
 - `[quote WHO "WORDS"] WORDS`: a comment on words of the chat's own
-  (WHO is `reply` or `prompt`; the quoted words a JSON string).
+  (WHO is `reply` or `prompt`; the quoted words a JSON string, at most
+  300 characters, as the model is shown no more).
 
 A function typed alone (`/allow 1`) carries no such lines. The chat
 reads them, whatever kind of agent answers ([`ChatView.input`] says
@@ -658,7 +661,7 @@ what the chat reads of one.
             "text",
             "file"
           ],
-          "description": "image (sent as an image), text (its words in the prompt) or file (named only)."
+          "description": "image (sent as an image, or one the chat shows), text (an attached file's words in the prompt, or a text file a reply or run names, which the reader opens where it is) or file (named only)."
         },
         "size": {
           "type": "string",
@@ -719,10 +722,12 @@ what the chat reads of one.
           ]
         },
         "line": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The first line a text comment is on, from 1; 0 where its place is known only by bytes (its words were gone, or the file not readable)."
         },
         "last_line": {
-          "type": "integer"
+          "type": "integer",
+          "description": "The last line a text comment is on; 0 with line 0."
         },
         "quote": {
           "type": "string"
@@ -795,7 +800,7 @@ what the chat reads of one.
         },
         "files": {
           "type": "array",
-          "description": "Image files it names or holds, which cosmic copied: chips that pop out.",
+          "description": "Image files it names or holds, which cosmic copied, and text files it names, left where they are: chips that pop out or open in the reader.",
           "items": {
             "$ref": "#/$defs/file"
           }
@@ -872,7 +877,7 @@ what the chat reads of one.
             },
             "files": {
               "type": "array",
-              "description": "Image files it names or holds, which cosmic copied: chips that pop out.",
+              "description": "Image files it names or holds, which cosmic copied, and text files it names, left where they are: chips that pop out or open in the reader.",
               "items": {
                 "$ref": "#/$defs/file"
               }
@@ -1418,7 +1423,7 @@ for _, state in ipairs({ "working", "idle", "error", "ended" }) do
     target = 250000 }, 1796528000, perf), state)
 end
 holds("view", ChatView.view({ terminal = "t1", cwd = "/", state = "idle", messages = {} }, 1), "a new chat")
--- With pictures: a picture's copy, the image files a reply names and a run's output names, as chips.
+-- With pictures: a picture's copy, the image and text files a reply names and a run's output names, as chips.
 local seen = "/home/me/.local/share/cosmic/agent/herdr-files/seen/ab12/shot.png"
 local function kept(name: string): ChatView.File
   return { name = name, path = seen, kind = "image", size = "20 KB", why = "", width = 1280, height = 800 }

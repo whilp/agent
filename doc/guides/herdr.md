@@ -200,11 +200,12 @@ herdr gives a mod no image from the clipboard, so a pasted screenshot
 does not attach: save it as a file, and pick or drop it. A path typed in
 the line is only words; the + and a drop are the ways to attach.
 
-Files attach only to chats on this machine. The picker and a drop give
-this machine's paths, and a chat on another machine reads that
-machine's files, so the mod says "files attach only to chats on this
-machine" and keeps the chips. Copy the file there and name its path in
-the prompt instead.
+For a chat on another machine, `cosmic agent herdr attach --to` also
+sends each copy there (`hc put`), and the prompt names the copies
+there. Its image chips come here with `cosmic agent herdr fetch`, so
+herdr can draw them, and the reader opens its files there. Files and
+comments kept for one chat stay with it: the mod sends them to no
+other chat.
 
 ## images in the chat, and comments on them
 
@@ -235,7 +236,7 @@ image by image, with the image itself:
 
 x and y are in the image's own pixels. Your sent prompt shows its
 comments as chips; a click pops the image out with those pins on it.
-Comments, like files, go only to chats on this machine.
+Comments kept for one chat go only to that chat.
 
 ## read files in the chat, and comment on them
 

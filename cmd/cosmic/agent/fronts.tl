@@ -38,7 +38,7 @@ local function pictures_of(data: string?): Attach.Pictures?
     local made, _ = Fs.mkdirs(Fs.dirname(path), 0x1c0)
     if made == nil then return false end
     return write(path, bytes)
-  end)
+  end, Attach.look)
 end
 
 -- herdr: the views beside sessions.db, in `<data>/agent/herdr/`, where a held chat may write; reports by OSC on

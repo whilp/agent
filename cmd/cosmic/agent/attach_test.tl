@@ -123,6 +123,19 @@ local function test_pictures_copy_each_image_once_where_herdr_draws_it()
     error("no copy")
   end)
   assert(assert(kept.path(staged)).path == staged)
+  -- With `look`, a file that gave none is not read again while it stays as it was; a missing one is not read at all.
+  local reads = 0
+  local stamps: mut {string: string} = { ["/tmp/big.txt"] = "1", ["/tmp/notes.png"] = "1" }
+  local looked = Attach.pictures("/d/agent/herdr-files", function(path: string, most: integer): string?, string
+    reads = reads + 1
+    return read(path, most)
+  end, function(_p: string, _d: string): boolean return true end, function(path: string): string?
+    return stamps[path]
+  end)
+  assert(looked.path("/tmp/notes.png") == nil and looked.path("/tmp/notes.png") == nil and reads == 1)
+  assert(looked.path("/tmp/gone.png") == nil and reads == 1)
+  stamps["/tmp/notes.png"] = "2"
+  assert(looked.path("/tmp/notes.png") == nil and reads == 2)
 end
 
 local function test_comments_tell_the_model_where_and_bring_the_image()

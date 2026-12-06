@@ -67,6 +67,8 @@ local record Attach
   TEXT_MOST: integer
   --- The most files one prompt carries.
   MOST: integer
+  --- How the file at `path` on this machine is now (size and mtime), for [`pictures`]; nil where there is none.
+  look: function(path: string): string?
   --- The [`Read`] of this machine's files.
   read: function(path: string, most: integer): string?, string
   --- The most bytes of a file [`stage`] copies; a larger one keeps its own path.
@@ -123,7 +125,10 @@ local record Attach
   --- The [`Pictures`] that copy each image once into `dir`/seen (under the [`FOLDER`], so herdr draws it), in a
   --- folder named by its bytes' hash, through `write` (which makes the folders); `read` reads a named file. Each
   --- answer is kept, so a view drawn again reads and writes nothing.
-  pictures: function(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean): Attach.Pictures
+  --- `look`, where given, says how a file is now (its size and mtime; nil where there is none), so an answer, a file or
+  --- none, is kept only while the file stays so; without it a path that gave none is asked again.
+  pictures: function(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean,
+    look?: function(path: string): string?): Attach.Pictures
   --- The paths `text` names that end in one of `endings`, each once, at most `most`.
   named_paths: function(text: string, most: integer, endings: {string: boolean}): {string}
   --- The absolute paths of image files (.png, .jpg, .jpeg, .gif, .webp) and of the text files the reader opens
@@ -157,6 +162,12 @@ local function size_of(n: integer): string
   if n < 1024 then return tostring(n) .. " B" end
   if n < 1024 * 1024 then return tostring((n + 512) // 1024) .. " KB" end
   return string.format("%.1f MB", n / (1024 * 1024))
+end
+
+function Attach.look(path: string): string?
+  local st, _ = Fs.stat(path)
+  if st == nil then return nil end
+  return tostring(st.size) .. ":" .. tostring(st.mtime) .. "." .. tostring(st.mtime_ns)
 end
 
 function Attach.read(path: string, most: integer): string?, string
@@ -357,7 +368,12 @@ local function quoted(text: string, most: integer): string
 end
 
 function Attach.say_notes(out: mut {string}, path: string, list: {Attach.Point}, read: Attach.Read)
-  local data, why = read(path, Attach.DOC_MOST + 1)
+  local read_data, why = read(path, Attach.DOC_MOST + 1)
+  -- Only a file the reader could open has lines: else each comment names its bytes.
+  local data: string? = read_data
+  if read_data ~= nil and (#read_data > Attach.DOC_MOST or not Attach.is_text(read_data)) then
+    data, why = nil, if #read_data > Attach.DOC_MOST then "more than 1 MB" else "not text" end
+  end
   if data == nil then
     local head = "[comments on file " .. path .. " (not readable: " .. why:gsub("[()%[%]]", "") .. ")]"
     out[#out + 1] = head
@@ -683,9 +699,10 @@ end
 
 local SEEN_MOST <const> = 512
 
-function Attach.pictures(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean): Attach.Pictures
+function Attach.pictures(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean,
+    look?: function(path: string): string?): Attach.Pictures
   -- What each block (by a hash of its base64) and each path came to: a file, or false for a block that holds none. A
-  -- path that gave none is asked again (the model may write it later). Past SEEN_MOST answers, all are forgotten.
+  -- path that gave none is asked again, unless `look` says it is unchanged. Past SEEN_MOST answers, all are forgotten.
   local seen: mut {string: Attach.File | boolean} = {}
   local kept = 0
   local function remember(key: string, got: Attach.File | boolean)
@@ -718,7 +735,11 @@ function Attach.pictures(dir: string, read: Attach.Read, write: function(path: s
       return answer(got)
     end,
     path = function(path: string): Attach.File?
-      local known = seen[path]
+      -- With `look`, an answer holds while the file is as it was (none, without a file); without, only files are kept.
+      local stamp = if look ~= nil then look(path) else nil end
+      if look ~= nil and stamp == nil then return nil end
+      local key = if stamp ~= nil then path .. "\n" .. stamp else path end
+      local known = seen[key]
       if known ~= nil then return answer(known) end
       local got: Attach.File | boolean = false
       -- A text file stays where it is: the reader opens it there (`cosmic agent herdr doc`), as it is now.
@@ -726,8 +747,8 @@ function Attach.pictures(dir: string, read: Attach.Read, write: function(path: s
         local text, _ = read(path, Attach.DOC_MOST + 1)
         if text ~= nil and #text <= Attach.DOC_MOST and Attach.is_text(text) then
           got = { name = name_of(path), path = path, kind = "text", size = size_of(#text), why = "", width = 0, height = 0 }
-          remember(path, got)
         end
+        if got ~= false or stamp ~= nil then remember(key, got) end
         return answer(got)
       end
       local data, _ = read(path, Attach.STAGE_MOST + 1)
@@ -742,7 +763,7 @@ function Attach.pictures(dir: string, read: Attach.Read, write: function(path: s
           got = keep(data, name_of(path))
         end
       end
-      if got ~= false then remember(path, got) end
+      if got ~= false or stamp ~= nil then remember(key, got) end
       return answer(got)
     end,
   }
