@@ -99,8 +99,8 @@ same process. Its loop:
    only where the exec fails: show why in `note` and go
    on.
 
-Keep the steps apart from the process, as [`Bridge.take`] (one line from
-the agent) and [`Bridge.typed`] (one line from the person) are, so that a
+Keep the steps apart from the process, as [`BridgeState.take`] (one line from
+the agent) and [`BridgeState.typed`] (one line from the person) are, so that a
 test drives them with plain lines and no child process.
 
 ## 3. the one line
@@ -128,8 +128,8 @@ icon, if herdr should offer the kind there.
   `<dir>/<name>.json`. Then try it in herdr.
 
 [`Attach.expand`]: ../../cmd/cosmic/agent/attach.tl
-[`Bridge.take`]: ../../cmd/cosmic/agent/bridge.tl
-[`Bridge.typed`]: ../../cmd/cosmic/agent/bridge.tl
+[`BridgeState.take`]: ../../cmd/cosmic/agent/bridge_state.tl
+[`BridgeState.typed`]: ../../cmd/cosmic/agent/bridge_state.tl
 [`ChatView.view`]: ../../cmd/cosmic/agent/chat_view.tl
 [`cmd.cosmic.agent.fronts`]: ../../cmd/cosmic/agent/fronts.tl
 [`cmd/cosmic/agent/bridge.tl`]: ../../cmd/cosmic/agent/bridge.tl

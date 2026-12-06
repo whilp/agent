@@ -43,7 +43,7 @@ end
 local function test_the_bridge_knows_no_herdr()
   local paths: mut {string} = {}
   local listed: mut {string: boolean} = {}
-  for _, name in ipairs({ "bridge", "cosmic_chat", "chat_view", "chat_entries", "chat_kinds", "chat_files", "front",
+  for _, name in ipairs({ "bridge", "bridge_state", "term_input", "cosmic_chat", "chat_view", "chat_entries", "chat_kinds", "chat_files", "front",
       "host_calls", "paste" }) do
     local path = "cmd/cosmic/agent/" .. name .. ".tl"
     paths[#paths + 1] = path
