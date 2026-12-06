@@ -180,7 +180,13 @@ const PIN = 20;
 const NOTE_W = 280;
 // Comments on images as the prompt's lines (doc/guides/herdr.md, comments): cosmic tells the model where each
 // points and gives it the image (Attach.expand). One line each: its words end at the line's end.
-const pointLines = (points) => points.map((pt) => `[point ${pt.file.path} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
+const pointLines = (points) => points.map((pt) => pt.kind === "text"
+  ? `[note ${pt.file.path} ${pt.start} ${pt.stop}] ${pt.text}\n` : `[point ${pt.file.path} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
+// The UTF-8 bytes of `s`: cosmic counts a text comment's place in bytes, a selection comes in UTF-16 units.
+const utf8Bytes = (s) => { let n = 0; for (const ch of s) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
+// The reader's width, and how often it looks again at the file it shows (it may change as the model edits it).
+const READER_W = 760;
+const READER_EVERY_MS = 1500;
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 const now = () => Date.now();
 
@@ -231,6 +237,7 @@ export default class Cosmic extends View {
     this.drag = null; // a press on the popped image: {x, y, moved}
     this.points = []; // comments on images for the next prompt: {n, file, x, y, text}, chips in the line
     this.marking = null; // the comment box open on the popped image: {x, y, n} (n: a point's, to edit it)
+    this.doc = null; // the text file the reader shows: {path, data (cosmic's doc), error}
     this.pick = 0; // the row Enter and Tab take
     this.mode = "chat"; // what the log shows: the chat, the agents of the shown space ("agents"), or the spaces
     this.at = 0; // the list row Enter opens
@@ -322,6 +329,8 @@ export default class Cosmic extends View {
       }
     });
     cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.writePerf()));
+    // The reader's file, again: a change (the model edited it) shows.
+    cx.timer.every(READER_EVERY_MS, (cx) => { if (this.popped?.kind === "text") cx.spawn(async (cx) => this.loadDoc(this.popped.path, cx)); });
     cx.timer.every(AGE_EVERY_MS, (cx) => { if (this.mode !== "chat" || this.hovered !== null) cx.notify(); });
     // The shell's sky: the most lines it has held. A shell that ended goes, and the chat shows again.
     cx.timer.every(SHELL_EVERY_MS, (cx) => {
@@ -2165,14 +2174,14 @@ export default class Cosmic extends View {
       const name = file.name ?? String(file.path).split("/").filter(Boolean).pop() ?? file.path;
       const about = [file.size, file.why].filter(Boolean).join(", ");
       // An image cosmic copied pops out over the chat on a click ([`pop`]).
-      const opens = file.kind === "image" && file.width > 0 && file.height > 0 && !!file.asset;
+      const opens = (file.kind === "image" && file.width > 0 && file.height > 0 && !!file.asset) || (file.kind === "text" && !file.why);
       const popped = this.popped?.path === file.path;
       return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(RADIUS).border(1)
         .border_color(file.why ? t.blocked : popped ? t.accent : t.input).text_size(14).max_w(280)
         .tooltip(about ? `${file.path} (${about})` : file.path)
         .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { this.popped = popped ? null : file; cx.notify(); }))
+          .on_click((_e, cx) => { this.show(popped ? null : file, cx); }))
         .child(div().min_w(0).truncate().child(name))
         .when(!!file.size, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(file.size)))
         .when(removable, (el) => el.child(div().id(`unfile-${i}`).flex_none().text_color(t.dim).cursor_pointer()
@@ -2193,6 +2202,7 @@ export default class Cosmic extends View {
   // pins a comment there ([`keepPoint`]); a click beside it, or Esc, puts it away.
   pop(t) {
     const p = this.popped;
+    if (p.kind === "text") return this.reader(t);
     const vw = Math.max(1, this.size.w - 2 * POP_MARGIN), vh = Math.max(1, this.size.h - 2 * POP_MARGIN - 28);
     const fit = Math.min(Math.max(p.width, p.height) < 320 ? 2 : 1, vw / p.width, vh / p.height);
     if (this.zoom?.path !== p.path) this.zoom = this.placed(p, vw, vh, fit, fit, vw / 2, vh / 2);
@@ -2307,10 +2317,14 @@ export default class Cosmic extends View {
 
   // The comment box, beside its pin, inside the view: what is typed, and what Enter does.
   noteAt(t, mark, zm, vw, vh) {
-    const x = zm.ox + mark.x * zm.z, y = zm.oy + mark.y * zm.z;
+    // On an image the box stands by its pin; on the reader's words, where the selection ended (in the window), or,
+    // with no place known (a chip clicked), at the reader's top right.
+    const text = mark.kind === "text";
+    const x = text ? (mark.x ?? vw - NOTE_W - 40) : zm.ox + mark.x * zm.z;
+    const y = text ? (mark.y ?? 60) + (mark.x === undefined ? 0 : 12) : zm.oy + mark.y * zm.z;
     const w = Math.min(NOTE_W, vw - 16);
-    const left = Math.max(8, Math.min(vw - w - 8, x + PIN));
-    const top = Math.max(8, Math.min(vh - 96, y - PIN / 2));
+    const left = Math.max(8, Math.min(vw - w - 8, text ? x - 20 : x + PIN));
+    const top = Math.max(8, Math.min(vh - 96, text ? y : y - PIN / 2));
     const kept = mark.n !== undefined;
     return v_flex().id("notebox").absolute().left(Math.round(left)).top(Math.round(top)).w(w).gap(4).p(8)
       .rounded(RADIUS).border(1).border_color(t.accent).bg(t.surface).shadow_xl()
@@ -2345,10 +2359,112 @@ export default class Cosmic extends View {
       return this.sendPoints([one], cx);
     }
     if (!text) return cx.notify();
-    const point = { n: this.points.length + 1, file: p, x: mark.x, y: mark.y, text };
+    const point = mark.kind === "text" ? this.textPoint(p, mark, text) : { n: this.points.length + 1, file: p, x: mark.x, y: mark.y, text };
+    if (!point) return cx.notify();
     if (now) return this.sendPoints([{ ...point, n: 1 }], cx);
     this.points.push(point);
     cx.notify();
+  }
+
+  // A comment on the reader's words from `mark.from` to `mark.to` (UTF-16, as the selection gives them): its place
+  // in bytes for cosmic, and the words, for its chip.
+  textPoint(p, mark, text) {
+    const source = this.doc?.path === p.path ? this.doc.data?.text : null;
+    if (typeof source !== "string") return null;
+    const quote = source.slice(mark.from, mark.to);
+    return { n: this.points.length + 1, kind: "text", file: p, start: utf8Bytes(source.slice(0, mark.from)),
+      stop: utf8Bytes(source.slice(0, mark.to)), from: mark.from, to: mark.to, quote: quote.replace(/\s+/g, " ").trim().slice(0, 120), text };
+  }
+
+  // Shows `file` over the chat (an image, or a text file in the reader), or nothing.
+  show(file, cx) {
+    for (const [key, kept] of this.editors) {
+      if (key.startsWith("doc:") && key !== `doc:${file?.path}`) { kept.state.release(); this.editors.delete(key); }
+    }
+    const was = this.popped?.path;
+    this.popped = file;
+    this.marking = null;
+    if (file?.kind === "text" && (this.doc?.path !== file.path || was !== file.path)) {
+      this.doc = { path: file.path, data: null, error: "" };
+      cx.spawn(async (cx) => this.loadDoc(file.path, cx));
+    }
+    if (!file) this.line.focus();
+    cx.notify();
+  }
+
+  // The text file at `path`, as cosmic reads it (`cosmic agent herdr doc`), for the reader; kept as it was where it
+  // has not changed since.
+  async loadDoc(path, cx) {
+    const terminal = this.target();
+    const on = terminal ? machineOf(terminal) : null;
+    try {
+      const r = await exec(this.argv[0], ["agent", "herdr", "doc", path], on ? { on } : {});
+      const data = JSON.parse(r.stdout || "{}");
+      if (this.doc?.path !== path) return;
+      if (data.error) { this.doc = { path, data: null, error: data.error }; return cx.notify(); }
+      if (this.doc.data && this.doc.data.mtime === data.mtime && this.doc.data.text === data.text) return;
+      this.doc = { path, data, error: "" };
+      if (data.kind !== "markdown") this.editor(`doc:${path}`, data.kind === "code" ? data.lang : null, data.text);
+    } catch (e) {
+      if (this.doc?.path === path) this.doc = { path, data: null, error: String(e.message ?? e) };
+    }
+    cx.notify();
+  }
+
+  // The reader: a text file over the chat, in the column's measure, as cosmic says it is: Markdown drawn, code
+  // highlighted, else plain. Select words to comment on them: a box opens where the selection ends (Enter keeps the
+  // comment for the next prompt, cmd-Enter sends it now). The comments not yet sent are painted; sent ones live in
+  // the chat. A click beside it, or Esc, puts it away.
+  reader(t) {
+    const p = this.popped;
+    const d = this.doc?.path === p.path ? this.doc : null;
+    const data = d?.data;
+    const w = Math.min(READER_W, this.size.w - 2 * Math.min(POP_MARGIN, 16));
+    const left = Math.round((this.size.w - w) / 2);
+    const top = Math.min(POP_MARGIN, 24);
+    const h = Math.max(120, this.size.h - 2 * top);
+    const pending = this.points.filter((pt) => pt.kind === "text" && pt.file.path === p.path);
+    const words = [data?.name ?? p.name ?? p.path.split("/").pop()];
+    if (data?.lines !== undefined) words.push(`${data.lines} ${data.lines === 1 ? "line" : "lines"}`);
+    if (!this.marking) words.push(pending.length > 0 ? "select words to comment again" : "select words to comment");
+    let body;
+    if (!d || (!data && !d.error)) body = this.small(t, "Opening…");
+    else if (!data) body = this.small(t, `cosmic could not open it: ${d.error}`);
+    else if (data.kind === "markdown") {
+      // The selection settles (mouse up, double or triple click): the box opens where it ended.
+      body = pending.reduce((el, pt) => el.highlight_range(pt.from, pt.to, t.selected),
+        TextView.markdown(`doc:${p.path}:${data.mtime}`, data.text).selectable(true).text_size(16).line_height(LEADING)
+          .on_selection_change((sel, cx) => {
+            if (!sel?.range || sel.range.start === sel.range.end) return;
+            this.mark({ kind: "text", from: Math.min(sel.range.start, sel.range.end), to: Math.max(sel.range.start, sel.range.end),
+              x: sel.position?.x, y: sel.position?.y }, "", cx);
+          }));
+    } else {
+      const state = this.editors.get(`doc:${p.path}`)?.state;
+      // The editor fills the reader and scrolls itself; it keeps the mouse, so the release is watched on the window.
+      body = !state ? this.small(t, "Opening…") : div().id("doccode").size_full().text_size(14)
+        .on_window_mouse_up("left", (e, cx) => {
+          if (this.marking || this.popped?.path !== p.path) return;
+          const r = state.selected_range();
+          if (!r || r.start === r.end) return;
+          this.mark({ kind: "text", from: Math.min(r.start, r.end), to: Math.max(r.start, r.end), x: e.position.x, y: e.position.y }, "", cx);
+        })
+        .child(Editor.new(state));
+    }
+    return div().id("pop").absolute().top(0).left(0).size_full()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => this.show(null, cx))
+      .child(div().absolute().top(0).left(0).size_full().bg(t.canvas).opacity(0.85))
+      .child(v_flex().id("reader").absolute().left(left).top(top).w(w).h(h).rounded(RADIUS_BOX).border(1)
+        .border_color(t.input).bg(t.canvas).shadow_xl()
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => cx.stop_propagation())
+        .child(h_flex().flex_none().px(24).py(10).gap(8).border_b(1).border_color(t.input).text_size(12).text_color(t.muted)
+          .child(div().truncate().child(words.join(" / "))))
+        .child(data && data.kind !== "markdown"
+          ? div().id("docbody").flex_1().min_h(0).px(18).py(12).child(body)
+          : div().id("docbody").flex_1().min_h(0).overflow_y_scroll().px(24).py(16).child(body)))
+      .when(!!this.marking, (el) => el.child(this.noteAt(t, this.marking, null, this.size.w, this.size.h)));
   }
 
   // Sends comments now, alone, to the chat on screen; the image goes away, so the answer shows.
@@ -2373,12 +2489,15 @@ export default class Cosmic extends View {
   // A sent prompt's comments, as chips: a click pops out the image with that prompt's pins on it.
   sentPoints(t, points, key) {
     return h_flex().flex_wrap().gap(6).children(points.map((pt, i) => {
-      const opens = !!pt.asset && pt.width > 0 && pt.height > 0;
+      const opens = pt.kind === "text" || (!!pt.asset && pt.width > 0 && pt.height > 0);
+      const where = pt.kind === "text" ? `${pt.name} line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}, on "${pt.quote}"`
+        : `${pt.name} at ${pt.x}, ${pt.y}`;
       return h_flex().id(`sent-${key}-${i}`).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
-        .border_color(t.input).text_size(14).max_w(360).tooltip(`${pt.name} at ${pt.x}, ${pt.y}: ${pt.text}`)
+        .border_color(t.input).text_size(14).max_w(360).tooltip(`${where}: ${pt.text}`)
         .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
+            if (pt.kind === "text") return this.show({ path: pt.path, name: pt.name, kind: "text" }, cx);
             this.popped = { path: pt.path, name: pt.name, kind: "image", width: pt.width, height: pt.height, asset: pt.asset,
               pins: points.filter((o) => o.path === pt.path) };
             this.zoom = null;
@@ -2398,9 +2517,13 @@ export default class Cosmic extends View {
       const name = pt.file.name ?? String(pt.file.path).split("/").pop();
       return h_flex().id(`point-${i}`).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
         .border_color(t.input).text_size(14).max_w(360).cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip(`${name} at ${pt.x}, ${pt.y}: ${pt.text}`)
+        .tooltip(pt.kind === "text" ? `${name}, on "${pt.quote}": ${pt.text}` : `${name} at ${pt.x}, ${pt.y}: ${pt.text}`)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { this.popped = pt.file; this.mark({ x: pt.x, y: pt.y, n: pt.n }, pt.text, cx); })
+        .on_click((_e, cx) => {
+          if (pt.kind === "text") { this.show(pt.file, cx); return this.mark({ kind: "text", n: pt.n }, pt.text, cx); }
+          this.popped = pt.file;
+          this.mark({ x: pt.x, y: pt.y, n: pt.n }, pt.text, cx);
+        })
         .child(div().flex_none().size(16).rounded(8).bg(t.accent).flex().items_center().justify_center()
           .text_size(10).font_weight(600).text_color(t.canvas).child(String(pt.n)))
         .child(div().flex_none().text_size(12).text_color(t.dim).child(name))
