@@ -16,8 +16,14 @@
 
 import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
-import { shared, window as shown_window, agents, spaces, panes, focused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
+import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles } from "herdr";
+// herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
+// near 70 ms, some interrupted). Outside a draw, each call asks afresh.
+let frame = null;
+const agents = () => (frame ? (frame.agents ??= hostAgents()) : hostAgents());
+const spaces = () => (frame ? (frame.spaces ??= hostSpaces()) : hostSpaces());
+const focused = () => (frame ? (frame.focused === undefined ? (frame.focused = hostFocused()) : frame.focused) : hostFocused());
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL, spelled, drift, scattered } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
@@ -47,6 +53,9 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
+// A list's sky, as a share of a chat's context (a chat's grows with it), and how long a new screen's sky fades in.
+const LIST_SKY = 0.35;
+const SKY_IN = 700;
 // The room left empty under the log's end: the bottom shade, and a line more, so the newest words come in clear of
 // the shade, just above the box (30% of the window was too much: Will).
 const END_ROOM = SHADE + 24;
@@ -1283,6 +1292,11 @@ export default class Cosmic extends View {
   }
 
   render(cx) {
+    frame = {};
+    try { return this.drawn(cx); } finally { frame = null; }
+  }
+
+  drawn(cx) {
     const started = now();
     const t = theme();
     const terminal = this.target();
@@ -1307,7 +1321,18 @@ export default class Cosmic extends View {
     }
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));
     // A few stars from the start, so an empty chat has its sky too.
-    const share = this.sky ?? Math.max(SKY_FLOOR, view?.context?.share ?? 0);
+    // A chat's sky shows how much of its context it uses; a list's is a quiet one of its own (Will).
+    const share = this.sky ?? (this.mode === "chat" ? Math.max(SKY_FLOOR, view?.context?.share ?? 0) : LIST_SKY);
+    // Each screen its own sky (Will): a chat's seeded by its session, else its terminal; a space's agents by the
+    // space; the spaces by their own. A new screen's stars fade in.
+    const skyId = this.mode === "chat" ? view?.session ?? terminal ?? "cosmic"
+      : this.mode === "agents" ? `agents:${spaces().find((sp) => sp.active)?.id ?? ""}` : "spaces";
+    if (skyId !== this.skyId) {
+      this.skyId = skyId;
+      this.skySince = Date.now();
+      this.later?.(40);
+    }
+    const skyIn = Date.now() - (this.skySince ?? 0) >= 30;
     const tree = div().id("root").relative().size_full().bg(t.canvas).font_family(SANS).text_color(t.foreground)
       .on_size_change((size, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
@@ -1373,16 +1398,20 @@ export default class Cosmic extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      // Each chat its own sky: seeded by its session, else its terminal.
-      .children(sky(this.size.w, this.size.h, share, t, this.column(), seedOf(view?.session ?? terminal ?? "cosmic"))
-        // The twinkle runs natively on a box around each group's path (a path itself takes no motion).
-        .map(([path, color, group]) => div().absolute().top(0).left(0).size_full()
-          .loop("opacity", { ...TWINKLE[group], to: 1 }).child(layer(path, color))))
+      .child(div().id(`sky${skyId}`).absolute().top(0).left(0).size_full().opacity(skyIn ? 1 : 0)
+        .transition("opacity", { duration: SKY_IN, easing: "ease-out" })
+        .children(sky(this.size.w, this.size.h, share, t, this.column(), seedOf(skyId))
+          // The twinkle runs natively on a box around each group's path (a path itself takes no motion).
+          .map(([path, color, group]) => div().absolute().top(0).left(0).size_full()
+            .loop("opacity", { ...TWINKLE[group], to: 1 }).child(layer(path, color)))))
       .when(!!this.meteor, (el) => el.child(this.shooting(t)))
       .children(this.word(t, view, terminal))
       .child(v_flex().absolute().top(0).left(0).size_full()
         .child(v_flex().relative().flex_1().min_h(0)
-          .child(this.mode !== "chat" ? this.list(t, cx) : view && !fresh(view) ? this.log(t, view, terminal, cx) : this.empty(t, view, cx))
+          // Through the intro the chat waits unseen, and fades in with the box.
+          .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.boxHidden(terminal) ? 0 : 1)
+            .when(this.fading(terminal), (el) => el.transition("opacity", { duration: WORD_DRIFT, easing: "ease-out" }))
+            .child(this.mode !== "chat" ? this.list(t, cx) : view && !fresh(view) ? this.log(t, view, terminal, cx) : this.empty(t, view, cx)))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar.
           .child(this.edge(t, "top"))
           .child(this.edge(t, "bottom"))
@@ -1624,7 +1653,7 @@ export default class Cosmic extends View {
     const open = this.open[key] === true;
     // While they run, "Running actions" breathes softly in place of a count that would change with each run; it
     // settles once, into "Ran 3 actions / 4s".
-    const cells = [e.running ? div().id(`breathe${key}`).child(div().loop("opacity", { from: 0.45, to: 1, period: 1800 })
+    const cells = [e.running ? div().id(`breathe${key}`).child(div().loop("opacity", { from: 0.7, to: 1, period: 3200 })
       .child(e.title ?? "")) : div().child(e.title ?? "")];
     if (e.note) cells.push(div().child(e.note));
     if (e.asked) cells.push(div().child(e.asked));
@@ -2060,26 +2089,28 @@ export default class Cosmic extends View {
     return !!this.spell && this.spell.key === this.spellKey(terminal) && !this.spell.leaving;
   }
 
-  // What the intro is played for: a chat, once; again each time cmd-shift-i asks (replays).
-  spellKey(terminal) {
-    return `${terminal ?? "none"}#${this.replays}`;
+  // What the intro is played for: the app's start, once; again each time cmd-shift-i or /splash asks (replays).
+  spellKey(_terminal) {
+    return `start#${this.replays}`;
   }
 
-  // An empty chat opens in five steps (Will): black; a full sky fades in, quickly; "cosmic", in Plex Mono stars,
+  // The app opens in five steps (Will): black; a full sky fades in, quickly; "cosmic", in Plex Mono stars,
   // shows in the middle as the rest of that sky fades; it slides down to where the line's box is; its stars drift
   // apart to the sides, and the box fades in where it stood. Each step is a new target for native transitions, so
   // the mod draws only at the steps. The first key goes straight to the last step, and lands in the line.
   word(t, view, terminal) {
     // Asked for again (cmd-shift-i), it plays over any chat, as though it were empty.
-    const empty = this.mode === "chat" && (!view || fresh(view) || !!this.replaying);
+    // Once, when the app starts (Will), over whatever chat shows.
+    const empty = this.mode === "chat" && (!this.spelled || !!this.replaying);
     const key = this.spellKey(terminal);
     const now = Date.now();
     // Once per empty chat.
     if (this.spell?.key !== key) {
       this.spell = empty ? { key, at: now, leaving: 0 } : null;
+      if (this.spell) this.spelled = true;
       if (this.spell) for (const ms of [30, WORD_REVEAL, WORD_DOWN, WORD_APART]) this.later?.(ms + 20);
     }
-    if (this.spell && !this.spell.leaving && (!empty || this.typed || now - this.spell.at >= WORD_APART)) {
+    if (this.spell && !this.spell.leaving && (this.mode !== "chat" || this.typed || now - this.spell.at >= WORD_APART)) {
       this.spell.leaving = now;
       this.later?.(WORD_DRIFT + 100);
     }
