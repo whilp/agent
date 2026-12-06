@@ -3,6 +3,7 @@
 
 local Bridge = require("cmd.cosmic.agent.bridge")
 local BridgeState = require("cmd.cosmic.agent.bridge_state")
+local ChatState = require("cmd.cosmic.agent.chat_state")
 local TermInput = require("cmd.cosmic.agent.term_input")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Entries = require("cmd.cosmic.agent.chat_entries")
@@ -33,7 +34,7 @@ local function test_a_prompt_goes_to_claude_code_as_a_user_message()
   assert(sent["type"] == "user" and sent["session_id"] == ID)
   assert((Json.object_of(sent["message"]) or {})["content"] == "fix the build")
   -- It waits, shown, until Claude Code takes it; then it joins the conversation, typed when it was.
-  local shown, ats = BridgeState.shown(s)
+  local shown, ats = ChatState.shown(s)
   assert(#s.messages == 0 and #s.waiting == 1 and #shown == 1 and ats[1] == 7)
   replay(s, "fix the build")
   assert(#s.messages == 1 and s.ats[1] == 7 and #s.waiting == 0)
@@ -62,7 +63,7 @@ local function test_cosmic_functions_never_reach_claude_code()
     end
   end
   -- The loop's own (/exit, /upgrade) match with blanks around them too; Claude Code's own commands still go.
-  assert(BridgeState.bare(" /exit\n") == "/exit" and BridgeState.bare("/upgrade ") == "/upgrade")
+  assert(ChatState.bare(" /exit\n") == "/exit" and ChatState.bare("/upgrade ") == "/upgrade")
   assert(#BridgeState.typed(BridgeState.new(ID), "/compact", 1) == 1)
   -- A key typed after a space stays out of Claude Code too.
   local s = BridgeState.new(ID)
@@ -123,7 +124,7 @@ local function test_a_prompt_sent_during_a_turn_steers_it()
     { type = "tool_use", id = "toolu_1", name = "Bash", input = { command = "sleep 8" } } } } }))
   local _ = BridgeState.typed(s, "also say banana", 3)
   -- Until Claude Code takes it, the view shows it last, waiting.
-  local shown, shown_ats = BridgeState.shown(s)
+  local shown, shown_ats = ChatState.shown(s)
   local e = Entries.entries(shown, shown_ats, nil, nil, nil, nil, Kinds.BRIDGE.call)
   local last = Json.object_of(e[#e]) or {}
   assert(last["kind"] == "you" and last["waiting"] == true and last["steered"] == nil)
@@ -148,7 +149,7 @@ local function test_a_permission_waits_and_the_person_answers_it()
     subtype = "can_use_tool", tool_name = "Bash", input = { command = "echo hi > f.txt", description = "Write f.txt" },
     permission_suggestions = { { type = "addRules", behavior = "allow", destination = "localSettings" } } } }))
   assert(#back == 0 and s.state == "blocked")
-  local ask = Json.object_of(BridgeState.ask_view(s)) or {}
+  local ask = Json.object_of(ChatState.ask_view(s, Kinds.BRIDGE)) or {}
   assert(ask["summary"] == "Write f.txt" and ask["n"] == 1)
   local choices = Json.array_of(ask["choices"]) or {}
   assert(#choices == 3 and (Json.object_of(choices[2]) or {})["call"] == "/always 1")
@@ -171,7 +172,7 @@ local function test_a_denial_says_why_and_a_question_takes_its_option()
   local _, _ = BridgeState.take(s, line({ type = "control_request", request_id = "b", request = { subtype = "can_use_tool",
     tool_name = "AskUserQuestion", input = { questions = { { question = "Which?", options = { { label = "Red" },
       { label = "Blue" } } } } } } }))
-  local ask = Json.object_of(BridgeState.ask_view(s)) or {}
+  local ask = Json.object_of(ChatState.ask_view(s, Kinds.BRIDGE)) or {}
   assert(ask["summary"] == "Which?" and #(Json.array_of(ask["choices"]) or {}) == 3 and ask["typing"] == "Or type an answer")
   local answered = Json.object_of((Json.object_of(decoded(BridgeState.typed(s, "/answer 2 2")[1])["response"]) or {})["response"]) or {}
   local input = Json.object_of(answered["updatedInput"]) or {}
@@ -188,12 +189,12 @@ local function test_a_line_typed_while_an_ask_waits_answers_it()
   assert(kept["answer"] == "denied" and kept["said"] == "use make clean" and kept["at"] == 50)
   assert(s.asked_changed)
   local back = BridgeState.new(ID)
-  BridgeState.load_asked(back, BridgeState.asked_text(s))
+  ChatState.load_asked(back, ChatState.asked_text(s))
   assert((Json.object_of(back.asked["toolu_1"]) or {})["said"] == "use make clean")
   -- Once the chat holds messages, only answers to their asks are taken back.
   local held = BridgeState.new(ID)
   held.messages = { { role = "assistant", content = { { type = "tool_use", id = "toolu_2", name = "Bash", input = Json.array() } } } }
-  BridgeState.load_asked(held, BridgeState.asked_text(s))
+  ChatState.load_asked(held, ChatState.asked_text(s))
   assert(held.asked["toolu_1"] == nil)
   local denied = Json.object_of((Json.object_of(decoded(out[1])["response"]) or {})["response"]) or {}
   assert(#out == 1 and #s.asks == 0 and #s.messages == 0)
@@ -280,7 +281,7 @@ end
 local function test_a_prompt_that_could_not_be_sent_is_taken_back()
   local s = BridgeState.new(ID)
   local _ = BridgeState.typed(s, "hello", 3)
-  BridgeState.take_back(s)
+  ChatState.take_back(s)
   assert(#s.waiting == 0 and #s.messages == 0 and s.state == "idle")
 end
 

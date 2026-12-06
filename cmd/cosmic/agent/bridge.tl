@@ -32,6 +32,7 @@ local Login = require("cmd.cosmic.agent.login")
 local Usage = require("cmd.cosmic.agent.web.usage")
 local Upgrade = require("cmd.cosmic.agent.upgrade")
 local BridgeState = require("cmd.cosmic.agent.bridge_state")
+local ChatState = require("cmd.cosmic.agent.chat_state")
 local TermInput = require("cmd.cosmic.agent.term_input")
 local ChatTerm = require("cmd.cosmic.agent.chat_term")
 local type ChatView = require("cmd.cosmic.agent.chat_view")
@@ -241,7 +242,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     end
   end
   local saved = if asked_path ~= nil and history ~= nil then (Fs.read(asked_path)) else nil end
-  if saved ~= nil then BridgeState.load_asked(s, saved) end
+  if saved ~= nil then ChatState.load_asked(s, saved) end
   local kept_title = if title_path ~= nil and history ~= nil then (Fs.read(title_path)) else nil end
   local kept_summary = if summary_path ~= nil and history ~= nil then (Fs.read(summary_path)) else nil end
   if kept_summary ~= nil then s.summary = kept_summary:match("^%s*(.-)%s*$") end
@@ -274,12 +275,12 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     if not now and c ~= nil then
       ChatTerm.live(c, if #s.live > 0 then table.concat(s.live) else "" end)
     end
-    local messages, ats = BridgeState.shown(s)
+    local messages, ats = ChatState.shown(s)
     local shown: ChatView.View = { terminal = here_view.name, cwd = here, model = s.model, effort = effort,
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, summary = s.summary, context = s.context, target = target,
-      ask = BridgeState.ask_view(s),
+      ask = ChatState.ask_view(s, Kinds.BRIDGE),
       program = program, kind = Kinds.BRIDGE }
     here_view.show(shown, now)
     if now and c ~= nil then ChatTerm.show(c, shown) end
@@ -289,7 +290,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     local state: Front.State = if s.state == "ended" then "clear" elseif s.state == "blocked" then "blocked" elseif
       s.state == "working" then "working" elseif s.state == "error" then "error" else "idle" end
     -- Blocked, it says on what, and what is asked: herdr's lists (the phone's Inbox) show it under "needs you".
-    local ask_value = BridgeState.ask_view(s)
+    local ask_value = ChatState.ask_view(s, Kinds.BRIDGE)
     local ask = if ask_value ~= nil then Json.object_of(ask_value) else nil end
     local asked = if state == "blocked" and ask ~= nil then Json.string_of(ask["summary"]) else nil end
     local kind: Front.Waits? = if asked == nil then nil elseif ask ~= nil and ask["tool"] == "AskUserQuestion" then
@@ -384,7 +385,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         local path = asked_path
         if path ~= nil and s.asked_changed then
           s.asked_changed = false
-          local _, _ = Fs.write(path, BridgeState.asked_text(s), 0x180)
+          local _, _ = Fs.write(path, ChatState.asked_text(s), 0x180)
         end
         save_title()
         return true
@@ -397,7 +398,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         end
         local before = #s.waiting
         if not send(BridgeState.typed(s, line, nil, Attach.read)) then
-          if #s.waiting > before then BridgeState.take_back(s) end
+          if #s.waiting > before then ChatState.take_back(s) end
           first = line
         end
         status()
@@ -517,10 +518,10 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           end)
           if upgrading then
             break
-          elseif input == nil or BridgeState.bare(input) == "/exit" then
+          elseif input == nil or ChatState.bare(input) == "/exit" then
             by_person = term.lost == nil
             break
-          elseif BridgeState.bare(input) == Upgrade.LINE then
+          elseif ChatState.bare(input) == Upgrade.LINE then
             if watch == nil then
               s.note = "cannot upgrade: no " .. program .. " found to start again"
               show(true)
@@ -610,7 +611,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       end)
       if signalled or term.lost ~= nil then break end
       local line = again
-      if line == nil or BridgeState.bare(line) == "/exit" then
+      if line == nil or ChatState.bare(line) == "/exit" then
         by_person = true
         break
       end
