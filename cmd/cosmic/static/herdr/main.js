@@ -83,7 +83,6 @@ const START = [{ call: "/new", act: "new", about: "Start a chat; the rest of the
 const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 // The lists' groups, most done first, by herdr's status: finished and not looked at, waiting for the next prompt,
 // waiting on an answer mid-turn, working, and no status yet (nothing reported, or no agent).
 const GROUPS = [{ status: "done", name: "Ready for review" }, { status: "idle", name: "Waiting for you" },
@@ -93,11 +92,14 @@ const GROUPS = [{ status: "done", name: "Ready for review" }, { status: "idle", 
 // input box that hang left of the text.
 const NARROW = 560;
 
-// How long ago ms-since-1970 `at` was: "now", "4m", "2h", "3d".
+// How long ago ms-since-1970 `at` was (Will: every time shown is relative): "now", "4m ago", "2h ago", "3d ago".
 const ago = (at) => {
   const s = Math.max(0, (Date.now() - at) / 1000);
-  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago`
+    : `${Math.floor(s / 86400)}d ago`;
 };
+// Times shown age once a minute: a draw then, only while one is on screen.
+const AGE_EVERY_MS = 60000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
   "November", "December"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -105,7 +107,6 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 // toLocaleString's options, so it is built here).
 const fullDate = (d) => `${WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}, ` +
   `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
-const clock = (d) => `${DAYS[d.getDay()]} ${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 
 // `items` with a "/" between each two, as in the breadcrumb.
 // An ask's summary as words and paths: "Read /a/b.tl" -> [["Read", false], ["/a/b.tl", true]], so paths draw in mono.
@@ -292,6 +293,7 @@ export default class Cosmic extends View {
       }
     });
     cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.writePerf()));
+    cx.timer.every(AGE_EVERY_MS, (cx) => { if (this.mode !== "chat" || this.hovered !== null) cx.notify(); });
     // The shell's sky: the most lines it has held. A shell that ended goes, and the chat shows again.
     cx.timer.every(SHELL_EVERY_MS, (cx) => {
       const sh = this.shell;
@@ -1696,7 +1698,7 @@ export default class Cosmic extends View {
     return h_flex().h(16).mb(-10).gap(6).text_size(12).text_color(t.dim).children(slashed(items));
   }
 
-  // A time (`at`, seconds): the day and hour; hovered, the whole date.
+  // A time (`at`, seconds): how long ago; hovered, the whole date. Last on its line, as it widens.
   time(t, at, key) {
     const d = new Date(at * 1000);
     return div().id(`time${key}`).hover((s) => s.text_color(t.muted))
@@ -1704,7 +1706,7 @@ export default class Cosmic extends View {
         if (over && this.overTime !== key) { this.overTime = key; cx.notify(); }
         else if (!over && this.overTime === key) { this.overTime = null; cx.notify(); }
       })
-      .child(this.overTime === key ? fullDate(d) : clock(d));
+      .child(this.overTime === key ? fullDate(d) : ago(at * 1000));
   }
 
   // A line break written is a line break shown (markdown would join the lines): a prompt of several lines, or a
@@ -2230,7 +2232,8 @@ export default class Cosmic extends View {
       .on_click((_e, cx) => this.openRow(row, cx))
       .child(h_flex().gap(12).items_baseline()
         .child(div().flex_1().min_w(0).truncate().text_size(16).text_color(t.foreground).child(row.name))
-        .child(div().flex_none().text_size(12).text_color(t.dim).child(row.since ? ago(row.since) : "")))
+        .child(div().flex_none().text_size(12).text_color(t.dim)
+          .children(row.since ? [this.time(t, row.since / 1000, `list${row.key}`)] : [])))
       .when(!!row.about, (el) => el.child(div().truncate().text_size(14).text_color(t.muted).child(row.about)));
   }
 

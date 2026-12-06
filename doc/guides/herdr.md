@@ -205,7 +205,7 @@ the prompt instead.
 
 - Your prompts have a rule on their left. Hover over a prompt for its
   line of time and Copy, and over a reply for its own "Copy reply" line;
-  each block shows only its own. Hover over a time for its whole date.
+  each block shows only its own. Times read as how long ago ("now", "4m ago"); hover over one for its whole date.
 - Runs that follow one another fold into one line, "Ran 3 actions". Click
   it to list the runs, and click a run to see its code and output. A run's
   line says what it does (the model's description, else what it runs or
