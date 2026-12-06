@@ -119,10 +119,15 @@ const ago = (at) => {
 };
 // How many rows a list group shows at first, and how many more each "Show more" adds (Will: up to about 5).
 const LIST_PAGE = 5;
+// How often the time a chat was last seen is written down, at most.
+const SEEN_KEEP_MS = 5000;
 // The lists' short form of [`ago`] (Will): "now", "4m", "2h", "3d".
 const short = (at) => ago(at).replace(/ ago$/, "");
-// The lists' time column, before the title (Will: time, a tab, the title): wide enough for "59m" at 14 px.
-const TIME_COL = 44;
+// The lists' time column, before the title (Will: time, a tab, the title): wide enough for "59m" at 14 px, its
+// words at its right edge; then the column of the unseen dot (Will), and the title.
+const TIME_COL = 36;
+const DOT_COL = 20;
+const DOT = 6;
 // Times shown age once a minute: a draw then, only while one is on screen.
 const AGE_EVERY_MS = 60000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -295,6 +300,14 @@ export default class Cosmic extends View {
     if (this.dir && !checking()) readTextFile(`${this.dir}/spaces.folders`).then((text) => {
       this.foldersText = text;
       try { this.folders = text ? JSON.parse(text) : {}; } catch (_e) { this.folders = {}; }
+    }).catch(() => {});
+    // When the person last saw each chat (Will): address -> ms, kept beside the views. A list row whose last
+    // activity is newer shows a dot.
+    this.seen = {};
+    this.seenText = null;
+    if (this.dir && !checking()) readTextFile(`${this.dir}/chats.seen`).then((text) => {
+      this.seenText = text;
+      try { this.seen = { ...(text ? JSON.parse(text) : {}), ...this.seen }; } catch (_e) { /* kept as is */ }
     }).catch(() => {});
     this.typed = "";
     this.fetched = {}; // machine:path -> where herdr finds a copy here of an image of a chat there; null while asked, "" for none
@@ -973,6 +986,24 @@ export default class Cosmic extends View {
     });
   }
 
+  // The chat on screen is seen now; kept beside the views at most every SEEN_KEEP_MS.
+  markSeen(address) {
+    if (!address) return;
+    const now = Date.now();
+    this.seen[address] = now;
+    if (!this.dir || this.seenKept && now - this.seenKept < SEEN_KEEP_MS) return;
+    this.seenKept = now;
+    const text = JSON.stringify(this.seen);
+    writeTextFile(`${this.dir}/chats.seen`, text, this.seenText).then(() => { this.seenText = text; }).catch(() => {});
+  }
+
+  // Whether `address` did something since the person last saw it: its last turn ended after, or it works now.
+  unseenSince(address, status) {
+    const v = this.views[address];
+    const last = status === "working" ? Date.now() : v?.done ? v.done * 1000 : null;
+    return last !== null && last > (this.seen[address] ?? 0) + 1000;
+  }
+
   // Keeps the spaces' folders beside the views, where the next start of the mod finds them.
   keepFolders() {
     if (!this.dir) return;
@@ -1526,7 +1557,8 @@ export default class Cosmic extends View {
     const open = mine.length === 1 && this.mine(mine[0]) ? { tab: tab.id, agent: mine[0].address } :
       mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
       mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
-    return { key: tab.id, name, status, since: since ?? null, done, agents: mine.map((a) => a.address),
+    const unseen = mine.some((a) => this.mine(a) && this.unseenSince(a.address, (only ? only.status : null) ?? a.status ?? status));
+    return { key: tab.id, name, status, since: since ?? null, done, unseen, agents: mine.map((a) => a.address),
       active: mine.some((a) => a.address === this.target()), open,
       about: lead ? about(lead) : [pane?.program?.name, folder(pane?.cwd)].filter(Boolean).join(" / ") };
   }
@@ -1540,6 +1572,7 @@ export default class Cosmic extends View {
       const working = tabs.some((r) => r.status === "working");
       const done = working ? null : tabs.reduce((x, y) => Math.max(x, y.done ?? 0), 0) || null;
       return { key: sp.id, name: sp.name, status, active: sp.active, since: latest?.since ?? null, done,
+        unseen: tabs.some((r) => r.unseen),
         about: latest?.about || latest?.name || "", agents: [], open: { space: sp.id } };
     });
   }
@@ -1804,6 +1837,8 @@ export default class Cosmic extends View {
     const t = theme();
     const terminal = this.target();
     this.remember(terminal);
+    // The chat on screen is seen (Will: the lists' unseen dot).
+    if (this.mode === "chat" && terminal) this.markSeen(terminal);
     if (terminal && this.views[terminal] === undefined) {
       this.views[terminal] = null;
       cx.spawn(async (cx) => { await this.load(terminal); cx.notify(); });
@@ -3079,7 +3114,7 @@ export default class Cosmic extends View {
         .child(div().text_color(t.dim).child(row.unfolded ? "▾" : "▸"));
     }
     if (row.more) {
-      return div().id(key).mx(-PAD).px(PAD).py(4).pl(PAD + TIME_COL).rounded(RADIUS).cursor_pointer()
+      return div().id(key).mx(-PAD).px(PAD).py(4).pl(PAD + TIME_COL + DOT_COL).rounded(RADIUS).cursor_pointer()
         .text_size(14).text_color(t.dim).hover((s) => s.text_color(t.foreground).bg(t.hover))
         .when(picked, (el) => el.bg(t.selected)).on_click((_e, cx) => open(cx)).child(row.name);
     }
@@ -3088,8 +3123,11 @@ export default class Cosmic extends View {
     return h_flex().id(key).mx(-PAD).px(PAD).py(8).items_start().rounded(RADIUS).cursor_pointer()
       .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => open(cx))
-      .child(div().flex_none().w(TIME_COL).pt(2).text_size(14)
+      .child(div().flex_none().w(TIME_COL).pt(2).text_size(14).flex().justify_end()
         .text_color(row.done ? t.dim : t[row.status] ?? t.dim).child(when))
+      // The unseen dot (Will): activity newer than when the person last saw the chat.
+      .child(div().flex_none().w(DOT_COL).h(22).flex().items_center().justify_center()
+        .children(row.unseen ? [div().size(DOT).rounded(DOT / 2).bg(t.accent)] : []))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_size(16).text_color(t.foreground).child(row.name))
         .when(!!row.about, (el) => el.child(div().truncate().text_size(14).text_color(t.muted).child(row.about))));
