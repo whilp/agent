@@ -316,3 +316,18 @@ local function test_the_namer_is_claude_code_in_print_mode_with_no_tools()
   assert(Bridge.named_by("Not logged in · Please run /login") == nil)
   assert(Bridge.named_by("one") == nil)
 end
+
+local function test_a_login_line_never_goes_to_claude_code()
+  local s = Bridge.new(ID)
+  -- With no keeper the line is still held back, even while an ask waits for a reason.
+  assert(#Bridge.typed(s, "/login anthropic sk-secret") == 0 and #s.messages == 0)
+  local note = s.note!
+  assert(note:find("sk-secret", 1, true) == nil)
+  local kept: mut {string} = {}
+  s.login = function(typed: string): string
+    kept[#kept + 1] = typed
+    return "kept the Anthropic key"
+  end
+  assert(#Bridge.typed(s, "/login anthropic sk-secret") == 0 and #s.messages == 0)
+  assert(kept[1] == "/login anthropic sk-secret" and s.note == "kept the Anthropic key")
+end

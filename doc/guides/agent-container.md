@@ -263,7 +263,7 @@ container exec cosmic-agent /work/tailscale/bin/tailscale \
 Approve the node in the tailnet if it asks. Check that the address
 `serve` prints is the one in `--origin`. Open it in a browser on a
 device signed in as the login you gave `--login`. Set the API key in
-the page's settings. It goes to `settings.db` in `/work/home`.
+the page's settings (or with `cosmic agent login anthropic` in the container). It goes to `settings.db` in `/work/home`.
 
 The node state and the Serve configuration stay on the volume. A
 replaced container with the same volume does not need `up` again.

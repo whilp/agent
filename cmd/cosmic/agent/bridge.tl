@@ -33,6 +33,7 @@ local Agent = require("cosmic.agent")
 local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Name = require("cmd.cosmic.agent.name")
+local Login = require("cmd.cosmic.agent.login")
 local Session = require("cmd.cosmic.agent.session")
 local Usage = require("cmd.cosmic.agent.web.usage")
 
@@ -55,6 +56,9 @@ local record Bridge
   record State
     --- Claude Code's session id.
     mut session: string
+    --- What keeps a /login line's key ([`Login.line`]) and what it says: such a line never goes to Claude Code. Nil
+    --- where it is not kept.
+    mut login?: function(line: string): string
     --- The conversation, as the API takes it: the prompts sent, Claude Code's messages and the tool results.
     mut messages: mut {Json.Value}
     --- When each message came, in seconds since 1970, by its place.
@@ -453,11 +457,17 @@ end
 
 --- Takes one line the person typed (the mod sends each with `hc send`): the lines to write to Claude Code. /allow,
 --- /always and /deny [why] answer the ask they number, or the oldest; /answer picks an option of a question; /stop
---- interrupts the turn, denying each ask first. Any other line, a slash command for Claude Code too, answers the
+--- interrupts the turn, denying each ask first. /login keeps a key (`s.login`) and never goes on. Any other line, a slash command for Claude Code too, answers the
 --- oldest waiting ask, as Claude Code's own "tell Claude what to do differently" does: it denies it with the line as
 --- the reason, or answers a question with it. With no ask waiting, it is a prompt, and `read` reads the files it
 --- attaches ([`Attach.expand`]). /rename name names the chat (the view's title), here alone.
 function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read): {string}
+  -- A key typed must never reach Claude Code: not as a prompt, nor as the reason an ask is denied.
+  if Login.is(line) then
+    local keep = s.login
+    s.note = if keep ~= nil then keep(line) else "/login keeps cosmic's keys; Claude Code signs in on its own" end
+    return {}
+  end
   local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
   if word == "/rename" then
     local name = Bridge.title_of(rest or "")
@@ -692,6 +702,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local session: string = id
   local here = cwd(r)
   local s = Bridge.new(session)
+  s.login = function(line: string): string return Login.line(r, line) end
   local transcript = Bridge.transcript(r.io.env, here, session)
   local history = if transcript ~= nil then (Fs.read(transcript)) else nil end
   if history ~= nil then Bridge.load_history(s, history) end

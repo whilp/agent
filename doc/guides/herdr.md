@@ -28,17 +28,35 @@ works. Start the app once, so that it makes its home folder
 
 ## give the agent a key
 
-A herdr terminal gets the environment herdr-core started with, so the
-key must be there. Set `ANTHROPIC_API_KEY` (or another credential; see
-`cosmic docs cosmic.agent.auth`) where your login shell sets it, or
-restart the core with it set:
+Keep the key once, on the machine the chats run on:
+
+```text
+cosmic agent login anthropic
+```
+
+It asks for the key without showing it (or reads it from standard input:
+`pbpaste | cosmic agent login anthropic`) and keeps it in settings.db
+beside the sessions, readable by you alone. Every chat, and `cosmic agent
+serve`'s page, reads it from there. `openrouter`, `anthropic-admin` and
+`github` are kept the same way; `cosmic agent login` alone says which
+are kept, and `--remove` lets one go.
+
+In a chat, `/login anthropic <key>` does the same. The key never reaches
+the model, the chat's log or the line's history, but it shows in the line
+as you type it and goes to the chat through `hc send`: on a screen others
+can see, use the command.
+
+A variable in the environment wins over a kept key. A herdr terminal gets
+the environment herdr-core started with, so `ANTHROPIC_API_KEY` (or
+another credential; see `cosmic docs cosmic.agent.auth`) set where your
+login shell sets it, or when the core starts, works too:
 
 ```text
 ANTHROPIC_API_KEY=... hc server restart --fresh
 ```
 
-Pass the key in the environment, never as an argument: arguments show in
-the process list.
+Pass a key in the environment or on standard input, never as an
+argument: arguments show in the process list.
 
 ## install cosmic's kit
 
@@ -93,7 +111,8 @@ The line takes prompts, cosmic's functions and herdr's commands:
   `/spaces` (lists, below), `/run` (another agent from herdr's + menu,
   in a new tab), `/rename` and `/close` (this tab; close asks OK? in the
   line first, as its terminals end), `/stop` (stop the turn, listed
-  only while one runs), `/exit` (end the chat), `/theme` and `/zoom` (the look) and
+  only while one runs), `/exit` (end the chat), `/login` (keep a key, as
+  `cosmic agent login` does), `/theme` and `/zoom` (the look) and
   `/settings` (herdr's Settings window), and `/help`: a new chat that
   has read this guide and answers your questions (`/help how do I resume
   a chat?`), or shows you around when you ask nothing. `/new` and
@@ -374,8 +393,8 @@ every 10 seconds, so the lag from write to screen can be read.
 - **A Claude Code chat says Claude Code exited.** What follows is what
   Claude Code wrote last: often a sign-in to renew (run `claude` once in
   a terminal there). Then type a line to start it again.
-- **The chat fails at once.** The terminal has no key: see "give the
-  agent a key".
+- **The chat fails at once.** The chat has no key: type `/login
+  anthropic <key>`, or see "give the agent a key".
 - **A key opens a herdr dialog in the cosmic layout.** `keys.json` lacks
   that key in its `layout:cosmic` section: run `cosmic agent herdr` once
   the app has made `keys.json`. A key you bound there yourself stays

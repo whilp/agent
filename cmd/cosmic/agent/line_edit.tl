@@ -115,10 +115,12 @@ local function recall(e: LineEdit.Editor, step: integer)
   LineEdit.set(e, if to == 0 then e.draft else e.history[#e.history - to + 1]! end)
 end
 
---- The line as it is sent, and the editor emptied for the next; kept in history unless empty or the last again.
+--- The line as it is sent, and the editor emptied for the next; kept in history unless empty, the last again or a
+--- /login line.
 local function send(e: LineEdit.Editor): LineEdit.Input
   local text = e.text
-  if text:match("^%s*$") == nil and e.history[#e.history] ~= text then
+  -- A /login line holds a key, which history must not keep.
+  if text:match("^%s*$") == nil and e.history[#e.history] ~= text and text ~= "/login" and text:sub(1, 7) ~= "/login " then
     e.history[#e.history + 1] = text
   end
   e.text, e.at, e.back, e.draft = "", 0, 0, ""

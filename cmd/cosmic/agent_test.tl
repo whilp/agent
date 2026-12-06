@@ -264,6 +264,51 @@ local function test_saved_defaults_stand_below_the_flags()
   assert(agent_fixture.said_whole(a, 1):find('"effort":"loud"', 1, true) == nil, agent_fixture.said_whole(a, 1))
 end
 
+--- The setting `name` that login kept in the test home's settings.db.
+local function kept_setting(name: string): string?
+  local db = assert(Settings.open(home .. "/.local/share/cosmic/agent/settings.db"))
+  local value, _ = Settings.get(db, name)
+  local _, _ = db:close()
+  return value
+end
+
+local function test_login_keeps_a_key_read_from_standard_input_and_never_shows_it()
+  home = scratch()
+  -- Standard input is not a terminal: all of it is the key ("from stdin").
+  local r = cli({ "login", "anthropic" }, {}, {})
+  assert(r.code == 0 and r.out == "kept the Anthropic key" and r.err == "", r.out .. r.err)
+  assert(kept_setting("ANTHROPIC_API_KEY") == "from stdin")
+  r = cli({ "login" }, {}, {})
+  assert(r.code == 0 and r.out:find("anthropic: kept", 1, true) ~= nil and r.out:find("openrouter: none", 1, true) ~= nil,
+    r.out)
+  assert(r.out:find("from stdin", 1, true) == nil, r.out)
+  -- The environment's variable still wins, and login says so.
+  r = cli({ "login" }, { ANTHROPIC_API_KEY = "k" }, {})
+  assert(r.out:find("anthropic: from the environment", 1, true) ~= nil, r.out)
+  -- A key on the command line, or a service it does not know, is refused.
+  r = cli({ "login", "anthropic", "sk-ant-secret" }, {}, {})
+  assert(r.code == Flags.REFUSED and r.err:find("sk-ant-secret", 1, true) == nil, r.err)
+  assert(cli({ "login", "acme" }, {}, {}).code == Flags.REFUSED)
+  r = cli({ "login", "--remove", "anthropic" }, {}, {})
+  assert(r.code == 0 and r.out == "let the Anthropic key go" and kept_setting("ANTHROPIC_API_KEY") == nil, r.out .. r.err)
+end
+
+local function test_a_chat_login_line_keeps_the_key_and_never_reaches_the_model()
+  home = scratch()
+  local r, a = cli({ "chat" }, KEYED, { text_reply("hi") }, { "/login openrouter sk-or-secret", "hello", "/exit" })
+  assert(r.code == 0 and r.out == "hi", r.out .. r.err)
+  assert(kept_setting("OPENROUTER_API_KEY") == "sk-or-secret")
+  assert(r.err:find("kept the OpenRouter key", 1, true) ~= nil and r.err:find("sk-or-secret", 1, true) == nil, r.err)
+  assert(#a.sent == 1 and agent_fixture.said_whole(a, 1):find("sk-or-secret", 1, true) == nil)
+  -- Typed while the model works, it is kept at once and does not steer.
+  r, a = cli({ "chat" }, KEYED, { text_reply("one"), text_reply("two") }, { "first", "second", "/exit" },
+    { "/login github ghp-secret" })
+  assert(r.code == 0 and kept_setting("GITHUB_TOKEN") == "ghp-secret", r.out .. r.err)
+  for i = 1, #a.sent do
+    assert(agent_fixture.said_whole(a, i):find("ghp-secret", 1, true) == nil, agent_fixture.said_whole(a, i))
+  end
+end
+
 local function test_json_rpc_and_resume_on_the_command_line()
   home = scratch()
   local r = cli({ "ask", "--json", "hi" }, KEYED, { { content = { run_call("t", "print(1)") }, stop_reason = "tool_use" },

@@ -1,12 +1,13 @@
---- `cosmic agent <ask|bridge|chat|herdr|policy|prompt|resume|rpc|serve|sessions|show|worker> ...`: a
+--- `cosmic agent <ask|bridge|chat|herdr|login|policy|prompt|resume|rpc|serve|sessions|show|worker> ...`: a
 --- small coding agent, after pi. It is Claude, with one tool, run: it
 --- checks and runs snippets in the cosmic environment, in a worker kept
 --- for the session, which read, edit and write files, run programs where
 --- `--commands` lets them, and query what the agent has kept. Every
 --- snippet is held to a sandbox.
 ---
---- To start, go to the directory to work in and set `ANTHROPIC_API_KEY`
---- (for other credentials, see `cosmic docs cosmic.agent.auth`):
+--- To start, keep your Anthropic API key with `cosmic agent login anthropic`
+--- (or set `ANTHROPIC_API_KEY`; for other credentials, see `cosmic docs
+--- cosmic.agent.auth`), then go to the directory to work in:
 ---
 ---     cosmic agent ask 'what does this repository do?'
 ---     cosmic agent chat                      a conversation, a prompt a line
@@ -87,6 +88,14 @@
 ---   0.0.0.0` binds the port where the published port reaches it.
 ---   `cosmic docs doc.guides.agent-container` sets serve up in a container on a Mac,
 ---   behind its own Tailscale node.
+--- - `login [service]` keeps an API key or token in settings.db (beside
+---   the sessions, 0600), where every command and the page find it: the
+---   key is asked for unechoed at a terminal, else read from standard
+---   input, never from the command line. Services: anthropic, openrouter,
+---   anthropic-admin and github. With no service it says which are kept;
+---   `--remove` lets one go. A variable of the same name in the
+---   environment wins over it. A chat's `/login <service> <key>` does the
+---   same. Bridge mode signs in as Claude Code does.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
 --- - `policy` prints, path by path, the sandbox that the tools would run
@@ -302,7 +311,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "<ask|bridge|chat|herdr|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
+  usage = "<ask|bridge|chat|herdr|login|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
@@ -318,6 +327,9 @@ local command: Flags.Command = {
     rpc = { about = "one session for another program, as JSON lines", spec = rpc_spec },
     serve = { about = "one session as a web page on this machine", spec = serve_spec() },
     sessions = { about = "the newest sessions in this directory" },
+    login = { about = "keep an API key or token (read from standard input, unechoed at a terminal) for every command and the page",
+      usage = "[--remove] [anthropic|openrouter|anthropic-admin|github]",
+      spec = { ["--remove"] = { about = "let the service's key go" } } },
     show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
       spec = { ["--session"] = session, ["--full"] = { about = "show every line of each tool result and call input" } } },
     prompt = { about = "the system prompt the model reads",

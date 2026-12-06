@@ -6,6 +6,7 @@
 --- [`Line.items`] is pure: the rows for a line, and the words to search them with.
 
 local Keys = require("cmd.cosmic.agent.web.keys")
+local Login = require("cmd.cosmic.agent.login")
 local Palette = require("cmd.cosmic.agent.web.palette")
 local type View = require("cmd.cosmic.agent.web.view")
 
@@ -27,17 +28,8 @@ local record Line
     query: string
   end
 
-  --- A service /connect connects.
-  record Service
-    name: string
-    --- Its name as people say it ("GitHub").
-    label: string
-    about: string
-    --- What its secret is called: "token" or "key".
-    secret: string
-    --- The setting its secret is saved as.
-    setting: string
-  end
+  --- A service /connect connects: those `cosmic agent login` keeps a secret for.
+  type Service = Login.Service
   SERVICES: {Line.Service}
   --- What a /connect row carries in place of the secret typed after the service: the page puts the secret there
   --- from the line as it posts. So a secret is never in a URL (the page asks for rows by GET) or in a row.
@@ -90,13 +82,7 @@ end
 --- The services /connect knows: each one's name, what it gives, and what its secret is called.
 Line.SECRET = "<secret>"
 
-Line.SERVICES = {
-  { name = "github", label = "GitHub", about = "push and open pull requests as you", secret = "token", setting = "GITHUB_TOKEN" },
-  { name = "openrouter", label = "OpenRouter", about = "OpenRouter's models", secret = "key", setting = "OPENROUTER_API_KEY" },
-  { name = "anthropic", label = "Anthropic", about = "Claude models", secret = "key", setting = "ANTHROPIC_API_KEY" },
-  { name = "anthropic-admin", label = "Anthropic admin", about = "read the organization's cost (an Admin API key)", secret = "key",
-    setting = "ANTHROPIC_ADMIN_KEY" },
-}
+Line.SERVICES = Login.SERVICES
 
 --- Whether the session the page shows is live.
 local function is_live(input: Palette.Input): boolean

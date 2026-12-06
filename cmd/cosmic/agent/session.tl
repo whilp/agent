@@ -14,6 +14,7 @@ local Herdr = require("cmd.cosmic.agent.herdr")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
+local Login = require("cmd.cosmic.agent.login")
 local LineEdit = require("cmd.cosmic.agent.line_edit")
 local Meta = require("cmd.cosmic.agent.meta")
 local Name = require("cmd.cosmic.agent.name")
@@ -648,9 +649,17 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     local function complain(why: string)
       if tty ~= nil then Term.note(tty, "chat: " .. why) else r.complain("chat: " .. why) end
     end
+    -- What a /login said ([`Login.line`]), shown in the herdr view until the next prompt.
+    local told: string? = nil
+    local show_now: function(now: boolean) = function(_: boolean) end
+    -- A /login line keeps its key here: it never reaches the model, the view's messages or a log. Set once the
+    -- herdr view is known.
+    local login: function(line: string) = function(_: string) end
     -- A line typed while the model works.
     local function steer(line: string)
-      if line == "/stop" then
+      if Login.is(line) then
+        login(line)
+      elseif line == "/stop" then
         stop_asked = true
       elseif line == "/exit" then
         later[#later + 1] = line
@@ -682,6 +691,17 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       end
     end
     local here = Session.herdr(r)
+    login = function(line: string)
+      local said = Login.line(r, line)
+      if tty ~= nil then
+        Term.note(tty, said)
+      elseif here ~= nil then
+        told = said
+        show_now(true)
+      else
+        r.io.err(said)
+      end
+    end
     local here_cwd = cwd(r)
     -- What the herdr view shows besides the messages: the turn's state, why it failed, the words streaming in.
     local state = "idle"
@@ -728,8 +748,9 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program(),
         title = chat_name,
-        note = if halted then "Stopped." else nil end }, now)
+        note = told or (if halted then "Stopped." else nil end) }, now)
     end
+    show_now = show
     local shown: function(event: Agent.Event) = if tty ~= nil then Term.on(tty) else events end
     local on: function(event: Agent.Event) = shown
     -- The terminal's line after a turn says the context too.
@@ -909,8 +930,11 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         end
         return OK
       end
+      if Login.is(line) then
+        login(line)
       -- A /stop that came after its turn ended has nothing to stop.
-      if line ~= "/stop" and not line:match("^%s*$") then
+      elseif line ~= "/stop" and not line:match("^%s*$") then
+        told = nil
         -- Files the mod attached are read here, where the chat runs: the mod sends their paths.
         local text, images = Attach.expand(line, Attach.read)
         local ok, trouble = turn(Session.prompting(text, images))

@@ -106,6 +106,7 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Login = require("cmd.cosmic.agent.login")
 local Held = require("cmd.cosmic.agent.held")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local Term = require("cmd.cosmic.agent.term")
@@ -255,7 +256,7 @@ end
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   -- claude: bridge's first name, which herdr may still start again; TODO remove with it in help/agent.tl.
   herdr = herdr, bridge = Bridge.chat, claude = Bridge.chat, ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
-  worker = worker,
+  worker = worker, login = Login.cli,
 }
 
 --- A run call's code as `cosmic fix` lays out a Teal file, its strings of several lines written as long strings
@@ -312,7 +313,7 @@ function Cli.run(argv: {string}, io?: Cli.Io): integer
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, bridge, chat, herdr, resume, rpc, serve, sessions, show, prompt, policy or worker" else
+    complain((if sub == nil then "name ask, bridge, chat, herdr, login, resume, rpc, serve, sessions, show, prompt, policy or worker" else
       "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
     return REFUSED
   end
@@ -358,7 +359,7 @@ Cli.spec = {
   tests = { "cmd.cosmic.agent_test", "build.agent_held_test", "cmd.cosmic.agent.web.serve_test" },
   run = function(argv: {string}): integer return Cli.run(argv) end,
   bare = true,
-  takes = "ask, bridge, chat, herdr, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
+  takes = "ask, bridge, chat, herdr, login, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }
