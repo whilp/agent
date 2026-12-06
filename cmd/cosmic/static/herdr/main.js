@@ -1022,7 +1022,7 @@ export default class Cosmic extends View {
   }
 
   // The newest notification (the layout's toast mod hands each on: toast.js), in place of the line under the input
-  // box while it lasts: a dot of its level, its title and body; a click runs its action and lets it go. Null when
+  // box while it lasts: its title and body; a click runs its action and lets it go. Null when
   // none is showing.
   toast(t) {
     const n = shared("cosmic.toast");
@@ -1034,15 +1034,15 @@ export default class Cosmic extends View {
       this.toastTimed = n.at;
       this.later?.(lasts - (Date.now() - n.at) + 20);
     }
-    const dot = { error: t.blocked, warning: t.working, success: t.done, info: t.accent }[n.level] ?? t.accent;
-    return h_flex().id("toast").gap(8).items_center().text_size(12).cursor_pointer().min_w(0)
+    // It takes the whole line, from the same left edge: its title in its level's color, then its body.
+    const color = { error: t.blocked, warning: t.working, success: t.done, info: t.foreground }[n.level] ?? t.foreground;
+    return h_flex().id("toast").w_full().gap(6).items_center().text_size(12).cursor_pointer().min_w(0)
       .hover((s) => s.opacity(0.8))
       .on_click(() => {
         if (n.action?.name) run(n.action.name, n.action.args ?? {});
         this.toastGone = n.at;
       })
-      .child(div().flex_none().size(6).rounded(3).bg(dot))
-      .child(div().flex_none().text_color(t.foreground).child(n.title))
+      .child(div().flex_none().text_color(color).child(n.title))
       .when(!!n.body, (el) => el.child(div().text_color(t.dim).child("/")).child(div().truncate().text_color(t.muted)
         .child(String(n.body).split("\n", 1)[0])));
   }
