@@ -5,6 +5,7 @@ local Audio = require("cosmic.agent.audio")
 local Clock = require("cosmic.clock")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
 local Provider = require("cosmic.agent.provider")
 local Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
@@ -409,31 +410,63 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
     raw[#raw + 1] = chunk
     return chunk, ""
   end
-  local reply, stream_why = provider.message(read, function(piece: Streamed.Piece)
+  local function heard(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
     local words = piece.text
     if words ~= nil and words ~= "" then
       words_so_far[#words_so_far + 1] = words
       Request.tell(s, { kind = "delta", text = words, index = piece.index })
     end
-  end)
+  end
+  local reply: {string: Json.Value}? = nil
+  local stream_why = ""
+  local stopping = s.stopping
+  if stopping == nil or Poll.in_task() then
+    reply, stream_why = provider.message(read, heard)
+  else
+    -- The stream may send nothing for seconds (the API sends a tool call's input whole), and a read that waits asks
+    -- nothing: so the stream is read in a task, and another asks every STOP_EVERY, cancelling the read on a stop.
+    local stopped = false
+    Poll.run(function()
+      local tasks: mut {string: Poll.Task} = {}
+      tasks["reader"] = Poll.spawn(function()
+        reply, stream_why = provider.message(read, heard)
+        local watcher = tasks["watcher"]
+        if watcher ~= nil then watcher:cancel() end
+      end)
+      tasks["watcher"] = Poll.spawn(function()
+        while true do
+          local slept, _ = Clock.sleep(STOP_EVERY)
+          if not slept then return end
+          if stopping() then
+            stopped = true
+            local reader = tasks["reader"]
+            if reader ~= nil then reader:cancel() end
+            return
+          end
+        end
+      end)
+    end)
+    if stopped then reply, stream_why = nil, "stopped by the user" end
+  end
   got.close()
-  if reply == nil then
+  local message = reply
+  if message == nil then
     r.reply = table.concat(raw)
     if stopped_here and #words_so_far > 0 then s.cut = table.concat(words_so_far) end
     return failed(stream_why)
   end
-  local assembled, _ = Json.encode(reply)
+  local assembled, _ = Json.encode(message)
   r.reply = assembled
-  local reply_id = reply["id"]
+  local reply_id = message["id"]
   if reply_id is string and provider.diagnoses then s.last_reply = reply_id end
   r.ms = (Clock.now_ns() - started) // Clock.ms(1)
-  local served, stop = reply["model"], reply["stop_reason"]
+  local served, stop = message["model"], message["stop_reason"]
   r.served = if served is string then served else nil end
   r.stop_reason = if stop is string then stop else nil end
-  counted(s, r, reply)
-  if provider.warms and not compacted(reply) then s.sent_ns = started end
-  return reply, ""
+  counted(s, r, message)
+  if provider.warms and not compacted(message) then s.sent_ns = started end
+  return message, ""
 end
 
 --- Keeps request `r` where `s` is kept, then tells `s.on` of it.
