@@ -109,6 +109,14 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
     if not made then return { why = dir .. ": " .. tostring(made_why), unheld = false } end
     keeps[#keeps + 1] = dir
   end
+  -- A frontend other than herdr names the folder it reads the chat's files from (cmd.cosmic.agent.fronts): the held
+  -- chat writes them there.
+  local chat_dir = r.io.env("COSMIC_CHAT_DIR")
+  if chat_dir ~= nil and chat_dir:sub(1, 1) == "/" then
+    local made, made_why = Fs.mkdirs(chat_dir, 0x1c0)
+    if not made then return { why = chat_dir .. ": " .. tostring(made_why), unheld = false } end
+    keeps[#keeps + 1] = chat_dir
+  end
   -- Each file by its real path, which the root binds; the identity
   -- token's by its directory, where a token renamed over the old one (a
   -- projected one is a link into a directory swapped whole) is still read

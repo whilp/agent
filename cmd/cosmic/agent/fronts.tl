@@ -79,7 +79,8 @@ function Fronts.open(r: Run, again?: {string}): ChatFiles.Chat?
   if terminal ~= nil and terminal ~= "" then return herdr(r, terminal, again) end
   -- Any other frontend: it names the folder it reads and the chat's name, and hears nothing else.
   local dir, name = r.io.env("COSMIC_CHAT_DIR"), r.io.env("COSMIC_CHAT_NAME")
-  if dir == nil or dir == "" or name == nil or name == "" then return nil end
+  -- An absolute folder: a held chat's sandbox keeps it writable by that path (cmd.cosmic.agent.held).
+  if dir == nil or dir:sub(1, 1) ~= "/" or name == nil or name == "" then return nil end
   local made, _ = Fs.mkdirs(dir, 0x1c0)
   if made == nil then return nil end
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })

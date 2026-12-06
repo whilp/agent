@@ -51,6 +51,13 @@ name, with each character outside `[A-Za-z0-9_-]` made `_`: `t7`,
 and its pages `<name>.p1.json`, `<name>.p2.json` and on, in the folder
 the frontend gives (herdr: the layout's `dir`).
 
+A frontend other than herdr starts a chat (`cosmic agent chat`, or
+`cosmic agent bridge` for Claude Code) with `COSMIC_CHAT_DIR` (an
+absolute folder) and `COSMIC_CHAT_NAME` set: the chat writes its files
+there, under that name, and types its prompts on the chat's standard
+input. Such a frontend hears nothing else; herdr also hears what the
+chat does (OSC 7501) and how to start it again (OSC 7577).
+
 ## what a frontend does with a function
 
 A view's `functions` are the chat's own. A frontend lists them first
