@@ -33,7 +33,16 @@ local record Attach
   --- The most files one prompt carries.
   MOST: integer
   --- The [`Read`] of this machine's files.
-  read: Attach.Read
+  read: function(path: string, most: integer): string?, string
+  --- The most bytes of a file [`stage`] copies; a larger one keeps its own path.
+  STAGE_MOST: integer
+  --- How long a staged copy stays, in seconds.
+  STAGE_KEEP: integer
+  --- Copies the files at `paths` into a folder of their own under `dir` (named by `now`, in milliseconds), where a
+  --- held chat can read them, as the chat's own sandbox reaches its data folder and not the person's files: the copies'
+  --- paths, in order; a path that cannot be copied stays as it is (the chat says why it cannot read it). Copies older
+  --- than STAGE_KEEP go.
+  stage: function(dir: string, paths: {string}, now: integer): {string}
 
   --- The paths of the `[attach /path]` lines that start `line`, and the rest of it.
   split: function(line: string): {string}, string
@@ -48,6 +57,8 @@ end
 
 Attach.TEXT_MOST = 256 * 1024
 Attach.MOST = 20
+Attach.STAGE_MOST = 64 * 1024 * 1024
+Attach.STAGE_KEEP = 7 * 24 * 3600
 
 --- `n` bytes in words: "812 B", "3 KB", "1.2 MB".
 local function size_of(n: integer): string
@@ -64,6 +75,31 @@ end
 
 local function name_of(path: string): string
   return path:match("([^/]+)/*$") or path
+end
+
+function Attach.stage(dir: string, paths: {string}, now: integer): {string}
+  for _, name in ipairs((Fs.list(dir)) or {}) do
+    local made = math.tointeger(tonumber(name:match("^(%d+)%-") or ""))
+    if made ~= nil and made < now - Attach.STAGE_KEEP * 1000 then
+      local _, _ = Fs.remove_tree(dir .. "/" .. name)
+    end
+  end
+  local out: mut {string} = {}
+  for i, path in ipairs(paths) do
+    local copy = path
+    local data, _ = Fs.read(path, Attach.STAGE_MOST + 1)
+    if data ~= nil and #data <= Attach.STAGE_MOST then
+      local folder = dir .. "/" .. tostring(now) .. "-" .. tostring(i)
+      local made, _ = Fs.mkdirs(folder, 0x1c0)
+      local to = folder .. "/" .. name_of(path)
+      if made ~= nil then
+        local wrote, _ = Fs.write(to, data, 0x180)
+        if wrote ~= nil then copy = to end
+      end
+    end
+    out[#out + 1] = copy
+  end
+  return out
 end
 
 function Attach.split(line: string): {string}, string

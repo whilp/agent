@@ -97,6 +97,7 @@
 --- standard error as `cosmic: agent: ...`. It is a bare verb, and it gives the subcommands what only the build
 --- carries: the formatter ([`build.fix`]) and the checker the worker runs ([`build.check`]).
 
+local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Bridge = require("cmd.cosmic.agent.bridge")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
@@ -212,10 +213,28 @@ local function herdr_wait(r: Run, got: Flags.Parsed): integer
   end
 end
 
+--- `cosmic agent herdr attach PATH...`: for the mod's + glyph and drops. Copies the files into
+--- <data>/agent/herdr-files ([`Attach.stage`]), where a chat held in its sandbox can read them, and prints
+--- {paths} as JSON: the copies, which the mod sends as the prompt's `[attach]` lines.
+local function herdr_attach(r: Run, paths: {string}): integer
+  local data, why = Fs.data_dir("cosmic", { environment = r.environment })
+  if data == nil then
+    r.complain("herdr attach: " .. tostring(why))
+    return Base.FAILED
+  end
+  local copies = Attach.stage(data .. "/agent/herdr-files", paths, Clock.now_ns() // 1000000)
+  local text, _ = Json.encode({ paths = Json.array(copies) })
+  r.io.out(text or "{}")
+  return Base.OK
+end
+
 local function herdr(r: Run, got: Flags.Parsed): integer
   if #got.words == 1 and got.words[1] == "wait" then return herdr_wait(r, got) end
+  if #got.words > 1 and got.words[1] == "attach" then
+    return herdr_attach(r, { table.unpack(got.words, 2) })
+  end
   if #got.words > 0 then
-    r.complain("herdr: takes no words but wait; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
+    r.complain("herdr: takes no words but wait and attach; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
     return REFUSED
   end
   return herdr_install(r, false)

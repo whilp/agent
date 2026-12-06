@@ -50,6 +50,9 @@
 --- - `herdr wait` answers once a view in `<data>/agent/herdr/` changes
 ---   (or after `--timeout` seconds): the mod runs it on another machine,
 ---   where it cannot watch the folder.
+--- - `herdr attach PATH...` copies files into `<data>/agent/herdr-files/`,
+---   where a chat held in its sandbox can read them, and prints their new
+---   paths as JSON: the mod runs it for the files a prompt attaches.
 --- - `rpc` runs one session for another program. It reads commands as
 ---   JSON lines on standard input and writes events on standard output.
 ---   A failed turn does not end the session.

@@ -2,6 +2,7 @@
 --- view gets them back as files without their bytes.
 
 local Attach = require("cmd.cosmic.agent.attach")
+local Fs = require("cosmic.fs")
 
 local PNG <const> = "\137PNG\r\n\26\n" .. string.rep("x", 100)
 
@@ -61,4 +62,17 @@ end
 local function test_a_long_text_file_is_named_not_included()
   local text = Attach.expand("[attach /a/big.txt]\nx", reader({ ["/a/big.txt"] = string.rep("a", Attach.TEXT_MOST + 5) }))
   assert(text:find("too long to include", 1, true) ~= nil and text:find("<attached", 1, true) == nil)
+end
+
+local function test_stage_copies_files_where_a_held_chat_reads_them(tmp: string)
+  local dir = tmp .. "/staged"
+  local from = tmp .. "/shot.png"
+  assert(Fs.write(from, PNG))
+  local old = dir .. "/1000-1"
+  assert(Fs.mkdirs(old))
+  local now = Attach.STAGE_KEEP * 1000 + 5000
+  local copies = Attach.stage(dir, { from, "/nowhere/gone.txt" }, now)
+  assert(#copies == 2 and copies[1] == dir .. "/" .. tostring(now) .. "-1/shot.png" and copies[2] == "/nowhere/gone.txt")
+  assert(Fs.read(copies[1]) == PNG)
+  assert(not assert(Fs.status(old)).exists)
 end
