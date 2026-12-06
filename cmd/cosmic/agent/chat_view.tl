@@ -255,10 +255,11 @@ local function from<T>(list: {T}, first: integer): {T}
 end
 
 -- Whether message `i` of `messages` starts a turn: the person's prompt, not a tool's result, nor a prompt sent
--- while a turn ran (it follows a tool result).
+-- while a turn ran (it follows a tool result, or waits to be taken).
 local function starts_turn(messages: {Json.Value}, i: integer): boolean
   local message = Json.object_of(messages[i]) or {}
-  if message["role"] ~= "user" then return false end
+  -- A prompt the turn has not taken yet starts nothing: the turn before it still runs, and no page may seal it.
+  if message["role"] ~= "user" or message["waiting"] == true then return false end
   local before = if i > 1 then Json.object_of(messages[i - 1]) else nil end
   if before ~= nil and before["role"] == "user" then return false end
   for _, block in ipairs(Json.array_of(message["content"]) or {}) do
