@@ -16,7 +16,7 @@
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
-  commands, settings } from "herdr";
+  commands, settings, terminals, setAgentOrder } from "herdr";
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
@@ -84,7 +84,7 @@ export default class Cosmic extends View {
     this.seqs = {}; // terminal -> the perf.seq of the view last read
     this.lives = {}; // terminal -> the words streaming in (its .live.json), null when none
     this.liveTexts = {}; // terminal -> the live text last parsed
-    this.open = {}; // terminal:entry id -> a run group or run shown open
+    this.open = {}; // terminal:entry id -> a run group or run shown open; also folds in the lists
     this.hovered = null; // the turn under the pointer, whose time shows
     this.overCode = null; // the code view under the pointer, whose Copy shows
     this.copied = null; // the code view just copied, which says so for a moment
@@ -419,35 +419,98 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
-  // The list shown, filtered by what is typed (not a function): for "spaces", each space; for "tabs", each tab of
-  // the shown space, with the chat or program in it. A row says what opening it does.
+  // The list shown, filtered by what is typed (not a function): for "spaces", each space; for "tabs", herdr's
+  // order under a space: each tab (a piece of work), its agents under it when it has more than one, and each
+  // agent's helpers (terminals it started, without a pane) folded under it; settled tabs fold at the end.
+  // A row says what opening it does; `toggle` names what it folds.
   listRows() {
     const words = this.typed.startsWith("/") ? "" : this.typed.trim().toLowerCase();
-    const all = agents();
     let rows = [];
     if (this.mode === "spaces") {
-      rows = spaces().map((sp) => ({ key: sp.id, name: sp.name, status: sp.status, active: sp.active,
+      rows = spaces().map((sp) => ({ key: sp.id, depth: 0, name: sp.name, status: sp.status, active: sp.active,
         about: [sp.branch, `${sp.tabs.length} ${sp.tabs.length === 1 ? "tab" : "tabs"}`].filter(Boolean).join(" / "),
         open: { space: sp.id } }));
     } else if (this.mode === "tabs") {
       const space = spaces().find((sp) => sp.active) ?? spaces()[0];
-      rows = (space?.tabs ?? []).map((tab) => {
-        const agent = all.find((a) => a.tab === tab.id && a.app === "cosmic") ?? all.find((a) => a.tab === tab.id);
-        const pane = panes().find((p) => p.tab === tab.id && p.terminal);
-        const cosmic = agent?.app === "cosmic";
-        return { key: tab.id, name: cosmic ? this.title(agent) : (tab.named ? tab.name : agent?.program?.name ?? pane?.title ?? tab.name),
-          status: tab.status, active: cosmic && agent.address === this.target(),
-          about: [cosmic ? "cosmic" : agent?.program?.name ?? pane?.program?.name, tab.panes > 1 ? `${tab.panes} panes` : ""]
-            .filter(Boolean).join(" / "),
-          open: { tab: tab.id, agent: cosmic ? agent.address : null, terminal: pane?.terminal ?? null } };
-      });
+      const tabs = space?.tabs ?? [];
+      const settled = tabs.filter((tab) => tab.settled);
+      for (const tab of tabs.filter((tab) => !tab.settled)) rows.push(...this.tabRows(tab));
+      if (settled.length > 0) {
+        const key = `settled:${space.id}`;
+        rows.push({ key, depth: 0, name: `${settled.length} settled`, about: "", status: null, toggle: key });
+        if (this.open[key] || words) for (const tab of settled) rows.push(...this.tabRows(tab));
+      }
     }
-    return words ? rows.filter((r) => r.name.toLowerCase().includes(words) || r.about.toLowerCase().includes(words)) : rows;
+    return words ? rows.filter((r) => !r.toggle && (r.name.toLowerCase().includes(words) || r.about.toLowerCase().includes(words))) : rows;
+  }
+
+  // A tab's rows: the tab, then its agents when there are two or more, then the helpers of each open agent.
+  tabRows(tab) {
+    const all = terminals();
+    const helped = new Set(all.filter((x) => x.parent).map((x) => x.address));
+    const mine = agents().filter((a) => a.tab === tab.id && !helped.has(a.address));
+    const pane = panes().find((p) => p.tab === tab.id && p.terminal);
+    const named = (a) => a.app === "cosmic" ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
+    const opens = (a) => a.app === "cosmic" ? { tab: tab.id, agent: a.address } : { tab: tab.id, terminal: a.address };
+    const helpers = (a) => all.filter((x) => x.parent === a.address || x.parent === a.address.split("/").pop());
+    const lead = mine.length === 1 ? mine[0] : null; // a tab with one agent is that agent's row
+    const rows = [{ key: tab.id, depth: 0, status: tab.status,
+      name: tab.named ? tab.name : lead ? named(lead) : mine.length > 1 ? `Tab ${tab.index}` : pane?.title ?? tab.name,
+      active: !!lead && lead.address === this.target(),
+      about: [lead ? (lead.app === "cosmic" ? "cosmic" : lead.program?.name) : mine.length > 1 ? `${mine.length} agents` : pane?.program?.name,
+        tab.panes > 1 ? `${tab.panes} panes` : ""].filter(Boolean).join(" / "),
+      open: lead ? opens(lead) : { tab: tab.id, terminal: pane?.terminal ?? null } }];
+    const under = (a, depth) => {
+      const hs = helpers(a);
+      if (hs.length === 0) return;
+      const key = `helpers:${a.address}`;
+      rows.push({ key, depth, name: `${hs.length} ${hs.length === 1 ? "helper" : "helpers"}`, about: "", status: null, toggle: key });
+      if (!this.open[key]) return;
+      for (const h of hs) {
+        rows.push({ key: `h:${h.address}`, depth: depth + 1, name: h.name || h.program?.name || h.address,
+          about: h.program?.name ?? "", status: h.status && h.status !== "none" ? h.status : null,
+          open: { terminal: h.address } });
+      }
+    };
+    if (lead) under(lead, 1);
+    else {
+      for (const a of mine) {
+        rows.push({ key: `a:${a.address}`, depth: 1, name: named(a), status: a.status, active: a.address === this.target(),
+          about: a.app === "cosmic" ? "cosmic" : a.program?.name ?? "", open: opens(a) });
+        under(a, 2);
+      }
+    }
+    return rows;
+  }
+
+  // Names each tab that holds one cosmic chat after the chat, as herdr's own tab bar and sidebar show it. A name
+  // that is not a chat's title is the person's, and stays. A tab named after a chat that now holds more agents
+  // goes back to herdr's own name.
+  nameTabs() {
+    const all = agents();
+    const titled = (a) => {
+      const title = a.app === "cosmic" ? this.views[a.address]?.title : null;
+      return title && title !== "new" && !title.startsWith("#") ? title : null;
+    };
+    for (const tab of spaces().flatMap((sp) => sp.tabs)) {
+      const mine = all.filter((a) => a.tab === tab.id);
+      const titles = mine.map(titled).filter(Boolean);
+      const ours = !tab.named || titles.includes(tab.name);
+      if (!ours) continue;
+      const want = mine.length === 1 ? titles[0] ?? null : null;
+      if (want && tab.name !== want) run("tab.rename", { id: tab.id, name: want });
+      else if (!want && tab.named && mine.length > 1) run("tab.rename", { id: tab.id, name: "" });
+    }
   }
 
   // A list row opened: a space shows its tabs; a tab with a cosmic chat shows the chat; another tab is peeked at.
   openRow(row, cx) {
     if (!row) return;
+    if (row.toggle) {
+      this.open[row.toggle] = !this.open[row.toggle];
+      cx.notify();
+      return;
+    }
     this.setLine("");
     if (row.open.space) {
       run("space.select", { id: row.open.space });
@@ -526,6 +589,7 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => { await this.load(terminal); cx.notify(); });
     }
     const view = terminal ? this.views[terminal] : null;
+    this.nameTabs();
     const rows = this.rows(view);
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));
     const share = this.sky ?? view?.context?.share ?? 0;
@@ -893,6 +957,8 @@ export default class Cosmic extends View {
     }
     const rows = this.listRows();
     this.at = Math.min(this.at, Math.max(0, rows.length - 1));
+    // agent.next and agent.prev follow the list, as herdr asks of a mod that lists agents.
+    if (this.mode === "tabs") setAgentOrder(rows.map((r) => r.open?.agent ?? r.open?.terminal).filter(Boolean));
     const space = spaces().find((sp) => sp.active);
     const heading = this.mode === "spaces" ? "Spaces" : `Tabs of ${space?.name ?? "this space"}`;
     const color = (status) => ({ working: t.working, blocked: t.blocked, done: t.accent }[status] ?? t.dim);
@@ -900,11 +966,14 @@ export default class Cosmic extends View {
       .child(this.measure().gap(2)
         .child(h_flex().pb(10).gap(6).text_size(12).text_color(t.dim).children(slashed([div().child(heading),
           div().child(rows.length === 0 ? "none" : "type to filter, Enter opens, Esc goes back")])))
-        .children(rows.map((row, i) => h_flex().id(`list-${row.key}`).px(12).py(8).gap(12).rounded(8).items_center()
+        .children(rows.map((row, i) => h_flex().id(`list-${row.key}`).pl(12 + 20 * (row.depth ?? 0)).pr(12).py(8).gap(12)
+          .rounded(8).items_center()
           .when(i === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.openRow(row, cx))
-          .child(div().flex_1().min_w(0).truncate().text_size(16).text_color(row.active ? t.foreground : t.muted)
-            .child(row.name))
+          .child(row.toggle
+            ? div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(`${this.open[row.toggle] ? "▾" : "▸"} ${row.name}`)
+            : div().flex_1().min_w(0).truncate().text_size(row.depth ? 14 : 16).text_color(row.active ? t.foreground : t.muted)
+              .child(row.name))
           .child(div().text_size(12).text_color(t.dim).truncate().child(row.about))
           .when(!!row.status, (el) => el.child(div().w(56).text_size(12).text_color(color(row.status)).child(row.status))))));
   }

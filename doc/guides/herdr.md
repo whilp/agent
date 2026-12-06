@@ -85,6 +85,12 @@ The line takes prompts, cosmic's functions and herdr's commands:
   pick, Enter opens (a space lists its tabs, a cosmic chat shows, another
   tab is peeked at), Esc goes back. The breadcrumb's parts open the same
   levels: cosmic the spaces, the space its tabs, the chat itself.
+- The tabs list follows herdr's model: a space holds tabs, and a tab is
+  a piece of work. A tab with two or more agents lists them under it.
+  An agent's helpers (terminals it started with `hc run`) fold under it,
+  and settled tabs fold at the end. `agent.next` and `agent.prev` follow
+  the list. A tab that holds one cosmic chat takes the chat's title as
+  its name, unless you named it yourself.
 - Ctrl+Shift+P (Cmd+Shift+P) puts `/` in the line: it is herdr's command
   palette. Ctrl+Shift+K (Cmd+Shift+K) puts `/go `: it is herdr's
   terminal picker.
