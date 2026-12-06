@@ -531,9 +531,10 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
         interrupt = true })
     end
     s.asks = {}
-    -- Only a turn running stops: prompts Claude Code has not taken yet run all the same, and no result would ever
+    -- A turn running stops, and so does one about to start: Claude Code ends the turn of a prompt sent before the
+    -- interrupt (seen with 2.1.337: its result is error_during_execution). With neither, no result would come to
     -- put the word away.
-    if s.running or s.state == "blocked" then
+    if s.running or s.state == "blocked" or #s.waiting > 0 then
       s.stopping = true
       -- Said at once: the turn ends when Claude Code answers the interrupt, a moment later.
       s.note = ChatView.STOPPING
