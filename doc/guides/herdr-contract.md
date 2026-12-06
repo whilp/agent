@@ -126,7 +126,7 @@ person had typed it.
       "minItems": 1
     },
     "function": {
-      "description": "One of the line's functions. act says what the mod does: new (start a chat with argv, the rest of the line its first prompt), help (the same, with first where the line has no more), go, agents, spaces, stop, run, rename, close, theme, zoom, settings (the mod's own, with herdr's commands), send (type the line into the chat).",
+      "description": "One of the line's functions. act says what the mod does: new (start a chat with argv, the rest of the line its first prompt), help (the same, with first where the line has no more), go, agents, spaces, space, stop, run, rename, close, theme, zoom, settings (the mod's own, with herdr's commands), send (type the line into the chat).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -146,6 +146,7 @@ person had typed it.
             "go",
             "agents",
             "spaces",
+            "space",
             "stop",
             "send",
             "run",

@@ -84,9 +84,10 @@ end
 
 HerdrView.FUNCTIONS = {
   { call = "/new", act = "new", about = "Start a chat; the rest of the line is its first prompt", word = "may" },
-  { call = "/go", act = "go", about = "Show another chat: /go 2", word = "must" },
+  { call = "/go", act = "go", about = "Show another agent of this space, by its title: /go login", word = "must" },
   { call = "/agents", act = "agents", about = "List the agents of this space" },
   { call = "/spaces", act = "spaces", about = "List the spaces" },
+  { call = "/space", act = "space", about = "Show another space, by its name: /space docs", word = "must" },
   { call = "/run", act = "run", about = "Start another agent in a new tab: /run codex", word = "must" },
   { call = "/rename", act = "rename", about = "Name this tab: /rename fix login", word = "must" },
   { call = "/close", act = "close", about = "Close this tab and end its terminals" },

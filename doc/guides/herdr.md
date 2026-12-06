@@ -107,7 +107,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
 - Sending a prompt shows the log's end. While you read further up, new
   words do not move the log: a quiet "↓ new" at its foot takes you down.
 - `/` lists the functions: `/new` (a new chat), `/claude` (a new Claude
-  Code chat, in bridge mode), `/go` (switch chats), `/agents` and
+  Code chat, in bridge mode), `/go` (another agent of this space), `/space` (another space), `/agents` and
   `/spaces` (lists, below), `/run` (another agent from herdr's + menu,
   in a new tab), `/rename` and `/close` (this tab; close asks OK? in the
   line first, as its terminals end), `/stop` (stop the turn, listed
@@ -128,7 +128,9 @@ The line takes prompts, cosmic's functions and herdr's commands:
   line, Enter runs.
 - Esc steps back one thing at a time: the rows, then what is typed, then
   the turn (it stops it, and the log says "Stopped.").
-- `/go ` lists the open chats, `/theme ` herdr's themes (starting on the
+- `/go ` lists the agents of this space by title (type part of one:
+  `/go login`; another program's agent is peeked at), `/space ` the
+  spaces by name (Enter shows the space's latest chat), `/theme ` herdr's themes (starting on the
   one in use; one of the other lightness says when it would show) and
   `/run ` the agents herdr knows (installed ones first), each filtered as
   you type.

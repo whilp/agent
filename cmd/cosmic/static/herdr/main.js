@@ -496,11 +496,33 @@ export default class Cosmic extends View {
     return agents().filter((a) => a.app === "cosmic" || this.views[a.address]);
   }
 
+  // The space this is in: the shown chat's, else the one herdr has active.
+  space() {
+    const id = agents().find((a) => a.address === this.target())?.space;
+    return spaces().find((sp) => sp.id === id) ?? spaces().find((sp) => sp.active) ?? spaces()[0];
+  }
+
+  // What /go picks from (Will): the agents of this space only, by title, in tab order, those of settled tabs last;
+  // a row each as /agents makes them ({name, about, status, open}).
+  goRows() {
+    // Kept a moment: the line under the box and the picker both ask on each draw, and each row asks herdr for its
+    // terminals, which a space of many tabs makes slow.
+    const now = Date.now();
+    if (this.goKept && now - this.goKept.at < 500) return this.goKept.rows;
+    const tabs = this.space()?.tabs ?? [];
+    const rows = [...tabs.filter((tab) => !tab.settled), ...tabs.filter((tab) => tab.settled)].flatMap((tab) => this.agentRows(tab));
+    this.goKept = { at: now, rows };
+    return rows;
+  }
+
   // The chat shown: the agent herdr shows (agent.focus, agent.next), where it is cosmic's; else the first chat.
   target() {
     const chats = this.chats();
     const shown = focused()?.agent;
-    return chats.find((a) => a.address === shown)?.address ?? chats[0]?.address ?? null;
+    // Else a chat of the space herdr shows (after /space), else the first.
+    const active = spaces().find((sp) => sp.active)?.id;
+    return chats.find((a) => a.address === shown)?.address ?? chats.find((a) => a.space === active)?.address ??
+      chats[0]?.address ?? null;
   }
 
   title(agent) {
@@ -686,13 +708,13 @@ export default class Cosmic extends View {
       // A chat whose role is to help, its first prompt the question (or a tour where there is none).
       this.start(rest || fn.first, cx, fn.argv ? [...fn.argv, ...model] : fn.argv, this.emptyTab());
     } else if (fn?.act === "go") {
-      const chats = this.chats();
+      const rows = this.goRows();
       const n = Number(rest);
       const words = rest.toLowerCase();
-      const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] :
-        chats.find((a) => this.title(a).toLowerCase().includes(words));
-      if (chosen) this.leave(() => run("agent.focus", { terminal: chosen.address }), cx);
-      else this.note = `no chat ${rest}`;
+      const chosen = Number.isInteger(n) && n >= 1 ? rows[n - 1] : rows.find((r) => r.name.toLowerCase().includes(words));
+      if (chosen?.open.agent) this.leave(() => run("agent.focus", { terminal: chosen.open.agent }), cx);
+      else if (chosen) this.openRow(chosen, cx);
+      else this.note = `no agent ${rest}`;
     } else if (fn?.act === "agents" || fn?.act === "tabs" || fn?.act === "spaces") {
       // "tabs": a chat started before /tabs became /agents.
       this.show(fn.act === "tabs" ? "agents" : fn.act, cx);
@@ -733,13 +755,7 @@ export default class Cosmic extends View {
     let rows = [];
     let settled = [];
     if (this.mode === "spaces") {
-      rows = spaces().map((sp) => {
-        const tabs = sp.tabs.filter((tab) => !tab.settled).map((tab) => this.tabRow(tab));
-        const latest = tabs.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
-        const status = GROUPS.find((g) => tabs.some((r) => r.status === g.status))?.status ?? null;
-        return { key: sp.id, name: sp.name, status, active: sp.active, since: latest?.since ?? null,
-          about: latest?.about || latest?.name || "", agents: [], open: { space: sp.id } };
-      });
+      rows = this.spaceRows();
     } else if (this.mode === "agents") {
       // One row per agent (Will): herdr's tabs and panes are layout, an agent is the work. A tab with no agent (a
       // shell) is herdr's tab bar's to show; a settled tab's agents fold at the end.
@@ -792,6 +808,17 @@ export default class Cosmic extends View {
     return { key: tab.id, name, status: (only ? only.status : null) ?? tab.status ?? null, since: since ?? null, agents: mine.map((a) => a.address),
       active: mine.some((a) => a.address === this.target()), open,
       about: lead ? about(lead) : [pane?.program?.name, folder(pane?.cwd)].filter(Boolean).join(" / ") };
+  }
+
+  // Each space's row: grouped by its most done tab, its line that of its latest tab.
+  spaceRows() {
+    return spaces().map((sp) => {
+      const tabs = sp.tabs.filter((tab) => !tab.settled).map((tab) => this.tabRow(tab));
+      const latest = tabs.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
+      const status = GROUPS.find((g) => tabs.some((r) => r.status === g.status))?.status ?? null;
+      return { key: sp.id, name: sp.name, status, active: sp.active, since: latest?.since ?? null,
+        about: latest?.about || latest?.name || "", agents: [], open: { space: sp.id } };
+    });
   }
 
   // A tab's agents, a row each, as tabRow makes them: helpers stay folded into the agent that started them.
@@ -888,12 +915,13 @@ export default class Cosmic extends View {
         }
       }
       const words = more.join(" ").toLowerCase();
-      return this.chats().map((a, i) => ({ call: `/go ${i + 1}`, about: this.title(a), status: a.status, go: a.address }))
+      return this.goRows().map((r, i) => ({ call: `/go ${i + 1}`, about: r.name, status: r.status,
+        go: r.open.agent ?? null, open: r.open }))
         .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/go ${words}`);
     }
     // A function that picks from a list (a theme, an agent to start) lists it as the rest of the line is typed.
     const fn = this.functions(view).find((f) => f.call === word);
-    if (fn && (fn.act === "theme" || fn.act === "run") && typed.includes(" ")) {
+    if (fn && (fn.act === "theme" || fn.act === "run" || fn.act === "space") && typed.includes(" ")) {
       const words = more.join(" ").toLowerCase();
       return capped(this.picks(fn.act).filter((r) => !words || r.call.toLowerCase().includes(words) ||
         r.about.toLowerCase().includes(words)));
@@ -914,6 +942,12 @@ export default class Cosmic extends View {
   // What /theme and /run pick from, as rows {call, about, act, pick, value}: herdr's themes, the current one marked; the
   // agents programs.json can start, those not installed marked (asked of the shell once, then kept).
   picks(act) {
+    if (act === "space") {
+      // Each space by its name, with what its latest agent works on, as /spaces lists them.
+      const rows = this.spaceRows();
+      return rows.map((r) => ({ call: `/space ${r.name}`, label: r.name, act, pick: true, value: r.key, current: r.active,
+        about: r.about, status: r.status }));
+    }
     if (act === "theme") {
       const now = settings()?.theme;
       // herdr shows the theme of the system's lightness: one of the other lightness says when it would show.
@@ -934,7 +968,24 @@ export default class Cosmic extends View {
   // those.
   act(fn, rest, cx) {
     const tab = agents().find((a) => a.address === this.target())?.tab ?? focused()?.tab;
-    if (fn.act === "run") {
+    if (fn.act === "space") {
+      const words = rest.toLowerCase();
+      const rows = this.spaceRows();
+      const chosen = rows.find((r) => r.name.toLowerCase() === words) ?? rows.find((r) => r.name.toLowerCase().includes(words));
+      if (chosen) {
+        // The space's latest chat shows; a space with none lists its agents.
+        const tabs = spaces().find((sp) => sp.id === chosen.key)?.tabs ?? [];
+        const chats = tabs.filter((tab) => !tab.settled).flatMap((tab) => this.agentRows(tab)).filter((r) => r.open.agent);
+        const latest = chats.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
+        run("space.select", { id: chosen.key });
+        if (latest) {
+          run("agent.focus", { terminal: latest.open.agent });
+          this.show("chat", cx);
+        } else this.show("agents", cx);
+        this.goKept = null;
+        cx.spawn(async (cx) => { await cx.sleep(400); this.line.focus(); cx.notify(); });
+      } else this.note = rest ? `no space ${rest}` : "pick one: /space and a name";
+    } else if (fn.act === "run") {
       const chosen = this.picks("run").find((r) => r.call === `/run ${rest}` || r.call === `/run ${slug(rest)}`);
       if (chosen) run(focused()?.space ? "tab.new" : "space.new", { argv: chosen.value });
       else this.note = rest ? `no agent ${rest}` : "pick one: /run and a name";
@@ -973,6 +1024,9 @@ export default class Cosmic extends View {
     } else if (row.go) {
       this.setLine("");
       this.leave(() => run("agent.focus", { terminal: row.go }), cx);
+    } else if (row.open) {
+      // Another program's agent in this space: herdr peeks at it, as /agents opens it.
+      return this.openRow(row, cx);
     } else if (row.herdr && !row.herdr.args.some((a) => a.required)) {
       this.setLine("");
       run(row.herdr.name, {});
@@ -1418,8 +1472,9 @@ export default class Cosmic extends View {
 
   // Below the log: the rows "/" offers, the line with its send ring, then the model and where this is.
   foot(t, v, terminal, rows) {
-    const chats = this.chats();
-    const at = chats.findIndex((a) => a.address === terminal);
+    // Which of this space's agents it is, numbered as /go numbers them.
+    const chats = this.goRows();
+    const at = chats.findIndex((r) => r.open.agent === terminal);
     const state = v ? ({ working: t.working, error: t.blocked, idle: t.dim }[v.state] ?? t.dim) : t.dim;
     const name = v?.title ?? "";
     // The middle crumb: the space of the chat shown, or the space whose tabs are listed.
