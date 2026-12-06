@@ -503,3 +503,16 @@ local function test_hint_says_how_to_get_the_kit_or_the_full_view()
   assert(Herdr.hint('{"@version": 1}'):find("out of date", 1, true) ~= nil)
   assert(Herdr.hint('{"@version": ' .. tostring(Herdr.KIT_VERSION) .. '}'):find("Cosmic layout", 1, true) ~= nil)
 end
+
+local function test_a_chat_that_renames_itself_takes_rename_as_its_line()
+  local function rename_of(functions: Json.Value): {string: Json.Value}
+    for _, f in ipairs(Json.array_of(functions) or {}) do
+      local one = Json.object_of(f) or {}
+      if one["call"] == "/rename" then return one end
+    end
+    return {}
+  end
+  assert(rename_of(HerdrView.functions("cosmic"))["act"] == "rename", "the mod names the tab alone")
+  local own = rename_of(HerdrView.functions("cosmic", false, true))
+  assert(own["act"] == "send" and tostring(own["about"]):find("chat", 1, true) ~= nil)
+end

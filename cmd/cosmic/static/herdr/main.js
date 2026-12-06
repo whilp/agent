@@ -793,7 +793,8 @@ export default class Cosmic extends View {
     for (const tab of spaces().flatMap((sp) => sp.tabs)) {
       const mine = all.filter((a) => a.tab === tab.id);
       const titles = mine.map(titled).filter(Boolean);
-      const ours = !tab.named || titles.includes(tab.name);
+      // A name the mod gave (a title the chat had before it was named) is ours too.
+      const ours = !tab.named || titles.includes(tab.name) || this.renamed[tab.id] === tab.name;
       if (!ours) continue;
       const want = mine.length === 1 ? titles[0] ?? null : null;
       const name = want && tab.name !== want ? want : !want && tab.named && mine.length > 1 ? "" : null;

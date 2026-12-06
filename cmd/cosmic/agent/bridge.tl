@@ -29,8 +29,10 @@ local Rand = require("cosmic.rand")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
+local Agent = require("cosmic.agent")
 local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
+local Name = require("cmd.cosmic.agent.name")
 local Session = require("cmd.cosmic.agent.session")
 local Usage = require("cmd.cosmic.agent.web.usage")
 
@@ -86,8 +88,15 @@ local record Bridge
     --- How many of the oldest messages were let go: cosmic holds only the newest the view draws, as Claude Code
     --- holds the conversation itself.
     mut dropped: integer
-    --- The chat's title, kept before its first prompt is let go.
+    --- The chat's title: the namer's ([`Bridge.namer_argv`]), the person's (/rename, or Claude Code's own /rename
+    --- in its transcript), else the first prompt's words, kept before that prompt is let go.
     mut title?: string
+    --- Whether the title is the namer's or the person's: no namer asks again.
+    mut named: boolean
+    --- Whether a turn ended with the chat not yet named: the namer is to be asked.
+    mut naming: boolean
+    --- Whether the title changed since it was last saved.
+    mut title_changed: boolean
   end
 
   --- What [`Bridge.argv`] starts Claude Code with.
@@ -118,7 +127,7 @@ local MAX_LINE <const> = 16 * 1024 * 1024
 function Bridge.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
     state = "idle", context = 0, stopping = false, asked = {}, asked_changed = false,
-    dropped = 0, turns = 0 }
+    dropped = 0, turns = 0, named = false, naming = false, title_changed = false }
 end
 
 --- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, and its
@@ -310,6 +319,7 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
       s.error = Json.string_of(o["result"]) or Json.string_of(o["subtype"]) or "the turn failed"
     else
       s.error = nil
+      if not s.named then s.naming = true end
     end
     if s.turns > 0 then
       s.state = "working"
@@ -405,14 +415,59 @@ local function answer(s: State, ask: Ask, i: integer, response: {string: Json.Va
   return { control_response(ask.request, response) }
 end
 
+--- The most bytes of a title the person gives.
+local MOST_TITLE <const> = 80
+
+--- A title the person gave, one line, trimmed and cut to MOST_TITLE bytes at a character's edge; nil where blank.
+---
+---     assert(Bridge.title_of("  fix login  ") == "fix login" and Bridge.title_of(" ") == nil)
+function Bridge.title_of(text: string): string?
+  local name = (text:match("^%s*([^\n]-)%s*$") or ""):sub(1, MOST_TITLE)
+  while #name > 0 and (name:byte(#name) or 0) >= 0x80 and (name:byte(#name) or 0) < 0xc0 do
+    name = name:sub(1, #name - 1)
+  end
+  if #name > 0 and (name:byte(#name) or 0) >= 0xc0 then name = name:sub(1, #name - 1) end
+  if name == "" then return nil end
+  return name
+end
+
+--- The command line that asks Claude Code (`program`) for a chat's name, its words on standard input
+--- ([`Agent.title_words`]): print mode, Haiku, no tools, no MCP servers, nothing kept, and cosmic's namer's
+--- system prompt. It signs in as the chat's Claude Code does, so the chat needs no key of cosmic's own.
+function Bridge.namer_argv(program: string): {string}
+  return { program, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+    "--system-prompt", Agent.TITLE_SYSTEM }
+end
+
+--- The title in `said`, the namer's answer: its first line, without quotes or a final period, where it is a short
+--- title ([`Name.ok`]); else nil (a failure such as "Credit balance is too low" names nothing).
+---
+---     assert(Bridge.named_by("\"fix login redirect.\"\n") == "fix login redirect")
+---     assert(Bridge.named_by("Credit balance is too low") == nil)
+function Bridge.named_by(said: string): string?
+  local line = said:match("^%s*([^\n]*)") or ""
+  line = line:gsub("^[%s\"'`]+", ""):gsub("[%s\"'`%.]+$", "")
+  if not Name.ok(line) then return nil end
+  return line
+end
+
 --- Takes one line the person typed (the mod sends each with `hc send`): the lines to write to Claude Code. /allow,
 --- /always and /deny [why] answer the ask they number, or the oldest; /answer picks an option of a question; /stop
 --- interrupts the turn, denying each ask first. Any other line, a slash command for Claude Code too, answers the
 --- oldest waiting ask, as Claude Code's own "tell Claude what to do differently" does: it denies it with the line as
 --- the reason, or answers a question with it. With no ask waiting, it is a prompt, and `read` reads the files it
---- attaches ([`Attach.expand`]).
+--- attaches ([`Attach.expand`]). /rename name names the chat (the view's title), here alone.
 function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read): {string}
   local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
+  if word == "/rename" then
+    local name = Bridge.title_of(rest or "")
+    if name == nil then
+      s.note = "name it: /rename and the name"
+    else
+      s.title, s.named, s.naming, s.title_changed, s.note = name, true, false, true, nil
+    end
+    return {}
+  end
   if word == "/allow" or word == "/always" or word == "/deny" or word == "/answer" then
     local number, more = (rest or ""):match("^(%d*)%s*(.-)$")
     local i = ask_at(s, math.tointeger(tonumber(number or "")))
@@ -514,6 +569,11 @@ function Bridge.load_history(s: State, text: string)
   for line in text:gmatch("[^\n]+") do
     local o = Json.object_of((Json.decode(line)))
     local kind = if o ~= nil then o["type"] else nil end
+    local custom = if o ~= nil and kind == "custom-title" then Json.string_of(o["customTitle"]) else nil end
+    if custom ~= nil and custom ~= "" then
+      -- The person named the chat in Claude Code itself (its /rename).
+      s.title, s.named = custom, true
+    end
     if o ~= nil and (kind == "user" or kind == "assistant") and o["isSidechain"] ~= true and o["isMeta"] ~= true then
       local message = Json.object_of(o["message"])
       local stamp = Json.string_of(o["timestamp"])
@@ -638,13 +698,29 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   -- How the person answered each ask is kept beside cosmic's other data, as Claude Code's transcript has no record
   -- of it, so a resumed chat shows it again.
   local asked_path: string? = nil
+  -- And so is its title, where the namer or the person gave one.
+  local title_path: string? = nil
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   if data ~= nil then
     local made, _ = Fs.mkdirs(data .. "/agent/claude", 0x1c0)
-    if made then asked_path = data .. "/agent/claude/" .. session .. ".asked.jsonl" end
+    if made then
+      asked_path = data .. "/agent/claude/" .. session .. ".asked.jsonl"
+      title_path = data .. "/agent/claude/" .. session .. ".title"
+    end
   end
   local saved = if asked_path ~= nil and history ~= nil then (Fs.read(asked_path)) else nil end
   if saved ~= nil then Bridge.load_asked(s, saved) end
+  local kept_title = if title_path ~= nil and history ~= nil then (Fs.read(title_path)) else nil end
+  local kept_name = if kept_title ~= nil then Bridge.title_of(kept_title) else nil end
+  if kept_name ~= nil and not s.named then s.title, s.named = kept_name, true end
+  local function save_title()
+    local path = title_path
+    local title = s.title
+    if path ~= nil and s.title_changed and title ~= nil then
+      s.title_changed = false
+      local _, _ = Fs.write(path, title .. "\n", 0x180)
+    end
+  end
   local program = Base.tool_program()
   local view = Session.herdr(r, { program, "agent", "bridge", "--resume", session })
   if view == nil then
@@ -658,7 +734,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages, ats = s.ats, asked = s.asked,
       dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),
-      program = program, agent = "Claude Code" }, now)
+      program = program, agent = "Claude Code", renames = true }, now)
   end
   local reported = ""
   local function status()
@@ -744,6 +820,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           s.asked_changed = false
           local _, _ = Fs.write(path, Bridge.asked_text(s), 0x180)
         end
+        save_title()
         return true
       end
       -- A line the person typed, to Claude Code; one it cannot take waits for the next Claude Code.
@@ -787,12 +864,36 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
             if #stderr > MOST_STDERR then table.remove(stderr, 1) end
           end)
         end)
+        -- After the first turn that ends well, Claude Code names the chat in a run of its own, beside this one.
+        local namers: mut {Poll.Task} = {}
+        local function name_chat()
+          local words = Agent.title_words(s.messages)
+          if words == nil then return end
+          s.named = true
+          local was = s.title
+          local namer = Poll.spawn(function()
+            local done, _ = Child.run(Bridge.namer_argv(found), { input = words, cwd = here,
+              stdout = "capture", stderr = "null", timeout_ns = Clock.seconds(60) })
+            local name = if done ~= nil and done.ok then Bridge.named_by(done.stdout or "") else nil end
+            -- The person may have named it meanwhile (/rename).
+            if name ~= nil and not ended and s.title == was then
+              s.title, s.title_changed = name, true
+              save_title()
+              show(true)
+            end
+          end)
+          namers[#namers + 1] = namer
+        end
         local pump = Poll.spawn(function()
           local why = read_lines(assert(child.stdout_stream), function(line: string)
             local back, changed = Bridge.take(s, line)
             send(back)
             status()
             if changed ~= "" then show(changed ~= "live") end
+            if s.naming then
+              s.naming = false
+              name_chat()
+            end
           end)
           if why ~= nil and failed == nil then failed = "reading Claude Code: " .. why end
           ended = true
@@ -822,6 +923,11 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         if stdin ~= nil then local _, _ = stdin:close() end
         result = (child:wait(Clock.seconds(5)))
         local _, _ = pump:join()
+        -- A namer still asking when the chat ends names nothing: its Claude Code is ended with it.
+        for _, namer in ipairs(namers) do
+          namer:cancel()
+          local _, _ = namer:join()
+        end
         local _, _ = errors:join()
         local _, _ = signals:join()
         local g = guard
@@ -890,6 +996,8 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     -- The chat is over: its answers go with it (Claude Code keeps its own transcript).
     local path = asked_path
     if path ~= nil then local _, _ = Fs.remove(path) end
+    local named_path = title_path
+    if named_path ~= nil then local _, _ = Fs.remove(named_path) end
   end
   s.state = "ended"
   status()

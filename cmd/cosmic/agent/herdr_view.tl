@@ -52,6 +52,9 @@ local record HerdrView
     program?: string
     --- Who answers, as the person calls it: "Claude Code" in bridge mode; "cosmic" where nil.
     agent?: string
+    --- Whether the chat names itself on /rename (bridge mode): the mod sends the line to it, and names the tab after
+    --- the title that comes back, rather than naming the tab alone.
+    renames?: boolean
   end
 
   --- One of the line's functions, as the mod offers it: what to type, what the mod does with it (new: start a chat,
@@ -126,11 +129,15 @@ local function function_json(f: HerdrView.Function): Json.Value
 end
 
 --- The line's functions as the mod takes them: [`HerdrView.FUNCTIONS`], and /claude, which starts bridge mode with
---- `program`, and the answers to an ask where `asking`.
-function HerdrView.functions(program: string, asking?: boolean): Json.Value
+--- `program`, and the answers to an ask where `asking`; /rename is the chat's own (act send) where it `renames`.
+function HerdrView.functions(program: string, asking?: boolean, renames?: boolean): Json.Value
   local out: mut {Json.Value} = {}
   for _, f in ipairs(HerdrView.FUNCTIONS) do
-    out[#out + 1] = function_json(f)
+    if f.call == "/rename" and renames == true then
+      out[#out + 1] = { call = f.call, act = "send", about = "Name this chat: /rename fix login", word = "must" }
+    else
+      out[#out + 1] = function_json(f)
+    end
   end
   out[#out + 1] = { call = "/help", act = "help",
     about = "Ask a new chat about cosmic and herdr; the rest of the line is your question", word = "may",
@@ -161,7 +168,7 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
   local title = if name ~= nil then (name:gsub("^%l", string.upper)) else HerdrView.UNNAMED end
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time,
-    functions = HerdrView.functions(v.program or "cosmic", v.ask ~= nil) }
+    functions = HerdrView.functions(v.program or "cosmic", v.ask ~= nil, v.renames) }
   if perf ~= nil then out["perf"] = perf end
   out["agent"] = v.agent or "cosmic"
   local model, effort, why = v.model, v.effort, v.error

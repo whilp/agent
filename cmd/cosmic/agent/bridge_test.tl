@@ -268,3 +268,51 @@ local function test_a_prompts_attached_image_goes_as_an_image_block()
   assert(text["type"] == "text" and text["text"] == "[attached image /a/shot.png (PNG, 18 B)]\nwhat is it?")
   assert(assert(Json.object_of(content[2]))["type"] == "image")
 end
+
+local function test_the_first_turn_that_ends_well_asks_for_a_name_once()
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "List the files here, then tell me which is the server", 1)
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "error_during_execution", is_error = true,
+    result = "overloaded" }))
+  assert(not s.naming, "a failed turn names nothing")
+  local _ = Bridge.typed(s, "again", 2)
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false, result = "ok" }))
+  assert(s.naming and not s.named)
+  -- The chat loop takes the flag and asks the namer, once.
+  s.naming, s.named = false, true
+  local _ = Bridge.typed(s, "more", 3)
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false, result = "ok" }))
+  assert(not s.naming)
+end
+
+local function test_rename_names_the_chat_here_alone()
+  local s = Bridge.new(ID)
+  local out = Bridge.typed(s, "/rename   fix login redirect  ", 1)
+  assert(#out == 0 and #s.messages == 0, "the line is no prompt")
+  assert(s.title == "fix login redirect" and s.named and s.title_changed)
+  local _ = Bridge.typed(s, "/rename", 2)
+  assert(s.title == "fix login redirect" and s.note == "name it: /rename and the name")
+  -- Named by the person, the chat asks no namer after its first turn.
+  local _ = Bridge.typed(s, "go", 3)
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false, result = "ok" }))
+  assert(not s.naming)
+end
+
+local function test_claude_codes_own_rename_in_the_transcript_is_the_title()
+  local s = Bridge.new(ID)
+  Bridge.load_history(s, table.concat({
+    line({ type = "user", message = { role = "user", content = "List the files here," } }),
+    line({ type = "custom-title", customTitle = "server entry point", sessionId = ID }),
+  }, "\n"))
+  assert(s.title == "server entry point" and s.named)
+end
+
+local function test_the_namer_is_claude_code_in_print_mode_with_no_tools()
+  local argv = Bridge.namer_argv("/bin/claude")
+  local text = table.concat(argv, " ")
+  assert(argv[1] == "/bin/claude" and text:find("-p --model haiku --no-session-persistence --tools  ", 1, true) ~= nil)
+  assert(argv[#argv - 1] == "--system-prompt" and (argv[#argv] or ""):find("You name coding sessions", 1, true) == 1)
+  assert(Bridge.named_by("server entry point\n") == "server entry point")
+  assert(Bridge.named_by("Not logged in · Please run /login") == nil)
+  assert(Bridge.named_by("one") == nil)
+end
