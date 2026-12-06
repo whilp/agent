@@ -254,6 +254,8 @@ static bool decode_host (int fd, struct cosmic_portable *out,
     return reject(out, error, "a host program carries one raw core");
   if (entry->offset != 0 || !align_core(entry->length, &expected))
     return reject(out, error, "host program core does not start the file");
+  if (expected > decoded.manifest_offset)
+    return reject(out, error, "host program manifest does not follow its ranges");
   if (!zero_range(fd, entry->length, expected - entry->length))
     return reject(out, error, "host program core padding is not zero");
   if (decoded.entry_count == 2) {
@@ -265,6 +267,8 @@ static bool decode_host (int fd, struct cosmic_portable *out,
     uint64_t after = kept->offset + kept->stored_length;
     if (!align_core(after, &expected))
       return reject(out, error, "host program kept prefix does not fit");
+    if (expected > decoded.manifest_offset)
+      return reject(out, error, "host program manifest does not follow its ranges");
     if (!zero_range(fd, after, expected - after))
       return reject(out, error, "host program kept prefix padding is not zero");
   }

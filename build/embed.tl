@@ -84,6 +84,11 @@ local record embed
 
   --- What [`embed.tree`] and the `build` verb ask of the running tool.
   mut portable: Portable
+
+  --- A core as the zstd frame a release stores it as ([`artifact.zstd_level`]).
+  zstd_frame: function(core: string): string?, string
+  --- The `length` bytes a zstd frame decodes to.
+  zstd_expand: function(frame: string, length: integer): string?, string
 end
 
 local text = bind.text
@@ -141,14 +146,30 @@ local module_column_list = table.concat(module_columns, ", ")
 local catalog_columns = { "kind", "module", "symbol", "message", "text",
   "file", "line" }
 
+function embed.zstd_frame(core: string): string?, string
+  local frame, why = Compress.encode("zstd", core, { level = artifact.zstd_level() })
+  if frame == nil then return nil, tostring(why) end
+  return frame, ""
+end
+
+function embed.zstd_expand(frame: string, length: integer): string?, string
+  local bytes, why = Compress.decode("zstd", frame, { max_bytes = length })
+  if bytes == nil then return nil, tostring(why) end
+  return bytes, ""
+end
+
+-- The running tool's prefix, once found: a host program `cosmic pack` wrote
+-- gives its kept one back with its core compressed again, which is slow.
+local found_prefix: string? = nil
+
 embed.portable = {
-  -- A host program `cosmic pack` wrote keeps the prefix it was cut from.
   prefix = function(): string?, string
-    return artifact.portable_prefix(function(core: string): string?, string
-      local frame, why = Compress.encode("zstd", core, { level = artifact.zstd_level() })
-      if frame == nil then return nil, tostring(why) end
-      return frame, ""
-    end)
+    local found = found_prefix
+    if found ~= nil then return found, "" end
+    local prefix, trouble = artifact.portable_prefix(embed.zstd_frame)
+    if prefix == nil then return nil, trouble end
+    found_prefix = prefix
+    return prefix, ""
   end,
   -- Required when asked, as a build that boots nothing never needs it.
   every_core = function(argv: {string}): string?
@@ -165,11 +186,7 @@ function embed.arch_core(name: string): raw_store.Core?, string
   if prefix == nil then
     return nil, "--arch " .. name .. ": " .. trouble
   end
-  local core, core_trouble = artifact.core_of(prefix, name, function(frame: string, length: integer): string?, string
-    local bytes, why = Compress.decode("zstd", frame, { max_bytes = length })
-    if bytes == nil then return nil, tostring(why) end
-    return bytes, ""
-  end)
+  local core, core_trouble = artifact.core_of(prefix, name, embed.zstd_expand)
   if core == nil then
     return nil, "--arch " .. name .. ": " .. core_trouble
   end

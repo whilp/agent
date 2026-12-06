@@ -12,7 +12,6 @@
 
 local Verb = require("cmd.cosmic.help.pack")
 local Clock = require("cosmic.clock")
-local Compress = require("cosmic.compress")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -45,17 +44,7 @@ end
 
 local usage <const> = Flags.usage(Verb, "cosmic pack")
 
-local function decode(frame: string, length: integer): string?, string
-  local bytes, why = Compress.decode("zstd", frame, { max_bytes = length })
-  if bytes == nil then return nil, tostring(why) end
-  return bytes, ""
-end
-
-local function compress(core: string): string?, string
-  local frame, why = Compress.encode("zstd", core, { level = artifact.zstd_level() })
-  if frame == nil then return nil, tostring(why) end
-  return frame, ""
-end
+local decode, compress = embed.zstd_expand, embed.zstd_frame
 
 --- `n` bytes for a person: 16 KiB, 3.2 MiB.
 local function size(n: integer): string
@@ -85,8 +74,10 @@ local function split_list(text?: string): {string}
 end
 
 --- `bytes` with the parts of `with` added and those of `without` left out
---- ([`cmd.cosmic.help.pack`]). `here` is the system a host program is
---- written for where `arch` names none.
+--- ([`cmd.cosmic.help.pack`]). A host program written from a portable one
+--- runs the core of `arch`, else of `here` (this cosmic's system); one
+--- written from a host program runs that program's own core unless `arch`
+--- names another.
 function pack.repack(bytes: string, with: {string}, without: {string}, here: string?,
                      arch?: string): pack.Written?, string
   local parts, trouble = artifact.parts(bytes)
@@ -96,6 +87,7 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
   local present: mut {string:boolean} = {}
   local systems: mut {string} = {}
   local portable = false
+  local own: string? = nil
   for _, part in ipairs(parts) do
     known[part.name] = true
     if part.name == "launcher" then
@@ -103,6 +95,7 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
     else
       systems[#systems + 1] = part.name
       if part.state ~= "placeholder" then present[part.name] = true end
+      if part.state == "runs" then own = part.name end
     end
   end
   if known["launcher"] ~= true then
@@ -113,20 +106,23 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
     want[name] = true
   end
   want["launcher"] = portable
+  local named: mut {string:boolean} = {}
   for _, name in ipairs(with) do
-    if known[name] ~= true then
-      return nil, "no part " .. name .. "; it has launcher, " .. table.concat(systems, ", ")
+    if name ~= "launcher" then
+      return nil, "--with takes launcher alone: a core left out has no bytes to come back from"
     end
-    if name ~= "launcher" and present[name] ~= true then
-      return nil, "it carries no core for " .. name .. " to add"
-    end
+    named[name] = true
     want[name] = true
   end
   for _, name in ipairs(without) do
     if known[name] ~= true then
       return nil, "no part " .. name .. "; it has launcher, " .. table.concat(systems, ", ")
     end
+    if named[name] == true then return nil, name .. " is both in --with and --without" end
     want[name] = false
+  end
+  if arch ~= nil and want["launcher"] == true then
+    return nil, "--arch names the core a host program runs, and this copy keeps its launcher"
   end
   local cores: mut {string} = {}
   local same = true
@@ -135,6 +131,10 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
     if (want[name] == true) ~= (present[name] == true) then same = false end
   end
   if #cores == 0 then return nil, "it would carry no core" end
+  local system = arch or (if portable then here else own end)
+  if not portable and want["launcher"] ~= true and same and system == own then
+    return { bytes = bytes, said = "a copy, unchanged" }, ""
+  end
 
   -- The portable program, with the cores chosen.
   local program = bytes
@@ -165,7 +165,6 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
     end
     return { bytes = program, said = said }, ""
   end
-  local system = arch or here
   if system == nil then
     return nil, "cannot tell which system this is; name one with --arch"
   end
@@ -178,31 +177,18 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
   return { bytes = host, said = "a host program for " .. system .. " that keeps the launcher" .. more }, ""
 end
 
---- The system this cosmic runs on, by its own core's identity, as
---- [`artifact.system_of`] names it in `bytes`' launcher; nil where it has none.
+--- The system this cosmic runs on, by its own core's identity, as the
+--- launcher of the portable program `bytes` names it; nil for a host
+--- program, or where its launcher has no arm for this core.
 local function here_in(bytes: string): string?
   local core, _ = artifact.trusted_core()
   if core == nil then return nil end
-  local split, _ = artifact.split(bytes)
-  if split == nil then return nil end
-  if not split.host then
-    return artifact.system_of(split.head, core.target_id, core.configuration_id)
-  end
-  local host, _ = artifact.host_parts(bytes)
-  local kept = if host ~= nil then host.kept else nil end
-  if kept == nil then return nil end
-  return artifact.system_of(kept, core.target_id, core.configuration_id)
-end
-
-local function same_file(a: string, b: string): boolean
-  local sa, _ = Fs.stat(a)
-  local sb, _ = Fs.stat(b)
-  return sa ~= nil and sb ~= nil and sa.dev == sb.dev and sa.ino == sb.ino
+  return artifact.system_of(bytes, core.target_id, core.configuration_id)
 end
 
 --- The bill of materials ([`cmd.cosmic.bom`]'s `report`) of the database
 --- `bytes` carries, read from a copy in a directory of its own.
-local function bill(bytes: string, command: string, out: string?, started: integer): integer
+local function bill(bytes: string, component: string, command: string, out: string?, started: integer): integer
   local split, trouble = artifact.split(bytes)
   if split == nil then
     log:complain("pack: " .. trouble)
@@ -237,7 +223,7 @@ local function bill(bytes: string, command: string, out: string?, started: integ
   for _, row in ipairs(rows or {}) do
     version = row:text(1)
   end
-  return bom_verb.report(binary, command, out, version, "pack", started)
+  return bom_verb.report(binary, command, out, version, component, "pack", started)
 end
 
 --- The datasets `--refresh` names ("all", or a comma list), and the files
@@ -358,7 +344,10 @@ local function run(argv: {string}): integer
     if read == nil then return fail(read_trouble) end
     bytes = read
   end
-  if bom_command ~= nil then return bill(bytes, bom_command, out, started) end
+  if bom_command ~= nil then
+    local component = if path == "-" then "program" else (path:match("([^/]+)$") or path) end
+    return bill(bytes, component, bom_command, out, started)
+  end
   if out == nil then
     local lines, trouble = pack.describe(bytes)
     if lines == nil then return fail(path .. ": " .. trouble) end
@@ -368,7 +357,7 @@ local function run(argv: {string}): integer
     local _, _ = logger.summary("pack", plural.count(#lines, "part") .. " of " .. path .. ", " .. clock.took(started))
     return 0
   end
-  if out ~= "-" and path ~= "-" and same_file(path, out) then
+  if out ~= "-" and path ~= "-" and refresh.same_file(path, out) then
     return fail(out .. " is the file it reads, which is never written")
   end
   local said: mut {string} = {}
@@ -402,7 +391,12 @@ local function run(argv: {string}): integer
   if rebase then
     local split, split_trouble = artifact.split(bytes)
     if split == nil then return fail(path .. ": " .. split_trouble) end
-    local prefix, _ = embed.portable.prefix()
+    local found, found_trouble = embed.portable.prefix()
+    local prefix, _ = embed.portable_prefix(found, found_trouble)
+    if found ~= nil and prefix == nil then
+      return fail("this cosmic was booted for its host alone, so it has no other core to carry; " ..
+          "bin/zig build boot -Dboot-cores=all carries every core")
+    end
     if prefix ~= nil then
       local program, program_trouble = artifact.program(prefix, split.database)
       if program == nil then return fail(program_trouble) end

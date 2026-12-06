@@ -13,6 +13,7 @@ local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local artifact = require("build.artifact")
 local invoke = require("cmd.cosmic.invoke")
+local layout = require("cosmic.internal.artifact_layout")
 local pack = require("cmd.cosmic.pack")
 
 --- The worker reads its own prefix and database; the host program it writes runs.
@@ -30,8 +31,8 @@ local records = table.concat({
 
 local x86 = string.rep("ELF-x86 core ", 3000)
 local arm = string.rep("ELF-arm core ", 2000)
-local mac = string.rep("MACHO core ", 1000)
-local cores: {string:string} = { x86 = x86, arm = arm, mac = mac }
+local mac_core = string.rep("MACHO core ", 1000)
+local cores: {string:string} = { x86 = x86, arm = arm, mac = mac_core }
 
 local function compress(core: string): string?, string
   local frame, why = Compress.encode("zstd", core, { level = artifact.zstd_level() })
@@ -82,7 +83,7 @@ end
 local function test_arch_picks_the_core_that_runs()
   local portable = portable_program()
   local host = assert(pack.repack(portable, {}, { "launcher" }, "linux-aarch64", "macos-arm64"))
-  assert(host.bytes:sub(1, #mac) == mac)
+  assert(host.bytes:sub(1, #mac_core) == mac_core)
   assert(assert(pack.repack(host.bytes, { "launcher" }, {}, nil)).bytes == portable)
 end
 
@@ -116,7 +117,11 @@ local function test_what_it_cannot_do_is_refused_by_name()
   assert(none == nil and why:find("no core", 1, true) ~= nil, why)
   local linux = assert(pack.repack(portable, {}, { "macos-arm64" }, "linux-x86_64"))
   none, why = pack.repack(linux.bytes, { "macos-arm64" }, {}, "linux-x86_64")
-  assert(none == nil and why:find("carries no core for macos-arm64", 1, true) ~= nil, why)
+  assert(none == nil and why:find("--with takes launcher alone", 1, true) ~= nil, why)
+  none, why = pack.repack(portable, { "launcher" }, { "launcher" }, "linux-x86_64")
+  assert(none == nil and why:find("both in --with and --without", 1, true) ~= nil, why)
+  none, why = pack.repack(portable, {}, { "macos-arm64" }, "linux-x86_64", "linux-aarch64")
+  assert(none == nil and why:find("keeps its launcher", 1, true) ~= nil, why)
   -- A host program that keeps nothing has no launcher to add back.
   local split = assert(artifact.split(portable))
   local bare = assert(artifact.host_program(assert(artifact.core_of(split.head, "linux-x86_64", decode)), split.database))
@@ -168,4 +173,37 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   assert(shown.code == 0 and shown.stdout:find("launcher       kept", 1, true) ~= nil, shown.stdout .. shown.stderr)
   local refused = invoke.run({ "pack", tmp .. "/h", "--bom", "list", "--without", "launcher" }, { cwd = tmp })
   assert(refused.code == 2, refused.stderr)
+end
+
+--- A host program keeps running its own core unless --arch names another,
+--- and is copied as it is where nothing changes.
+local function test_a_host_program_keeps_its_own_core()
+  local portable = portable_program()
+  local mac = assert(pack.repack(portable, {}, { "launcher" }, "linux-x86_64", "macos-arm64")).bytes
+  local fewer = assert(pack.repack(mac, {}, { "linux-aarch64" }, "linux-x86_64"))
+  assert(fewer.bytes:sub(1, #mac) ~= mac and fewer.bytes:sub(1, #mac_core) == mac_core, "not the macOS core")
+  assert(states(fewer.bytes) == "launcher kept, linux-x86_64 kept, linux-aarch64 placeholder, macos-arm64 runs",
+    states(fewer.bytes))
+  local same = assert(pack.repack(mac, {}, { "launcher" }, "linux-x86_64"))
+  assert(same.bytes == mac, same.said)
+  local moved = assert(pack.repack(mac, {}, {}, "linux-x86_64", "linux-aarch64"))
+  assert(moved.bytes:sub(1, #arm) == arm)
+  assert(assert(pack.repack(moved.bytes, { "launcher" }, {}, nil)).bytes == portable)
+end
+
+--- A kept range changed after it was written, under a digest written anew
+--- for the whole kept prefix, is still refused: each range is checked
+--- against its own entry before it is copied.
+local function test_a_kept_range_is_checked_against_its_entry()
+  local portable = portable_program()
+  local host = assert(pack.repack(portable, {}, { "launcher" }, "linux-x86_64")).bytes
+  local parts = assert(artifact.host_parts(host))
+  local kept = assert(parts.kept)
+  local at = assert(kept:find("STUB-arm", 1, true))
+  local forged = kept:sub(1, at - 1) .. "X" .. kept:sub(at + 1)
+  local rewritten = assert(layout.host_program(parts.core, parts.database, forged, Hash.sha256(forged)))
+  local none, why = artifact.portable_of(rewritten, compress)
+  assert(none == nil and why:find("does not match its digest", 1, true) ~= nil, why)
+  local no_prefix, prefix_why = artifact.kept_prefix(rewritten, compress)
+  assert(no_prefix == nil and prefix_why:find("digest", 1, true) ~= nil, prefix_why)
 end

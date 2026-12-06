@@ -17,16 +17,18 @@ local log = logger.log
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
-  report: function(binary: build_schema.Build, command: string, out: string?, version: string, name: string,
+  report: function(binary: build_schema.Build, command: string, out: string?, version: string, component: string,
+    name: string,
     started: integer): integer
 end
 
 --- Prints (or, for `cyclonedx` with a path at `out`, writes) the bill of
 --- materials the database `binary` holds: `command` is `list`, `licenses`
 --- or `cyclonedx`, and `version` the binary's (its `boot_hash`), which a
---- CycloneDX document names. `name` heads its complaints and summary ("bom", or
+--- CycloneDX document names, with `component`, the binary's name. `name` heads its complaints and summary ("bom", or
 --- "pack" for [`cmd.cosmic.pack`]'s `--bom`), and `started` times it.
-function verb.report(binary: build_schema.Build, command: string, out: string?, version: string, name: string,
+function verb.report(binary: build_schema.Build, command: string, out: string?, version: string, component: string,
+                     name: string,
                      started: integer): integer
   local function passed(detail: string): integer
     local _, _ = logger.summary(name, detail .. ", " .. clock.took(started))
@@ -47,7 +49,7 @@ function verb.report(binary: build_schema.Build, command: string, out: string?, 
     return passed(plural.count(#rows, "component"))
   end
   if command == "cyclonedx" then
-    local document, encode_trouble = bom.cyclonedx(rows, "cosmic", version)
+    local document, encode_trouble = bom.cyclonedx(rows, component, version)
     if document == nil then
       log:complain(name .. ": " .. encode_trouble)
       return 1
@@ -119,7 +121,7 @@ local function run(argv: {string}): integer
         "run bin/zig build boot to build the tool again (" .. tostring(hold_trouble) .. ")")
     return 1
   end
-  return verb.report(binary, command, parsed.values["-o"], Store.meta("boot_hash") or "", "bom", started)
+  return verb.report(binary, command, parsed.values["-o"], Store.meta("boot_hash") or "", "cosmic", "bom", started)
 end
 
 --- The `bom` verb as [`cmd/cosmic/verb_list.tl`] lists it. The rows are the

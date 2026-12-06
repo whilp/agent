@@ -1,4 +1,4 @@
---- `cosmic pack [file|-] [-o <out>] [--with parts] [--without parts]
+--- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts]
 --- [--arch system]`: shows what a cosmic binary carries, or writes a
 --- copy that carries other parts. The file is this cosmic by default, or
 --- any program `cosmic build` wrote; `-` reads it from standard input,
@@ -32,8 +32,10 @@
 ---   program is the same (each core decodes to the same digest), and pack
 ---   says that the bytes differ.
 --- - `--without <system>` leaves out that system's core: a placeholder
----   stands in its place, so the program no longer runs there. The parts
----   in `--with` and `--without` are lists split by commas.
+---   stands in its place, so the program no longer runs there, and no later
+---   `pack` brings it back. `--without` takes a list split by commas.
+--- - `--arch <system>` names the core a host program runs: by default the
+---   file's own for a host program, and this system's for a portable one.
 --- - A host program made with no kept parts (`cosmic build --host`) has no
 ---   launcher to add back.
 ---
@@ -61,7 +63,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "show or change a binary's launcher and cores",
-  usage = "[file|-] [-o <out>] [--with|--without parts]",
+  usage = "[file|-] [-o <out>] [--with launcher] [--without parts]",
   examples = {
     { line = "", about = "the parts this cosmic carries" },
     { line = "app -o app.host --without launcher", about = "a host program that keeps the rest" },
@@ -70,9 +72,10 @@ local command: Flags.Command = {
   },
   spec = {
     ["-o"] = { value = "path", about = "write the new binary here (- for standard output)", dash = "output" },
-    ["--with"] = { value = "parts", about = "add these parts: launcher, or a system's core" },
+    ["--with"] = { value = "launcher", about = "add the launcher back to a host program pack wrote" },
     ["--without"] = { value = "parts", about = "leave out these parts: launcher, or a system's core" },
-    ["--arch"] = { value = "system", about = "with --without launcher: the system whose core runs (default: this one)" },
+    ["--arch"] = { value = "system", about = "for a host program: the system whose core runs (default: the file's own, " ..
+        "or this one's for a portable file)" },
     ["--rebase"] = { about = "carry this cosmic's launcher and cores, with the file's program" },
     ["--bom"] = { value = "list|licenses|cyclonedx", about = "show the third-party components the file carries" },
     ["--refresh"] = { value = "datasets", about = "replace data with newer releases: all, or cacert, onecrl, tzdata" },
