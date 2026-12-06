@@ -55,6 +55,13 @@ local record Herdr
     context?: integer
     --- The session length to aim for, in tokens (the CONTEXT_TARGET setting).
     target?: integer
+    --- What runs the chat where it is not cosmic's own model loop: "claude" for Claude Code ([`cmd.cosmic.agent.claude`]).
+    agent?: string
+    --- What waits for the person: a permission request, as {n, tool, summary, code = {lang, text}, choices = {{label,
+    --- call}}}; the mod sends a choice's call to the chat.
+    ask?: Json.Value
+    --- The tool, the first word of a command line that starts a chat: where given, /claude starts Claude Code with it.
+    program?: string
   end
 
   --- What tells herdr-core what the chat does and how to start it again: the reports themselves ([`Herdr.direct`]),
@@ -102,10 +109,12 @@ local record Herdr
 
   --- One of the line's functions, as the mod offers it: what to type, what the mod does with it (new: start a chat,
   --- go: show another, stop: interrupt the turn, send: give the line to the chat) and what it does, for a person.
+  --- A new chat starts with `argv` where given, else with the layout's.
   record Function
     call: string
     act: string
     about: string
+    argv?: {string}
   end
 
   --- What [`Herdr.open`] reads and writes through.
@@ -440,6 +449,53 @@ local function group_runs(entries: {Json.Value}, ended: {string: integer}): {Jso
   return out
 end
 
+--- `text` with `mark` before each line: Edit's old and new strings as a diff.
+local function marked(mark: string, text: string): string
+  local out: mut {string} = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    out[#out + 1] = mark .. line
+  end
+  return table.concat(out, "\n")
+end
+
+--- How the mod shows a call of tool `name` with `input`: its one line, the language of its code, and its code.
+--- Cosmic's run (`code`) is Lua; Claude Code's tools (Bash, Read, Edit, Write, Grep, Glob, WebFetch, WebSearch, Task)
+--- show what they act on; any other tool, its input as JSON.
+---
+---     local summary, lang, code = Herdr.tool("Bash", { command = "make test", description = "Run the tests" })
+---     assert(summary == "Run the tests" and lang == "sh" and code == "make test")
+function Herdr.tool(name: string, input: {string: Json.Value}): string, string, string
+  local function field(key: string): string
+    return Json.string_of(input[key]) or ""
+  end
+  local code = Json.string_of(input["code"])
+  if code ~= nil then return first_line(code) or name, "lua", code end
+  local path = field("file_path")
+  if name == "Bash" then
+    local command = field("command")
+    local about = field("description")
+    return (if about ~= "" then about else first_line(command) or name end), "sh", command
+  elseif name == "Read" then
+    return "Read " .. path, "text", path
+  elseif name == "Edit" then
+    return "Edit " .. path, "diff", marked("-", field("old_string")) .. "\n" .. marked("+", field("new_string"))
+  elseif name == "Write" then
+    return "Write " .. path, "text", field("content")
+  elseif name == "Grep" or name == "Glob" then
+    local where = field("path")
+    return name .. " " .. field("pattern"), "text", field("pattern") .. (if where ~= "" then " in " .. where else "" end)
+  elseif name == "WebFetch" then
+    return "Fetch " .. field("url"), "text", field("url") .. "\n" .. field("prompt")
+  elseif name == "WebSearch" then
+    return "Search " .. field("query"), "text", field("query")
+  elseif name == "Task" or name == "Agent" then
+    local about = field("description")
+    return (if about ~= "" then about else name end), "markdown", field("prompt")
+  end
+  local text, _ = Json.encode(input)
+  return name, "json", text or ""
+end
+
 --- The entries the mod draws of the newest MOST_MESSAGES of `messages`, in order, and whether older ones were left
 --- out: {kind = "you", parts, at}, {kind = "said", parts} (parts as [`Herdr.parts`] makes them, each text cut at
 --- MOST_TEXT), {kind = "run", status (running, failed or ran), summary, code = {lang, text}, output, at, took} (a
@@ -493,11 +549,11 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}, b
           out[#out + 1] = { kind = "picture", id = id }
         elseif kind == "tool_use" then
           local input = Json.object_of(block["input"]) or {}
-          local code = Json.string_of(input["code"]) or Json.string_of(input["command"]) or ""
           local name = Json.string_of(block["name"]) or "run"
+          local summary, lang, code = Herdr.tool(name, input)
           local shown = cut(code, Herdr.MOST_TEXT):gsub("\n+$", "")
           local call: mut {string: Json.Value} = { kind = "run", id = id, status = "running",
-            summary = first_line(code) or name, code = { lang = "lua", text = shown } }
+            summary = summary, code = { lang = lang, text = shown } }
           if at > 0 then call["at"] = at end
           out[#out + 1] = call
           local use = Json.string_of(block["id"])
@@ -551,6 +607,12 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   for _, f in ipairs(Herdr.FUNCTIONS) do
     functions[#functions + 1] = { call = f.call, act = f.act, about = f.about }
   end
+  local program = v.program
+  if program ~= nil then
+    functions[#functions + 1] = { call = "/claude", act = "new",
+      about = "start a Claude Code chat; the rest of the line is its first prompt",
+      argv = Json.array({ program, "agent", "claude" }) }
+  end
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
   if perf ~= nil then out["perf"] = perf end
@@ -558,6 +620,9 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   if model ~= nil then out["model"] = model end
   if effort ~= nil and effort ~= "" then out["effort"] = effort end
   if why ~= nil then out["error"] = why end
+  local agent, ask = v.agent, v.ask
+  if agent ~= nil then out["agent"] = agent end
+  if ask ~= nil then out["ask"] = ask end
   local context, target = v.context, v.target
   if session ~= nil then out["session"] = session end
   if context ~= nil and context > 0 and target ~= nil and target > 0 then
@@ -784,9 +849,9 @@ end
 
 --- Installs `files` (paths under `home`) as cosmic's own: a file is written where it is not there, or where it holds
 --- what an earlier install wrote (its digest is in `<home>/mods/cosmic/.installed`); a file the person changed is
---- left. `read` and `write` reach the files; `entry` is the + menu's cosmic entry, added to programs.json where it
---- has none. Returns the paths written and left.
-function Herdr.install(home: string, files: {Herdr.File}, entry: {string: Json.Value},
+--- left. `read` and `write` reach the files; `entries` are the + menu's entries by key ([`Herdr.programs`]), each
+--- added to programs.json where it has none. Returns the paths written and left.
+function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {string: Json.Value}},
                        read: function(path: string): string?, write: function(path: string, data: string): boolean):
     Herdr.Installed
   local done: Herdr.Installed = { written = {}, left = {} }
@@ -820,7 +885,11 @@ function Herdr.install(home: string, files: {Herdr.File}, entry: {string: Json.V
     Json.object_of((Json.decode(programs_text))) end
   if programs ~= nil then
     local listed = Json.object_of(programs["programs"])
-    if listed == nil or listed["cosmic"] == nil then
+    local missing = false
+    for key, _ in pairs(entries) do
+      if listed == nil or listed[key] == nil then missing = true end
+    end
+    if missing then
       local all: mut {string: Json.Value} = {}
       for k, v in pairs(programs) do
         all[k] = v
@@ -829,7 +898,9 @@ function Herdr.install(home: string, files: {Herdr.File}, entry: {string: Json.V
       for k, v in pairs(listed or {}) do
         copy[k] = v
       end
-      copy["cosmic"] = entry
+      for key, entry in pairs(entries) do
+        if copy[key] == nil then copy[key] = entry end
+      end
       all["programs"] = copy
       local text, _ = Json.encode(all)
       if text ~= nil and write(programs_path, text) then
@@ -897,6 +968,12 @@ end
 function Herdr.entry(program: string): {string: Json.Value}
   return { name = "Cosmic", icon = "mods/cosmic/icon.svg", tint = false, tile = "#0d1117", color = "#ffffff",
     run = Json.array({ program, "agent", "chat", "--new" }) }
+end
+
+--- The + menu's entries cosmic adds to programs.json, by key: Cosmic ([`Herdr.entry`]), and herdr's own Claude Code
+--- entry (key "claude") started through cosmic, so the mod draws it ([`cmd.cosmic.agent.claude`]).
+function Herdr.programs(program: string): {string: {string: Json.Value}}
+  return { cosmic = Herdr.entry(program), claude = { run = Json.array({ program, "agent", "claude" }) } }
 end
 
 return Herdr

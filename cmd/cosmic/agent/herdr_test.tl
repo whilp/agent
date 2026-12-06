@@ -223,13 +223,16 @@ local function test_install_writes_its_own_files_and_leaves_the_persons()
     disk[path] = text
     return true
   end
-  local entry = Herdr.entry("cosmic")
+  local entry = Herdr.programs("cosmic")
   local files: {Herdr.File} = { { path = "mods/cosmic/main.js", text = "one" }, { path = "layouts/cosmic.json", text = "{}" } }
   local done = Herdr.install("/h", files, entry, read, write)
   assert(#done.written == 3 and #done.left == 0)
   local programs = Json.object_of((Json.decode(disk["/h/programs.json"]!))) or {}
   local listed = Json.object_of(programs["programs"]) or {}
   assert(listed["pi"] ~= nil and listed["cosmic"] ~= nil)
+  -- herdr's own Claude Code entry starts it through cosmic.
+  local claude = Json.object_of(listed["claude"]) or {}
+  assert(Json.string_of((Json.array_of(claude["run"]) or {})[3]) == "claude")
   -- A new version replaces what cosmic wrote; a file the person edited is theirs.
   disk["/h/layouts/cosmic.json"] = "{\"mine\":true}"
   local again = Herdr.install("/h", { { path = "mods/cosmic/main.js", text = "two" },
