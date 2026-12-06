@@ -10,11 +10,12 @@ part, and the examples show one of each.
 
 The kit depends on this contract and nothing below it. The mod reads no
 file of cosmic's but the views and live files named here, runs no cosmic
-command but the two named here, and keeps no logic of its own about a
-conversation: what a chat is, how it is cut into entries, what its title
-or state is, and which functions the line offers are all cosmic's. The
-mod also uses herdr's own API (`agents()`, `spaces()`, `hc send`, and the
-rest), which is herdr's contract, not cosmic's.
+command but the four named here (`wait`, `attach`, `folder`, `shell`),
+and keeps no logic of its own about a conversation: what a chat is, how
+it is cut into entries, what its title or state is, and which functions
+the line offers are all cosmic's. The mod also uses herdr's own API
+(`agents()`, `spaces()`, `hc send`, and the rest), which is herdr's
+contract, not cosmic's.
 
 This page enforces itself. Its schema and examples are files of one
 doctest. The code at the end holds each example to its part, then
