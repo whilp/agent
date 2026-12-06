@@ -16,6 +16,22 @@ end
 local VERSION <const> = "2026-10-21"
 local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12"
 
+--- Whether `model` is a Claude older than 4.6 (claude-haiku-4-5, claude-3-5-sonnet), which takes neither adaptive
+--- thinking nor effort nor compaction: the API refuses those (HTTP 400).
+local function before_adaptive(model: string): boolean
+  local major, minor = model:match("^claude%-%a+%-(%d+)%-(%d+)")
+  if major == nil then major, minor = model:match("^claude%-(%d+)%-(%d+)") end
+  if major == nil then
+    major = model:match("^claude%-%a+%-(%d+)$") or model:match("^claude%-(%d+)%-")
+    minor = "0"
+  end
+  if major == nil then return false end
+  local m, n = math.tointeger(tonumber(major)) or 0, math.tointeger(tonumber(minor)) or 0
+  -- A date suffix (claude-3-5-sonnet-20241022) reads as no minor here, which the 3 already settles.
+  if n > 99 then n = 0 end
+  return m < 4 or (m == 4 and n < 6)
+end
+
 local function body(input: Provider.Input): {string: Json.Value}
   local out: mut {string: Json.Value} = {
     model = input.model,
@@ -33,6 +49,9 @@ local function body(input: Provider.Input): {string: Json.Value}
     -- compaction block), and later requests are read from there on.
     context_management = { edits = Json.array({ { type = "compact_20260112" } }) },
   }
+  if before_adaptive(input.model) then
+    out["thinking"], out["output_config"], out["context_management"] = nil, nil, nil
+  end
   -- The system prompt has a cache mark of its own, as the tools have:
   -- both are read by each session whose project has the same
   -- instructions, whatever its directory and messages. The working
