@@ -56,6 +56,15 @@ local function test_a_turn_waiting_on_the_model_says_so_and_prompts_typed_meanwh
   assert(viewed("idle", { asked }, { 40 })["doing"] == nil)
 end
 
+local function test_a_waiting_prompt_never_seals_the_turn_still_running()
+  local going: {Json.Value} = { { role = "user", content = "go" },
+    { role = "assistant", content = { { type = "text", text = string.rep("x", 60000) },
+      { type = "tool_use", id = "a", name = "run", input = { code = string.rep("y", 60000) } },
+      { type = "tool_use", id = "b", name = "run", input = { code = string.rep("z", 60000) } } } },
+    { role = "user", content = "also", waiting = true } }
+  assert(ChatView.next_page({ terminal = "t1", cwd = "/", state = "working", messages = going }, 0) == nil)
+end
+
 local function test_a_chats_shell_is_found_by_its_label_live_only()
   assert(HerdrView.shell_label("box/t3") == "cosmic.shell=box/t3")
   assert(HerdrView.live_address('{"terminals":[{"address":"t2","state":"finished"},{"address":"t5","state":"live"}]}') == "t5")
