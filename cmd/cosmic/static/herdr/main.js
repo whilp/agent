@@ -753,11 +753,13 @@ export default class Cosmic extends View {
       }));
     children.push(div().h(0));
     if (this.end) {
-      // Again a moment later: a markdown row can take its height a frame after it is first drawn.
+      // Again a moment later, twice: a markdown row, or the line's box under an ask, can take its height frames later.
       this.end = false;
       const mark = children.length - 1;
       this.scroll.scroll_to_item(mark);
-      cx.spawn(async (cx) => { await cx.sleep(120); this.scroll.scroll_to_item(mark); cx.notify(); });
+      cx.spawn(async (cx) => {
+        for (const wait of [120, 280]) { await cx.sleep(wait); this.scroll.scroll_to_item(mark); cx.notify(); }
+      });
     }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
@@ -768,12 +770,13 @@ export default class Cosmic extends View {
   // its end. The last child is an empty mark, so revealing it shows the end of a row taller than the log.
   follow_tail(terminal, v, live) {
     const was = this.shown;
-    const seen = { terminal, updated: v.updated, live: live?.seq ?? 0 };
+    const seen = { terminal, updated: v.updated, live: live?.seq ?? 0, ask: v.ask?.n ?? 0 };
     this.shown = seen;
     if (was.terminal === seen.terminal && was.updated === seen.updated && was.live === seen.live) return;
     const o = this.scroll.offset();
     const at_end = o.y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
-    if (was.terminal !== terminal || at_end) this.end = true;
+    // An ask grows the line's box, so the log shrinks under it: show the end, the run it asks about.
+    if (was.terminal !== terminal || at_end || (seen.ask && seen.ask !== was.ask)) this.end = true;
   }
 
   // A turn's last line, with Copy for its replies: always its height, drawn only while the turn is hovered.
