@@ -294,8 +294,8 @@ local function herdr_tick(r: Run, got: Flags.Parsed, argv: {string}, here: strin
     token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = program, cwd = here }))
   local answer = Herdr.answering(Herdr.serving({ terminal = terminal, program = program, model = got.values["--model"],
     run = Herdr.hc, full = got.set["--commands"] == true }), function(id: string, text: string)
-    local _, _ = Fs.write(Herdr.answer_path(data, terminal, id), text, 0x180)
-  end)
+      local _, _ = Fs.write(Herdr.answer_path(data, terminal, id), text, 0x180)
+    end)
   return function(): string
     -- A read of each file each turn (20 ms), which finds nothing unless the session added a line.
     local asked = calls()

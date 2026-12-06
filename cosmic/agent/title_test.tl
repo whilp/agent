@@ -52,7 +52,9 @@ local function session(namer?: Agent.Namer, send?: Agent.Send): Agent.Session
   -- The session's own provider is one that must never be asked.
   local own: Provider = {
     name = "own", base_url = "https://own.test", path = "/x", betas = "", warms = false, diagnoses = false,
-    reports_cost = false, takes_audio = false, headers = function(h: {string: string}): {string: string} return h end,
+    reports_cost = false, takes_audio = false, headers = function(h: {string: string}): {string: string}
+      return h
+    end,
     body = function(_: Provider.Input): {string: Json.Value}
       error("the session's provider named a session")
     end,

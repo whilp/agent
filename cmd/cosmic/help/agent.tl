@@ -325,7 +325,7 @@ local command: Flags.Command = {
         ["--commands"] = commands } },
     worker = { about = "the process that runs the snippets; the agent starts it", spec = { ["--modules"] = modules } },
     herdr = { about = "put cosmic's mod, layout and + menu entry in herdr-app's home (chat in a herdr terminal does at its start); " ..
-      "wait prints the views that changed, for the mod on another machine",
+        "wait prints the views that changed, for the mod on another machine",
       usage = "[wait [--since ms] [--timeout s]]",
       spec = { ["--since"] = { value = "ms", about = "wait: name the views changed at or after this time (the last wait's now)" },
         ["--timeout"] = { value = "s", about = "wait: return after this many seconds with nothing changed (default 50)" } } },

@@ -8,7 +8,7 @@ local record Schema
   TEXT_OF: string
 end
 
---- What version 2 adds to version 1: the values a snippet keeps ([`cosmic.agent.sessions.keep`]).
+--- What version 2 adds to version 1: the values a snippet keeps (the former Host.store).
 local KEPT <const> = [[
 CREATE TABLE kept (session INTEGER NOT NULL REFERENCES sessions (id), key TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY (session, key));

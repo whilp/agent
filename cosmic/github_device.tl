@@ -158,7 +158,9 @@ function GithubDevice.poll(client_id: string, device_code: string, opts: GithubD
   if err == "slow_down" then return { interval = Json.integer_of(got["interval"]) } end
   if err == "expired_token" then return refuse("the code expired: start again") end
   if err == "access_denied" then return refuse("the sign-in was cancelled") end
-  if err == "device_flow_disabled" then return refuse("the App has no device flow: enable it in its settings") end
+  if err == "device_flow_disabled" then
+    return refuse("the App has no device flow: enable it in its settings")
+  end
   return refuse("the token reply: " .. err)
 end
 
@@ -185,7 +187,9 @@ function GithubDevice.login(token: string, opts: GithubDevice.Options): (string)
     if at ~= nil and to ~= nil then text = text:sub(1, at - 1) .. "<token>" .. text:sub(to + 1) end
     return refuse("GET /user: " .. text)
   end
-  if response.status ~= 200 then return refuse("GET /user: status " .. tostring(response.status)) end
+  if response.status ~= 200 then
+    return refuse("GET /user: status " .. tostring(response.status))
+  end
   local object = Json.decode_object(response.body)
   local login = if object ~= nil then Json.string_of(object["login"]) else nil end
   if login == nil then return refuse("GET /user: the reply has no login") end
@@ -206,10 +210,14 @@ local function api(method: string, path: string, token: string, opts: GithubDevi
     if at ~= nil and to ~= nil then text = text:sub(1, at - 1) .. "<token>" .. text:sub(to + 1) end
     return refuse(method .. " " .. path .. ": " .. text)
   end
-  if response.status ~= (want or 200) then return refuse(method .. " " .. path .. ": status " .. tostring(response.status)) end
+  if response.status ~= (want or 200) then
+    return refuse(method .. " " .. path .. ": status " .. tostring(response.status))
+  end
   if response.status == 204 then return {} end
   local object = Json.decode_object(response.body)
-  if object == nil then return refuse(method .. " " .. path .. ": the reply is not a JSON object") end
+  if object == nil then
+    return refuse(method .. " " .. path .. ": the reply is not a JSON object")
+  end
   return object
 end
 
@@ -266,7 +274,7 @@ function GithubDevice.reach(token: string, owner: string, name: string, install:
     opts, 204)
   if added ~= nil then return { state = "added", installation = found } end
   local settings = if owner_type == "Organization" then
-      "https://github.com/organizations/" .. owner .. "/settings/installations/" .. tostring(found)
+    "https://github.com/organizations/" .. owner .. "/settings/installations/" .. tostring(found)
     else "https://github.com/settings/installations/" .. tostring(found) end
   return { state = "account", installation = found, fix = settings }
 end
@@ -282,7 +290,9 @@ function GithubDevice.encode(token: GithubDevice.Token): string
   local object: mut {string: Json.Value} = { token = token.token }
   if token.refresh ~= nil then object["refresh"] = token.refresh end
   if token.expires_at ~= nil then object["expires_at"] = token.expires_at end
-  if token.refresh_expires_at ~= nil then object["refresh_expires_at"] = token.refresh_expires_at end
+  if token.refresh_expires_at ~= nil then
+    object["refresh_expires_at"] = token.refresh_expires_at
+  end
   return assert(Json.encode(object))
 end
 

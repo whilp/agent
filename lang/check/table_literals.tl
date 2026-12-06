@@ -769,7 +769,7 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
       if is_class then "add " .. listed(missing, "and") .. " to the literal: a class literal names every field, a field " ..
           "not yet known as its empty value (`fd = -1`) and a `?` field as `" .. example.name .. " = nil`" else
         "add " .. listed(missing, "and") .. " to the literal" .. (if optional_field ~= nil then " (`" .. optional_field.name ..
-          " = nil` for a value that may be nil)" else "" end) .. ", or declare " ..
+            " = nil` for a value that may be nil)" else "" end) .. ", or declare " ..
           (if #missing == 1 then "the field" else "them" end) .. " `" .. example.name .. "?: " .. plain .. "`" ..
           (if optional_field ~= nil then ": `" .. optional_field.name .. ": " .. plain .. "?` is a field that must be " ..
               "written, though it may hold nil; `" .. optional_field.name .. "?: " .. plain .. "` is a field that may be left out"

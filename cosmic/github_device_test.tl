@@ -16,7 +16,7 @@ local CLIENT <const> = "Iv23liExample"
 local function test_start_gives_the_codes()
   local sent: mut {Sent} = {}
   local opts = fake({ { status = 200, body = '{"device_code":"dc1","user_code":"WDJB-MJHT",' ..
-    '"verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}' } }, sent)
+      '"verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}' } }, sent)
   local code = assert(GithubDevice.start(CLIENT, opts))
   assert(code.device_code == "dc1" and code.user_code == "WDJB-MJHT" and code.interval == 5 and code.expires_in == 900)
   assert(sent[1]!.method == "POST" and sent[1]!.url == "https://github.com/login/device/code", sent[1]!.url)
@@ -30,7 +30,7 @@ local function test_poll_waits_slows_and_gets_a_token()
     { status = 200, body = '{"error":"authorization_pending"}' },
     { status = 200, body = '{"error":"slow_down","interval":10}' },
     { status = 200, body = '{"access_token":"ghu_abc","expires_in":28800,"refresh_token":"ghr_def",' ..
-      '"refresh_token_expires_in":15897600,"token_type":"bearer","scope":""}' },
+        '"refresh_token_expires_in":15897600,"token_type":"bearer","scope":""}' },
   }, sent)
   local first = assert(GithubDevice.poll(CLIENT, "dc1", opts, 1000))
   assert(first.token == nil and first.interval == nil)
@@ -95,7 +95,6 @@ local function test_login_names_the_user()
   local got, why = GithubDevice.login("ghu_abc", opts)
   assert(got == nil and tostring(why):find("401", 1, true) ~= nil and tostring(why):find("ghu_abc", 1, true) == nil)
 end
-
 
 local INSTALL <const> = "https://github.com/apps/a-cosmic-agent/installations/new"
 local REPO_REPLY <const> = '{"id":7,"owner":{"id":42,"login":"whilp","type":"User"}}'

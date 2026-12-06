@@ -136,7 +136,7 @@ local function test_a_prompt_of_a_picture_is_kept_with_it()
   local first = assert(Json.object_of(s.messages[1]))
   local blocks = assert(Json.array_of(first["content"]))
   assert(#blocks == 2 and (assert(Json.object_of(blocks[1])))["type"] == "text" and
-    (assert(Json.object_of(blocks[2])))["type"] == "image")
+      (assert(Json.object_of(blocks[2])))["type"] == "image")
   local blank, why = s:prompt("  ")
   assert(not blank and why == "the prompt is blank", why)
 end

@@ -74,7 +74,9 @@ function OpenrouterAuth.exchange(code: string, verifier: string, opts: Openroute
   if response.status ~= 200 then
     local err = if object ~= nil then Json.object_of(object["error"]) else nil end
     local said = if err ~= nil then Json.string_of(err["message"]) else nil end
-    if said == nil and object ~= nil then said = Json.string_of(object["error"]) or Json.string_of(object["message"]) end
+    if said == nil and object ~= nil then
+      said = Json.string_of(object["error"]) or Json.string_of(object["message"])
+    end
     return refuse("POST /api/v1/auth/keys: status " .. tostring(response.status) .. (if said ~= nil then ", " .. said else "" end))
   end
   local key = if object ~= nil then Json.string_of(object["key"]) else nil end

@@ -289,7 +289,9 @@ local function lean(message: Json.Value): Json.Value
   end
   if not found then return message end
   local copy: mut {string: Json.Value} = {}
-  for k, v in pairs(object) do copy[k] = v end
+  for k, v in pairs(object) do
+    copy[k] = v
+  end
   copy["content"] = Json.array(out)
   return copy
 end
@@ -316,7 +318,9 @@ function Show.object(e: Agent.Event): Json.Value?
         listed[#listed + 1] = { more = more }
       elseif made ~= nil then
         local edits: mut {Json.Value} = {}
-        for _, r in ipairs(made) do edits[#edits + 1] = { old = r.old, new = r.new } end
+        for _, r in ipairs(made) do
+          edits[#edits + 1] = { old = r.old, new = r.new }
+        end
         listed[#listed + 1] = { path = c.path, edits = Json.array(edits) }
       else
         listed[#listed + 1] = { path = c.path, lines = c.lines or 0 }

@@ -116,7 +116,9 @@ local function test_index_pack_keeps_a_pack_that_reads_back(tmp: string)
     local want, got = assert(repo:read(c.oid)), assert(copy:read(c.oid))
     assert(got.data == want.data, c.oid)
     local files = assert(repo:files(c.oid))
-    for path, e in pairs(files) do assert(copy:has(e.oid), path) end
+    for path, e in pairs(files) do
+      assert(copy:has(e.oid), path)
+    end
   end
   local name = other .. "/.git/objects/pack/pack-" .. Codec.hex(pack:sub(-20))
   assert(Fs.read(name .. ".pack") == pack)
