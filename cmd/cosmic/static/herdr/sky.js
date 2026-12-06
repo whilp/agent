@@ -90,7 +90,8 @@ function ellipse(b, x, y, rx, ry) {
 
 const alpha = (color, a) => color.slice(0, 7) + Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0");
 
-let kept = { key: null, layers: [] };
+// The last few skies built, by key: a crossfade draws two levels of one sky at once.
+const kept = new Map();
 
 // The sky's layers for a window of `w` by `h` px at `share`, in theme `t`: [path, color, group] triples; `group`
 // indexes TWINKLE. `layers.glow` holds the same stars again as [path, color] pairs by brightness, without the
@@ -99,7 +100,8 @@ export function sky(w, h, share, t, column, seed = 7) {
   const f = Math.round(Math.max(0, Math.min(1.2, share)) / STEP) * STEP;
   const [left, right] = column ?? [w / 2, w / 2];
   const key = `${seed}:${Math.round(w)}x${Math.round(h)}:${f}:${t.foreground}:${Math.round(left)}-${Math.round(right)}`;
-  if (kept.key === key) return kept.layers;
+  const had = kept.get(key);
+  if (had) return had;
   const layers = [];
   layers.glow = [];
   if (w > 0 && h > 0) {
@@ -131,7 +133,8 @@ export function sky(w, h, share, t, column, seed = 7) {
     });
     layers.glow = glow.flatMap((b, i) => lit[i] ? [[b.build(), alpha(t.foreground, 0.4 + 0.6 * (i + 1) / LEVELS)]] : []);
   }
-  kept = { key, layers };
+  kept.set(key, layers);
+  if (kept.size > 4) kept.delete(kept.keys().next().value);
   return layers;
 }
 
