@@ -80,6 +80,11 @@ The line takes prompts, cosmic's functions and herdr's commands:
   finds herdr's own commands too (`/layout.switch`). Up and Down pick,
   Tab fills the line, Enter runs, Esc clears.
 - `/go ` lists the open chats.
+- `/tabs` lists the tabs of the shown space, and `/spaces` the spaces,
+  in place of the chat; the line stays. Type to filter, Up and Down
+  pick, Enter opens (a space lists its tabs, a cosmic chat shows, another
+  tab is peeked at), Esc goes back. The breadcrumb's parts open the same
+  levels: cosmic the spaces, the space its tabs, the chat itself.
 - Ctrl+Shift+P (Cmd+Shift+P) puts `/` in the line: it is herdr's command
   palette. Ctrl+Shift+K (Cmd+Shift+K) puts `/go `: it is herdr's
   terminal picker.

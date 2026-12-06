@@ -15,7 +15,7 @@
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
-import { window as shown_window, agents, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
+import { window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings } from "herdr";
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
@@ -40,7 +40,8 @@ const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
 const MOST_ROWS = 8;
 // Before any chat, when no view says what the line offers: starting one is all it can do (Herdr.FUNCTIONS[1]).
-const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" }];
+const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" },
+  { call: "/tabs", act: "tabs", about: "list the tabs of this space" }, { call: "/spaces", act: "spaces", about: "list the spaces" }];
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -88,6 +89,8 @@ export default class Cosmic extends View {
     this.note = "";
     this.typed = "";
     this.pick = 0; // the row Enter and Tab take
+    this.mode = "chat"; // what the log shows: the chat, the tabs of the shown space ("tabs"), or the spaces
+    this.at = 0; // the list row Enter opens
     this.size = { w: 0, h: 0 };
     this.sky = Number(p.sky) || null; // a share to draw the sky at, in place of the chat's (to look at it)
     this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
@@ -317,13 +320,16 @@ export default class Cosmic extends View {
     if (terminal) cx.spawn(async () => hc(["interrupt", terminal]));
   }
 
+  // The line's functions: the chat's, and those it does not list yet (a chat on an older cosmic) from START.
   functions(view) {
-    return view?.functions ?? START;
+    const own = view?.functions ?? [];
+    return [...own, ...START.filter((f) => !own.some((o) => o.call === f.call))];
   }
 
   // What the line does with what was typed: a function's act where it names one, else it is the chat's.
   submit(cx) {
     const text = this.line.value();
+    if (this.mode !== "chat" && !text.startsWith("/")) return this.openRow(this.listRows()[this.at], cx);
     if (!text.trim()) return;
     // Enter on a row the line names only in part takes that row, as a click does.
     const rows = this.rows(this.views[this.target()] ?? null);
@@ -347,6 +353,8 @@ export default class Cosmic extends View {
         chats.find((a) => this.title(a).toLowerCase().includes(words));
       if (chosen) run("agent.focus", { terminal: chosen.address });
       else this.note = `no chat ${rest}`;
+    } else if (fn?.act === "tabs" || fn?.act === "spaces") {
+      this.show(fn.act, cx);
     } else if (fn?.act === "stop") {
       this.interrupt(cx);
     } else {
@@ -359,6 +367,59 @@ export default class Cosmic extends View {
     this.line.set_value(text);
     this.typed = text;
     this.pick = 0;
+    this.at = 0;
+  }
+
+  // Shows `mode`: "chat", "tabs" (of the shown space) or "spaces". The line stays, and in a list filters it.
+  show(mode, cx) {
+    this.mode = mode;
+    this.at = 0;
+    this.line.focus();
+    cx.notify();
+  }
+
+  // The list shown, filtered by what is typed (not a function): for "spaces", each space; for "tabs", each tab of
+  // the shown space, with the chat or program in it. A row says what opening it does.
+  listRows() {
+    const words = this.typed.startsWith("/") ? "" : this.typed.trim().toLowerCase();
+    const all = agents();
+    let rows = [];
+    if (this.mode === "spaces") {
+      rows = spaces().map((sp) => ({ key: sp.id, name: sp.name, status: sp.status, active: sp.active,
+        about: [sp.branch, `${sp.tabs.length} ${sp.tabs.length === 1 ? "tab" : "tabs"}`].filter(Boolean).join(" / "),
+        open: { space: sp.id } }));
+    } else if (this.mode === "tabs") {
+      const space = spaces().find((sp) => sp.active) ?? spaces()[0];
+      rows = (space?.tabs ?? []).map((tab) => {
+        const agent = all.find((a) => a.tab === tab.id && a.app === "cosmic") ?? all.find((a) => a.tab === tab.id);
+        const pane = panes().find((p) => p.tab === tab.id && p.terminal);
+        const cosmic = agent?.app === "cosmic";
+        return { key: tab.id, name: cosmic ? this.title(agent) : (tab.named ? tab.name : agent?.program?.name ?? pane?.title ?? tab.name),
+          status: tab.status, active: cosmic && agent.address === this.target(),
+          about: [cosmic ? "cosmic" : agent?.program?.name ?? pane?.program?.name, tab.panes > 1 ? `${tab.panes} panes` : ""]
+            .filter(Boolean).join(" / "),
+          open: { tab: tab.id, agent: cosmic ? agent.address : null, terminal: pane?.terminal ?? null } };
+      });
+    }
+    return words ? rows.filter((r) => r.name.toLowerCase().includes(words) || r.about.toLowerCase().includes(words)) : rows;
+  }
+
+  // A list row opened: a space shows its tabs; a tab with a cosmic chat shows the chat; another tab is peeked at.
+  openRow(row, cx) {
+    if (!row) return;
+    this.setLine("");
+    if (row.open.space) {
+      run("space.select", { id: row.open.space });
+      this.show("tabs", cx);
+    } else if (row.open.agent) {
+      run("agent.focus", { terminal: row.open.agent });
+      this.show("chat", cx);
+    } else if (row.open.terminal) {
+      run("terminal.peek", { terminal: row.open.terminal });
+    } else {
+      run("tab.select", { id: row.open.tab });
+    }
+    cx.notify();
   }
 
   // Runs herdr command `name`: its first argument is `rest`, or all of them where `rest` is a JSON object.
@@ -434,8 +495,14 @@ export default class Cosmic extends View {
         if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; cx.notify(); }
       })
       .on_key_down((e, cx) => {
+        const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
         if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
+        } else if (e.key === "escape" && list) {
+          if (this.typed) this.setLine("");
+          else this.mode = this.mode === "tabs" ? "chat" : "tabs";
+        } else if ((e.key === "down" || e.key === "up") && list && list.length > 0) {
+          this.at = (this.at + (e.key === "down" ? 1 : list.length - 1)) % list.length;
         } else if (e.key === "escape" && view?.state === "working") {
           this.interrupt(cx);
         } else if ((e.key === "down" || e.key === "up") && rows.length > 0) {
@@ -458,7 +525,7 @@ export default class Cosmic extends View {
       .when(!!this.meteor, (el) => el.child(this.shooting(t)))
       .child(v_flex().absolute().top(0).left(0).size_full()
         .child(div().relative().flex_1().min_h(0)
-          .child(view ? this.log(t, view, terminal, cx) : this.empty(t))
+          .child(this.mode !== "chat" ? this.list(t, cx) : view ? this.log(t, view, terminal, cx) : this.empty(t))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar.
           .child(this.edge(t, "top"))
           .child(this.edge(t, "bottom")))
@@ -680,10 +747,17 @@ export default class Cosmic extends View {
     const at = chats.findIndex((a) => a.address === terminal);
     const state = v ? ({ working: t.working, error: t.blocked, idle: t.dim }[v.state] ?? t.dim) : t.dim;
     const name = v?.title ?? "";
+    // The middle crumb: the space of the chat shown, or the space whose tabs are listed.
+    const space = this.mode === "chat" ? agents().find((a) => a.address === terminal)?.space_name ?? v?.place
+      : spaces().find((sp) => sp.active)?.name;
+    // Each crumb opens its level: cosmic the spaces, the place the tabs of this space, the chat itself.
+    const crumb = (id, text, mode, color) => div().id(id).truncate().cursor_pointer()
+      .text_color(this.mode === mode ? t.foreground : color).hover((s) => s.text_color(t.foreground))
+      .on_click((_e, cx) => this.show(mode, cx)).child(text);
     const crumbs = h_flex().gap(6).text_size(12).text_color(t.dim)
-      .child(div().child("cosmic"))
-      .when(!!v, (el) => el.child(div().child("/")).child(div().truncate().child(v.place ?? ""))
-        .child(div().child("/")).child(div().text_color(t.muted).truncate().child(name)))
+      .child(crumb("crumb-spaces", "cosmic", "spaces", t.dim))
+      .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-tabs", space, "tabs", t.dim)))
+      .when(!!v && this.mode === "chat", (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted)))
       .when(chats.length > 1, (el) => el.child(div().pl(6).child(`${at + 1} of ${chats.length}`)));
     const facts = h_flex().gap(8).text_size(12).text_color(t.muted)
       .child(div().child(v?.model ?? ""))
@@ -738,6 +812,33 @@ export default class Cosmic extends View {
       .child(div().min_w(64).font_family(MONO).child(row.call))
       .child(div().flex_1().text_color(t.muted).truncate().child(row.about ?? ""))
       .when(!!row.status, (el) => el.child(div().text_size(12).text_color(t[row.status] ?? t.dim).child(row.status)))));
+  }
+
+  // The spaces, or the tabs of the shown space, in the column: one row each, its status at the right.
+  list(t, cx) {
+    // The chats listed are named by their views: read those not read yet.
+    for (const a of agents()) {
+      if (a.app === "cosmic" && this.views[a.address] === undefined) {
+        this.views[a.address] = null;
+        cx.spawn(async (cx) => { await this.load(a.address); cx.notify(); });
+      }
+    }
+    const rows = this.listRows();
+    this.at = Math.min(this.at, Math.max(0, rows.length - 1));
+    const space = spaces().find((sp) => sp.active);
+    const heading = this.mode === "spaces" ? "Spaces" : `Tabs of ${space?.name ?? "this space"}`;
+    const color = (status) => ({ working: t.working, blocked: t.blocked, done: t.accent }[status] ?? t.dim);
+    return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(24).pt(SHADE).pb(SHADE)
+      .child(this.measure().gap(2)
+        .child(h_flex().pb(10).gap(6).text_size(12).text_color(t.dim).children(slashed([div().child(heading),
+          div().child(rows.length === 0 ? "none" : "type to filter, Enter opens, Esc goes back")])))
+        .children(rows.map((row, i) => h_flex().id(`list-${row.key}`).px(12).py(8).gap(12).rounded(8).items_center()
+          .when(i === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.openRow(row, cx))
+          .child(div().flex_1().min_w(0).truncate().text_size(16).text_color(row.active ? t.foreground : t.muted)
+            .child(row.name))
+          .child(div().text_size(12).text_color(t.dim).truncate().child(row.about))
+          .when(!!row.status, (el) => el.child(div().w(56).text_size(12).text_color(color(row.status)).child(row.status))))));
   }
 
   empty(t) {
