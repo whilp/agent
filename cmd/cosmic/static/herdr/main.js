@@ -18,7 +18,7 @@ import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { shared, window as shown_window, agents, spaces, panes, focused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles } from "herdr";
-import { sky, seedOf, TWINKLE, meteor, streak, TAIL, spelled, drift } from "./sky.js";
+import { sky, seedOf, TWINKLE, meteor, streak, TAIL, spelled, drift, scattered } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
@@ -87,7 +87,11 @@ const asked_words = (summary) => {
   return m ? [[m[1], false], [m[2], true]].filter(([w]) => w) : [[summary, false]];
 };
 const SKY_FLOOR = 0.05;
-const WORD_PITCH = 7; // px between the stars that spell cosmic in an empty chat
+const WORD_PITCH = 4; // px between the stars that spell cosmic (sampled from Plex Mono at 80 px every 4 px)
+const WORD_SKY = 320; // stars in the full sky the word comes out of
+const WORD_IN = 450; // ms the full sky takes to fade in
+const WORD_HOLD = 500; // ms it stays before all but the word fades
+const WORD_FADE = 1400; // ms the rest of the sky takes to fade out
 const WORD_DRIFT = 2400; // ms the word's stars take to drift out when the chat begins
 const FOOT_RESERVE = 110; // px the line and what is under it take at the window's foot
 // A chat that has nothing to show yet: no entries, no turn running, nothing failed or waiting.
@@ -1635,32 +1639,50 @@ export default class Cosmic extends View {
     return div().flex_1();
   }
 
-  // An empty chat's sky spells "cosmic" in stars, a little above the middle. When the chat begins, each star drifts
-  // out to a place in the sky beside the column and fades, natively (transition), and the word is gone.
+  // An empty chat's sky spells "cosmic" in stars, in Plex Mono, in three steps (Will): a full sky fades in, quickly;
+  // all of it but "cosmic" fades out; when the chat begins, cosmic's stars drift out beside the column and fade.
+  // Each step is a new target for native transitions, so the mod only draws three times.
   word(t, view, terminal) {
     const empty = this.mode === "chat" && (!view || fresh(view));
     const key = terminal ?? "none";
-    if (empty) this.spell = { key, leaving: 0 };
-    else if (this.spell?.key === key && !this.spell.leaving) {
-      this.spell.leaving = Date.now();
+    const now = Date.now();
+    if (empty) {
+      if (this.spell?.key !== key || this.spell.leaving) {
+        this.spell = { key, at: now, leaving: 0 };
+        this.later?.(30);
+        this.later?.(WORD_IN + WORD_HOLD + 20);
+      }
+    } else if (this.spell?.key === key && !this.spell.leaving) {
+      this.spell.leaving = now;
       this.later?.(WORD_DRIFT + 100);
-    } else if (this.spell && (this.spell.key !== key || Date.now() - this.spell.leaving > WORD_DRIFT)) {
+    } else if (this.spell && (this.spell.key !== key || now - this.spell.leaving > WORD_DRIFT)) {
       this.spell = null;
     }
     if (!this.spell || this.size.w <= 0) return [];
-    const { dots, cols } = spelled();
+    const since = now - this.spell.at;
+    const stage = this.spell.leaving ? "out" : since < 25 ? "dark" : since < WORD_IN + WORD_HOLD ? "sky" : "word";
+    const seed = seedOf(view?.session ?? terminal ?? "cosmic");
+    const star = (id, x, y, size, opacity, i) => div().id(id).absolute().left(x - size / 2).top(y - size / 2).size(size)
+      .opacity(opacity)
+      .child(div().size_full().rounded(size / 2).bg(t.foreground).loop("opacity", { ...TWINKLE[i % TWINKLE.length], to: 1 }));
+    // The sky: everywhere, in at once, then out, leaving the word.
+    const sky = stage === "out" ? [] : scattered(WORD_SKY, this.size.w, this.size.h, seed).map(([x, y, size], i) =>
+      star(`sky${key}-${i}`, x, y, size, stage === "sky" ? 0.8 : 0, i)
+        .transition("opacity", stage === "sky" ? { duration: WORD_IN, easing: "ease-out" }
+          : { duration: WORD_FADE, easing: "ease-in-out" }));
+    const { dots, cols, rows } = spelled();
     const pitch = WORD_PITCH;
     const x0 = (this.size.w - (cols - 1) * pitch) / 2;
-    const y0 = (this.size.h - FOOT_RESERVE) * 0.42 - 2 * pitch;
-    const seed = seedOf(view?.session ?? terminal ?? "cosmic");
-    const leaving = !!this.spell.leaving;
-    return dots.map(([c, r], i) => {
-      const [x, y] = leaving ? drift(i, this.size.w, this.size.h, this.column(), seed) : [x0 + c * pitch, y0 + r * pitch];
-      return div().id(`word${key}-${i}`).absolute().left(x - 1.5).top(y - 1.5).size(3).opacity(leaving ? 0 : 0.85)
+    const y0 = (this.size.h - FOOT_RESERVE) * 0.42 - (rows / 2) * pitch;
+    const out = stage === "out";
+    const word = dots.map(([c, r], i) => {
+      const [x, y] = out ? drift(i, this.size.w, this.size.h, this.column(), seed) : [x0 + c * pitch, y0 + r * pitch];
+      return star(`word${key}-${i}`, x, y, 2, stage === "dark" || out ? 0 : 0.9, i)
         .transition("left", { duration: WORD_DRIFT, easing: "ease-out" })
         .transition("top", { duration: WORD_DRIFT, easing: "ease-out" })
-        .transition("opacity", { duration: WORD_DRIFT - 400, delay: 400, easing: "ease-in" })
-        .child(div().size_full().rounded(1.5).bg(t.foreground).loop("opacity", { ...TWINKLE[i % TWINKLE.length], to: 1 }));
+        .transition("opacity", out ? { duration: WORD_DRIFT - 400, delay: 400, easing: "ease-in" }
+          : { duration: WORD_IN, easing: "ease-out" });
     });
+    return [...sky, ...word];
   }
 }

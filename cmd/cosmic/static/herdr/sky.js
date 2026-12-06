@@ -121,24 +121,37 @@ export function streak(m) {
   return PathBuilder.stroke(1).move_to(head[0] - m.dir * dx, head[1] - dy).line_to(head[0], head[1]).build();
 }
 
-// "cosmic" in stars, for an empty chat: each lit cell of a small dot font, as [col, row]; `cols` wide, 5 rows tall.
-const LETTERS = {
-  c: [" ###", "#   ", "#   ", "#   ", " ###"],
-  o: [" ## ", "#  #", "#  #", "#  #", " ## "],
-  s: [" ###", "#   ", " ## ", "   #", "### "],
-  m: ["## # ", "# # #", "# # #", "# # #", "# # #"],
-  i: ["#", " ", "#", "#", "#"],
-};
-export function spelled(text = "cosmic") {
+// "cosmic" in stars, for an empty chat: IBM Plex Mono Regular's glyphs (the kit's own font) drawn at 80 px and
+// sampled every 4 px, a star where the glyph covers 40% of the cell (traced by a script, not by hand).
+const WORD = [
+  "                                                     #",
+  "                                                    ##",
+  "                                                    ##",
+  "",
+  "",
+  "  #####       #####       ######   ## ### ###    #####        #####",
+  " ###  ##     ### ###     ##   ###  ### ### ##    #####       ###  ##",
+  " #     #    ##     ##   ##         ##   #   #       ##       #     #",
+  "##          ##     ##   ##         ##   #   ##      ##      ##",
+  "##          ##     ##    ######    ##   #   ##      ##      ##",
+  "##          ##     ##     ######   ##   #   ##      ##      ##",
+  "##          ##     ##          ##  ##   #   ##      ##      ##",
+  "##     #    ##     ##          ##  ##   #   ##      ##      ##     #",
+  " ##   ###    ##   ##    ###    ##  ##   #   ##      ##       ##   ###",
+  "  ######     #######     #######   ##   #   ##   #########    ######",
+  "    ##          #          ###                                  ##",
+];
+// The word's stars as [col, row], and how many columns and rows it spans.
+export function spelled() {
   const dots = [];
-  let at = 0;
-  for (const ch of text) {
-    const rows = LETTERS[ch];
-    if (!rows) continue;
-    rows.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") dots.push([at + x, y]); }));
-    at += rows[0].length + 2;
-  }
-  return { dots, cols: at - 2 };
+  WORD.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") dots.push([x, y]); }));
+  return { dots, cols: Math.max(...WORD.map((r) => r.length)), rows: WORD.length };
+}
+
+// The stars of the full sky the word comes out of: `n` of them over the whole window, each [x, y, size], from `seed`.
+export function scattered(n, w, h, seed = 7) {
+  const r = seeded(seed * 7 + 3);
+  return Array.from({ length: n }, () => [r() * w, r() * h, r() < 0.85 ? 1 + r() : 2 + r()]);
 }
 
 // Where star `i` of the word goes when the chat begins: out in the sky beside the column, left or right.
