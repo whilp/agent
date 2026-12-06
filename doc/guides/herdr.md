@@ -83,8 +83,16 @@ The line takes prompts, cosmic's functions and herdr's commands:
 
 - A prompt goes to the chat. A prompt sent while the model works steers it.
 - `/` lists the functions: `/new` (a new chat), `/claude` (a new Claude
-  Code chat, in bridge mode), `/go` (switch chats), `/stop` (stop the
-  turn) and `/exit` (end the chat). Type on and it
+  Code chat, in bridge mode), `/go` (switch chats), `/run` (another
+  agent from herdr's + menu, in a new tab), `/rename` and `/close` (this
+  tab), `/stop` (stop the turn), `/exit` (end the chat), `/theme` and
+  `/zoom` (the look) and `/settings` (herdr's Settings window).
+  `/theme ` and `/run ` list what they pick from as you type.
+- In the cosmic layout, herdr's keys that would open a dialog open the
+  line instead: the command palette, Settings and help at `/`, the
+  terminal picker at `/go `, new tab or space at `/new `, rename at
+  `/rename ` and close tab at `/close`. `cosmic agent herdr` adds these
+  keys to `keys.json` and keeps any you bound yourself. Type on and it
   finds herdr's own commands too (`/layout.switch`). Up and Down pick,
   Tab fills the line, Enter runs, Esc clears.
 - `/go ` lists the open chats.

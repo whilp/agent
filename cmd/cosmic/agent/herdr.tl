@@ -198,8 +198,9 @@ local record Herdr
 
   --- The line's functions, in the order the mod lists them.
   FUNCTIONS: {Herdr.Function}
-  --- The keys.json section of the cosmic layout, and its keys: herdr's command palette and terminal picker open the
-  --- mod's line, at "/" and "/go ".
+  --- The keys.json section of the cosmic layout, and its keys: herdr's keys that open a dialog open the mod's line
+  --- instead: the command palette, settings and help at "/", the terminal picker at "/go ", a new tab or space at
+  --- "/new ", rename at "/rename ", close at "/close".
   KEYS_SECTION: string
   KEYS: {string: string}
   --- The fewest nanoseconds between two writes of a view while the model streams.
@@ -219,12 +220,26 @@ Herdr.FUNCTIONS = {
   { call = "/go", act = "go", about = "show another chat: /go 2" },
   { call = "/tabs", act = "tabs", about = "list the tabs of this space" },
   { call = "/spaces", act = "spaces", about = "list the spaces" },
+  { call = "/run", act = "run", about = "start another agent in a new tab: /run codex" },
+  { call = "/rename", act = "rename", about = "name this tab: /rename fix login" },
+  { call = "/close", act = "close", about = "close this tab and end its terminals" },
   { call = "/stop", act = "stop", about = "stop the turn (Esc does too)" },
   { call = "/exit", act = "send", about = "end this chat" },
+  { call = "/theme", act = "theme", about = "use another theme: /theme atom-one-dark" },
+  { call = "/zoom", act = "zoom", about = "make everything bigger or smaller: /zoom in, out or reset" },
+  { call = "/settings", act = "settings", about = "open herdr's Settings window" },
 }
 Herdr.KEYS_SECTION = "layout:cosmic"
-Herdr.KEYS = { ["ctrl-shift-p"] = "cosmic.palette", ["ctrl-shift-k"] = "cosmic.picker", ["cmd-shift-p"] = "cosmic.palette",
-  ["cmd-shift-k"] = "cosmic.picker" }
+Herdr.KEYS = {
+  ["ctrl-shift-p"] = "cosmic.palette", ["cmd-shift-p"] = "cosmic.palette",
+  ["ctrl-shift-k"] = "cosmic.picker", ["cmd-shift-k"] = "cosmic.picker", ["cmd-p"] = "cosmic.picker",
+  ["ctrl-,"] = "cosmic.palette", ["cmd-,"] = "cosmic.palette",
+  ["ctrl-?"] = "cosmic.palette", ["ctrl-shift-/"] = "cosmic.palette", ["ctrl-shift-?"] = "cosmic.palette",
+  ["cmd-/"] = "cosmic.palette", ["cmd-shift-/"] = "cosmic.palette",
+  ["ctrl-shift-n"] = "cosmic.new", ["ctrl-shift-t"] = "cosmic.new", ["cmd-n"] = "cosmic.new", ["cmd-t"] = "cosmic.new",
+  ["f2"] = "cosmic.rename", ["shift-f2"] = "cosmic.rename",
+  ["ctrl-shift-w"] = "cosmic.close", ["cmd-w"] = "cosmic.close",
+}
 Herdr.EVERY_NS = 150 * 1000 * 1000
 Herdr.MOST_MESSAGES = 400
 Herdr.MOST_OUTPUT = 4000
@@ -1265,23 +1280,33 @@ function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {str
       end
     end
   end
-  -- The cosmic layout's keys: herdr's two palettes open the mod's line instead. Only into a keys.json that is there
-  -- and has no such section: a file herdr has not written yet holds its defaults, which one written here would drop.
+  -- The cosmic layout's keys: herdr's keys that open a dialog (palette, picker, settings, help, new tab or space,
+  -- rename, close) open the mod's line instead. Only into a keys.json that is there: a file herdr has not written
+  -- yet holds its defaults, which one written here would drop. A key the section binds already stays the person's.
   local keys_path = home .. "/keys.json"
   local keys_text = read(keys_path)
   local keys = if keys_text ~= nil then Json.object_of((Json.decode(keys_text))) else nil end
-  if keys ~= nil and keys[Herdr.KEYS_SECTION] == nil then
-    local all: mut {string: Json.Value} = {}
-    for k, v in pairs(keys) do
-      all[k] = v
-    end
+  if keys ~= nil then
     local section: mut {string: Json.Value} = {}
-    for k, v in pairs(Herdr.KEYS) do
+    for k, v in pairs(Json.object_of(keys[Herdr.KEYS_SECTION]) or {}) do
       section[k] = v
     end
-    all[Herdr.KEYS_SECTION] = section
-    local text, _ = Json.encode(all)
-    if text ~= nil and write(keys_path, text) then table.insert(done.written, "keys.json") end
+    local added = false
+    for k, v in pairs(Herdr.KEYS) do
+      if section[k] == nil then
+        section[k] = v
+        added = true
+      end
+    end
+    if added then
+      local all: mut {string: Json.Value} = {}
+      for k, v in pairs(keys) do
+        all[k] = v
+      end
+      all[Herdr.KEYS_SECTION] = section
+      local text, _ = Json.encode(all)
+      if text ~= nil and write(keys_path, text) then table.insert(done.written, "keys.json") end
+    end
   end
   return done
 end

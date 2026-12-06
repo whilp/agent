@@ -349,6 +349,11 @@ local function test_install_writes_its_own_files_and_leaves_the_persons()
   for _, path in ipairs(fifth.written) do
     assert(path ~= "keys.json")
   end
+  -- A section from an older kit gets the keys it lacks; a key the person bound stays theirs.
+  disk["/h/keys.json"] = "{\"layout:cosmic\":{\"f2\":\"tab.rename\",\"ctrl-shift-p\":\"cosmic.palette\"}}"
+  local _ = Herdr.install("/h", files, entry, read, write)
+  local merged = Json.object_of((Json.object_of((Json.decode(disk["/h/keys.json"]!))) or {})[Herdr.KEYS_SECTION]) or {}
+  assert(merged["f2"] == "tab.rename" and merged["ctrl-shift-w"] == "cosmic.close", disk["/h/keys.json"])
 end
 
 local function test_markdown_parts_split_prose_from_fenced_code()

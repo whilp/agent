@@ -16,7 +16,7 @@
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { shared, window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
-  commands, settings, terminals, setAgentOrder, exec } from "herdr";
+  commands, settings, terminals, setAgentOrder, exec, themes, knownAgents } from "herdr";
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
@@ -48,6 +48,9 @@ const MOST_ROWS = 8;
 // Before any chat, where no view says what the line offers and the layout names nothing (a layout copied by hand):
 // starting one is all it can do. The layout carries cosmic's list (Herdr.functions).
 const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" }];
+
+// A name as one word of the line: "Claude Code" -> "claude-code".
+const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -95,7 +98,7 @@ export default class Cosmic extends View {
     this.dir = p.dir ?? `${home()}/.local/share/cosmic/agent/herdr`;
     this.perfDir = `${this.dir}-perf`;
     this.argv = Array.isArray(p.argv) ? p.argv : ["cosmic", "agent", "chat", "--new"];
-    this.start = Array.isArray(p.functions) ? p.functions : START;
+    this.offered = Array.isArray(p.functions) ? p.functions : START; // the line's functions before any view (the layout's)
     this.views = {}; // terminal -> its view, null while none is read
     this.dirs = {}; // machine -> its views folder, as its cosmic says (`cosmic agent herdr wait`)
     this.polling = new Set(); // the machines whose views a long poll follows
@@ -138,9 +141,10 @@ export default class Cosmic extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "palette") this.setLine("/");
-        else if (c === "picker") this.setLine("/go ");
-        else if (c === "focus") { /* the line takes the keys */ } else continue;
+        // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
+        const at = { palette: "/", picker: "/go ", new: "/new ", rename: "/rename ", close: "/close" }[c];
+        if (at !== undefined) this.setLine(at);
+        else if (c !== "focus") continue; // focus: the line takes the keys
         this.line.focus();
         cx.notify();
       }
@@ -464,7 +468,7 @@ export default class Cosmic extends View {
 
   // The line's functions: the chat's, else the layout's.
   functions(view) {
-    return view?.functions ?? this.start;
+    return view?.functions ?? this.offered;
   }
 
   // What the line does with what was typed: a function's act where it names one, else it is the chat's.
@@ -481,7 +485,7 @@ export default class Cosmic extends View {
     const rows = this.rows(this.views[this.target()] ?? null);
     const row = rows[this.pick];
     if (row && !text.includes(" ") && row.call !== text) return this.take(row, cx);
-    if (row?.go && text.trim().startsWith("/go")) return this.take(row, cx);
+    if ((row?.go && text.trim().startsWith("/go")) || row?.act) return this.take(row, cx);
     this.setLine("");
     const herdr = text.match(/^\/([a-z]+\.[a-z_.]+)\s*(.*)$/s);
     if (herdr) return this.command(herdr[1], herdr[2].trim(), cx);
@@ -503,6 +507,8 @@ export default class Cosmic extends View {
       this.show(fn.act, cx);
     } else if (fn?.act === "stop") {
       this.interrupt(cx);
+    } else if (fn && this.act(fn, rest, cx)) {
+      // done
     } else {
       cx.spawn(async (cx) => this.send(text, cx));
     }
@@ -686,6 +692,13 @@ export default class Cosmic extends View {
       return this.chats().map((a, i) => ({ call: `/go ${i + 1}`, about: this.title(a), status: a.status, go: a.address }))
         .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/go ${words}`);
     }
+    // A function that picks from a list (a theme, an agent to start) lists it as the rest of the line is typed.
+    const fn = this.functions(view).find((f) => f.call === word);
+    if (fn && (fn.act === "theme" || fn.act === "run") && typed.includes(" ")) {
+      const words = more.join(" ").toLowerCase();
+      return this.picks(fn.act).filter((r) => !words || r.call.toLowerCase().includes(words) ||
+        r.about.toLowerCase().includes(words)).slice(0, MOST_ROWS);
+    }
     if (more.length > 0 && more.some((w) => w)) return [];
     const q = word.slice(1).toLowerCase();
     const own = this.functions(view).filter((f) => f.call.slice(1).startsWith(q));
@@ -696,9 +709,57 @@ export default class Cosmic extends View {
     return [...own, ...theirs].slice(0, MOST_ROWS);
   }
 
-  // A row taken: a chat is shown; a command with nothing to ask runs; else its call waits in the line for the rest.
+  // What /theme and /run pick from, as rows {call, about, act, value}: herdr's themes, the current one marked; the
+  // agents programs.json can start, those not installed marked (asked of the shell once, then kept).
+  picks(act) {
+    if (act === "theme") {
+      const now = settings()?.theme;
+      return themes().map((th) => ({ call: `/theme ${th.name}`, act, value: th.name,
+        about: `${th.light ? "light" : "dark"}${th.name === now ? " / in use" : ""}` }));
+    }
+    if (!this.known) {
+      this.known = [];
+      knownAgents().then((list) => { this.known = list; this.later?.(0); }).catch(() => { this.known = null; });
+    }
+    return [...this.known].sort((a, b) => Number(b.installed) - Number(a.installed)).map((p) => ({ call: `/run ${slug(p.name)}`, act, value: p.run,
+      about: `${p.name}${p.installed ? "" : " / not installed"}` }));
+  }
+
+  // A function's act on what follows its call: run, rename, close, theme, zoom, settings. False where it is none of
+  // those.
+  act(fn, rest, cx) {
+    const tab = agents().find((a) => a.address === this.target())?.tab ?? focused()?.tab;
+    if (fn.act === "run") {
+      const chosen = this.picks("run").find((r) => r.call === `/run ${rest}` || r.call === `/run ${slug(rest)}`);
+      if (chosen) run(focused()?.space ? "tab.new" : "space.new", { argv: chosen.value });
+      else this.note = rest ? `no agent ${rest}` : "pick one: /run and a name";
+    } else if (fn.act === "rename") {
+      if (!rest) this.note = "name it: /rename and the name";
+      else if (tab) run("tab.rename", { id: tab, name: rest });
+    } else if (fn.act === "close") {
+      if (tab) run("tab.close", { id: tab, confirmed: true });
+    } else if (fn.act === "theme") {
+      if (rest) run("app.theme", { name: rest });
+      else this.setLine("/theme ");
+    } else if (fn.act === "zoom") {
+      const command = { in: "app.zoom_in", out: "app.zoom_out", reset: "app.zoom_reset" }[rest];
+      if (command) run(command, {});
+      else this.note = "/zoom in, out or reset";
+    } else if (fn.act === "settings") {
+      run("app.settings", {});
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  // A row taken: a chat is shown; a pick runs its function; a command with nothing to ask runs; else its call waits
+  // in the line for the rest.
   take(row, cx) {
-    if (row.go) {
+    if (row.act) {
+      this.setLine("");
+      this.act({ act: row.act }, row.call.slice(row.call.indexOf(" ") + 1), cx);
+    } else if (row.go) {
       this.setLine("");
       run("agent.focus", { terminal: row.go });
     } else if (row.herdr && !row.herdr.args.some((a) => a.required)) {
