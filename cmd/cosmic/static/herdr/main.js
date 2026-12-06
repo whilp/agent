@@ -68,6 +68,7 @@ const LOG_TAIL = 60;
 // How near the log's top (px) a scroll draws the earlier entries.
 const NEAR_TOP = 200;
 // The most entries the log draws, however far back the person scrolls: past ~1000 a render outruns herdr's deadline.
+// Past it the window slides: drawing earlier entries stops drawing the newest, and scrolling down draws them again.
 const MOST_DRAWN = 480;
 // Code: 14 px Plex Mono in a readonly editor sized to its lines, up to CODE_LINES (then it scrolls).
 const CODE_SIZE = 14;
@@ -220,8 +221,12 @@ export default class Cosmic extends View {
     this.copied = null; // the code view just copied, which says so for a moment
     this.overFold = null; // the run line under the pointer, whose start time and Copy show
     this.shown = {};
-    this.tail = LOG_TAIL; // how many of the shown chat's newest entries the log draws (grows on a scroll to its top)
-    this.grown = null; // the id of the entry that was first before the log drew more, to show it again
+    this.tail = LOG_TAIL; // how many entries the log draws (grows on a scroll to its top, up to MOST_DRAWN)
+    this.skip = 0; // how many of the newest entries the log does not draw, scrolled back past MOST_DRAWN
+    this.grown = null; // the id of an entry drawn before the window moved, to show it again after
+    this.pages = {}; // terminal -> file -> {bytes, entries, earlier}: the pages read (a page never changes)
+    this.paging = false; // a page is being read
+    this.unreadable = new Set(); // terminal:file of pages that could not be read, not tried again on their own
     this.note = this.dir ? "" : "this layout names no views folder: run cosmic agent herdr to install it";
     this.okNote = null; // a note that tells what was done (drawn dim), not what went wrong
     this.folders = {}; // space id -> the folder its new chats start in (/folder), kept beside the views
@@ -446,7 +451,9 @@ export default class Cosmic extends View {
     const used = new Set();
     const keep = (key, lang, text) => { this.editor(key, lang, text); used.add(key); };
     const live = this.live(terminal, view);
-    const entries = live ? [...(view?.entries ?? []), { id: "live", parts: live.parts }] : view?.entries ?? [];
+    // Only the entries the log draws have code views: a long chat would keep hundreds.
+    const drawn = view ? this.windowed(terminal, view).drawn : [];
+    const entries = live ? [...drawn, { id: "live", parts: live.parts }] : drawn;
     for (const e of entries) {
       (e.parts ?? []).forEach((p, j) => { if (p.kind === "code") keep(`${terminal}:${e.id}:${j}`, p.lang, p.text); });
       if (e.kind !== "runs" || !this.open[`${terminal}:${e.id}`]) continue;
@@ -659,9 +666,11 @@ export default class Cosmic extends View {
     const parsing = now();
     try {
       const view = text ? JSON.parse(text) : null;
+      count(this.perf.parse, now() - parsing);
+      // The pages first, so the log never draws the view without the turns it just moved to one.
+      await this.catchUp(terminal, view);
       this.views[terminal] = view;
       if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
-      count(this.perf.parse, now() - parsing);
       this.keepEditors(terminal, view);
       // Lag only for a view newer than the last one read: a reread of an old file is not lag.
       const seq = view?.perf?.seq ?? 0;
@@ -875,18 +884,106 @@ export default class Cosmic extends View {
 
   // Shows the log's end at the next draw, and drops the mark that new words wait below.
   toEnd() {
+    // The end is the newest entries: a window slid back comes home.
+    if (this.skip > 0) { this.skip = 0; this.tail = LOG_TAIL; }
     this.end = true;
     this.unseen = false;
     this.following = true;
   }
 
-  // Near the log's top, draws LOG_TAIL more of the chat's earlier entries, if it has them.
+  // `terminal`'s entries as far back as its pages are read (the view's after its pages'), the window of them the log
+  // draws (`drawn`, from `from`), how many earlier ones wait in pages not read (`unread`, the newest of those pages
+  // `next`), and whether entries before the first are left out.
+  windowed(terminal, v) {
+    const listed = v.pages ?? [];
+    const read = this.pages[terminal] ?? {};
+    const older = [];
+    let i = listed.length - 1;
+    // Pages count from the newest back, only while each is read, so the entries run on without a gap.
+    for (; i >= 0; i--) {
+      const page = read[listed[i].file];
+      if (!page || page.bytes !== listed[i].bytes) break;
+      older.unshift(...page.entries);
+    }
+    const all = older.length ? [...older, ...(v.entries ?? [])] : v.entries ?? [];
+    const to = Math.max(0, all.length - this.skip);
+    const from = Math.max(0, to - this.tail);
+    let unread = 0;
+    for (let j = 0; j <= i; j++) unread += listed[j].entries;
+    const lost = listed.length ? (read[listed[0].file]?.earlier ?? false) : !!v.earlier;
+    return { all, from, to, drawn: all.slice(from, to), unread, next: i >= 0 ? listed[i] : null, lost };
+  }
+
+  // Reads page `ref` of `terminal`'s chat, once.
+  async readPage(terminal, ref) {
+    const at = this.where(terminal, ref.file.slice(ref.file.lastIndexOf(".p")));
+    if (!at) return false;
+    const text = await readTextFile(at.path, { on: at.on }).catch(() => null);
+    try {
+      const page = text ? JSON.parse(text) : null;
+      if (!page) { this.unreadable.add(`${terminal}:${ref.file}`); return false; }
+      (this.pages[terminal] ??= {})[ref.file] = { bytes: ref.bytes, entries: page.entries ?? [], earlier: !!page.earlier };
+      return true;
+    } catch (_e) {
+      this.unreadable.add(`${terminal}:${ref.file}`);
+      return false;
+    }
+  }
+
+  // Reads the pages of `terminal`'s view `v` its window needs: those newer than a page read already (a view moves its
+  // older turns to a new page as it grows, so the log keeps drawing what it drew) and, for the chat shown, enough to
+  // fill the window.
+  async catchUp(terminal, v) {
+    const listed = v?.pages ?? [];
+    if (!listed.length) return;
+    const read = this.pages[terminal] ?? {};
+    const has = (ref) => read[ref.file]?.bytes === ref.bytes;
+    const oldest = listed.findIndex(has);
+    let need = terminal === this.target() ? this.tail + this.skip - (v.entries?.length ?? 0) : 0;
+    for (let i = listed.length - 1; i >= 0; i--) {
+      if (!has(listed[i]) && !((oldest >= 0 && i > oldest) || need > 0)) break;
+      if (!has(listed[i]) && !(await this.readPage(terminal, listed[i]))) break;
+      need -= listed[i].entries;
+    }
+  }
+
+  // Near the log's top, draws LOG_TAIL more of the chat's earlier entries, reading a page for them where its view
+  // has no more; past MOST_DRAWN it stops drawing as many of the newest.
   drawEarlier(v, cx, asked) {
-    const all = v.entries ?? [];
-    if (this.grown !== null || all.length <= this.tail || this.tail >= MOST_DRAWN) return;
+    const terminal = this.target();
+    if (!terminal || this.grown !== null || this.paging) return;
     if (!asked && this.scroll.offset().y > NEAR_TOP) return;
-    this.grown = all[all.length - this.tail]?.id ?? null;
-    this.tail = Math.min(this.tail + LOG_TAIL, MOST_DRAWN);
+    const w = this.windowed(terminal, v);
+    if (w.from === 0 && w.next) {
+      this.paging = true;
+      cx.spawn(async (cx) => {
+        const read = await this.readPage(terminal, w.next);
+        this.paging = false;
+        if (read) this.drawEarlier(this.views[terminal] ?? v, cx, true);
+      });
+      return;
+    }
+    if (w.from === 0) return;
+    this.grown = w.drawn[0]?.id ?? null;
+    const more = Math.min(LOG_TAIL, w.from);
+    this.tail += more;
+    if (this.tail > MOST_DRAWN) {
+      this.skip += this.tail - MOST_DRAWN;
+      this.tail = MOST_DRAWN;
+    }
+    this.keepEditors(terminal, v);
+    cx.notify();
+  }
+
+  // Near the log's end while the newest entries are not drawn (the window slid back), draws LOG_TAIL of them again.
+  drawLater(v, cx, asked) {
+    const terminal = this.target();
+    if (!terminal || this.skip === 0 || this.grown !== null) return;
+    if (!asked && !this.atEnd()) return;
+    const w = this.windowed(terminal, v);
+    this.grown = w.drawn[w.drawn.length - 1]?.id ?? null;
+    this.skip = Math.max(0, this.skip - LOG_TAIL);
+    this.keepEditors(terminal, v);
     cx.notify();
   }
 
@@ -1679,15 +1776,26 @@ export default class Cosmic extends View {
     // [block, element]: hovering a block (a prompt, a reply) shows its own line of time and Copy, nothing else's.
     const rows = [];
     // Another chat starts again from its newest entries.
-    if (this.shown.terminal !== terminal) this.tail = LOG_TAIL;
-    const all = v.entries ?? [];
-    const from = Math.max(0, all.length - this.tail);
-    if (from > 0 && this.tail < MOST_DRAWN) {
-      rows.push([null, div().id("earlier").text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.muted))
-        .on_click((_e, cx) => this.drawEarlier(v, cx, true))
-        .child(`Show ${from} earlier ${from === 1 ? "entry" : "entries"}`)]);
-    } else if (from > 0 || v.earlier) rows.push([null, this.small(t, "Earlier entries not shown")]);
-    for (const e of from > 0 ? all.slice(from) : all) {
+    if (this.shown.terminal !== terminal) { this.tail = LOG_TAIL; this.skip = 0; }
+    const w = this.windowed(terminal, v);
+    // A window not full while pages wait (a chat shown anew, its view short since its last page): read the next.
+    if (w.from === 0 && w.next && w.drawn.length < this.tail && !this.paging && !this.unreadable.has(`${terminal}:${w.next.file}`)) {
+      this.paging = true;
+      cx.spawn(async (cx) => {
+        await this.readPage(terminal, w.next);
+        this.paging = false;
+        this.keepEditors(terminal, this.views[terminal] ?? v);
+        cx.notify();
+      });
+    }
+    const earlier = w.from + w.unread;
+    const more = (key, words, act) => div().id(key).text_size(12).text_color(t.dim).cursor_pointer()
+      .hover((s) => s.text_color(t.muted)).on_click((_e, cx) => act(cx)).child(words);
+    if (earlier > 0) {
+      rows.push([null, more("earlier", `Show ${earlier} earlier ${earlier === 1 ? "entry" : "entries"}`,
+        (cx) => this.drawEarlier(v, cx, true))]);
+    } else if (w.lost) rows.push([null, this.small(t, "Earlier entries not shown")]);
+    for (const e of w.drawn) {
       const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${e.id}` : null;
       // Each row keyed by its entry, so rows keep their ids as earlier entries come in above them.
       if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${e.id}`), `s:${e.id}`, e.id]);
@@ -1695,6 +1803,12 @@ export default class Cosmic extends View {
       if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`), `x:${e.id}`, e.id]);
     }
     const turn = null;
+    const later = w.all.length - w.to;
+    if (later > 0) {
+      rows.push([null, more("later", `Show ${later} newer ${later === 1 ? "entry" : "entries"}`, (cx) => this.drawLater(v, cx, true))]);
+    }
+    // The newest words show only with the newest entries.
+    if (later > 0) v = { ...v, state: v.state === "working" ? "idle" : v.state, error: null, note: null };
     // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
     const live = this.live(terminal, v);
     if (live?.parts?.length) rows.push([turn, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
@@ -1721,10 +1835,10 @@ export default class Cosmic extends View {
       });
     }
     if (this.grown !== null) {
-      // More rows came in above: the entry that was first shows again (at the log's foot), the new ones over it.
-      const first = rows.findIndex((row) => row[3] === this.grown);
+      // The window moved: the entry drawn at its edge shows again (above, rows came in over it; below, after it).
+      const at = rows.findIndex((row) => row[3] === this.grown);
       this.grown = null;
-      if (first > 0) this.scroll.scroll_to_item(first);
+      if (at >= 0) this.scroll.scroll_to_item(at);
     }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       // Scrolling down to the end reads what the mark pointed at.
@@ -1732,8 +1846,9 @@ export default class Cosmic extends View {
       // after the event, so it is read a moment later.
       .on_scroll_wheel((_e, cx) => cx.spawn(async (cx) => {
         await cx.sleep(30);
-        this.following = this.atEnd();
+        this.following = this.skip === 0 && this.atEnd();
         this.drawEarlier(v, cx);
+        this.drawLater(v, cx);
         if (this.following && this.unseen) { this.unseen = false; cx.notify(); }
       }))
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })

@@ -419,9 +419,13 @@ outer process ──reads──▶ them: signs the OSC reports, runs hc for the 
   `<data>/agent/herdr/` (`<data>` is cosmic's data folder,
   `~/.local/share/cosmic` on Linux). The file holds all the mod draws:
   the entries (prompts, replies split into prose and code, run groups),
-  the model, the state, the context and the functions. It stays under
-  900 KB, dropping the oldest entries. [The herdr contract] defines it,
-  field by field, with all else the kit reads from cosmic.
+  the model, the state, the context and the functions. A long chat moves
+  its older turns, about 128 KB at a time, to page files beside the view
+  (`<terminal>.p1.json` and on), each written once; the view lists them
+  and keeps only the turns since. The mod draws the newest 60 entries,
+  and reads a page only when you scroll back to it. [The herdr contract]
+  defines the view and the pages, field by field, with all else the kit
+  reads from cosmic.
 - **The live file.** While the model streams, the chat writes only the
   new words, at most every 150 ms, to `<terminal>.live.json` beside the
   view. It never rewrites the whole view for a stream. A code block shows

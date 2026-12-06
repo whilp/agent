@@ -169,7 +169,7 @@ local record Herdr
   EVERY_NS: integer
 end
 
-Herdr.KIT_VERSION = 40
+Herdr.KIT_VERSION = 41
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -393,11 +393,40 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
   -- was written (ms since 1970), so the mod can tell how long a view took to reach it.
   local seq, wrote, skipped, bytes, most_bytes, ns, most_ns = 0, 0, 0, 0, 0, 0, 0
   local before_bytes, before_ns = 0, 0
-  local function write(view: HerdrView.View)
+  -- Pages: the whole turns written once beside the view, so a view holds only the turns since ([`HerdrView.next_page`]).
+  -- `paged` counts the messages in them from the chat's first (let go ones too); a new session starts them again.
+  local pages: mut {Json.Value} = {}
+  local paged, paged_session = 0, -1
+  local function page(view: HerdrView.View, write_to: function(path: string, data: string): boolean): integer
+    local dropped = view.dropped or 0
+    local session = view.session or 0
+    if session ~= paged_session or dropped + #view.messages < paged then
+      pages, paged, paged_session, before_bytes = {}, 0, session, 0
+    end
+    local sealed = math.max(0, paged - dropped)
+    -- Only a view past a page's bytes has whole turns enough for one; the first view makes all a resumed chat has.
+    if before_bytes ~= 0 and before_bytes <= HerdrView.PAGE_BYTES then return sealed end
+    while dir ~= nil do
+      local made = HerdrView.next_page(view, sealed, o.pictures)
+      if made == nil then break end
+      local name = HerdrView.page_name(terminal, #pages + 1)
+      if not write_to(dir .. "/" .. name, made.text) then break end
+      local ref: Json.Value = { file = name, entries = made.entries, bytes = #made.text }
+      pages[#pages + 1] = ref
+      sealed, paged = made.last, dropped + made.last
+    end
+    return sealed
+  end
+  local function write(given: HerdrView.View)
     local write_to = o.write
     if path == nil or write_to == nil then return end
     local started = Clock.now_ns()
     seq = seq + 1
+    local view: HerdrView.View = { terminal = given.terminal, session = given.session, cwd = given.cwd,
+      model = given.model, effort = given.effort, state = given.state, error = given.error, live = given.live,
+      messages = given.messages, ats = given.ats, dropped = given.dropped, title = given.title, asked = given.asked,
+      context = given.context, target = given.target, note = given.note, ask = given.ask, program = given.program,
+      agent = given.agent, renames = given.renames, sealed = page(given, write_to), pages = pages }
     local text = HerdrView.view(view, time(), { seq = seq, at_ms = started // 1000000, before_bytes = before_bytes,
       before_ms = before_ns / 1e6 }, o.pictures)
     local took = Clock.now_ns() - started

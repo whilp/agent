@@ -571,3 +571,51 @@ local function test_images_a_reply_names_or_a_result_holds_are_chips()
   local plain = Entries.entries({ { role = "assistant", content = { { type = "text", text = "see /w/shot.png" } } } })
   assert(assert(Json.object_of(plain[1]))["files"] == nil)
 end
+
+local function test_a_long_chat_writes_its_older_turns_to_pages_once()
+  local files: mut {string: string} = {}
+  local writes: mut {string} = {}
+  local here = assert(Herdr.open({ env = function(_: string): string? return "t7" end, dir = "/v",
+    report = Herdr.direct({ put = function(_: string) end, pid = 1, program = "c", cwd = "/" }),
+    time = function(): integer return TIME end,
+    write = function(path: string, data: string): boolean
+      files[path] = data
+      writes[#writes + 1] = path
+      return true
+    end }))
+  local messages: mut {Json.Value} = {}
+  local function turn(i: integer)
+    local prompt: Json.Value = { role = "user", content = "turn " .. tostring(i) }
+    messages[#messages + 1] = prompt
+    local reply: Json.Value = { role = "assistant", content = Json.array({ { type = "text", text = string.rep("words ", 4000) } }) }
+    messages[#messages + 1] = reply
+  end
+  local function shown(session: integer): {string: Json.Value}
+    here.show({ terminal = "t7", session = session, cwd = "/", state = "idle", messages = messages })
+    return Json.decode_object(files["/v/t7.json"]!)!
+  end
+  for i = 1, 3 do turn(i) end
+  local view = shown(1)
+  assert(view["pages"] == nil and #(Json.array_of(view["entries"]) or {}) == 6, "a short chat has no pages")
+  for i = 4, 14 do turn(i) end
+  -- A view past a page's bytes makes the next one page its older turns.
+  view = shown(1)
+  assert(view["pages"] == nil)
+  view = shown(1)
+  local pages = Json.array_of(view["pages"]) or {}
+  assert(#pages == 2, tostring(#pages))
+  assert((Json.object_of(pages[1]) or {})["file"] == "t7.p1.json" and files["/v/t7.p2.json"] ~= nil)
+  local first = Json.object_of(Json.array_of(Json.decode_object(files["/v/t7.p1.json"]!)!["entries"])![1]) or {}
+  assert(first["id"] == "1", tostring(first["id"]))
+  local head = Json.object_of(Json.array_of(view["entries"])![1]) or {}
+  assert(head["id"] == "25", "the view's entries keep their ids: " .. tostring(head["id"]))
+  -- A page is written once: the next view writes only itself.
+  local before = #writes
+  view = shown(1)
+  assert(#writes == before + 1, tostring(#writes - before))
+  -- Another session in the terminal starts its pages again.
+  messages = {}
+  turn(1)
+  view = shown(2)
+  assert(view["pages"] == nil and #(Json.array_of(view["entries"]) or {}) == 2)
+end

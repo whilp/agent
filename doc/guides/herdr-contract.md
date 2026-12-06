@@ -34,11 +34,20 @@ added here first, or the doctest fails.
   the views, the folder the mod writes what it measures to, what starts a
   new chat, and the line's functions before any chat says.
 - **The view** (`view`): one JSON file for each chat, everything the mod
-  draws of it. It is written whole and atomically, and stays under 900
-  KB (the mod reads at most 1 MiB), dropping the oldest entries
-  (`earlier` says so). Its `entries` are the log; its `functions` the
-  line's; `ask` what waits for the person; `context` how full the
-  context is; `perf` when it was written.
+  draws of it but the older turns its `pages` hold. It is written whole
+  and atomically, and stays under 900 KB (the mod reads at most 1 MiB),
+  dropping the oldest entries (`earlier` says so). Its `entries` are the
+  log since its pages; its `functions` the line's; `ask` what waits for
+  the person; `context` how full the context is; `perf` when it was
+  written.
+- **The pages** (`page`): a long chat's older turns, whole turns about
+  128 KB at a time, oldest first, as the view's `pages` lists them. Each
+  is written once, before the view that lists it, and never changes, so
+  the mod reads one only when the person scrolls back to it, and keeps
+  it. A page's entries come right before the next page's, the last
+  page's right before the view's, with the ids they had in the view. The
+  first page's `earlier` says whether entries older than its own are
+  left out.
 - **The live file** (`live`): the model's words streaming in, at most
   every 150 ms, beside the view. The mod shows it only while its `seq` is
   above the view's `perf.seq`. An empty file is no stream.
@@ -60,8 +69,8 @@ added here first, or the doctest fails.
 
 A chat in terminal T (its herdr address, as `HC_TERMINAL_ID` gives it)
 names its files after T, with each character outside `[A-Za-z0-9_-]`
-made `_`: `t7`, `box_t3`. Its view is `<name>.json` and its live file
-`<name>.live.json`, in the layout's `dir` (on another machine, in the
+made `_`: `t7`, `box_t3`. Its view is `<name>.json`, its live file
+`<name>.live.json` and its pages `<name>.p1.json`, `<name>.p2.json` and on, in the layout's `dir` (on another machine, in the
 `dir` that `cosmic agent herdr wait` prints there). The mod writes what
 it measures to `<name>.ui.json` in the layout's `perf` folder.
 
@@ -296,7 +305,61 @@ person had typed it.
         },
         "earlier": {
           "type": "boolean",
-          "description": "Whether older entries are left out."
+          "description": "Whether older entries are left out: with pages, between the last page and these entries."
+        },
+        "pages": {
+          "type": "array",
+          "description": "The pages of the older turns, oldest first; none while the chat is short.",
+          "items": {
+            "$ref": "#/$defs/page_ref"
+          }
+        }
+      }
+    },
+    "page_ref": {
+      "description": "A page as the view lists it: its file beside the view, how many entries it holds, its size.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "entries",
+        "bytes"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+\\.p[0-9]+\\.json$"
+        },
+        "entries": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        }
+      }
+    },
+    "page": {
+      "description": "<name>.p<n>.json: whole turns of a long chat, written once, under 900 KB.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "entries",
+        "earlier"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        },
+        "earlier": {
+          "type": "boolean",
+          "description": "Whether entries older than its own are left out (the first page's says so for the chat)."
         }
       }
     },
@@ -1365,6 +1428,77 @@ What `cosmic agent herdr doc /src/plan.md` prints:
 }
 ```
 
+A long chat's view, its older turns in two pages:
+
+```teal file=contract/11-view.json
+{
+  "v": 2,
+  "terminal": "t7",
+  "title": "Fix the cookie banner",
+  "agent": "cosmic",
+  "place": "shop",
+  "state": "idle",
+  "functions": [],
+  "updated": 1796528200,
+  "entries": [
+    {
+      "kind": "you",
+      "id": "241",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "and on mobile?"
+        }
+      ]
+    }
+  ],
+  "earlier": false,
+  "pages": [
+    {
+      "file": "t7.p1.json",
+      "entries": 118,
+      "bytes": 131072
+    },
+    {
+      "file": "t7.p2.json",
+      "entries": 96,
+      "bytes": 129544
+    }
+  ]
+}
+```
+
+Its second page, cut short here (a page holds whole turns):
+
+```teal file=contract/12-page.json
+{
+  "v": 1,
+  "entries": [
+    {
+      "kind": "you",
+      "id": "130",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "now the footer"
+        }
+      ]
+    },
+    {
+      "kind": "said",
+      "id": "131.1",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "Done: the footer stays under the banner."
+        }
+      ]
+    }
+  ],
+  "earlier": false
+}
+```
+
 ## checking it
 
 Each example above is a file named after its part. This compiles the
@@ -1462,6 +1596,28 @@ holds("doc", HerdrView.doc("/src/plan.md", "# Plan\n\nship it\n", "", 1796528000
 holds("doc", HerdrView.doc("/src/a.tl", "local x = 1\n", "", 1), "a code file")
 holds("doc", HerdrView.doc("/src/gone.md", nil, "no such file", 0), "a file not there")
 holds("live", HerdrView.live("Here:\n```sh\nls", 3, 1796528000300), "a live file")
+-- A long chat: its whole turns before the last go to pages, and its view lists them and draws the rest.
+local long: mut {Json.Value} = {}
+for i = 1, 14 do
+  long[#long + 1] = { role = "user", content = "turn " .. tostring(i) }
+  long[#long + 1] = { role = "assistant", content = Json.array({ { type = "text", text = string.rep("words ", 4000) } }) }
+end
+local chat: HerdrView.View = { terminal = "t7", cwd = "/src/shop", state = "idle", messages = long }
+local sealed = 0
+local made: mut {Json.Value} = {}
+while true do
+  local page = HerdrView.next_page(chat, sealed)
+  if page == nil then break end
+  holds("page", page.text, "a page")
+  local ref: Json.Value = { file = HerdrView.page_name("t7", #made + 1), entries = page.entries, bytes = #page.text }
+  made[#made + 1] = ref
+  sealed = page.last
+end
+assert(#made == 2 and sealed == 24, "two pages of whole turns: " .. tostring(#made) .. " " .. tostring(sealed))
+local paged = HerdrView.view({ terminal = "t7", cwd = "/src/shop", state = "idle", messages = long, sealed = sealed,
+  pages = made }, 1)
+holds("view", paged, "a view with pages")
+assert(#assert(Json.array_of(Json.decode_object(paged)!["entries"])) == 4, "the view draws the turns since")
 print("chat views")
 ```
 
@@ -1533,6 +1689,8 @@ print("commands")
 08-folder.json
 09-shell.json
 10-doc.json
+11-view.json
+12-page.json
 chat views
 bridge views
 layout

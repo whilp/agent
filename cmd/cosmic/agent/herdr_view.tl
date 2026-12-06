@@ -36,6 +36,10 @@ local record HerdrView
     ats?: {integer}
     --- How many messages came before `messages` and were let go: the entries' ids count them.
     dropped?: integer
+    --- How many of `messages`, from the first, are in pages already ([`HerdrView.next_page`]): the view draws the rest.
+    sealed?: integer
+    --- Those pages, oldest first, as the view lists them: {file, entries, bytes}.
+    pages?: {Json.Value}
     --- The chat's title, where the caller keeps it (its first prompt may have been let go); else the first prompt's.
     title?: string
     --- How the person answered each permission asked, by the tool call's id: {answer, said, at} ([`Entries.entries`]).
@@ -56,6 +60,14 @@ local record HerdrView
     --- Whether the chat names itself on /rename (bridge mode): the mod sends the line to it, and names the tab after
     --- the title that comes back, rather than naming the tab alone.
     renames?: boolean
+  end
+
+  --- A page of a chat ([`HerdrView.next_page`]): the last message it holds (an index into the view's messages),
+  --- the page file's JSON, and how many entries it holds.
+  record Page
+    last: integer
+    text: string
+    entries: integer
   end
 
   --- One of the line's functions, as the mod offers it: what to type, what the mod does with it (new: start a chat,
@@ -82,6 +94,9 @@ local record HerdrView
   UNNAMED: string
   --- The most bytes of a view file: the mod reads at most 1 MiB.
   MOST_BYTES: integer
+  --- The bytes of whole turns that go to a page together ([`HerdrView.next_page`]): the view keeps less than this
+  --- of the turns before the last one.
+  PAGE_BYTES: integer
   --- The role of a chat /help starts (`--role herdr-help`), and its first prompt where /help is given none.
   HELP_ROLE: string
   HELP_FIRST: string
@@ -109,6 +124,7 @@ HerdrView.FUNCTIONS = {
 HerdrView.HELP_ROLE = "herdr-help"
 HerdrView.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
 HerdrView.MOST_BYTES = 900 * 1000
+HerdrView.PAGE_BYTES = 128 * 1000
 HerdrView.UNNAMED = "New chat"
 
 --- `model` as people say it: "Opus 5.5" for claude-opus-5-5, also through OpenRouter (anthropic/claude-haiku-4.5)
@@ -196,13 +212,113 @@ function HerdrView.functions(program: string, asking?: boolean, renames?: boolea
   return Json.array(out)
 end
 
+-- `list` from its `first` item on.
+local function from<T>(list: {T}, first: integer): {T}
+  if first <= 1 then return list end
+  local out: mut {T} = {}
+  for i, item in ipairs(list) do
+    if i >= first then out[#out + 1] = item end
+  end
+  return out
+end
+
+-- Whether message `i` of `messages` starts a turn: the person's prompt, not a tool's result, nor a prompt sent
+-- while a turn ran (it follows a tool result).
+local function starts_turn(messages: {Json.Value}, i: integer): boolean
+  local message = Json.object_of(messages[i]) or {}
+  if message["role"] ~= "user" then return false end
+  local before = if i > 1 then Json.object_of(messages[i - 1]) else nil end
+  if before ~= nil and before["role"] == "user" then return false end
+  for _, block in ipairs(Json.array_of(message["content"]) or {}) do
+    if (Json.object_of(block) or {})["type"] == "tool_result" then return false end
+  end
+  return true
+end
+
+-- `entries` as JSON in `out` under "entries", the oldest dropped half at a time while it passes MOST_BYTES (the
+-- mod reads at most 1 MiB), and whether any were: each text is cut at MOST_TEXT, so the newest entries fit.
+local function fitted(out: mut {string: Json.Value}, entries: {Json.Value}): string, boolean
+  local dropped = 0
+  while true do
+    local kept: mut {Json.Value} = {}
+    for i, entry in ipairs(entries) do
+      if i > dropped then kept[#kept + 1] = entry end
+    end
+    out["entries"] = Json.array(kept)
+    local text, _ = Json.encode(out)
+    if text == nil then return "{}", false end
+    if #text <= HerdrView.MOST_BYTES or #kept == 0 then return text, dropped > 0 end
+    dropped = dropped + math.max(1, (#entries - dropped) // 2)
+  end
+end
+
+--- The page file's name for page `n` (from 1) of terminal `terminal`'s chat, beside its view: `<name>.p<n>.json`.
+---
+---     assert(HerdrView.page_name("vps/t7", 2) == "vps_t7.p2.json")
+function HerdrView.page_name(terminal: string, n: integer): string
+  return HerdrView.base_name(terminal) .. ".p" .. tostring(n) .. ".json"
+end
+
+--- The next page of `v`'s chat after its first `sealed` messages, where its whole turns before the last come to
+--- PAGE_BYTES, as a [`HerdrView.Page`]: its JSON is {v = 1, entries, earlier}, `earlier` whether entries older
+--- than its own are left out. Nil where they do not
+--- come to that yet. A page ends where a turn does, so a run, its result and its reply are never split, and its
+--- entries keep the ids they had in the view. Written once, a page never changes.
+---
+---     local m: {Json.Value} = {}
+---     for i = 1, 3 do
+---       m[#m + 1] = { role = "user", content = "turn " .. tostring(i) }
+---       m[#m + 1] = { role = "assistant", content = { { type = "text", text = string.rep("x", 70000) } } }
+---     end
+---     local page = HerdrView.next_page({ terminal = "t1", cwd = "/", state = "idle", messages = m }, 0)
+---     assert(page ~= nil and page.last == 4 and page.entries == 4)
+---     assert(HerdrView.next_page({ terminal = "t1", cwd = "/", state = "idle", messages = m }, 4) == nil)
+function HerdrView.next_page(v: HerdrView.View, sealed: integer, pictures?: Attach.Pictures): HerdrView.Page?
+  local messages, ats = v.messages, v.ats
+  local dropped = v.dropped or 0
+  local function entries_of(first: integer, last: integer): {Json.Value}, boolean
+    local slice: mut {Json.Value} = {}
+    local times: mut {integer} = {}
+    for i = first, last do
+      local message = messages[i]
+      if message ~= nil then
+        slice[#slice + 1] = message
+        times[#times + 1] = if ats ~= nil then ats[i] or 0 else 0 end
+      end
+    end
+    return Entries.entries(slice, times, v.asked, dropped + first - 1, true, pictures)
+  end
+  local start, total = sealed + 1, 0
+  for i = sealed + 2, #messages do
+    if starts_turn(messages, i) then
+      local turn = entries_of(start, i - 1)
+      local text, _ = Json.encode(Json.array(turn))
+      total = total + #(text or "")
+      start = i
+      if total >= HerdrView.PAGE_BYTES then
+        local entries = entries_of(sealed + 1, i - 1)
+        local out: mut {string: Json.Value} = { v = 1 }
+        out["earlier"] = false
+        local page, cut = fitted(out, entries)
+        if cut or (sealed == 0 and dropped > 0) then
+          out["earlier"] = true
+          page = fitted(out, entries)
+        end
+        return { last = i - 1, text = page, entries = #(Json.array_of(out["entries"]) or {}) }
+      end
+    end
+  end
+  return nil
+end
+
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
 --- state, error, note, ask, context = {target, share, label}, functions, perf, updated, about, entries, earlier}
 --- (`about`: the first line of the person's last prompt, which the lists show under the title; the words
 --- streaming in go to the live file instead: [`HerdrView.live`]); `title` is `v.title`, else the first prompt's first
 --- words (else "New chat": one number names a chat, its place in /go), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
---- entries are left out. `perf` ([`Herdr.open`]) goes in as given. `pictures` makes chips of the images no prompt
+--- entries are left out. Where `v.sealed` messages are in pages, the view draws the rest and lists `v.pages`
+--- (`pages`), and `earlier` says only whether entries between those and its own are left out. `perf` ([`Herdr.open`]) goes in as given. `pictures` makes chips of the images no prompt
 --- attached (a picture in the conversation, an image file a reply or a run names); none show without it. The functions are [`HerdrView.FUNCTIONS`] and /claude.
 function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.Value}, pictures?: Attach.Pictures): string
   local name = v.title or Entries.named(v.messages)
@@ -235,10 +351,15 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
     local label = string.format("context %d%% of %dk", math.floor(share * 100 + 0.5), (target + 500) // 1000)
     out["context"] = { target = target, share = share, label = label }
   end
-  -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go,
-  -- half of them at a time. Each text is cut at MOST_TEXT, so the newest entries always fit.
-  local entries, earlier = Entries.entries(v.messages, v.ats, v.asked, v.dropped,
-    v.state ~= "working" and v.state ~= "blocked", pictures)
+  -- Messages in pages are theirs; the view draws the rest, their entries keeping their ids.
+  local sealed = math.max(0, math.min(v.sealed or 0, #v.messages))
+  local pages = v.pages or {}
+  local entries, earlier = Entries.entries(from(v.messages, sealed + 1), from(v.ats or {}, sealed + 1), v.asked,
+    (v.dropped or 0) + sealed, v.state ~= "working" and v.state ~= "blocked", pictures)
+  if #pages > 0 then
+    out["pages"] = Json.array(pages)
+    earlier = #v.messages - sealed > Entries.MOST_MESSAGES
+  end
   -- What the session is about, for the lists: the person's last prompt, its first line.
   for i = #entries, 1, -1 do
     local entry = Json.object_of(entries[i]) or {}
@@ -255,19 +376,14 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
       if out["about"] ~= nil then break end
     end
   end
-  local dropped = 0
-  while true do
-    local kept: mut {Json.Value} = {}
-    for i, entry in ipairs(entries) do
-      if i > dropped then kept[#kept + 1] = entry end
-    end
-    out["entries"] = Json.array(kept)
-    out["earlier"] = earlier or dropped > 0
-    local text, _ = Json.encode(out)
-    if text ~= nil and (#text <= HerdrView.MOST_BYTES or #kept == 0) then return text end
-    if text == nil then return "{}" end
-    dropped = dropped + math.max(1, (#entries - dropped) // 2)
+  -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go.
+  out["earlier"] = earlier
+  local text, cut = fitted(out, entries)
+  if cut and not earlier then
+    out["earlier"] = true
+    text = fitted(out, entries)
   end
+  return text
 end
 
 --- The words streaming in, as the live file beside the view holds them: {v = 1, seq, at_ms, parts, holding}. `parts`
