@@ -20,6 +20,8 @@ import { window as shown_window, agents, spaces, panes, focused, theme, home, pr
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
+// The most lines of an ask's code shown above the line.
+const ASK_LINES = 6;
 const SANS = "IBM Plex Sans";
 // The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
 // lines that long want a line height near 1.45.
@@ -337,14 +339,19 @@ export default class Cosmic extends View {
   async send(text, cx) {
     const terminal = this.target();
     if (!terminal) return this.start(text, cx);
-    const r = await hc(["send", terminal, text]);
+    // A chat that asks in its view (Claude Code's permissions) reports blocked, which hc send refuses to type into
+    // lest it answer a dialog on the screen; the chat has no screen, and what is typed is its answer.
+    const force = this.views[terminal]?.ask ? ["--force"] : [];
+    const r = await hc(["send", ...force, terminal, text]);
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
     cx.notify();
   }
 
   // A new chat in a tab of the space shown, or in a space of its own where none is open.
-  start(task, cx) {
-    run(focused()?.space ? "tab.new" : "space.new", task ? { argv: this.argv, task } : { argv: this.argv });
+  // `argv`, where a function gives one (/claude), starts another program than the layout's.
+  start(task, cx, argv) {
+    const using = argv ?? this.argv;
+    run(focused()?.space ? "tab.new" : "space.new", task ? { argv: using, task } : { argv: using });
     this.note = "";
     cx.notify();
   }
@@ -378,7 +385,7 @@ export default class Cosmic extends View {
     const fn = word ? this.functions(view).find((f) => f.call === word[1]) : null;
     const rest = word ? word[2].trim() : "";
     if (fn?.act === "new") {
-      this.start(rest, cx);
+      this.start(rest, cx, fn.argv);
     } else if (fn?.act === "go") {
       const chats = this.chats();
       const n = Number(rest);
@@ -805,10 +812,34 @@ export default class Cosmic extends View {
     return v_flex().items_center().px(24).pb(14)
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
+        .child(this.asked(t, v))
         .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center().rounded(12).border(1).border_color(t.input)
           .child(div().flex_1().text_size(16).child(Input.new(this.line)))
           .child(this.ring(t, v)))
         .child(v_flex().px(16).gap(2).child(facts).child(crumbs)));
+  }
+
+  // What waits for the person (a permission Claude Code asks for): its summary, its code, and a button for each
+  // choice, which sends the choice's call to the chat as typing it would.
+  asked(t, v) {
+    const ask = v?.ask;
+    if (!ask) return div();
+    const code = (ask.code?.text ?? "").split("\n");
+    const shown = code.slice(0, ASK_LINES).join("\n") + (code.length > ASK_LINES ? "\n…" : "");
+    const more = ask.waiting > 1 ? `${ask.waiting - 1} more waiting` : "";
+    return v_flex().px(16).py(10).gap(8).rounded(12).border(1).border_color(t.blocked)
+      .child(h_flex().gap(8).items_center().text_size(14)
+        .child(div().flex_none().text_color(t.blocked).child("OK?"))
+        .child(div().flex_none().text_color(t.dim).child(ask.tool ?? ""))
+        .child(div().min_w(0).truncate().child(ask.summary ?? ""))
+        .when(!!more, (el) => el.child(div().ml_auto().flex_none().text_size(12).text_color(t.dim).child(more))))
+      .when(!!shown.trim(), (el) => el.child(div().font_family(MONO).text_size(12).text_color(t.muted)
+        .whitespace_normal().child(shown)))
+      .child(h_flex().gap(8).children((ask.choices ?? []).map((c, i) => div().id(`choice-${i}`).px(12).py(4)
+        .rounded(8).border(1).border_color(i === 0 ? t.accent : t.input).text_size(14).cursor_pointer()
+        .hover((s) => s.bg(t.hover)).tooltip(c.call)
+        .on_click((_e, cx) => cx.spawn(async (cx) => this.send(c.call, cx)))
+        .child(c.label))));
   }
 
   // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns
