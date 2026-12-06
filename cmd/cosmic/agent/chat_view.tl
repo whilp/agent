@@ -452,52 +452,9 @@ function ChatView.next_page(v: ChatView.View, sealed: integer, pictures?: Attach
   return nil
 end
 
---- How many of Claude Code's background jobs `messages` started and did not see end. A job starts in a tool's result
---- ("Command running in background with ID: b1", "Monitor started (task b1, ..."); a `<task-notification>` of its
---- id with a `<status>` ends it. A monitor's events come in notices with no status, and end nothing.
-function ChatView.background(messages: {Json.Value}): integer
-  local running: mut {string: boolean} = {}
-  local count = 0
-  local function started(text: string)
-    for _, shape in ipairs({ "running in background with ID: (%w+)", "Monitor started %(task (%w+)" }) do
-      for id in text:gmatch(shape) do
-        if running[id] == nil then running[id], count = true, count + 1 end
-      end
-    end
-  end
-  local function noticed(text: string)
-    for notice in text:gmatch("<task%-notification>(.-)</task%-notification>") do
-      local id = notice:match("<task%-id>(.-)</task%-id>")
-      if id ~= nil and running[id] == true and notice:find("<status>", 1, true) ~= nil then
-        running[id], count = false, count - 1
-      end
-    end
-  end
-  for _, m in ipairs(messages) do
-    local message = Json.object_of(m) or {}
-    local content = message["content"]
-    if message["role"] == "user" and content is string then noticed(content) end
-    local blocks: {Json.Value} = if message["role"] == "user" then Json.array_of(content) or {} else {} end
-    for _, block in ipairs(blocks) do
-      local b = Json.object_of(block) or {}
-      local text = Json.string_of(b["text"])
-      if b["type"] == "text" and text ~= nil then noticed(text) end
-      if b["type"] == "tool_result" then
-        local inner = b["content"]
-        if inner is string then started(inner) end
-        for _, piece in ipairs(Json.array_of(inner) or {}) do
-          local said = Json.string_of((Json.object_of(piece) or {})["text"])
-          if said ~= nil then started(said) end
-        end
-      end
-    end
-  end
-  return count
-end
-
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
 --- state, error, note, ask, context = {target, share, label}, functions, perf, updated, done, about, entries, earlier,
---- empty, background} (`background`: how many background jobs still run, [`ChatView.background`]; `done`: when the last turn ended, from `ats`, absent while one runs; `about`: `summary`, else the first line of the person's last prompt, which the lists show under the title; the words
+--- empty} (`done`: when the last turn ended, from `ats`, absent while one runs; `about`: `summary`, else the first line of the person's last prompt, which the lists show under the title; the words
 --- streaming in go to the live file instead: [`ChatView.live`]); `title` is `v.title`, else the first prompt's first
 --- words (else "New chat": one number names a chat, its place in /go), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
@@ -567,9 +524,6 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
   -- Empty: nothing to show yet (no entries, no turn, nothing failed or waiting); a new chat's function then reuses it.
   local empty = #entries == 0 and #pages == 0 and v.state == "idle" and why == nil and note == nil and ask == nil
   if empty then out["empty"] = true end
-  -- Jobs a turn left running in the background: the chat works on after the turn ends.
-  local background = ChatView.background(v.messages)
-  if background > 0 then out["background"] = background end
   out["functions"] = ChatView.functions(v.program or "cosmic", kind,
     { model = model, effort = effort, asking = ask ~= nil, ask = ask, empty = empty })
   -- What the session is about, for the lists: what the namer says it does now, else the person's last prompt.

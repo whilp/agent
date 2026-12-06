@@ -156,32 +156,6 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(working["done"] == nil)
 end
 
-local function test_background_jobs_count_until_a_notice_with_a_status_ends_them()
-  local function result(id: string, text: string): Json.Value
-    return { role = "user", content = { { type = "tool_result", tool_use_id = id, content = text } } }
-  end
-  local function notice(id: string, status: string): Json.Value
-    local said = if status == "" then "" else "<status>" .. status .. "</status>\n" end
-    return { role = "user", content = "<task-notification>\n<task-id>" .. id .. "</task-id>\n" .. said ..
-        "<summary>s</summary>\n</task-notification>" }
-  end
-  local b1 = result("u1", "Command running in background with ID: b1. Output is being written to: /tmp/b1.output")
-  local m1 = result("u2", "Monitor started (task m1, expires in 10m)")
-  assert(ChatView.background({ b1, m1 }) == 2)
-  -- A monitor's event leaves it running; its end, and the command's, end them.
-  local event, m1_ended, b1_ended = notice("m1", ""), notice("m1", "completed"), notice("b1", "completed")
-  assert(ChatView.background({ b1, m1, event }) == 2)
-  assert(ChatView.background({ b1, m1, event, b1_ended }) == 1)
-  local ended: {Json.Value} = { b1, m1, event, b1_ended, m1_ended }
-  local view = Json.object_of((Json.decode(ChatView.view({ terminal = "t7", cwd = "/src", state = "idle",
-    messages = ended }, 9)))) or {}
-  assert(ChatView.background(ended) == 0 and view["background"] == nil)
-  local b2 = result("u3", "Command running in background with ID: b2.")
-  view = Json.object_of((Json.decode(ChatView.view({ terminal = "t7", cwd = "/src", state = "idle",
-    messages = { b1, m1, event, b1_ended, m1_ended, b2 } }, 9)))) or {}
-  assert(view["background"] == 1, tostring(view["background"]))
-end
-
 local function test_herdrs_note_about_a_helper_is_a_note()
   local messages: {Json.Value} = { { role = "user", content = "<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>" } }
   local entries = entries_of(messages)
