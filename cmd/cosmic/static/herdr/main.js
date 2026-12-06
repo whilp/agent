@@ -92,9 +92,8 @@ const imageAsset = (path) => {
   const at = String(path).indexOf("/agent/herdr-files/");
   return at < 0 ? null : `cosmic-files/${String(path).slice(at + "/agent/herdr-files/".length)}`;
 };
-const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
-// The most an opened image is tall.
-const PREVIEW = 360;
+// The room a popped-out image leaves around it, px.
+const POP_MARGIN = 48;
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 const now = () => Date.now();
 
@@ -128,7 +127,8 @@ export default class Cosmic extends View {
     this.shown = {};
     this.note = "";
     this.typed = "";
-    this.files = []; // the paths the next prompt attaches (the + glyph, a drop), shown as chips in the line
+    this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
+    this.popped = null; // the image shown over the chat (a chip clicked): {path, width, height}
     this.pick = 0; // the row Enter and Tab take
     this.mode = "chat"; // what the log shows: the chat, the tabs of the shown space ("tabs"), or the spaces
     this.at = 0; // the list row Enter opens
@@ -486,7 +486,7 @@ export default class Cosmic extends View {
       this.note = "files attach only to chats on this machine";
       return null;
     }
-    return this.files.map((p) => `[attach ${p}]\n`).join("") + text;
+    return this.files.map((f) => `[attach ${f.path}]\n`).join("") + text;
   }
 
   // Adds `paths` (absolute, from the picker or a drop) to the files the next prompt attaches. cosmic copies each
@@ -497,16 +497,17 @@ export default class Cosmic extends View {
     if (given.length === 0) return;
     this.line.focus();
     cx.spawn(async (cx) => {
-      let copies = given;
+      let copies = given.map((path) => ({ path }));
       try {
         const r = await exec(this.argv[0], ["agent", "herdr", "attach", ...given]);
-        const got = r.code === 0 ? JSON.parse(r.stdout).paths : null;
+        const out = r.code === 0 ? JSON.parse(r.stdout) : null;
+        const got = out?.files ?? out?.paths?.map((path) => ({ path }));
         if (Array.isArray(got) && got.length === given.length) copies = got;
         else this.note = (r.stderr || "cosmic could not copy the files").trim().split("\n").pop();
       } catch (e) {
         this.note = `cosmic could not copy the files: ${e}`;
       }
-      for (const p of copies) if (!this.files.includes(p)) this.files.push(p);
+      for (const f of copies) if (!this.files.some((had) => had.path === f.path)) this.files.push(f);
       cx.notify();
     });
   }
@@ -912,6 +913,8 @@ export default class Cosmic extends View {
         if (e.key === "backspace" && !this.typed && this.files.length > 0 && this.mode === "chat") {
           // Backspace on an empty line takes back the last file, as it would a character.
           this.files.pop();
+        } else if (e.key === "escape" && this.popped) {
+          this.popped = null;
         } else if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
         } else if (e.key === "escape" && list) {
@@ -959,7 +962,8 @@ export default class Cosmic extends View {
           .child(this.edge(t, "top"))
           .child(this.edge(t, "bottom"))
           .when(this.mode === "chat" && !!this.unseen, (el) => el.child(this.newBelow(t))))
-        .child(this.foot(t, view, terminal, rows)));
+        .child(this.foot(t, view, terminal, rows)))
+      .when(!!this.popped, (el) => el.child(this.pop(t)));
     count(this.perf.render, now() - started);
     return tree;
   }
@@ -1344,39 +1348,48 @@ export default class Cosmic extends View {
   // its path on hover and, where cosmic did not take it, why. `files` are paths (the line) or the view's files.
   chips(t, files, removable, key = "line") {
     if (!files || files.length === 0) return div();
-    const shown = this.open[`${key}:image`];
-    const list = files.map((f) => typeof f === "string" ? { name: f.split("/").filter(Boolean).pop() ?? f, path: f,
-      kind: IMAGE.test(f) ? "image" : "file" } : f);
-    const open = list[shown];
-    const preview = open ? imageAsset(open.path) : null;
-    // At its own size, up to twice that, inside the column and PREVIEW tall: it keeps its shape.
-    const scale = open ? Math.min(2, Math.min(MEASURE, this.size.w - 2 * this.side()) / open.width, PREVIEW / open.height) : 1;
-    return v_flex().gap(8).child(h_flex().flex_wrap().gap(6).children(list.map((file, i) => {
+    return h_flex().flex_wrap().gap(6).children(files.map((file, i) => {
+      const name = file.name ?? String(file.path).split("/").filter(Boolean).pop() ?? file.path;
       const about = [file.size, file.why].filter(Boolean).join(", ");
-      // An image cosmic copied opens below the chips on a click, and shuts on another.
+      // An image cosmic copied pops out over the chat on a click ([`pop`]).
       const opens = file.kind === "image" && file.width > 0 && file.height > 0 && !!imageAsset(file.path);
+      const popped = this.popped?.path === file.path;
       return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(8).border(1)
-        .border_color(file.why ? t.blocked : shown === i ? t.accent : t.input).text_size(14).max_w(280)
+        .border_color(file.why ? t.blocked : popped ? t.accent : t.input).text_size(14).max_w(280)
         .tooltip(about ? `${file.path} (${about})` : file.path)
         .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { this.open[`${key}:image`] = shown === i ? undefined : i; cx.notify(); }))
-        .child(div().min_w(0).truncate().child(file.name))
+          .on_click((_e, cx) => { this.popped = popped ? null : file; cx.notify(); }))
+        .child(div().min_w(0).truncate().child(name))
         .when(!!file.size, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(file.size)))
         .when(removable, (el) => el.child(div().id(`unfile-${i}`).flex_none().text_color(t.dim).cursor_pointer()
           .hover((s) => s.text_color(t.foreground))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
+            if (popped) this.popped = null;
             this.files.splice(i, 1);
-            this.open[`${key}:image`] = undefined;
             cx.notify();
           })
           .child("×")));
-    })))
-      .when(!!preview, (el) => el.child(div().id(`image-${key}`).w(Math.round(open.width * scale))
-        .h(Math.round(open.height * scale)).rounded(8).overflow_hidden().cursor_pointer().tooltip(open.path)
-        .on_click((_e, cx) => { this.open[`${key}:image`] = undefined; cx.notify(); })
-        .child(image(preview).size_full())));
+    }));
+  }
+
+  // The image a chip popped out, over the whole chat on a wash of the canvas: at its own size, inside the window less a
+  // margin, in its shape. A click anywhere or Esc puts it away.
+  pop(t) {
+    const p = this.popped;
+    const asset = imageAsset(p.path);
+    // Never past its own pixels (blurred), but a small one (an icon, a crop) at up to twice.
+    const most = Math.max(p.width, p.height) < 320 ? 2 : 1;
+    const scale = Math.min(most, (this.size.w - 2 * POP_MARGIN) / p.width, (this.size.h - 2 * POP_MARGIN) / p.height);
+    return div().id("pop").absolute().top(0).left(0).size_full().flex().items_center().justify_center()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { this.popped = null; cx.notify(); })
+      .child(div().absolute().top(0).left(0).size_full().bg(t.canvas).opacity(0.85))
+      .child(v_flex().relative().gap(8).items_center()
+        .child(div().w(Math.round(p.width * scale)).h(Math.round(p.height * scale)).rounded(8).overflow_hidden()
+          .shadow_xl().child(image(asset).size_full()))
+        .child(div().text_size(12).text_color(t.muted).child(`${p.path.split("/").pop()} · ${p.width}×${p.height}`)));
   }
 
   // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns
