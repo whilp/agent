@@ -51,7 +51,11 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   }
   local e = Herdr.entries(messages)
   assert(#e == 4, tostring(#e))
-  local you, said, run, reply = Json.object_of(e[1]), Json.object_of(e[2]), Json.object_of(e[3]), Json.object_of(e[4])
+  local you, said, group, reply = Json.object_of(e[1]), Json.object_of(e[2]), Json.object_of(e[3]), Json.object_of(e[4])
+  assert(group ~= nil and group["kind"] == "runs" and group["title"] == "Ran 1 action" and group["running"] == false and
+      group["note"] == nil)
+  local runs = Json.array_of(group["runs"]) or {}
+  local run = Json.object_of(runs[1])
   local function prose(entry?: {string: Json.Value}): string?
     local parts = if entry ~= nil then Json.array_of(entry["parts"]) else nil end
     local first = if parts ~= nil then Json.object_of(parts[1]) else nil end
@@ -61,7 +65,7 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(said ~= nil and said["kind"] == "said" and prose(said) == "Looking.")
   local code = if run ~= nil then Json.object_of(run["code"]) else nil end
   assert(run ~= nil and run["kind"] == "run" and run["summary"] == "print(1)" and run["failed"] == false and
-      code ~= nil and code["lang"] == "lua" and code["text"] == "print(1)" and run["output"] == "1")
+      run["running"] == false and code ~= nil and code["lang"] == "lua" and code["text"] == "print(1)" and run["output"] == "1")
   assert(reply ~= nil and reply["kind"] == "said" and prose(reply) == "Done: **1**.")
   local view = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
     messages = messages }, 9))))
@@ -79,13 +83,31 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
 end
 
+local function test_runs_side_by_side_fold_into_one_titled_group()
+  local function use(id: string): Json.Value
+    return { type = "tool_use", id = id, name = "run", input = { code = id } }
+  end
+  local e = Herdr.entries({
+    { role = "assistant", content = Json.array({ use("a"), use("b") }) },
+    { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = "no", is_error = true },
+      { type = "tool_result", tool_use_id = "b", content = "ok" } }) },
+    { role = "assistant", content = Json.array({ { type = "text", text = "Next." }, use("c") }) },
+  })
+  assert(#e == 3, tostring(#e))
+  local done, said, now = Json.object_of(e[1]) or {}, Json.object_of(e[2]) or {}, Json.object_of(e[3]) or {}
+  assert(done["title"] == "Ran 2 actions" and done["note"] == "1 failed" and done["failed"] == 1 and #(Json.array_of(done["runs"]) or {}) == 2)
+  assert(said["kind"] == "said")
+  assert(now["title"] == "Running 1 action" and now["running"] == true, tostring(now["title"]))
+end
+
 local function test_a_long_output_is_cut()
   local long = string.rep("é", Herdr.MOST_OUTPUT)
   local e = Herdr.entries({
     { role = "assistant", content = Json.array({ { type = "tool_use", id = "a", name = "run", input = { code = "x" } } }) },
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = long } }) },
   })
-  local run = Json.object_of(e[1]) or {}
+  local group = Json.object_of(e[1]) or {}
+  local run = Json.object_of((Json.array_of(group["runs"]) or {})[1]) or {}
   local output = Json.string_of(run["output"]) or ""
   assert(#output < #long and output:sub(-4) == "\n…" and utf8.len(output) ~= nil)
 end

@@ -359,10 +359,51 @@ local function said_by_person(text: string): string?
   return left
 end
 
+--- "Ran 3 actions": the title of a group of runs.
+local function runs_title(n: integer, running: boolean): string
+  local verb = if running then "Running " else "Ran " end
+  local noun = if n == 1 then " action" else " actions" end
+  return verb .. tostring(n) .. noun
+end
+
+--- `entries` with each stretch of runs side by side folded into one {kind = "runs", title, note, running, failed, runs};
+--- `note` ("1 failed") is there when a run failed.
+local function group_runs(entries: {Json.Value}): {Json.Value}
+  local out: mut {Json.Value} = {}
+  local group: mut {Json.Value} = {}
+  local function flush()
+    if #group == 0 then return end
+    local running, failed = false, 0
+    for _, r in ipairs(group) do
+      local run = Json.object_of(r) or {}
+      if run["running"] == true then running = true end
+      if run["failed"] == true then failed = failed + 1 end
+    end
+    local title = runs_title(#group, running)
+    local runs = Json.array(group)
+    local entry: mut {string: Json.Value} = { kind = "runs", title = title, running = running, failed = failed, runs = runs }
+    if failed > 0 then entry["note"] = tostring(failed) .. " failed" end
+    out[#out + 1] = entry
+    group = {}
+  end
+  for _, entry in ipairs(entries) do
+    local e = Json.object_of(entry)
+    if e ~= nil and e["kind"] == "run" then
+      group[#group + 1] = entry
+    else
+      flush()
+      out[#out + 1] = entry
+    end
+  end
+  flush()
+  return out
+end
+
 --- The entries the mod draws of `messages`, in order: {kind = "you", parts, at}, {kind = "said", parts} (parts as
 --- [`Herdr.parts`] makes them), {kind = "run", summary, failed, code = {lang, text}, output} (a tool call: its first
---- line, its code and what it gave), {kind = "picture"}. A tool result joins its
---- call; a run's reply is said after it.
+--- line, its code and what it gave, `running` until its result comes), {kind = "picture"}. A tool result joins its
+--- call; a run's reply is said after it. Runs side by side fold into {kind = "runs", title ("Ran 2 actions"),
+--- note ("1 failed"), running, failed, runs}.
 ---
 ---     local e = Herdr.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(e[2])["text"] == "**yo**")
@@ -404,7 +445,7 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
           local code = Json.string_of(input["code"]) or Json.string_of(input["command"]) or ""
           local name = Json.string_of(block["name"]) or "run"
           local call: mut {string: Json.Value} = { kind = "run", summary = first_line(code) or name, failed = false,
-            code = { lang = "lua", text = code:gsub("\n+$", "") } }
+            running = true, code = { lang = "lua", text = code:gsub("\n+$", "") } }
           out[#out + 1] = call
           local id = Json.string_of(block["id"])
           if id ~= nil then calls[id] = call end
@@ -420,12 +461,13 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
             local output = cut(result_text(block["content"]), Herdr.MOST_OUTPUT)
             if output ~= "" then call["output"] = output:gsub("\n+$", "") end
             call["failed"] = block["is_error"] == true
+            call["running"] = false
           end
         end
       end
     end
   end
-  return Json.array(out)
+  return Json.array(group_runs(out))
 end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, app = "cosmic", terminal, session, name, cwd, place,
