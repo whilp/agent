@@ -1004,7 +1004,7 @@ export default class Cosmic extends View {
 
   // Keeps `text`, just sent to `terminal` (null: a chat starting), to draw until a view shows it.
   pend(terminal, text) {
-    const words = text.replace(/^\[(attach|point) [^\n]*\n/gm, "").trim();
+    const words = text.trim();
     if (!words) return null;
     // `sent`: when hc gave it to the terminal (a chat starting: at once); hc waits while the chat reads nothing.
     const p = { terminal, text: words, at: Date.now(), sent: terminal === null ? Date.now() : null };
@@ -1015,10 +1015,12 @@ export default class Cosmic extends View {
   // Drops the prompts sent that `view` of `terminal` now shows (taken or waiting), by their words.
   shownPending(terminal, view) {
     if (this.pending.length === 0 || !view) return;
-    const said = new Set((view.entries ?? []).filter((e) => e.kind === "you")
-      .map((e) => (e.parts ?? []).map((part) => part.text ?? "").join("").trim()));
-    this.pending = this.pending.filter((p) => !((p.terminal === terminal || p.terminal === null) && said.has(p.text)) &&
-      fresh(p));
+    // Only prompts that came since it was sent count (the same words sent twice), and its words in one are enough: a
+    // prompt taken with files or comments shows them beside its words.
+    const said = (view.entries ?? []).filter((e) => e.kind === "you")
+      .map((e) => ({ at: e.waiting ? Infinity : e.at ?? 0, words: (e.parts ?? []).map((part) => part.text ?? "").join("").trim() }));
+    this.pending = this.pending.filter((p) => !((p.terminal === terminal || p.terminal === null) &&
+      said.some((e) => e.at >= Math.floor(p.at / 1000) - 1 && e.words.includes(p.text))) && fresh(p));
   }
 
   // The prompts sent to `terminal` that its view `v` does not show yet; a chat starting shows its own where it has none.

@@ -630,17 +630,14 @@ end
 
 -- The prompts typed during a turn that it has not taken yet, as the herdr view shows them waiting: the steering
 -- lines, then those kept for after the turn but /exit, each without the lines that name files or comments
--- (`[attach ...]`, `[point ...]`), which the chat reads only when it takes the prompt.
+-- ([`Attach.split`], [`Attach.split_points`]), which the chat reads only when it takes the prompt.
 local function waiting_prompts(steers: {string}, later: {string}): {string}
   local out: mut {string} = {}
   for _, list in ipairs({ steers, later }) do
     for _, line in ipairs(list) do
       if line ~= "/exit" then
-        local kept: mut {string} = {}
-        for each in (line .. "\n"):gmatch("(.-)\n") do
-          if each:sub(1, 8) ~= "[attach " and each:sub(1, 7) ~= "[point " then kept[#kept + 1] = each end
-        end
-        local text = table.concat(kept, "\n")
+        local _, after_files = Attach.split(line)
+        local _, text = Attach.split_points(after_files)
         if not text:match("^%s*$") then out[#out + 1] = text end
       end
     end
