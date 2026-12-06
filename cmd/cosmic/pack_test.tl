@@ -12,6 +12,7 @@ local Hash = require("cosmic.hash")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local artifact = require("build.artifact")
+local embed = require("build.embed")
 local invoke = require("cmd.cosmic.invoke")
 local layout = require("cosmic.internal.artifact_layout")
 local pack = require("cmd.cosmic.pack")
@@ -29,22 +30,19 @@ local records = table.concat({
   "3\t1\trelease\tmac\tDarwin\tarm64",
 }, "\n") .. "\n"
 
-local x86 = string.rep("ELF-x86 core ", 3000)
+-- Text zstd compresses to other bytes at other levels, unlike a run of one word.
+local x86 = (function(): string
+  local words: mut {string} = {}
+  for i = 1, 3000 do
+    words[#words + 1] = Hash.hex_sha256(tostring(i)):sub(1, 9) .. " x86 core "
+  end
+  return table.concat(words)
+end)()
 local arm = string.rep("ELF-arm core ", 2000)
 local mac_core = string.rep("MACHO core ", 1000)
 local cores: {string:string} = { x86 = x86, arm = arm, mac = mac_core }
 
-local function compress(core: string): string?, string
-  local frame, why = Compress.encode("zstd", core, { level = artifact.zstd_level() })
-  if frame == nil then return nil, tostring(why) end
-  return frame, ""
-end
-
-local function decode(frame: string, length: integer): string?, string
-  local bytes, why = Compress.decode("zstd", frame, { max_bytes = length })
-  if bytes == nil then return nil, tostring(why) end
-  return bytes, ""
-end
+local compress, decode = embed.zstd_frame, embed.zstd_expand
 
 --- A portable program of the stand-in cores, each stored compressed beside a stub.
 local function portable_program(): string
@@ -92,10 +90,11 @@ local function test_a_core_left_out_is_a_placeholder()
   local linux = assert(pack.repack(portable, {}, { "macos-arm64" }, "linux-x86_64"))
   assert(states(linux.bytes) == "launcher runs, linux-x86_64 carried, linux-aarch64 carried, macos-arm64 placeholder",
     states(linux.bytes))
-  assert(linux.bytes:find(artifact.placeholder("macos-arm64"), 1, true) ~= nil)
-  -- Each core it carries is the one it was given.
+  -- Each core it carries is the one it was given; the one left out says why it is not there.
   local split = assert(artifact.split(linux.bytes))
   assert(assert(artifact.core_of(split.head, "linux-aarch64", decode)).bytes == arm)
+  local none, why = artifact.core_of(split.head, "macos-arm64", decode)
+  assert(none == nil and why:find("no core for macos-arm64: it was packed without it", 1, true) ~= nil, why)
   -- A host program can leave cores out as it is written, and back.
   local host = assert(pack.repack(portable, {}, { "launcher", "linux-aarch64" }, "linux-x86_64"))
   assert(states(host.bytes) == "launcher kept, linux-x86_64 runs, linux-aarch64 placeholder, macos-arm64 kept",
@@ -173,6 +172,16 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   assert(shown.code == 0 and shown.stdout:find("launcher       kept", 1, true) ~= nil, shown.stdout .. shown.stderr)
   local refused = invoke.run({ "pack", tmp .. "/h", "--bom", "list", "--without", "launcher" }, { cwd = tmp })
   assert(refused.code == 2, refused.stderr)
+  -- Standard output holds the binary alone; what refresh says goes to stderr.
+  local piped = invoke.run({ "pack", tmp .. "/p", "-o", "-", "--cacert", bundle }, { cwd = tmp })
+  assert(piped.code == 0 and piped.stdout:sub(1, 10) == "#!/bin/sh\n", piped.stderr)
+  assert(not assert(artifact.split(piped.stdout)).host)
+  -- The file it reads is never written, the bill of materials included.
+  local same = invoke.run({ "pack", tmp .. "/h", "--bom", "cyclonedx", "-o", tmp .. "/h" }, { cwd = tmp })
+  assert(same.code == 1 and Fs.read(tmp .. "/h") == host, same.stderr)
+  -- A command line wrong whatever the file is refused before it is read.
+  local flags = invoke.run({ "pack", tmp .. "/none", "-o", tmp .. "/x", "--with", "linux-x86_64" }, { cwd = tmp })
+  assert(flags.code == 2 and flags.stderr:find("--with takes launcher alone", 1, true) ~= nil, flags.stderr)
 end
 
 --- A host program keeps running its own core unless --arch names another,
@@ -206,4 +215,29 @@ local function test_a_kept_range_is_checked_against_its_entry()
   assert(none == nil and why:find("does not match its digest", 1, true) ~= nil, why)
   local no_prefix, prefix_why = artifact.kept_prefix(rewritten, compress)
   assert(no_prefix == nil and prefix_why:find("digest", 1, true) ~= nil, prefix_why)
+end
+
+--- A host program whose core another cosmic compresses to other bytes
+--- gives a portable program laid out again, each core still the one it
+--- was given; one leaving its own core out never compresses it.
+local function test_a_host_core_compressed_otherwise_is_laid_out_again()
+  local portable = portable_program()
+  local host = assert(pack.repack(portable, {}, { "launcher" }, "linux-x86_64")).bytes
+  local function fast(core: string): string?, string
+    local frame, why = Compress.encode("zstd", core, { level = 1 })
+    if frame == nil then return nil, tostring(why) end
+    return frame, ""
+  end
+  local made = assert(artifact.portable_of(host, fast))
+  assert(not made.identical and made.bytes ~= portable)
+  local split = assert(artifact.split(made.bytes))
+  for name, core in pairs({ ["linux-x86_64"] = x86, ["linux-aarch64"] = arm, ["macos-arm64"] = mac_core }) do
+    assert(assert(artifact.core_of(split.head, name, decode)).bytes == core, name)
+  end
+  local function never(_: string): string?, string
+    return nil, "compressed a core it leaves out"
+  end
+  local without = assert(artifact.portable_of(host, never, { "linux-aarch64", "macos-arm64" }))
+  assert(states(without.bytes) == "launcher runs, linux-x86_64 placeholder, linux-aarch64 carried, macos-arm64 carried",
+    states(without.bytes))
 end

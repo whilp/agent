@@ -85,7 +85,7 @@ end
 --- A host program of `core` and `database` (see the top of this module).
 --- With `kept`, it keeps those bytes too, right behind the core's padding,
 --- as a second entry of kind `kind_kept`: the portable prefix it was cut
---- from, less its host core's stored range ([`build.artifact`]'s `strip`),
+--- from, less its host core's stored range ([`build.artifact`]'s `host_of`),
 --- whose SHA-256 the caller passes as `kept_digest` (32 raw bytes), so this
 --- module requires nothing.
 --- Nil and why when `database` has no SQLite header or `core` is empty

@@ -1,5 +1,5 @@
 --- `cosmic pack [file|-] [-o <out>] [--with launcher] [--without parts]
---- [--arch system]`: shows what a cosmic binary carries, or writes a
+--- [--arch system] [--rebase] [--refresh datasets] [--bom kind]`: shows what a cosmic binary carries, or writes a
 --- copy that carries other parts. The file is this cosmic by default, or
 --- any program `cosmic build` wrote; `-` reads it from standard input,
 --- and `-o -` writes the copy to standard output.
@@ -44,8 +44,10 @@
 --- - `--rebase` writes the file's program with this cosmic's launcher and
 ---   cores instead of its own, so a program built by another cosmic runs on
 ---   this one's runtime. With `--without launcher` it writes a host
----   program of this cosmic's core (or `--arch`'s). This was `cosmic build
----   --host --from`.
+---   program of this cosmic's core (or `--arch`'s) that keeps the rest, as
+---   any host program pack writes, so it is larger than `cosmic build
+---   --host --from` wrote; add `--without` for the cores it need not keep.
+---   This was `cosmic build --host --from`.
 --- - `--refresh all` (or a list: `cacert`, `onecrl`, `tzdata`) replaces the
 ---   data the file carries with each dataset's newest release, fetched
 ---   upstream; `--cacert`, `--onecrl` and `--tzdata` read one from a file
@@ -63,7 +65,8 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "show or change a binary's launcher and cores",
-  usage = "[file|-] [-o <out>] [--with launcher] [--without parts]",
+  usage = "[file|-] [-o <out>] [--with launcher] [--without parts] [--arch system] [--rebase] [--refresh datasets] " ..
+    "[--bom kind]",
   examples = {
     { line = "", about = "the parts this cosmic carries" },
     { line = "app -o app.host --without launcher", about = "a host program that keeps the rest" },

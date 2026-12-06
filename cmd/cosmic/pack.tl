@@ -73,6 +73,24 @@ local function split_list(text?: string): {string}
   return out
 end
 
+--- What is wrong with `with`, `without` and `arch` whatever the file is, or "".
+local function choice_trouble(with: {string}, without: {string}, arch?: string): string
+  local named: mut {string:boolean} = {}
+  for _, name in ipairs(with) do
+    if name ~= "launcher" then
+      return "--with takes launcher alone: a core left out has no bytes to come back from"
+    end
+    named[name] = true
+  end
+  for _, name in ipairs(without) do
+    if named[name] == true then return name .. " is both in --with and --without" end
+  end
+  if arch ~= nil and named["launcher"] == true then
+    return "--arch names the core a host program runs, and this copy keeps its launcher"
+  end
+  return ""
+end
+
 --- `bytes` with the parts of `with` added and those of `without` left out
 --- ([`cmd.cosmic.help.pack`]). A host program written from a portable one
 --- runs the core of `arch`, else of `here` (this cosmic's system); one
@@ -101,24 +119,20 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
   if known["launcher"] ~= true then
     return nil, "it is a host program that keeps no launcher (as `cosmic build --host` writes), so it has no parts to change"
   end
+  local choice = choice_trouble(with, without, arch)
+  if choice ~= "" then return nil, choice end
   local want: mut {string:boolean} = {}
   for name in pairs(present) do
     want[name] = true
   end
   want["launcher"] = portable
-  local named: mut {string:boolean} = {}
   for _, name in ipairs(with) do
-    if name ~= "launcher" then
-      return nil, "--with takes launcher alone: a core left out has no bytes to come back from"
-    end
-    named[name] = true
     want[name] = true
   end
   for _, name in ipairs(without) do
     if known[name] ~= true then
       return nil, "no part " .. name .. "; it has launcher, " .. table.concat(systems, ", ")
     end
-    if named[name] == true then return nil, name .. " is both in --with and --without" end
     want[name] = false
   end
   if arch ~= nil and want["launcher"] == true then
@@ -154,7 +168,9 @@ function pack.repack(bytes: string, with: {string}, without: {string}, here: str
   end
   if want["launcher"] == true then
     local said: string
-    if portable then
+    if portable and same then
+      said = "a copy, unchanged"
+    elseif portable then
       said = "a portable program with " .. table.concat(cores, ", ")
     elseif identical then
       said = "the portable program it was made from, byte for byte"
@@ -307,13 +323,13 @@ local function run(argv: {string}): integer
       end
     end
   end
-  local wants, wants_trouble = refreshing(parsed.values)
-  local _ <close> = Defer.new(function()
-    local spool = if wants ~= nil then wants.spool else nil end
-    if spool ~= nil then spool:close() end
-  end)
-  if wants == nil and wants_trouble ~= "" then return refuse(wants_trouble) end
-  local changes = #with > 0 or #without > 0 or arch ~= nil or rebase or wants ~= nil
+  local choice = choice_trouble(with, without, arch)
+  if choice ~= "" then return refuse(choice) end
+  local refreshes = parsed.values["--refresh"] ~= nil
+  for _, dataset in ipairs(refresh.datasets) do
+    if parsed.values["--" .. dataset.name] ~= nil then refreshes = true end
+  end
+  local changes = #with > 0 or #without > 0 or arch ~= nil or rebase or refreshes
   if bom_command ~= nil then
     if bom_command ~= "list" and bom_command ~= "licenses" and bom_command ~= "cyclonedx" then
       return refuse("--bom takes list, licenses or cyclonedx, not " .. bom_command)
@@ -325,6 +341,13 @@ local function run(argv: {string}): integer
   elseif out == nil and changes then
     return refuse("--with, --without, --arch, --rebase and --refresh change a copy, which -o names")
   end
+  -- Read after every flag is checked: a dataset may come from standard input.
+  local wants, wants_trouble = refreshing(parsed.values)
+  local _ <close> = Defer.new(function()
+    local spool = if wants ~= nil then wants.spool else nil end
+    if spool ~= nil then spool:close() end
+  end)
+  if wants == nil and wants_trouble ~= "" then return refuse(wants_trouble) end
   -- The running binary is the file startup retained a descriptor on, where one is.
   local path = parsed.words[1]
   local bytes: string
@@ -344,6 +367,9 @@ local function run(argv: {string}): integer
     if read == nil then return fail(read_trouble) end
     bytes = read
   end
+  if out ~= nil and out ~= "-" and path ~= "-" and refresh.same_file(path, out) then
+    return fail(out .. " is the file it reads, which is never written")
+  end
   if bom_command ~= nil then
     local component = if path == "-" then "program" else (path:match("([^/]+)$") or path) end
     return bill(bytes, component, bom_command, out, started)
@@ -356,9 +382,6 @@ local function run(argv: {string}): integer
     end
     local _, _ = logger.summary("pack", plural.count(#lines, "part") .. " of " .. path .. ", " .. clock.took(started))
     return 0
-  end
-  if out ~= "-" and path ~= "-" and refresh.same_file(path, out) then
-    return fail(out .. " is the file it reads, which is never written")
   end
   local said: mut {string} = {}
   -- Newer data first: refresh.binary reads a path and writes one, so a
@@ -379,8 +402,13 @@ local function run(argv: {string}): integer
     local lines, trouble = refresh.binary(source, target, refreshed_with.chosen, refreshed_with.sources,
       refreshed_with.every, held)
     if lines == nil then return fail(trouble) end
+    -- Standard output holds the binary where -o is "-".
     for _, line in ipairs(lines) do
-      log:say(line)
+      if out == "-" then
+        local _, _ = Fs.put(Fs.stderr, line .. "\n")
+      else
+        log:say(line)
+      end
     end
     local read, read_trouble = Fs.read(target)
     if read == nil then return fail(tostring(read_trouble)) end
@@ -393,9 +421,18 @@ local function run(argv: {string}): integer
     if split == nil then return fail(path .. ": " .. split_trouble) end
     local found, found_trouble = embed.portable.prefix()
     local prefix, _ = embed.portable_prefix(found, found_trouble)
+    local leaves_launcher = false
+    for _, name in ipairs(without) do
+      if name == "launcher" then leaves_launcher = true end
+    end
     if found ~= nil and prefix == nil then
-      return fail("this cosmic was booted for its host alone, so it has no other core to carry; " ..
-          "bin/zig build boot -Dboot-cores=all carries every core")
+      -- Booted for its host alone: a host program of it runs that core,
+      -- and keeps the rest (placeholders) as any host program pack writes.
+      if not leaves_launcher then
+        return fail("this cosmic was booted for its host alone, so a portable copy would run nowhere else; " ..
+            "add --without launcher, or run bin/zig build boot -Dboot-cores=all, which carries every core")
+      end
+      prefix = found
     end
     if prefix ~= nil then
       local program, program_trouble = artifact.program(prefix, split.database)

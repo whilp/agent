@@ -76,7 +76,7 @@ local record embed
 
   --- What a build of a portable program asks of the running tool, which a test supplies in its place.
   record Portable
-    --- The tool's prefix ([`artifact.trusted_prefix`]).
+    --- The tool's prefix ([`artifact.portable_prefix`]: the retained one, or the one a host program pack wrote keeps).
     prefix: function(): string?, string
     --- Boots every core and re-enters `argv` ([`reboot.every_core_into`]).
     every_core: function(argv: {string}): string?
@@ -206,7 +206,7 @@ end
 --- say nothing of it, so it refuses and names the boot that renews it, which
 --- the `build` verb then runs itself where the tool is one that boots
 --- ([`reboot.every_core_into`]). `--host` needs no other core.
---- @param prefix what [`artifact.trusted_prefix`] returned, or nil
+--- @param prefix what [`artifact.portable_prefix`] returned, or nil
 --- @param trouble and why not, where it returned none
 function embed.portable_prefix(prefix: string?, trouble: string): string?, string
   if prefix == nil then return nil, trouble end
