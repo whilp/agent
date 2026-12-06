@@ -295,6 +295,21 @@ function Session.warm_for(got: Flags.Parsed): integer?, string
   return Clock.minutes(assert(math.tointeger(tonumber(given)))), ""
 end
 
+--- Waits up to `ns` (on `clock`) for a line with `waits` ([`Base.Io`]'s `wait`), asking `cut` once a second where
+--- given: "" once a line or the end of input is there, `cut`'s line once it gives one, nil where the time passed.
+function Session.pause(waits: function(ns: integer): boolean, clock: function(): integer, ns: integer,
+                       cut?: function(): string?): string?
+  if cut == nil then return if waits(ns) then "" else nil end end
+  local deadline = clock() + ns
+  while true do
+    local left = deadline - clock()
+    if left <= 0 then return nil end
+    if waits(math.min(left, Clock.seconds(1))) then return "" end
+    local line = cut()
+    if line ~= nil then return line end
+  end
+end
+
 --- The next line `r` reads, `prompt` shown first, keeping `s`'s cache
 --- warm while it waits, for at most `keep` nanoseconds: nil at the
 --- input's end. Each warm request is told to `on`. Where `cut` is given
@@ -306,17 +321,10 @@ function Session.next_line(r: Run, s: Agent.Session, name: string, prompt: strin
   if waits == nil then return r.io.read_line(prompt) end
   local clock = r.io.now or Clock.now_ns
   local cut_line: string? = nil
-  -- Waits up to `ns` for a line, asking `cut` each second: true once a line, the end, or `cut`'s line is there.
   local function pause(ns: integer): boolean
-    if cut == nil then return waits(ns) end
-    local deadline = clock() + ns
-    while true do
-      local left = deadline - clock()
-      if left <= 0 then return false end
-      if waits(math.min(left, Clock.seconds(1))) then return true end
-      cut_line = cut()
-      if cut_line ~= nil then return true end
-    end
+    local came = Session.pause(waits, clock, ns, cut)
+    if came ~= nil and came ~= "" then cut_line = came end
+    return came ~= nil
   end
   local sent = s.sent_ns
   local shown = r.io.tty()

@@ -69,7 +69,7 @@ end
 --- runs unheld under --sandbox off, with an MCP server whose config runs
 --- it unsandboxed, and where the run itself refuses its options (which it
 --- then says why); it is refused where a part of the policy cannot be had.
-local function session_policy(r: Run, got: Flags.Parsed, here: string, command: string?): Holding
+local function session_policy(r: Run, got: Flags.Parsed, here: string, command: string?, upgrade?: string): Holding
   local tools, _ = policy_of(r, got, here)
   if tools == nil then return { why = "", unheld = true } end
   local servers, _ = mcp_servers(r, got)
@@ -110,6 +110,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, command: 
     if not made then return { why = dir .. ": " .. tostring(made_why), unheld = false } end
     keeps[#keeps + 1] = dir
   end
+  -- The chat's own upgrade handoff folder ([`Upgrade.made`]): given to this sandbox alone.
+  if upgrade ~= nil then keeps[#keeps + 1] = upgrade end
   -- A frontend other than herdr names the folder it reads the chat's files from (cmd.cosmic.agent.fronts): the held
   -- chat writes them there. Only a chat it names, where herdr does not read it, as Fronts.open picks.
   local chat_dir = r.io.env("COSMIC_CHAT_DIR")
@@ -349,17 +351,14 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local watch: Upgrade.Watch? = nil
   local chat_dir = r.io.env("COSMIC_CHAT_DIR")
   local drawn = (terminal ~= nil and terminal ~= "") or (chat_dir ~= nil and chat_dir ~= "")
-  if argv[2] == "chat" and drawn and data ~= nil then
-    local dir = data .. "/agent/upgrade"
-    local made, _ = Fs.mkdirs(dir, 0x1c0)
-    if made then
-      -- What an outer process killed (herdr closing its terminal) left.
-      Upgrade.sweep(dir, function(pid: integer): boolean
-        local st, _ = Fs.status("/proc/" .. tostring(pid))
-        return st ~= nil and st.exists
-      end)
-      local h = Upgrade.handoff(dir .. "/" .. tostring(Proc.pid()))
-      Upgrade.clear(h)
+  if argv[2] == "chat" and drawn then
+    -- A folder of its own, which this chat's sandbox alone is given ([`Upgrade.made`]); what processes killed
+    -- (herdr closing their terminal) left goes first.
+    local h, _ = Upgrade.made(Proc.pid(), function(pid: integer): boolean
+      local st, _ = Fs.status("/proc/" .. tostring(pid))
+      return st ~= nil and st.exists
+    end)
+    if h ~= nil then
       handoff = h
       local _, _ = Env.set(Upgrade.ENV, h.base)
       watch = Upgrade.watch(program_again)
@@ -369,54 +368,41 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     local h = handoff
     if h ~= nil then Upgrade.answer(h, watch, program_again) end
   end
+  -- The handoff ends with the chat, or where it does not start.
+  local function close()
+    local h = handoff
+    if h ~= nil then
+      Upgrade.close(h)
+      local _, _ = Env.set(Upgrade.ENV, nil)
+    end
+  end
   -- The session's exit code; where it asked to start again on a newer cosmic and was told go, this process becomes
-  -- that, with the options it was given ([`Upgrade.carried`]).
+  -- that, with the options it was given ([`Upgrade.finish`]).
   local function ended(code: integer): integer
     local h = handoff
     if h == nil then return code end
-    local id = if code == Upgrade.CODE then Upgrade.taken(h) else nil end
-    if id == nil then
-      Upgrade.clear(h)
-      if code == Upgrade.CODE then
-        r.complain("upgrade: the chat asked to start again but was not told to")
-      end
-      return code
-    end
-    local again = Upgrade.again(program_again, id, Upgrade.carried(got))
-    -- Checked again: the go may be older than the file now there, or written by the sandbox itself.
-    local path, not_ready = Upgrade.ready(program_again)
-    if path ~= nil then
-      local run: mut {string} = { path }
-      for i = 2, #again do
-        run[#run + 1] = again[i]
-      end
-      not_ready = Upgrade.restart(run)
-    end
-    r.complain("upgrade: " .. not_ready)
+    local finished = Upgrade.finish(h, code, program_again, Upgrade.carried(got))
+    close()
+    local rerun = finished.hold
+    if finished.why ~= "" then r.complain("upgrade: " .. finished.why) end
+    if rerun == nil then return code end
     -- The new cosmic does not start after all: the chat goes on here, held again, rather than end.
-    local rerun = Held.held(r, got, { table.unpack(again, 2) })
-    if rerun == nil then
-      r.complain("upgrade: the chat cannot be held again here; start it again: " .. table.concat(again, " "))
+    local again = Held.held(r, got, rerun)
+    if again == nil then
+      r.complain("upgrade: the chat cannot be held again here; start it again: " .. program_again .. " " ..
+          table.concat(rerun, " "))
     end
-    return rerun or code
+    return again or code
   end
   -- An early end: the handoff goes with it.
   local function refused(): integer
-    local h = handoff
-    if h ~= nil then
-      Upgrade.clear(h)
-      local _, _ = Env.set(Upgrade.ENV, nil)
-    end
+    close()
     return REFUSED
   end
-  local holding = session_policy(r, got, here, argv[2])
+  local holding = session_policy(r, got, here, argv[2], if handoff ~= nil then handoff.dir else nil end)
   local held_to = holding.policy
   if held_to == nil then
-    local h = handoff
-    if h ~= nil then
-      Upgrade.clear(h)
-      local _, _ = Env.set(Upgrade.ENV, nil)
-    end
+    close()
     if holding.unheld then
       if holding.why ~= "" then r.complain("the session runs unheld: " .. holding.why) end
       return nil

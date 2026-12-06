@@ -39,6 +39,8 @@ local record Upgrade
     mut looked: integer
     --- The check under way of the newest cosmic (`--version`), run beside the relay so its output never waits.
     mut checking?: Child.Handle
+    --- The folder of its own that holds it, where [`Upgrade.made`] made one.
+    mut dir?: string
   end
   --- The exit code of a held chat that asks the process outside to start it again on the newest cosmic.
   CODE: integer
@@ -48,12 +50,27 @@ local record Upgrade
   EVERY: integer
   --- The variable that names, to a held chat, its handoff's base ([`Upgrade.Handoff`]).
   ENV: string
+  --- What [`Upgrade.finish`] runs in place of [`Upgrade.ready`] and [`Proc.exec`]: a test's own.
+  record Finishing
+    ready: function(program: string): (string?, string)
+    exec: function(argv: {string}): string
+  end
+  --- What [`Upgrade.finish`] returns where this process did not become the newest cosmic.
+  record Finished
+    --- The command line, after the program, that holds the chat again; nil where it did not ask to upgrade.
+    hold?: {string}
+    --- Why it did not, "" where there is nothing to say.
+    why: string
+  end
+  --- What each handoff's folder's name begins with, then the process id that made it ([`Upgrade.made`]).
+  PREFIX: string
 end
 
 Upgrade.CODE = 75
 Upgrade.LINE = "/upgrade"
 Upgrade.EVERY = Clock.seconds(2)
 Upgrade.ENV = "COSMIC_AGENT_UPGRADE"
+Upgrade.PREFIX = "agent-upgrade-"
 
 -- The options of `cosmic agent chat` that pick its session: the restart names it by --session instead.
 local PICKS: {string: boolean} = { ["--continue"] = true, ["--session"] = true, ["--new"] = true,
@@ -250,14 +267,59 @@ function Upgrade.answer(h: Upgrade.Handoff, w: Upgrade.Watch?, program: string, 
   end
 end
 
---- Outside, at the start: removes the handoffs in `dir` of processes no longer `alive` (by their process id).
+--- Outside, at the start: removes the handoff folders in `dir` of processes no longer `alive` (by their process id).
 function Upgrade.sweep(dir: string, alive: function(pid: integer): boolean)
   local names, _ = Fs.list(dir)
   for _, name in ipairs(names or {}) do
-    local digits = name:match("^(%d+)%.")
+    local digits = name:match("^" .. (Upgrade.PREFIX:gsub("%-", "%%-")) .. "(%d+)%-")
     local pid = if digits ~= nil then math.tointeger(tonumber(digits)) else nil end
-    if pid ~= nil and not alive(pid) then local _, _ = Fs.remove(dir .. "/" .. name) end
+    if pid ~= nil and not alive(pid) then local _, _ = Fs.remove_tree(dir .. "/" .. name) end
   end
+end
+
+--- Outside: a handoff for this process (`pid`) in a folder of its own in the temporary directory, which the held
+--- chat's sandbox alone is given (each sandbox has a /tmp of its own, and no other sandbox is given this folder), so
+--- no other chat can write it. Removes what dead processes left first. Nil and why where it cannot be made.
+function Upgrade.made(pid: integer, alive: function(pid: integer): boolean): (Upgrade.Handoff?, string)
+  Upgrade.sweep(Fs.temp_dir(), alive)
+  local dir, why = Fs.mkdtemp(Upgrade.PREFIX .. tostring(pid) .. "-")
+  if dir == nil then return nil, tostring(why) end
+  local h = Upgrade.handoff(dir .. "/chat")
+  h.dir = dir
+  return h, ""
+end
+
+--- Outside: ends the handoff: a check under way, its files and its folder.
+function Upgrade.close(h: Upgrade.Handoff)
+  Upgrade.clear(h)
+  local dir = h.dir
+  if dir ~= nil then local _, _ = Fs.remove_tree(dir) end
+end
+
+--- Outside, once the held chat exited `code`, ends the handoff ([`Upgrade.close`]); where the chat asked and was told
+--- go ([`Upgrade.taken`]), becomes the newest
+--- cosmic (`program`, checked again), started as `chat --session <id>` and the options `carried` keeps. Returns only
+--- where it did not.
+function Upgrade.finish(h: Upgrade.Handoff, code: integer, program: string, carried: {string}, o?: Upgrade.Finishing):
+    Upgrade.Finished
+  local id = if code == Upgrade.CODE then Upgrade.taken(h) else nil end
+  -- Ended before the exec, its folder too: the process id stays, so no later sweep would take it.
+  Upgrade.close(h)
+  if id == nil then
+    return { why = if code == Upgrade.CODE then "the chat asked to start again but was not told to" else "" end }
+  end
+  local again = Upgrade.again(program, id, carried)
+  local ready = if o ~= nil then o.ready else Upgrade.ready end
+  -- Checked again: the go may be older than the file now there, or written by the sandbox itself.
+  local path, why = ready(program)
+  if path ~= nil then
+    local run: mut {string} = { path }
+    for i = 2, #again do
+      run[#run + 1] = again[i]
+    end
+    why = Upgrade.restart(run, nil, if o ~= nil then o.exec else nil end)
+  end
+  return { hold = { table.unpack(again, 2) }, why = why }
 end
 
 --- Inside: whether the process outside answered (go, or why not): then the chat asks ([`Upgrade.ask`]).

@@ -144,10 +144,12 @@ local function test_a_restart_runs_the_program_path_finds_with_the_words_given(t
 end
 
 local function test_old_handoffs_are_swept(tmp: string)
-  assert(Fs.write(tmp .. "/11.ask", "1", 0x180))
-  assert(Fs.write(tmp .. "/12.due", "", 0x180))
+  assert(Fs.mkdirs(tmp .. "/" .. Upgrade.PREFIX .. "11-a", 0x1c0))
+  assert(Fs.mkdirs(tmp .. "/" .. Upgrade.PREFIX .. "12-b", 0x1c0))
+  assert(Fs.write(tmp .. "/" .. Upgrade.PREFIX .. "11-a/chat.ask", "1", 0x180))
   Upgrade.sweep(tmp, function(pid: integer): boolean return pid == 12 end)
-  assert(Fs.read(tmp .. "/11.ask") == nil and Fs.read(tmp .. "/12.due") == "")
+  assert(not assert(Fs.status(tmp .. "/" .. Upgrade.PREFIX .. "11-a")).exists)
+  assert(assert(Fs.status(tmp .. "/" .. Upgrade.PREFIX .. "12-b")).is_dir)
 end
 
 local function test_a_taken_ask_must_be_a_short_file_with_a_session_number(tmp: string)
@@ -183,4 +185,78 @@ local function test_a_go_older_than_the_file_now_there_is_checked_anew(tmp: stri
   settle(h, w, path, Clock.seconds(100))
   local go, why = Upgrade.ask(h, 3)
   assert(go == nil and why:find("exited 4", 1, true) ~= nil, why)
+end
+
+-- A finish whose check and exec are a test's: what it ran, and what each said.
+local function finishing(ready?: string, exec_why?: string): (Upgrade.Finishing, {string})
+  local ran: mut {string} = {}
+  return {
+    ready = function(_: string): (string?, string)
+      if ready == nil then return nil, "/new/cosmic --version exited 3" end
+      return ready, ""
+    end,
+    exec = function(argv: {string}): string
+      for _, word in ipairs(argv) do
+        ran[#ran + 1] = word
+      end
+      return exec_why or "exec failed"
+    end,
+  }, ran
+end
+
+local function test_a_held_chat_told_go_becomes_the_new_cosmic_with_its_options(tmp: string)
+  local h = Upgrade.handoff(tmp .. "/chat")
+  assert(Fs.write(tmp .. "/chat.ask", "6", 0x180))
+  assert(Fs.write(tmp .. "/chat.due", "", 0x180))
+  local new = tmp .. "/new"
+  assert(Fs.write(new, "", 0x1ed))
+  local o, ran = finishing(new, "no such file")
+  local finished = Upgrade.finish(h, Upgrade.CODE, "cosmic", { "--model=haiku" }, o)
+  -- The program checked, with the command line built here; where exec fails, the chat is held again on its session.
+  assert(table.concat(ran, " ") == new .. " agent chat --session 6 --model=haiku", table.concat(ran, " "))
+  assert(finished.why == "no such file")
+  assert(table.concat(finished.hold or {}, " ") == "agent chat --session 6 --model=haiku")
+  assert(not Upgrade.answered(h))
+end
+
+local function test_a_held_chat_whose_new_cosmic_fails_its_check_is_held_again(tmp: string)
+  local h = Upgrade.handoff(tmp .. "/chat")
+  assert(Fs.write(tmp .. "/chat.ask", "6", 0x180))
+  assert(Fs.write(tmp .. "/chat.due", "", 0x180))
+  local o, ran = finishing(nil)
+  local finished = Upgrade.finish(h, Upgrade.CODE, "cosmic", {}, o)
+  assert(#ran == 0 and finished.why:find("exited 3", 1, true) ~= nil)
+  assert(table.concat(finished.hold or {}, " ") == "agent chat --session 6")
+end
+
+local function test_a_chat_that_did_not_ask_is_not_started_again(tmp: string)
+  local h = Upgrade.handoff(tmp .. "/chat")
+  local o, ran = finishing("/new/cosmic")
+  -- Exited 75 with no ask, or with an ask and no go: nothing runs, the chat ends as it exited.
+  local unasked = Upgrade.finish(h, Upgrade.CODE, "cosmic", {}, o)
+  assert(unasked.hold == nil and unasked.why ~= "" and #ran == 0)
+  assert(Fs.write(tmp .. "/chat.ask", "6", 0x180))
+  local no_go = Upgrade.finish(h, Upgrade.CODE, "cosmic", {}, o)
+  assert(no_go.hold == nil and #ran == 0)
+  -- Any other exit says nothing.
+  local other = Upgrade.finish(h, 0, "cosmic", {}, o)
+  assert(other.hold == nil and other.why == "")
+end
+
+local function test_each_handoff_has_a_folder_of_its_own_and_dead_ones_go(tmp: string)
+  local _ = tmp
+  local alive = function(pid: integer): boolean return pid ~= 999999 end
+  local old = assert(Fs.mkdtemp(Upgrade.PREFIX .. "999999-"))
+  local h = assert(Upgrade.made(42, alive))
+  -- The dead process's folder is gone; this one's is there, and goes when it closes.
+  assert(Fs.status(old) ~= nil and not assert(Fs.status(old)).exists)
+  local dir = assert(h.dir)
+  assert(h.base == dir .. "/chat" and assert(Fs.status(dir)).is_dir)
+  Upgrade.close(h)
+  assert(not assert(Fs.status(dir)).exists)
+  -- A finish ends it too, before any exec: the process id stays across one, so no sweep would.
+  local again = assert(Upgrade.made(42, alive))
+  local again_dir = assert(again.dir)
+  local _ = Upgrade.finish(again, 0, "cosmic", {})
+  assert(not assert(Fs.status(again_dir)).exists)
 end
