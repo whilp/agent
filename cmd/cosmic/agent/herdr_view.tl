@@ -94,6 +94,7 @@ HerdrView.FUNCTIONS = {
   { call = "/stop", act = "stop", about = "Stop the turn (Esc does too)" },
   { call = "/exit", act = "send", about = "End this chat" },
   { call = "/login", act = "send", about = "Keep an API key for every chat: /login anthropic <key> (or openrouter, anthropic-admin, github)", word = "must" },
+  { call = "/default", act = "send", about = "What new chats start with (cmd-n): /default bridge opus high, or clear", word = "may" },
   { call = "/theme", act = "theme", about = "Use another theme: /theme atom-one-dark", word = "must" },
   { call = "/zoom", act = "zoom", about = "Make everything bigger or smaller: /zoom in, out or reset", word = "must" },
   { call = "/settings", act = "settings", about = "Open herdr's Settings window" },

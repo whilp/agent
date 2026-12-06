@@ -14,6 +14,7 @@ local Herdr = require("cmd.cosmic.agent.herdr")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
+local Defaults = require("cmd.cosmic.agent.defaults")
 local Login = require("cmd.cosmic.agent.login")
 local LineEdit = require("cmd.cosmic.agent.line_edit")
 local Meta = require("cmd.cosmic.agent.meta")
@@ -662,7 +663,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       local name = Name.rename(line)
       if name ~= nil then
         rename(name)
-      elseif Login.is(line) then
+      elseif Login.is(line) or Defaults.is(line) then
         login(line)
       elseif line == "/stop" then
         stop_asked = true
@@ -697,7 +698,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     end
     local here = Session.herdr(r)
     login = function(line: string)
-      local said = Login.line(r, line)
+      local said = if Defaults.is(line) then Defaults.line(r, line) else Login.line(r, line) end
       if tty ~= nil then
         Term.note(tty, said)
       elseif here ~= nil then
@@ -964,7 +965,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       local name = Name.rename(line)
       if name ~= nil then
         rename(name)
-      elseif Login.is(line) then
+      elseif Login.is(line) or Defaults.is(line) then
         login(line)
       -- A /stop that came after its turn ended has nothing to stop.
       elseif line ~= "/stop" and not line:match("^%s*$") then

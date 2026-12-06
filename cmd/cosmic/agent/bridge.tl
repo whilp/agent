@@ -33,6 +33,7 @@ local Agent = require("cosmic.agent")
 local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Name = require("cmd.cosmic.agent.name")
+local Defaults = require("cmd.cosmic.agent.defaults")
 local Login = require("cmd.cosmic.agent.login")
 local Session = require("cmd.cosmic.agent.session")
 local Usage = require("cmd.cosmic.agent.web.usage")
@@ -460,7 +461,7 @@ end
 --- attaches ([`Attach.expand`]). /rename name names the chat (the view's title), here alone.
 function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read): {string}
   -- A key typed must never reach Claude Code: not as a prompt, nor as the reason an ask is denied.
-  if Login.is(line) then
+  if Login.is(line) or Defaults.is(line) then
     local keep = s.login
     s.note = if keep ~= nil then keep(line) else "/login keeps cosmic's keys; Claude Code signs in on its own" end
     return {}
@@ -725,7 +726,9 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local session: string = id
   local here = cwd(r)
   local s = Bridge.new(session)
-  s.login = function(line: string): string return Login.line(r, line) end
+  s.login = function(line: string): string
+    return if Defaults.is(line) then Defaults.line(r, line) else Login.line(r, line) end
+  end
   local transcript = Bridge.transcript(r.io.env, here, session)
   local history = if transcript ~= nil then (Fs.read(transcript)) else nil end
   if history ~= nil then Bridge.load_history(s, history) end

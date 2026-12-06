@@ -96,6 +96,11 @@
 ---   `--remove` lets one go. A variable of the same name in the
 ---   environment wins over it. A chat's `/login <service> <key>` does the
 ---   same. Bridge mode signs in as Claude Code does.
+--- - `new [prompt...]` starts a chat as the defaults say: `chat --new` or
+---   `bridge`, with the default model and effort. `default` shows them,
+---   or sets them: `default bridge opus high`, `default clear`. They are
+---   AGENT_KIND, AGENT_MODEL and AGENT_EFFORT in settings.db; a chat's
+---   `/default` does the same. In herdr's cosmic layout cmd-n runs `new`.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `prompt` prints the system prompt that the model reads.
 --- - `policy` prints, path by path, the sandbox that the tools would run
@@ -345,6 +350,13 @@ local command: Flags.Command = {
       spec = { ["--since"] = { value = "ms", about = "wait: name the views changed at or after this time (the last wait's now)" },
         ["--timeout"] = { value = "s", about = "wait: return after this many seconds with nothing changed (default 50)" } } },
     bridge = bridge,
+    new = { about = "a new chat as the defaults say (cosmic agent default): cosmic's chat or bridge mode; words given are the first prompt",
+      usage = "[--kind cosmic|bridge] [--model m] [--effort e] [prompt...]",
+      spec = { ["--kind"] = { value = "kind", about = "cosmic (the agent) or bridge (Claude Code)", choices = { "cosmic", "bridge" } },
+        ["--model"] = { value = "model", about = "the model, in place of the default" },
+        ["--effort"] = { value = "level", about = "the effort, in place of the default", choices = { "low", "medium", "high", "xhigh", "max" } } } },
+    default = { about = "what new chats start with (cosmic agent new, cmd-n in herdr): a kind (cosmic or bridge), a model, an effort, or clear",
+      usage = "[cosmic|bridge] [model] [low|medium|high|xhigh|max] | clear" },
     -- TODO: remove once no herdr keeps a `cosmic agent claude --resume` from the first builds (2026-12-06).
     claude = { about = "bridge's old name, kept for chats herdr starts again", usage = bridge.usage, spec = bridge.spec },
   },

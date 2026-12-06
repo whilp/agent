@@ -108,6 +108,7 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Login = require("cmd.cosmic.agent.login")
 local Held = require("cmd.cosmic.agent.held")
+local Defaults = require("cmd.cosmic.agent.defaults")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local Term = require("cmd.cosmic.agent.term")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
@@ -256,7 +257,7 @@ end
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
   -- claude: bridge's first name, which herdr may still start again; TODO remove with it in help/agent.tl.
   herdr = herdr, bridge = Bridge.chat, claude = Bridge.chat, ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
-  worker = worker, login = Login.cli,
+  worker = worker, login = Login.cli, default = Defaults.cli,
 }
 
 --- A run call's code as `cosmic fix` lays out a Teal file, its strings of several lines written as long strings
@@ -313,7 +314,7 @@ function Cli.run(argv: {string}, io?: Cli.Io): integer
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, bridge, chat, herdr, login, resume, rpc, serve, sessions, show, prompt, policy or worker" else
+    complain((if sub == nil then "name ask, bridge, chat, default, herdr, login, new, resume, rpc, serve, sessions, show, prompt, policy or worker" else
       "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
     return REFUSED
   end
@@ -330,6 +331,15 @@ function Cli.run(argv: {string}, io?: Cli.Io): integer
   end
   local r: Run = { io = to, complain = complain, environment = environment, kit = KIT }
   if sub == "serve" then return serve(r, parsed, argv) end
+  -- new stands for chat or bridge, as the defaults say (cosmic agent default): it runs that command line.
+  if sub == "new" then
+    local line, why = Defaults.new_argv(r, parsed)
+    if line == nil then
+      complain("new: " .. why)
+      return REFUSED
+    end
+    return Cli.run(line, io)
+  end
   -- In a herdr terminal the chat configures herdr first, before its sandbox, which cannot reach herdr-app's home.
   local terminal = to.env("HC_TERMINAL_ID")
   if (sub == "chat" or sub == "bridge" or sub == "claude") and io == nil and terminal ~= nil and terminal ~= "" and to.env("COSMIC_AGENT_HELD") ~= "1" then
@@ -359,7 +369,7 @@ Cli.spec = {
   tests = { "cmd.cosmic.agent_test", "build.agent_held_test", "cmd.cosmic.agent.web.serve_test" },
   run = function(argv: {string}): integer return Cli.run(argv) end,
   bare = true,
-  takes = "ask, bridge, chat, herdr, login, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
+  takes = "ask, bridge, chat, default, herdr, login, new, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }
