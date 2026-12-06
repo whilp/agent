@@ -1,0 +1,64 @@
+--- `cosmic pack [file|-] [-o <out>] [--with parts] [--without parts]
+--- [--arch system]`: shows what a cosmic binary carries, or writes a
+--- copy that carries other parts. The file is this cosmic by default, or
+--- any program `cosmic build` wrote; `-` reads it from standard input,
+--- and `-o -` writes the copy to standard output.
+---
+--- The parts are the launcher and one core for each system:
+--- `launcher`, `linux-x86_64`, `linux-aarch64` and `macos-arm64`.
+---
+--- With no `-o`, it prints one line for each part: its name, its state and
+--- its size. The states are:
+---
+--- - `runs`: what starts the program. This is the launcher of a portable
+---   program, or the core of a host program.
+--- - `carried`: a core the launcher can start.
+--- - `kept`: a part a host program keeps, so that `--with launcher` can
+---   add the launcher back.
+--- - `placeholder`: no core, only a script that says so. A tool booted for
+---   its host alone has these.
+---
+--- With `-o`, it writes a new file. The file it reads is never written.
+---
+--- - `--without launcher` writes a host program: the core for this system
+---   (or the one `--arch` names) at the start of the file, which the kernel
+---   runs with no shell, PATH or cache. It keeps the launcher and the other
+---   cores, so the launcher can be added back. It keeps the host core once,
+---   raw.
+--- - `--with launcher` writes a portable program again from a host program
+---   that keeps them. When every core stays, the result is the portable
+---   program the host program was made from, byte for byte, and pack says
+---   so. Where this cosmic compresses the host core to other bytes, the
+---   program is the same (each core decodes to the same digest), and pack
+---   says that the bytes differ.
+--- - `--without <system>` leaves out that system's core: a placeholder
+---   stands in its place, so the program no longer runs there. The parts
+---   in `--with` and `--without` are lists split by commas.
+--- - A host program made with no kept parts (`cosmic build --host`) has no
+---   launcher to add back.
+---
+--- It exits 0 when it printed or wrote, 1 when it cannot read the file or
+--- write the copy, or when the file does not carry a part that is asked
+--- for, and 2 for a command line that it refuses.
+--- @public
+
+local Flags = require("cosmic.flags")
+
+local command: Flags.Command = {
+  about = "show or change a binary's launcher and cores",
+  usage = "[file|-] [-o <out>] [--with|--without parts]",
+  examples = {
+    { line = "", about = "the parts this cosmic carries" },
+    { line = "app -o app.host --without launcher", about = "a host program that keeps the rest" },
+    { line = "app.host -o app --with launcher", about = "the portable program again" },
+    { line = "app -o app.linux --without macos-arm64", about = "a portable program with no macOS core" },
+  },
+  spec = {
+    ["-o"] = { value = "path", about = "write the new binary here (- for standard output)", dash = "output" },
+    ["--with"] = { value = "parts", about = "add these parts: launcher, or a system's core" },
+    ["--without"] = { value = "parts", about = "leave out these parts: launcher, or a system's core" },
+    ["--arch"] = { value = "system", about = "with --without launcher: the system whose core runs (default: this one)" },
+  },
+}
+
+return command
