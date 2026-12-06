@@ -703,6 +703,14 @@ export default class Cosmic extends View {
       this.confirm = null;
       if (!text.trim()) { c.run(); cx.notify(); return; }
     }
+    // /splash: the intro again, as cmd-shift-i plays it; for looking at it, so no list or guide names it.
+    if (text.trim() === "/splash") {
+      this.setLine("");
+      this.replays += 1;
+      this.replaying = true;
+      cx.notify();
+      return;
+    }
     if (this.mode !== "chat" && !text.startsWith("/")) return this.openRow(this.listRows()[this.at], cx);
     const asking = this.views[this.target()]?.ask;
     if (!text.trim() && asking?.choices?.[0]) {
