@@ -2331,7 +2331,7 @@ export default class Cosmic extends View {
       .when(side === "left", (el) => el.justify_end())
       .children(Array.from({ length: RULE_DOTS }, () => div().flex_none().size(2).rounded_full().bg(t.input)));
     return h_flex().items_center().py(4)
-      .child(dots("left")).child(div().px(10).child(cstar(18, t.dim))).child(dots("right"));
+      .child(dots("left")).child(div().px(10).child(cstar(24, t.dim))).child(dots("right"));
   }
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
