@@ -446,3 +446,15 @@ local function test_a_prompts_files_are_chips_not_pictures()
   assert(#parts == 1 and assert(Json.object_of(parts[1]))["text"] == "what is this?")
   assert(Herdr.named({ { role = "user", content = text } }) == "what is this?")
 end
+
+local function test_a_run_line_says_what_it_does_and_why_it_failed()
+  local code = 'for _, f in ipairs(Host.find(".")) do print(f) end\nprint(Host.read_range("money.tl", 1, 40))\n' ..
+      'print(Host.read("nope.txt"))'
+  assert(Herdr.lua_summary(code) == "find ., read_range money.tl, read nope.txt")
+  assert(Herdr.lua_summary('Host.a("1") Host.b() Host.c("3") Host.d("4") Host.e("5")') == "a 1, b, c 3 and 2 more")
+  assert(Herdr.lua_summary("print(1)") == nil)
+  assert(Herdr.failure("catalog.tl\nError: run.tl:5: host: read: nope.txt: No such file or directory") ==
+      "read: nope.txt: No such file or directory")
+  assert(Herdr.failure("The checker refused the snippet, so it did not run:\nrun.tl:5:34: x") == "checker refused it")
+  assert(Herdr.failure("") == nil)
+end

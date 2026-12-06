@@ -564,6 +564,45 @@ local function marked(mark: string, text: string): string
   return table.concat(out, "\n")
 end
 
+--- What a cosmic run does, from the Host functions it calls, in order, each with its first string argument:
+--- "find ., read_range money.tl, read nope.txt". Past three, "and N more". Nil when it calls none.
+---
+---     assert(Herdr.lua_summary('print(Host.read("a.tl"))\nHost.write("b", "x")') == "read a.tl, write b")
+---     assert(Herdr.lua_summary("print(1)") == nil)
+function Herdr.lua_summary(code: string): string?
+  local calls: mut {string} = {}
+  local seen: mut {string: boolean} = {}
+  for name, rest in code:gmatch("Host%.([%a_][%w_]*)%s*(%b())") do
+    local first = rest:match('^%(%s*"([^"\n]*)"') or rest:match("^%(%s*'([^'\n]*)'")
+    local one = if first ~= nil and first ~= "" then name .. " " .. first else name end
+    if seen[one] == nil then
+      seen[one] = true
+      calls[#calls + 1] = one
+    end
+  end
+  if #calls == 0 then return nil end
+  if #calls <= 3 then return table.concat(calls, ", ") end
+  return table.concat({ calls[1], calls[2], calls[3] }, ", ") .. " and " .. tostring(#calls - 3) .. " more"
+end
+
+--- Why a run failed, in a few words, from its `output`: the checker's refusal, else the output's last line, cut.
+---
+---     assert(Herdr.failure("The checker refused the snippet, so it did not run:\nrun.tl:5: bad") == "checker refused it")
+---     assert(Herdr.failure("x\nError: run.tl:2: host: read: nope.txt: No such file") == "read: nope.txt: No such file")
+function Herdr.failure(output: string): string?
+  if output:match("^The checker refused") ~= nil then return "checker refused it" end
+  local last: string? = nil
+  for line in output:gmatch("[^\n]+") do
+    local trimmed = line:match("^%s*(.-)%s*$")
+    if trimmed ~= "" then last = trimmed end
+  end
+  if last == nil then return nil end
+  -- Where the error rose (run.tl:5:, host:) says nothing to the person: what failed and why stays.
+  last = last:gsub("^Error:%s*", ""):gsub("^[%w_./-]+%.tl:%d+:%s*", ""):gsub("^host:%s*", "")
+  if #last > 72 then last = last:sub(1, 71) .. "…" end
+  return last
+end
+
 --- How the mod shows a call of tool `name` with `input`: its one line, the language of its code, and its code.
 --- Cosmic's run (`code`) is Lua; Claude Code's tools (Bash, Read, Edit, Write, Grep, Glob, WebFetch, WebSearch, Task)
 --- show what they act on; any other tool, its input as JSON.
@@ -575,7 +614,7 @@ function Herdr.tool(name: string, input: {string: Json.Value}): string, string, 
     return Json.string_of(input[key]) or ""
   end
   local code = Json.string_of(input["code"])
-  if code ~= nil then return first_line(code) or name, "lua", code end
+  if code ~= nil then return Herdr.lua_summary(code) or first_line(code) or name, "lua", code end
   local path = field("file_path")
   if name == "Bash" then
     local command = field("command")
@@ -721,6 +760,8 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
             local output = cut(result_text(block["content"]), Herdr.MOST_OUTPUT)
             if output ~= "" then call["output"] = output:gsub("\n+$", "") end
             call["status"] = if block["is_error"] == true then "failed" else "ran" end
+            local reason = if block["is_error"] == true then Herdr.failure(output) else nil end
+            if reason ~= nil then call["reason"] = reason end
             local started = Json.integer_of(call["at"]) or 0
             if at > 0 and started > 0 and at >= started then
               ended[id_of(call)] = at
