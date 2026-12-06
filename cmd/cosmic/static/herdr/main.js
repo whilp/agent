@@ -490,22 +490,22 @@ export default class Cosmic extends View {
     (v.entries ?? []).forEach((e, i) => {
       if (e.kind === "you") {
         turn += 1;
-        rows.push([turn, this.stamp(t, e.at, turn)]);
+        rows.push([turn, this.stamp(t, e, turn, `row${terminal}:${i}`)]);
       }
-      rows.push([turn, this.entry(t, e, `${terminal}:${i}`), e.kind === "you" || e.kind === "said" ? e : null]);
+      rows.push([turn, this.entry(t, e, `${terminal}:${i}`), e.kind === "said" ? e : null]);
     });
     if (v.state === "working" && v.live) rows.push([turn, this.prose(`${terminal}:live`, v.live)]);
     if (v.state === "error" && v.error) rows.push([turn, div().text_size(14).text_color(t.blocked).child(v.error)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v);
     // Hovering any row of a turn shows its time; leaving the log hides it.
-    // An entry's Copy shows in the right margin while it is hovered, so nothing moves.
+    // A reply's Copy shows under its right edge, in the gap to the next row, while it is hovered, so nothing moves.
     const children = rows.map(([n, row, e], i) => this.measure().id(`row${i}`).relative().child(row)
       .on_hover((over, cx) => {
         if (over && (this.hovered !== n || this.overRow !== i)) { this.hovered = n; this.overRow = i; cx.notify(); }
       })
       .when(!!e && (this.overRow === i || this.copied === `row${terminal}:${i}`),
-        (el) => el.child(div().absolute().top(2).right(-64).w(52).child(this.copy(t, `row${terminal}:${i}`, () => this.copied_text(e))))));
+        (el) => el.child(div().absolute().bottom(-16).right(0).h(16).flex().items_center().child(this.copy(t, `row${terminal}:${i}`, () => this.copied_text(e))))));
     children.push(div().h(0));
     if (this.end) {
       // Again a moment later: a markdown row can take its height a frame after it is first drawn.
@@ -531,11 +531,13 @@ export default class Cosmic extends View {
     if (was.terminal !== terminal || at_end) this.end = true;
   }
 
-  // A turn's time: always its line's height, drawn only while the turn is hovered, so nothing moves.
-  stamp(t, at, turn) {
-    const shown = this.hovered === turn && at;
+  // A turn's time, with Copy for its prompt: always its line's height, drawn only while the turn is hovered.
+  stamp(t, e, turn, key) {
+    const at = e.at;
+    const shown = this.hovered === turn;
     const text = at ? clock(new Date(at * 1000)) : "";
-    return h_flex().h(16).text_size(12).text_color(shown ? t.dim : t.background).child(text);
+    return h_flex().h(16).gap(8).text_size(12).text_color(shown && at ? t.dim : t.background).child(text)
+      .when(shown || this.copied === key, (el) => el.child(this.copy(t, key, () => this.copied_text(e))));
   }
 
   prose(key, text) {
