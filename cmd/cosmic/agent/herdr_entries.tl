@@ -495,6 +495,18 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
     if role == "user" and content is string then
       prompt(tostring(i + offset), content)
     elseif role == "user" or role == "assistant" then
+      -- Words beside a run that is only a reply (no code) are the model's aside about the run ("Host.reply ends
+      -- this"), not words for the person: the reply says all of it.
+      local aside = false
+      local none: {Json.Value} = {}
+      for _, one in ipairs(if role == "assistant" then Json.array_of(content) or none else none end) do
+        local block = Json.object_of(one) or {}
+        local input = Json.object_of(block["input"]) or {}
+        local reply = Json.string_of(input["reply"])
+        if block["type"] == "tool_use" and input["code"] == nil and reply ~= nil and reply:match("^%s*$") == nil then
+          aside = true
+        end
+      end
       for b, one in ipairs(Json.array_of(content) or {}) do
         local id = tostring(i + offset) .. "." .. tostring(b)
         local block = Json.object_of(one) or {}
@@ -503,6 +515,8 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
         if kind == "text" and text ~= nil then
           if role == "assistant" and text == replied then
             replied = nil
+          elseif role == "assistant" and aside then
+            -- Left out (above).
           elseif role == "assistant" then
             replied = nil
             local parts = parts_of(text)

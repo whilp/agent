@@ -517,6 +517,20 @@ local function test_a_runs_reply_shows_once()
   assert(said["kind"] == "said" and said["id"] == "2.1r")
 end
 
+local function test_words_beside_a_run_that_replies_are_left_out()
+  local messages: {Json.Value} = {
+    { role = "user", content = "colors?" },
+    { role = "assistant", content = Json.array({ { type = "text", text = "Host.reply is the way to finish here." },
+      { type = "tool_use", id = "u1", name = "run", input = { reply = "Blue and green." } } }) },
+    { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "u1", content = "(no snippet)" } }) },
+    { role = "assistant", content = Json.array({ { type = "text", text = "Blue and green." } }) },
+  }
+  local e = Entries.entries(messages)
+  assert(#e == 2, tostring(#e))
+  local said = assert(Json.object_of(e[2]))
+  assert(said["id"] == "2.2r", tostring(said["id"]))
+end
+
 local function test_hint_says_how_to_get_the_kit_or_the_full_view()
   assert(Herdr.hint(nil):find("cosmic agent herdr", 1, true) ~= nil)
   assert(Herdr.hint('{"@version": 1}'):find("out of date", 1, true) ~= nil)
