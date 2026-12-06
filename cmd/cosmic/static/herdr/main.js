@@ -14,7 +14,7 @@
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { window as shown_window, agents, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings } from "herdr";
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
@@ -31,6 +31,10 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
+// Code: 14 px Plex Mono in a readonly editor sized to its lines, up to CODE_LINES (then it scrolls).
+const CODE_SIZE = 14;
+const CODE_LINE = 20;
+const CODE_LINES = 30;
 // How often this writes what it measured, at most.
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
@@ -65,6 +69,7 @@ export default class Cosmic extends View {
     this.argv = Array.isArray(p.argv) && p.argv[0] !== "@PROGRAM@" ? p.argv : ["cosmic", "agent", "chat", "--new"];
     this.views = {}; // terminal -> its view, null while none is read
     this.steps = {}; // terminal -> the tenths of its context target passed, for the shooting stars
+    this.editors = new Map(); // key -> { text, state }: the code views, made outside render and freed when gone
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
     this.open = {}; // terminal:index -> a run shown open
     this.hovered = null; // the turn under the pointer, whose time shows
@@ -109,6 +114,41 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
+  // A readonly code view of `text` in `lang`, colored from the theme: made once per key and text (an EditorState
+  // can't be made in render), freed when its text changes.
+  editor(key, lang, text) {
+    const kept = this.editors.get(key);
+    if (kept && kept.text === text) return kept.state;
+    kept?.state.release();
+    const t = theme();
+    const state = EditorState.new({
+      ...(lang ? { language: lang } : {}), value: text, readonly: true, font_family: MONO, font_size: CODE_SIZE,
+      line_numbers: false, folding: false, soft_wrap: false,
+      syntax: { keyword: t.ansi5, string: t.ansi2, "string.escape": t.ansi6, comment: t.dim, function: t.ansi4,
+        type: t.ansi6, number: t.ansi3, constant: t.ansi3, boolean: t.ansi3, variable: t.foreground, operator: t.muted,
+        punctuation: t.muted },
+    });
+    this.editors.set(key, { text, state });
+    return state;
+  }
+
+  // Makes the code views a chat's view shows and frees those it no longer does (opened runs keep theirs).
+  keepEditors(terminal, view) {
+    const used = new Set();
+    (view?.entries ?? []).forEach((e, i) => (e.parts ?? []).forEach((p, j) => {
+      if (p.kind !== "code") return;
+      const key = `${terminal}:${i}:${j}`;
+      this.editor(key, p.lang, p.text);
+      used.add(key);
+    }));
+    for (const [key, kept] of this.editors) {
+      if (key.startsWith(`${terminal}:`) && !key.includes(":run") && !used.has(key)) {
+        kept.state.release();
+        this.editors.delete(key);
+      }
+    }
+  }
+
   // Whether `terminal`'s context passed another tenth since the last view read; the first read only takes note.
   passed(terminal, view) {
     const step = Math.floor((view?.context?.share ?? 0) * 10);
@@ -124,6 +164,8 @@ export default class Cosmic extends View {
 
   close() {
     this.closed = true;
+    for (const kept of this.editors.values()) kept.state.release();
+    this.editors.clear();
     this.watch?.cancel();
   }
 
@@ -192,6 +234,7 @@ export default class Cosmic extends View {
       this.views[terminal] = view;
       if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
       count(this.perf.parse, now() - parsing);
+      this.keepEditors(terminal, view);
       if (view?.perf?.at_ms) count(this.perf.lag, now() - view.perf.at_ms);
     } catch (_e) {
       // The chat replaces the file whole, so a read is never torn; a bad file keeps the last good view.
@@ -490,26 +533,53 @@ export default class Cosmic extends View {
   }
 
   entry(t, e, key) {
-    if (e.kind === "you") return div().pl(14).border_l(2).border_color(t.input).child(this.prose(`you${key}`, e.text));
-    if (e.kind === "said") return this.prose(`said${key}`, e.text);
+    if (e.kind === "you") return div().pl(14).border_l(2).border_color(t.input).child(this.parts(t, e, key));
+    if (e.kind === "said") return this.parts(t, e, key);
     if (e.kind === "run") return this.run(t, e, key);
     if (e.kind === "picture") return this.small(t, "(picture)");
     return div();
   }
 
-  // A tool call: one line, shut; a click shows its code and what it gave, as cosmic wrote them.
+  // An entry's parts: prose as Markdown, code in a code view.
+  parts(t, e, key) {
+    return v_flex().gap(12).children((e.parts ?? []).map((p, j) => {
+      if (p.kind !== "code") return this.prose(`${e.kind}${key}:${j}`, p.text);
+      const state = this.editors.get(`${key}:${j}`)?.state;
+      return state ? this.code(t, state, p.text) : this.prose(`${e.kind}${key}:${j}`, "```\n" + p.text + "\n```");
+    }));
+  }
+
+  // A code view on the surface color, as tall as its lines (up to CODE_LINES).
+  code(t, state, text) {
+    const lines = Math.min(CODE_LINES, text.split("\n").length);
+    return div().px(12).py(8).rounded(8).bg(t.surface).child(div().h(lines * CODE_LINE + 4).child(Editor.new(state)));
+  }
+
+  // A tool call: one line, shut; a click shows its code and what it gave, in code views made on the click.
   run(t, e, key) {
     const open = this.open[key] === true;
     const line = h_flex().id(`run${key}`).gap(8).items_center().text_size(12).text_color(e.failed ? t.blocked : t.dim)
       .hover((s) => s.text_color(t.muted))
-      .on_click((_ev, cx) => { this.open[key] = !open; cx.notify(); })
+      .on_click((_ev, cx) => {
+        this.open[key] = !open;
+        for (const part of ["code", "out"]) {
+          const k = `${key}:run:${part}`;
+          if (open) { this.editors.get(k)?.state.release(); this.editors.delete(k); }
+        }
+        if (!open) {
+          this.editor(`${key}:run:code`, e.code?.lang ?? "lua", e.code?.text ?? "");
+          if (e.output) this.editor(`${key}:run:out`, "", e.output);
+        }
+        cx.notify();
+      })
       .child(div().child(open ? "▾" : "▸"))
       .child(div().child(e.failed ? "failed" : "ran"))
       .child(div().font_family(MONO).truncate().child(e.summary ?? ""));
-    if (!open) return line;
-    return v_flex().gap(6).child(line)
-      .child(div().px(12).py(8).rounded(8).bg(t.surface)
-        .child(TextView.markdown(`body${key}`, e.body ?? "").selectable(true).font_family(MONO).text_size(12).text_color(t.muted)));
+    const code = this.editors.get(`${key}:run:code`)?.state;
+    const out = this.editors.get(`${key}:run:out`)?.state;
+    if (!open || !code) return line;
+    return v_flex().gap(6).child(line).child(this.code(t, code, e.code?.text ?? ""))
+      .when(!!out, (el) => el.child(this.code(t, out, e.output ?? "")));
   }
 
   // Below the log: the rows "/" offers, the line with its send ring, then the model and where this is.
