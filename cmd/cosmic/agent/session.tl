@@ -11,8 +11,8 @@ local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local Fronts = require("cmd.cosmic.agent.fronts")
 local ChatView = require("cmd.cosmic.agent.chat_view")
-local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
 local Defaults = require("cmd.cosmic.agent.defaults")
@@ -101,9 +101,10 @@ end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
---- unless --new, and a fresh one starts where there is none, or another run holds it.
+--- unless --new, and a fresh one starts where there is none, or another run holds it. `briefs` are the roles the
+--- chat's host knows besides cosmic's own (a frontend's help chat), each with the brief that follows the system prompt.
 local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boolean,
-                       by_default: boolean): Opened?, string
+                       by_default: boolean, briefs?: {string: string}): Opened?, string
   local budget: Agent.Budget? = nil
   local limits = got.values["--budget"]
   if limits ~= nil then
@@ -243,12 +244,16 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   -- A role's brief follows the system prompt, so the model knows the job it was started for.
   local role, role_brief = got.values["--role"], ""
   if role ~= nil then
-    if role ~= Tutorial.NAME and role ~= Meta.NAME and role ~= HerdrView.HELP_ROLE then
-      return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME .. ", " .. Meta.NAME .. ", " ..
-          HerdrView.HELP_ROLE)
+    local known: {string: string} = briefs or {}
+    if role ~= Tutorial.NAME and role ~= Meta.NAME and known[role] == nil then
+      local roles: mut {string} = { Tutorial.NAME, Meta.NAME }
+      for name in pairs(known) do
+        roles[#roles + 1] = name
+      end
+      return refused("--role: no role " .. role .. "; the roles: " .. table.concat(roles, ", "))
     end
-    role_brief = "\n\n" .. (if role == Meta.NAME then Meta.BRIEF elseif role == HerdrView.HELP_ROLE then Herdr.HELP_BRIEF
-      else Tutorial.BRIEF end)
+    role_brief = "\n\n" .. (if role == Meta.NAME then Meta.BRIEF elseif role == Tutorial.NAME then Tutorial.BRIEF
+      else known[role] or "" end)
     -- The meta session is found by its role ([`Sessions.meta`]), so its config keeps it.
     if role == Meta.NAME then
       local kept, kept_why = Sessions.config(db, id)
@@ -351,14 +356,14 @@ function Session.next_line(r: Run, s: Agent.Session, name: string, prompt: strin
 end
 
 function Session.with_session(r: Run, name: string, got: Flags.Parsed, go: function(s: Agent.Session): integer,
-                              newest?: boolean): integer
+                              newest?: boolean, briefs?: {string: string}): integer
   local db, why = store(r)
   if db == nil then
     r.complain(name .. ": " .. why)
     return FAILED
   end
   -- ask and chat go on with the newest session here unless told not to.
-  local opened, session_why = session(r, got, db, newest == true, name == "ask" or name == "chat")
+  local opened, session_why = session(r, got, db, newest == true, name == "ask" or name == "chat", briefs)
   local code = REFUSED
   if opened == nil then
     r.complain(name .. ": " .. session_why)
@@ -582,53 +587,6 @@ function Session.ask(r: Run, got: Flags.Parsed): integer
   end)
 end
 
---- The chat's herdr terminal ([`Herdr.open`]): nil outside herdr. It reports to the terminal on standard output, and
---- writes its view beside sessions.db, in `<data>/agent/herdr/`, where the held session may write. `again` is the
---- command line resume starts, where it is not `chat --session <id>` (bridge mode's).
-function Session.herdr(r: Run, again?: {string}): Herdr.Here?
-  local terminal = r.io.env("HC_TERMINAL_ID")
-  if terminal == nil or terminal == "" then return nil end
-  local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
-  local dir: string? = nil
-  local perf: string? = nil
-  if data ~= nil then
-    local made, _ = Fs.mkdirs(Herdr.views_dir(data), 0x1c0)
-    if made then dir = Herdr.views_dir(data) end
-    local perf_made, _ = Fs.mkdirs(data .. "/agent/herdr-perf", 0x1c0)
-    if perf_made then perf = Herdr.perf_path(data, terminal) end
-  end
-  -- Held (Linux), the session's terminal passes no OSC: it asks the process outside, which herdr-core sees, to report.
-  local report: Herdr.Reporter
-  if r.io.env("COSMIC_AGENT_HELD") == "1" then
-    local reports = if data ~= nil then Herdr.reports_path(data, terminal) else nil end
-    report = Herdr.lines(function(line: string)
-      if reports ~= nil then local _, _ = Fs.append(reports, line, 0x180) end
-    end)
-  else
-    local program, _ = Proc.executable()
-    report = Herdr.direct({ put = function(text: string) local _, _ = put(text) end, token = r.io.env("OSC7577_TOKEN"),
-      pid = Proc.pid(), program = program or "cosmic", cwd = cwd(r), again = again })
-  end
-  -- The chat's images no prompt attached go beside the attached ones, where herdr draws them from.
-  local pictures: Attach.Pictures? = nil
-  if data ~= nil then
-    pictures = Attach.pictures(data .. "/agent/" .. Attach.FOLDER, Attach.read, function(path: string, bytes: string): boolean
-      local made, _ = Fs.mkdirs(Fs.dirname(path), 0x1c0)
-      if made == nil then return false end
-      local wrote, _ = Fs.write(path, bytes, 0x180)
-      return wrote == true
-    end)
-  end
-  return Herdr.open({ env = r.io.env, report = report, dir = dir, clock = Clock.monotonic_ns, pictures = pictures,
-    log = function(line: string)
-      if perf ~= nil then local _, _ = Fs.append(perf, line, 0x180) end
-    end,
-    write = function(path: string, data_text: string): boolean
-      local wrote, _ = Fs.write(path, data_text, 0x180)
-      return wrote == true
-    end })
-end
-
 -- The prompts typed during a turn that it has not taken yet, as the herdr view shows them waiting: the steering
 -- lines, then those kept for after the turn but /exit, each without the lines that name files or comments
 -- ([`Attach.split`], [`Attach.split_points`]), which the chat reads only when it takes the prompt.
@@ -655,6 +613,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     return REFUSED
   end
   local events = Show.text(r.io.out, r.io.err)
+  -- The frontend the chat writes for, if any reads it ([`Fronts.open`]).
+  local here = Fronts.open(r)
   return Session.with_session(r, "chat", got, function(s: Agent.Session): integer
     local later: mut {string} = {}
     if first ~= nil then later[1] = first end
@@ -727,7 +687,6 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         if line ~= nil then steer(line) end
       end
     end
-    local here = Session.herdr(r)
     login = function(line: string)
       local said = if Defaults.is(line) then Defaults.line(r, line) else Login.line(r, line) end
       -- Both where both are: the herdr view is what the cosmic layout shows, the terminal what herdr's others do.
@@ -801,7 +760,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         end
         messages, shown_ats = all, all_ats
       end
-      here.show({ terminal = here.terminal, session = s.id, cwd = here_cwd, model = s.model, effort = s.effort,
+      here.show({ terminal = here.name, session = s.id, cwd = here_cwd, model = s.model, effort = s.effort,
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = messages, ats = shown_ats, context = context, target = target, program = Base.tool_program(),
@@ -856,8 +815,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       end
     end
     if here ~= nil then
-      if id ~= nil then here.report.resume(id) end
-      here.report.status("idle")
+      if id ~= nil then here.front.resume(id) end
+      here.front.status("idle")
       show(true)
     end
     -- Bracketed paste: a prompt of several lines that hc send (or a person) pastes comes as one.
@@ -869,7 +828,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       if here ~= nil then
         state, failed = "working", ""
         live = {}
-        here.report.status("working")
+        here.front.status("working")
         local _ = here.perf()
         show(true)
       end
@@ -897,7 +856,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         state = if ok then "idle" else "error" end
         failed = if ok then "" else trouble end
         live = {}
-        here.report.status(if ok then "idle" else "error" end, failed)
+        here.front.status(if ok then "idle" else "error" end, failed)
         show(true)
         -- A chat is named after its first turn, in a few words the namer reads from it, not its first words cut.
         if chat_name == nil and db ~= nil and id ~= nil and #s.messages > 0 then
@@ -1007,8 +966,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         if here ~= nil or tty ~= nil then local _, _ = put("\27[?2004l") end
         -- Ended by the person: herdr is not to start it again, and the mod shows it ended.
         if here ~= nil then
-          here.report.forget()
-          here.report.status("clear")
+          here.front.forget()
+          here.front.status("clear")
           state = "ended"
           show(true)
         end
@@ -1028,7 +987,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         if not ok and tty == nil then r.complain("chat: " .. trouble) end
       end
     end
-  end)
+  end, nil, if here ~= nil then here.briefs else nil end)
 end
 
 function Session.resume(r: Run, got: Flags.Parsed): integer

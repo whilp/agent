@@ -350,7 +350,7 @@ end
 --- words (else "New chat": one number names a chat, its place in /go), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
 --- entries are left out. Where `v.sealed` messages are in pages, the view draws the rest and lists `v.pages`
---- (`pages`), and `earlier` says only whether entries between those and its own are left out. `perf` ([`Herdr.open`]) goes in as given. `pictures` makes chips of the images no prompt
+--- (`pages`), and `earlier` says only whether entries between those and its own are left out. `perf` ([`ChatFiles.open`]) goes in as given. `pictures` makes chips of the images no prompt
 --- attached (a picture in the conversation, an image file a reply or a run names); none show without it. The functions are [`ChatView.functions`] for the chat's kind; `empty` is true where it
 --- has nothing to show yet.
 function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Value}, pictures?: Attach.Pictures): string

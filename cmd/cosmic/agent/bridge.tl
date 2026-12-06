@@ -20,6 +20,9 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local ChatFiles = require("cmd.cosmic.agent.chat_files")
+local Front = require("cmd.cosmic.agent.front")
+local Fronts = require("cmd.cosmic.agent.fronts")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local ChatView = require("cmd.cosmic.agent.chat_view")
@@ -36,7 +39,6 @@ local Base = require("cmd.cosmic.agent.base")
 local Name = require("cmd.cosmic.agent.name")
 local Defaults = require("cmd.cosmic.agent.defaults")
 local Login = require("cmd.cosmic.agent.login")
-local Session = require("cmd.cosmic.agent.session")
 local Usage = require("cmd.cosmic.agent.web.usage")
 
 local record Bridge
@@ -786,19 +788,19 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local program = Base.tool_program()
   -- The effort named goes with the chat when herdr starts it again; the model comes back from the transcript.
   local named_effort = got.values["--effort"]
-  local view = Session.herdr(r, if named_effort ~= nil
+  local view = Fronts.open(r, if named_effort ~= nil
     then { program, "agent", "bridge", "--resume", session, "--effort", named_effort }
     else { program, "agent", "bridge", "--resume", session } end)
   local effort = named_effort or Bridge.effort(r.io.env)
   if view == nil then
-    r.complain("bridge: no herdr terminal")
+    r.complain("bridge: no frontend reads this chat (HC_TERMINAL_ID, or COSMIC_CHAT_DIR and COSMIC_CHAT_NAME)")
     return FAILED
   end
-  local here_view: Herdr.Here = view
+  local here_view: ChatFiles.Chat = view
   local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
   local function show(now: boolean)
     local messages, ats = Bridge.shown(s)
-    here_view.show({ terminal = here_view.terminal, cwd = here, model = s.model, effort = effort,
+    here_view.show({ terminal = here_view.name, cwd = here, model = s.model, effort = effort,
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),
@@ -806,14 +808,14 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   local reported = ""
   local function status()
-    local state: Herdr.State = if s.state == "ended" then "clear" elseif s.state == "blocked" then "blocked" elseif
+    local state: Front.State = if s.state == "ended" then "clear" elseif s.state == "blocked" then "blocked" elseif
       s.state == "working" then "working" elseif s.state == "error" then "error" else "idle" end
     if state ~= reported then
       reported = state
-      here_view.report.status(state, if state == "error" then s.error else nil end)
+      here_view.front.status(state, if state == "error" then s.error else nil end)
     end
   end
-  here_view.report.resume(0)
+  here_view.front.resume(0)
   -- Bracketed paste: a prompt of several lines that hc send pastes comes as one.
   local _, _ = put("\27[?2004h")
   local tty = Proc.is_tty(Fs.stdin)
@@ -1069,7 +1071,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   stty("icanon")
   local _, _ = put("\27[?2004l")
   if by_person then
-    here_view.report.forget()
+    here_view.front.forget()
     -- The chat is over: its answers go with it (Claude Code keeps its own transcript).
     local path = asked_path
     if path ~= nil then local _, _ = Fs.remove(path) end

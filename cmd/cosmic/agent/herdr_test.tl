@@ -4,6 +4,8 @@
 local Assets = require("cosmic.web.assets")
 local Attach = require("cmd.cosmic.agent.attach")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local ChatFiles = require("cmd.cosmic.agent.chat_files")
+local Front = require("cmd.cosmic.agent.front")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local ChatView = require("cmd.cosmic.agent.chat_view")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
@@ -235,34 +237,28 @@ local function test_a_wait_names_the_files_changed_at_or_after_its_since()
   assert(#(Json.array_of(HerdrView.changes("/d", files, 30, 21)["changed"]) or {}) == 0)
 end
 
-local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view()
+local function test_a_chat_paces_its_view_and_reports_to_its_front()
   local wrote: mut {string} = {}
   local now = 0
-  local env: {string: string} = {}
   local said: mut {string} = {}
   local report = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, pid = 1, program = "c", cwd = "/" })
-  local function options(): Herdr.Options
-    return { env = function(name: string): string? return env[name] end, report = report, dir = "/v",
-      time = function(): integer return TIME end, clock = function(): integer return now end,
-      write = function(path: string, _data: string): boolean
-        wrote[#wrote + 1] = path
-        return true
-      end }
-  end
-  assert(Herdr.open(options()) == nil)
-  env = { HC_TERMINAL_ID = "t7" }
-  local here = assert(Herdr.open(options()))
+  local here = ChatFiles.open({ name = "t7", front = report, dir = "/v",
+    time = function(): integer return TIME end, clock = function(): integer return now end,
+    write = function(path: string, _data: string): boolean
+      wrote[#wrote + 1] = path
+      return true
+    end })
   assert(here.path == "/v/t7.json")
   local view: ChatView.View = { terminal = "t7", cwd = "/", state = "working", messages = {} }
   here.show(view)
   here.show(view)
-  now = Herdr.EVERY_NS
+  now = ChatFiles.EVERY_NS
   here.show(view)
   here.show(view, true)
   assert(#wrote == 3, tostring(#wrote))
   -- No token, no resume: a direct reporter still reports status.
-  here.report.resume(3)
-  here.report.status("idle")
+  here.front.resume(3)
+  here.front.status("idle")
   assert(#said == 1 and said[1] == "\27]7501;state=idle:app=cosmic\27\\")
 end
 
@@ -270,8 +266,8 @@ local function test_streaming_words_go_to_the_live_file_and_a_view_empties_it()
   local paths: mut {string} = {}
   local datas: mut {string} = {}
   local now = 0
-  local here = assert(Herdr.open({ env = function(_: string): string? return "t7" end, dir = "/v",
-    report = Herdr.direct({ put = function(_: string) end, pid = 1, program = "c", cwd = "/" }),
+  local here = (ChatFiles.open({ name = "t7", dir = "/v",
+    front = Herdr.direct({ put = function(_: string) end, pid = 1, program = "c", cwd = "/" }),
     time = function(): integer return TIME end, clock = function(): integer return now end,
     write = function(path: string, data: string): boolean
       paths[#paths + 1] = path
@@ -283,7 +279,7 @@ local function test_streaming_words_go_to_the_live_file_and_a_view_empties_it()
   local live = Json.object_of((Json.decode(datas[1]!))) or {}
   local parts = Json.array_of(live["parts"]) or {}
   assert(live["holding"] == 1 and #parts == 1 and (Json.object_of(parts[1]) or {})["text"] == "Here:")
-  now = Herdr.EVERY_NS
+  now = ChatFiles.EVERY_NS
   here.show({ terminal = "t7", cwd = "/", state = "idle", messages = {} }, true)
   assert(#paths == 3 and paths[2] == "/v/t7.json" and paths[3] == "/v/t7.live.json" and datas[3] == "")
   -- Once empty, later views leave it alone.
@@ -353,11 +349,11 @@ local function test_a_held_chats_lines_become_the_outer_processes_reports()
   local outer = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, token = TOKEN, pid = 74877,
     program = "/bin/cosmic", cwd = "/src", time = function(): integer return TIME end })
   local lines: mut {string} = {}
-  local inner = Herdr.lines(function(line: string) lines[#lines + 1] = line end)
+  local inner = Front.lines(function(line: string) lines[#lines + 1] = line end)
   inner.status("error", "no key")
   inner.resume(12)
   inner.forget()
-  local relay = Herdr.relay(outer)
+  local relay = Front.relay(outer)
   local all = table.concat(lines)
   -- Split anywhere, a line is reported once whole; what is not a line it knows is dropped.
   relay(all:sub(1, 5))
@@ -659,8 +655,8 @@ end
 local function test_a_long_chat_writes_its_older_turns_to_pages_once()
   local files: mut {string: string} = {}
   local writes: mut {string} = {}
-  local here = assert(Herdr.open({ env = function(_: string): string? return "t7" end, dir = "/v",
-    report = Herdr.direct({ put = function(_: string) end, pid = 1, program = "c", cwd = "/" }),
+  local here = (ChatFiles.open({ name = "t7", dir = "/v",
+    front = Herdr.direct({ put = function(_: string) end, pid = 1, program = "c", cwd = "/" }),
     time = function(): integer return TIME end,
     write = function(path: string, data: string): boolean
       files[path] = data

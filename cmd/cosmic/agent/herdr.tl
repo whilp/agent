@@ -12,11 +12,11 @@
 ---     assert(line == "\27]7501;state=working:app=cosmic\27\\")
 
 local type Assets = require("cosmic.web.assets")
-local type Attach = require("cmd.cosmic.agent.attach")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Front = require("cmd.cosmic.agent.front")
 local Hash = require("cosmic.hash")
 local ChatView = require("cmd.cosmic.agent.chat_view")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
@@ -25,8 +25,9 @@ local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 
 local record Herdr
-  --- A status word of OSC 7501. herdr-app shows idle after a turn as done until the person looks.
-  enum State "idle" "working" "blocked" "error" "clear" end
+  --- A status word of OSC 7501: a front's state ([`Front.State`]). herdr-app shows idle after a turn as done until the
+  --- person looks.
+  type State = Front.State
 
   --- One OSC 7501 report: the root record of the terminal.
   record Report
@@ -35,17 +36,6 @@ local record Herdr
     app?: string
     --- One line on what it does, or what went wrong.
     msg?: string
-  end
-
-  --- What tells herdr-core what the chat does and how to start it again: the reports themselves ([`Herdr.direct`]),
-  --- or lines for the process outside the session's sandbox to make them of ([`Herdr.lines`], [`Herdr.relay`]).
-  record Reporter
-    --- Reports `state` by OSC 7501, with `msg` where given.
-    status: function(state: Herdr.State, msg?: string)
-    --- Asks herdr-core to start the chat of session `id` again where the terminal is lost.
-    resume: function(id: integer)
-    --- Asks herdr-core not to start the chat again.
-    forget: function()
   end
 
   --- What [`Herdr.direct`] reports with.
@@ -64,44 +54,6 @@ local record Herdr
     again?: {string}
     --- The time in seconds since 1970; nil for the system's clock.
     time?: function(): integer
-  end
-
-  --- A chat in a herdr terminal ([`Herdr.open`]).
-  record Here
-    terminal: string
-    --- The view file, where there is a data directory.
-    path?: string
-    report: Herdr.Reporter
-    --- Writes `view` to the view file now, or else (as words stream in) only its `live` words to the live file, at
-    --- most once each [`Herdr.EVERY_NS`]. A view written empties the live file.
-    show: function(view: ChatView.View, now?: boolean)
-    --- Whether a show that is not `now` would write at this moment: a caller checks it before it builds the words
-    --- streaming in. No counts as a view skipped.
-    due: function(): boolean
-    --- What the views written since the last call cost, as one JSON line's fields, and starts counting afresh:
-    --- views written and skipped, their bytes (all, most) and the milliseconds making them took (all, most).
-    perf: function(): mut {string: Json.Value}
-    --- Appends `fields` as one JSON line to the perf log ([`Options.log`]), with `ts_ms` and `terminal`.
-    note: function(fields: {string: Json.Value})
-  end
-
-  --- What [`Herdr.open`] reads and writes through.
-  record Options
-    --- The environment variable `name`: HC_TERMINAL_ID.
-    env: function(name: string): string?
-    report: Herdr.Reporter
-    --- The directory the view goes in; nil writes none.
-    dir?: string
-    --- Writes `data` to `path` whole ([`Fs.write`]).
-    write?: function(path: string, data: string): boolean
-    --- The time in seconds since 1970; nil for the system's clock.
-    time?: function(): integer
-    --- A clock in nanoseconds, for the view's pace; nil writes each view.
-    clock?: function(): integer
-    --- Appends a line to the perf log ([`Herdr.perf_path`]); nil keeps none.
-    log?: function(line: string)
-    --- Where the chat's images become chips ([`ChatView.view`]), for each view [`Here.show`] writes.
-    pictures?: Attach.Pictures
   end
 
   --- What [`Herdr.install`] did: the files it wrote, and those it left as the person's own.
@@ -166,8 +118,6 @@ local record Herdr
   --- cmd-shift-i plays the empty chat's intro again (to look at it).
   KEYS_SECTION: string
   KEYS: {string: string}
-  --- The fewest nanoseconds between two writes of a view while the model streams.
-  EVERY_NS: integer
 end
 
 Herdr.KIT_VERSION = 47
@@ -198,7 +148,6 @@ Herdr.KEYS = {
   -- The chat's shell and back: it wins with the shell's terminal holding the keyboard too.
   ["ctrl-`"] = "cosmic.shell",
 }
-Herdr.EVERY_NS = 150 * 1000 * 1000
 
 --- The OSC 7501 report of `r`: `ESC ] 7501 ; state=...[:app=][:msg=b64] ESC \`.
 ---
@@ -304,7 +253,7 @@ end
 --- The reports themselves, written to the terminal by `d.put`: for a chat that runs in the terminal's own process
 --- (unheld, or on macOS), or for the process outside a held one. Resume starts `d.again`, else `d.program agent chat
 --- --session <id>`, in `d.cwd`, and is reported only with a token.
-function Herdr.direct(d: Herdr.Direct): Herdr.Reporter
+function Herdr.direct(d: Herdr.Direct): Front
   local time = d.time or seconds
   local token = d.token
   return {
@@ -318,183 +267,6 @@ function Herdr.direct(d: Herdr.Direct): Herdr.Reporter
     forget = function()
       if token == nil or token == "" then return end
       d.put(Herdr.forget(token, d.pid, time()))
-    end,
-  }
-end
-
---- The reports of a held chat, as lines `append` adds to a file the process outside reads ([`Herdr.relay`]): the
---- sandbox's terminal passes no OSC (cosmic.sandbox.term_filter), and the held session neither has the terminal's
---- token nor is a process herdr-core can see. A line is `status <state> [<msg in base64>]`, `resume <id>` or `forget`.
-function Herdr.lines(append: function(line: string)): Herdr.Reporter
-  return {
-    status = function(state: Herdr.State, msg?: string)
-      append("status " .. state .. (if msg ~= nil and msg ~= "" then " " .. Codec.base64(msg) else "" end) .. "\n")
-    end,
-    resume = function(id: integer) append("resume " .. tostring(id) .. "\n") end,
-    forget = function() append("forget\n") end,
-  }
-end
-
---- What reads a file of lines a part at a time: each call takes the bytes appended since the last, and gives `each`
---- every whole line among them.
-local function lines_of(each: function(line: string)): function(data: string)
-  local tail = ""
-  return function(data: string)
-    local text = tail .. data
-    local last = text:match(".*()\n")
-    if last == nil then
-      tail = text
-      return
-    end
-    tail = text:sub(last + 1)
-    for line in text:sub(1, last - 1):gmatch("[^\n]+") do
-      each(line)
-    end
-  end
-end
-
---- What reads the lines of [`Herdr.lines`] for `to`: each call takes the bytes appended since the last, and reports
---- each whole line among them. A line it does not know is dropped; resume takes nothing but a session's number, so
---- the session names no command of its own.
-function Herdr.relay(to: Herdr.Reporter): function(data: string)
-  local states: {string: Herdr.State} = { idle = "idle", working = "working", blocked = "blocked", error = "error",
-    clear = "clear" }
-  return lines_of(function(line: string)
-    local word, matched = line:match("^(%S+)%s*(.-)$")
-    local rest = matched or ""
-    if word == "status" then
-      local said, msg = rest:match("^(%S+)%s*(%S*)$")
-      local state = if said ~= nil then states[said] else nil end
-      if state ~= nil then
-        to.status(state, (if msg ~= "" then Codec.unbase64(msg or "") else nil end))
-      end
-    elseif word == "resume" then
-      local id = math.tointeger(tonumber(rest))
-      if id ~= nil and rest:match("^%d+$") ~= nil then to.resume(id) end
-    elseif word == "forget" then
-      to.forget()
-    end
-  end)
-end
-
---- A chat in a herdr terminal, or nil outside one (no HC_TERMINAL_ID). It reports through `o.report`, and writes its
---- views to `o.dir`.
-function Herdr.open(o: Herdr.Options): Herdr.Here?
-  local terminal = o.env("HC_TERMINAL_ID")
-  if terminal == nil or terminal == "" then return nil end
-  local time = o.time or seconds
-  local dir = o.dir
-  local path = if dir ~= nil then dir .. "/" .. ChatView.file_name(terminal) else nil end
-  local live_path = if dir ~= nil then dir .. "/" .. ChatView.live_name(terminal) else nil end
-  -- Whether the live file holds words, so the next view empties it once.
-  local streaming = false
-  local clock = o.clock
-  local last: integer? = nil
-  -- What the views cost, for the next perf(); each view also carries the cost of the one before it, and when it
-  -- was written (ms since 1970), so the mod can tell how long a view took to reach it.
-  local seq, wrote, skipped, bytes, most_bytes, ns, most_ns = 0, 0, 0, 0, 0, 0, 0
-  local before_bytes, before_ns = 0, 0
-  -- Pages: the whole turns written once beside the view, so a view holds only the turns since ([`ChatView.next_page`]).
-  -- `paged` counts the messages in them from the chat's first (let go ones too); a new session starts them again.
-  local pages: mut {Json.Value} = {}
-  local paged, paged_session = 0, -1
-  local function page(view: ChatView.View, write_to: function(path: string, data: string): boolean): integer
-    local dropped = view.dropped or 0
-    local session = view.session or 0
-    if session ~= paged_session or dropped + #view.messages < paged then
-      pages, paged, paged_session, before_bytes = {}, 0, session, 0
-    end
-    local sealed = math.max(0, paged - dropped)
-    -- Only a view past a page's bytes has whole turns enough for one; the first view makes all a resumed chat has.
-    if before_bytes ~= 0 and before_bytes <= ChatView.PAGE_BYTES then return sealed end
-    while dir ~= nil do
-      local made = ChatView.next_page(view, sealed, o.pictures)
-      if made == nil then break end
-      local name = ChatView.page_name(terminal, #pages + 1)
-      if not write_to(dir .. "/" .. name, made.text) then break end
-      local ref: Json.Value = { file = name, entries = made.entries, bytes = #made.text }
-      pages[#pages + 1] = ref
-      sealed, paged = made.last, dropped + made.last
-    end
-    return sealed
-  end
-  local function write(given: ChatView.View)
-    local write_to = o.write
-    if path == nil or write_to == nil then return end
-    local started = Clock.now_ns()
-    seq = seq + 1
-    local view: ChatView.View = { terminal = given.terminal, session = given.session, cwd = given.cwd,
-      model = given.model, effort = given.effort, state = given.state, error = given.error, live = given.live,
-      messages = given.messages, ats = given.ats, dropped = given.dropped, title = given.title, asked = given.asked,
-      context = given.context, target = given.target, note = given.note, ask = given.ask, program = given.program,
-      kind = given.kind, sealed = page(given, write_to), pages = pages }
-    local text = ChatView.view(view, time(), { seq = seq, at_ms = started // 1000000, before_bytes = before_bytes,
-      before_ms = before_ns / 1e6 }, o.pictures)
-    local took = Clock.now_ns() - started
-    local _ = write_to(path, text)
-    wrote, bytes, ns = wrote + 1, bytes + #text, ns + took
-    most_bytes, most_ns = math.max(most_bytes, #text), math.max(most_ns, took)
-    before_bytes, before_ns = #text, took
-    if streaming and live_path ~= nil then
-      local _ = write_to(live_path, "")
-      streaming = false
-    end
-  end
-  -- The words streaming in, alone: a small file, so a stream never rewrites the whole view.
-  local function write_live(words: string)
-    local write_to = o.write
-    if live_path == nil or write_to == nil then return end
-    local started = Clock.now_ns()
-    seq = seq + 1
-    local text = ChatView.live(words, seq, started // 1000000)
-    local _ = write_to(live_path, text)
-    streaming = true
-    local took = Clock.now_ns() - started
-    wrote, bytes, ns = wrote + 1, bytes + #text, ns + took
-    most_bytes, most_ns = math.max(most_bytes, #text), math.max(most_ns, took)
-  end
-  return {
-    terminal = terminal,
-    path = path,
-    report = o.report,
-    show = function(view: ChatView.View, now?: boolean)
-      if clock == nil or now == true then
-        write(view)
-        if clock ~= nil then last = clock() end
-        return
-      end
-      local at = clock()
-      local before = last
-      -- A dropped view is drawn by the next: each holds all, and the message that ends a stream is written now.
-      if before ~= nil and at - before < Herdr.EVERY_NS then
-        skipped = skipped + 1
-        return
-      end
-      last = at
-      local words = view.live
-      if words ~= nil and words ~= "" then write_live(words) else write(view) end
-    end,
-    due = function(): boolean
-      local before = last
-      if clock == nil or before == nil or clock() - before >= Herdr.EVERY_NS then return true end
-      skipped = skipped + 1
-      return false
-    end,
-    perf = function(): mut {string: Json.Value}
-      local out: mut {string: Json.Value} = { views = wrote, skipped = skipped, bytes = bytes, most_bytes = most_bytes,
-        ms = ns / 1e6, most_ms = most_ns / 1e6 }
-      wrote, skipped, bytes, most_bytes, ns, most_ns = 0, 0, 0, 0, 0, 0
-      return out
-    end,
-    note = function(fields: {string: Json.Value})
-      local log = o.log
-      if log == nil then return end
-      local line: mut {string: Json.Value} = { ts_ms = Clock.now_ns() // 1000000, terminal = terminal }
-      for k, v in pairs(fields) do
-        line[k] = v
-      end
-      local text, _ = Json.encode(line)
-      if text ~= nil then log(text .. "\n") end
     end,
   }
 end
@@ -742,7 +514,7 @@ end
 --- call's id and its answer, `{"ok": ...}` or `{"error": why}`.
 function Herdr.answering(serve: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, string),
                          write: function(id: string, answer: string)): function(data: string)
-  return lines_of(function(line: string)
+  return Front.each_line(function(line: string)
     local call = Json.object_of((Json.decode(line))) or {}
     local id, name = call["id"], call["name"]
     if not (id is string) or id:match("^[%w-]+$") == nil or not (name is string) then return end

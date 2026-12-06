@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
+local Front = require("cmd.cosmic.agent.front")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local OpenRouter = require("cosmic.agent.openrouter")
 local Policy = require("cosmic.agent.policy")
@@ -132,7 +133,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
   end
   local env: mut {string} = {}
   for name, _ in pairs(Env.all()) do
-    -- herdr's resume token stays out here: this process signs what the session asks for ([`Herdr.relay`]).
+    -- herdr's resume token stays out here: this process signs what the session asks for ([`Front.relay`]).
     if RELAY_SETS[name] ~= true and name ~= "COSMIC_AGENT_HELD" and name ~= "OSC7577_TOKEN" then
       env[#env + 1] = name
     end
@@ -271,7 +272,7 @@ local function herdr_reset(data: string, terminal: string)
 end
 
 --- For a chat in a herdr terminal (HC_TERMINAL_ID), what the relay calls each turn of its loop: the reports the held
---- session asked for since the last call ([`Herdr.lines`] in the file of [`Herdr.reports_path`]), made here, by the
+--- session asked for since the last call ([`Front.lines`] in the file of [`Herdr.reports_path`]), made here, by the
 --- process herdr-core sees in the terminal, signed with its token; and the answers to its herdr calls
 --- ([`Herdr.answering`], from the file of [`Herdr.calls_path`]), which only this side's `hc` reaches herdr-core for.
 --- Nil outside herdr and for every other command. Held, the chat's runs run any program only with --commands
@@ -291,7 +292,7 @@ local function herdr_tick(r: Run, got: Flags.Parsed, argv: {string}, here: strin
   local reports, calls = follow(path), follow(calls_path)
   if reports == nil or calls == nil then return nil end
   local out: mut {string} = {}
-  local relay = Herdr.relay(Herdr.direct({ put = function(text: string) table.insert(out, text) end,
+  local relay = Front.relay(Herdr.direct({ put = function(text: string) table.insert(out, text) end,
     token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = program, cwd = here }))
   local answer = Herdr.answering(Herdr.serving({ terminal = terminal, program = program, model = got.values["--model"],
     run = Herdr.hc, full = got.set["--commands"] == true }), function(id: string, text: string)
