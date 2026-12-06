@@ -603,6 +603,42 @@ function Herdr.failure(output: string): string?
   return last
 end
 
+--- A turn's error as one sentence the person reads, and the whole of it where that says more (the mod folds it).
+--- An API answer (HTTP 400: {"error": {"message": ...}}) gives its message and what the status means.
+---
+---     local said, detail = Herdr.error_sentence('HTTP 529: {"error":{"type":"overloaded_error","message":"Overloaded"}}')
+---     assert(said == "The API is overloaded (HTTP 529): Overloaded." and detail ~= nil)
+function Herdr.error_sentence(why: string): string, string?
+  local status, rest = why:match("^HTTP (%d+):%s*(.*)$")
+  local message: string? = nil
+  if rest ~= nil then
+    local body = Json.decode_object(rest)
+    local inner = if body ~= nil then Json.object_of(body["error"]) else nil end
+    message = if inner ~= nil then Json.string_of(inner["message"]) else nil end
+    message = message or first_line(rest)
+  end
+  local said: string
+  if status ~= nil then
+    local what = ({
+      ["400"] = "The API refused the request", ["401"] = "The API key was refused",
+      ["403"] = "The API key may not do this", ["404"] = "The API does not know this model or path",
+      ["413"] = "The request is too large for the API", ["429"] = "The API limits this key's rate for now",
+      ["500"] = "The API failed", ["529"] = "The API is overloaded",
+    })[status] or "The API answered with an error"
+    said = what .. " (HTTP " .. status .. ")" .. (if message ~= nil and message ~= "" then ": " .. message else "" end)
+  else
+    said = first_line(why) or why
+  end
+  local long = #said > 160
+  if long then said = said:sub(1, 159) .. "…" end
+  said = said:gsub("^%l", string.upper)
+  if said:match("[.!?…]$") == nil then said = said .. "." end
+  -- The whole is folded under the sentence only where it says more: an API body, more lines, or words cut.
+  local whole = why:gsub("%s+$", "")
+  if status == nil and not long and whole:find("\n", 1, true) == nil then return said, nil end
+  return said, whole
+end
+
 --- How the mod shows a call of tool `name` with `input`: its one line, the language of its code, and its code.
 --- Cosmic's run (`code`) is Lua; Claude Code's tools (Bash, Read, Edit, Write, Grep, Glob, WebFetch, WebSearch, Task)
 --- show what they act on; any other tool, its input as JSON.
@@ -845,7 +881,11 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   local model, effort, why = v.model, v.effort, v.error
   if model ~= nil then out["model"] = model end
   if effort ~= nil and effort ~= "" then out["effort"] = effort end
-  if why ~= nil then out["error"] = why end
+  if why ~= nil then
+    local said, detail = Herdr.error_sentence(why)
+    out["error"] = said
+    if detail ~= nil then out["error_detail"] = detail end
+  end
   local note, ask = v.note, v.ask
   if note ~= nil then out["note"] = note end
   if ask ~= nil then out["ask"] = ask end

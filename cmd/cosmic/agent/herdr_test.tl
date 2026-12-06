@@ -458,3 +458,14 @@ local function test_a_run_line_says_what_it_does_and_why_it_failed()
   assert(Herdr.failure("The checker refused the snippet, so it did not run:\nrun.tl:5:34: x") == "checker refused it")
   assert(Herdr.failure("") == nil)
 end
+
+local function test_an_error_is_one_sentence_with_the_rest_folded()
+  local said, detail = Herdr.error_sentence('HTTP 400: {"type":"error","error":{"type":"invalid_request_error",' ..
+    '"message":"adaptive thinking is not supported on this model"}}')
+  assert(said == "The API refused the request (HTTP 400): adaptive thinking is not supported on this model.", said)
+  assert(detail ~= nil and detail:find("invalid_request_error", 1, true) ~= nil)
+  local plain, none = Herdr.error_sentence("stopped by the user")
+  assert(plain == "Stopped by the user." and none == nil, plain)
+  local first, rest = Herdr.error_sentence("no key: set ANTHROPIC_API_KEY\nmore lines")
+  assert(first == "No key: set ANTHROPIC_API_KEY." and rest ~= nil, first)
+end

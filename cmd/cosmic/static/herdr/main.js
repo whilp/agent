@@ -1039,7 +1039,7 @@ export default class Cosmic extends View {
     const live = this.live(terminal, v);
     if (live?.parts?.length) rows.push([turn, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
     if (live?.holding) rows.push([turn, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
-    if (v.state === "error" && v.error) rows.push([turn, div().text_size(14).text_color(t.blocked).child(v.error)]);
+    if (v.state === "error" && v.error) rows.push([turn, this.failed(t, v, terminal)]);
     if (v.note) rows.push([turn, this.small(t, v.note)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v, live);
@@ -1222,9 +1222,23 @@ export default class Cosmic extends View {
       .when(!!r.output, (el) => el.child(this.output(t, `${key}:out`, r.output)));
   }
 
+  // A turn that failed: cosmic's one sentence, and where it has more (an API's answer), a "Details" line that opens it.
+  failed(t, v, terminal) {
+    const key = `${terminal}:error`;
+    const open = this.open[key] === true;
+    const said = div().text_size(16).line_height(LEADING).text_color(t.blocked).child(v.error);
+    if (!v.error_detail) return said;
+    const line = h_flex().id(`fold${key}`).relative().text_size(12).text_color(t.dim).cursor_pointer()
+      .hover((s) => s.text_color(t.muted))
+      .on_click((_e, cx) => { this.open[key] = !open; cx.notify(); })
+      .child(div().absolute().left(-MARK).child(open ? "▾" : "▸")).child("Details");
+    return v_flex().gap(6).child(said).child(line)
+      .when(open, (el) => el.child(this.output(t, `${key}:out`, v.error_detail, "raw")));
+  }
+
   // What a run gave: plain mono that wraps, under a quiet "output" with Copy on hover (why it failed is on its line); past CODE_LINES
   // lines, a line under it shows the rest, as under code.
-  output(t, key, text) {
+  output(t, key, text, label = "output") {
     const lines = text.split("\n");
     const all = this.open[`${key}:all`] === true;
     const shown = all ? lines : lines.slice(0, CODE_LINES);
@@ -1233,7 +1247,7 @@ export default class Cosmic extends View {
         if (over && this.overCode !== key) { this.overCode = key; cx.notify(); }
         else if (!over && this.overCode === key) { this.overCode = null; cx.notify(); }
       })
-      .child(h_flex().h(16).text_size(12).text_color(t.dim).child("output")
+      .child(h_flex().h(16).text_size(12).text_color(t.dim).child(label)
         .when(this.overCode === key || this.copied === key, (el) => el.child(div().ml_auto().child(this.copy(t, key, () => text)))))
       .child(div().font_family(MONO).text_size(CODE_SIZE).line_height(`${CODE_LINE}px`).text_color(t.muted).child(shown.join("\n")));
     if (lines.length <= CODE_LINES) return box;
