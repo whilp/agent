@@ -29,7 +29,7 @@ local record ShellLayout
     --- Whether the reader understood the command (else the one part is the command as written).
     read: boolean
   end
-  --- The columns a layout fits into: the mod's code box at 13 px Plex Mono.
+  --- The columns a layout fits into: the mod's 600 px code box at 14 px Plex Mono (8.4 px a column).
   WIDTH: integer
   --- `command` laid out for reading, to `width` columns (default [`ShellLayout.WIDTH`]).
   ---
@@ -44,7 +44,7 @@ local record ShellLayout
   words: function(command: string): {string}?
 end
 
-ShellLayout.WIDTH = 76
+ShellLayout.WIDTH = 70
 
 -- Reading ----------------------------------------------------------------------------------------------------------
 
@@ -635,6 +635,9 @@ local record Writer
   -- Whether to write heredoc bodies and programs in place (the check's whole text) or cut (what shows).
   whole: boolean
   parts: mut {ShellLayout.Part}
+  -- The heredocs and programs given parts already: a command is written more than once (on one line, then broken).
+  given: mut {Here: boolean}
+  programs: mut {Tok: boolean}
 end
 
 local function len(s: string): integer
@@ -682,6 +685,8 @@ end
 -- A heredoc's part: named by the file it writes (cat/tee > f), the program it feeds ("python3 input") or the
 -- option whose value it is ($(cat <<EOF) after -m: "commit message", after --body: "body").
 local function here_part(w: Writer, elems: {Tok}, h: Here, option: string)
+  if w.given[h] == true then return end
+  w.given[h] = true
   local name = command_name(elems)
   local label, lang = name .. " input", "text"
   if option ~= "" then
@@ -765,7 +770,10 @@ function Write.words(w: Writer, elems: {Tok}): {string}
         local shown = if lang == "sh" then Write.text(program, w.width) else program end
         local flag = elems[k - 1]
         local label = if flag ~= nil and flags[flag.text] == true then name .. " " .. flag.text else name end
-        w.parts[#w.parts + 1] = { label = label, lang = lang, text = shown }
+        if w.programs[t] ~= true then
+          w.programs[t] = true
+          w.parts[#w.parts + 1] = { label = label, lang = lang, text = shown }
+        end
         text = quote .. "…" .. quote
       end
     elseif seen_name and flags[t.text] == true then
@@ -1095,7 +1103,7 @@ local function write(command: string, width: integer, whole: boolean): string?, 
   if toks == nil then return nil, {} end
   local tree = parse(toks)
   if tree == nil then return nil, {} end
-  local w: Writer = { width = width, whole = whole, parts = {} }
+  local w: Writer = { width = width, whole = whole, parts = {}, given = {}, programs = {} }
   local lines: {string} = {}
   local ok, _ = pcall(function() lines = Write.list(w, tree, "", true) end)
   if not ok then return nil, {} end

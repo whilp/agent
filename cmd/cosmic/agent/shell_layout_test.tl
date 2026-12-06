@@ -50,7 +50,8 @@ local function test_a_long_chain_breaks_one_step_a_line_and_lifts_cd()
     "  git checkout -q -B claude/project-thread-6qkzzn FETCH_HEAD &&",
     "  git log --oneline -3 &&",
     "  ls cmd/cosmic/agent/ &&",
-    "  find . -path ./node_modules -prune -o -name main.js -print | grep -i herdr",
+    "  find . -path ./node_modules -prune -o -name main.js -print |",
+    "    grep -i herdr",
   }, "\n"), l.parts[1]!.text)
   assert(l.first == "git fetch -q origin cosmic-agent/main")
 end
@@ -87,7 +88,7 @@ local function test_a_commit_message_heredoc_is_its_own_part()
   local l = ShellLayout.layout(CORPUS[4]!)
   assert(#l.parts == 2 and l.parts[2]!.label == "commit message")
   assert(l.parts[2]!.text == "Fix add: it subtracted\n\nThe test expected 5.")
-  assert(l.parts[1]!.text == "git add app.py && git commit -m \"$(cat <<'EOF' …)\" && git log --oneline -1", l.parts[1]!.text)
+  assert(l.parts[1]!.text == "git add app.py &&\n  git commit -m \"$(cat <<'EOF' …)\" &&\n  git log --oneline -1", l.parts[1]!.text)
 end
 
 local function test_a_loop_with_two_steps_opens_up()
@@ -119,7 +120,7 @@ local function test_heredocs_are_named_by_what_they_feed()
 end
 
 local function test_short_commands_stay_as_written()
-  for _, k in ipairs({ 9, 10, 11, 15, 20 }) do
+  for _, k in ipairs({ 9, 10, 15, 20 }) do
     local l = ShellLayout.layout(CORPUS[k]!)
     assert(l.parts[1]!.text == CORPUS[k]!, l.parts[1]!.text)
   end
