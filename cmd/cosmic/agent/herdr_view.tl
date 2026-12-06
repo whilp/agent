@@ -30,8 +30,6 @@ HerdrView.FUNCTIONS = {
   { call = "/space", act = "spaces", about = "List the spaces, or show one by its name: /space docs", word = "may" },
   { call = "/space new", act = "new_space", about = "Make a space in a folder, its first chat a new agent", word = "must",
     args = { { name = "folder", ask = "Which folder? Such as ~/src/api", required = true, rest = true } } },
-  { call = "/folder", act = "folder", about = "Start this space's new chats in a folder: /folder ~/src/api", word = "must",
-    args = { { name = "folder", ask = "Which folder? Such as ~/src/api", required = true, rest = true } } },
   { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must",
     args = { { name = "name", ask = "Its new name", required = true, rest = true } } },
   { call = "/close", act = "close", about = "Close this tab and end its terminals" },

@@ -40,7 +40,7 @@ HerdrSchema.SCHEMA = S.schema("cosmic-herdr/12", "What cosmic gives the herdr mo
           "herdr` writes them.")),
       S.part("herdr_function", S.object({
         S.must("call", S.text("^/[a-z]+( [a-z]+)?$")),
-        S.must("act", S.word({ "help", "agents", "spaces", "new_space", "folder", "rename", "close", "theme", "zoom", "settings", "shell" })),
+        S.must("act", S.word({ "help", "agents", "spaces", "new_space", "rename", "close", "theme", "zoom", "settings", "shell" })),
         S.must("about", S.text()),
         S.may("word", S.word({ "may", "must" }, "Whether words follow the call: must (Enter on the bare call waits for them), " ..
             "may, or none where absent (Enter on its row runs it).")),
@@ -50,7 +50,7 @@ HerdrSchema.SCHEMA = S.schema("cosmic-herdr/12", "What cosmic gives the herdr mo
       }, "One of herdr's functions on the line, which the mod lists after the chat's own " ..
           "(chat protocol, function). act says what the mod does: help (start a chat with " ..
           "argv, first its prompt where the line has no more), agents, spaces, new_space, " ..
-          "folder, rename, close, theme, zoom, settings, shell (the mod's own, with " ..
+          "rename, close, theme, zoom, settings, shell (the mod's own, with " ..
           "herdr's commands).")),
       S.part("doc", S.object({
         S.must("path", S.text()),
@@ -108,7 +108,7 @@ HerdrSchema.SCHEMA = S.schema("cosmic-herdr/12", "What cosmic gives the herdr mo
       S.part("folder", S.object({
         S.may("folder", S.text("^/")),
         S.may("error", S.text()),
-      }, "`cosmic agent herdr folder PATH`: the folder a space's new chats start in, as " ..
+      }, "`cosmic agent herdr folder PATH`: the folder /space new makes a space in, as " ..
           "an absolute path (~ is home, a relative path is under home), or why it is " ..
           "none.")),
       S.part("shell", S.object({

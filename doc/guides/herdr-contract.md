@@ -46,7 +46,8 @@ to the schema first, or the doctest fails.
   it, and with `--to` a chat on another machine sends it there; `cosmic
   agent herdr fetch` copies an image of a chat on another machine here,
   where herdr draws it; `cosmic agent herdr folder` says where a folder
-  the person names is, for a space's new chats; `cosmic agent herdr
+  the person names is, for `/space new` (herdr takes only an absolute
+  folder); `cosmic agent herdr
   shell` finds or starts a chat's shell; `cosmic agent herdr doc` gives
   a text file the reader opens. Each prints one JSON object. The mod
   runs `wait`, `folder`, `shell` and `doc` on the chat's machine, by the
@@ -81,8 +82,14 @@ says what the mod does when the line runs it:
 - `new_space`: make a space in the folder its argument names, its
   first chat what the layout's `argv` starts. The line asks for the
   folder where it is missing, as the chat protocol says.
-- `folder`, `rename`, `close`, `theme`, `zoom`, `settings`: the mod's
-  own, done with herdr's commands.
+- `rename`, `close`, `theme`, `zoom`, `settings`: the mod's own, done
+  with herdr's commands.
+
+A new chat starts where herdr starts a new tab of the space: in the
+space's folder, or where its focused terminal is. The mod keeps no
+folders of its own. A cosmic chat refuses the home folder (herdr's
+first space is there), so in such a space the mod starts no chat: the
+line says to make a space in a project folder with `/space new`.
 - `shell`: switch the column to the chat's shell (`cosmic agent herdr
   shell` names it), and back.
 

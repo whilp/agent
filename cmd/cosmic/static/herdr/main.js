@@ -42,6 +42,9 @@ const TOAST_MS = 6000;
 // How long a prompt sent shows, once hc has typed it, before any view does (the chat may take it as a function and
 // show none).
 const PENDING_MS = 15000;
+// What the line says where a new chat would start in the home folder, which a cosmic chat refuses (herdr's first
+// space is there): herdr keeps each space's folder, so the way on is a space in a project folder.
+const HOME_NOTE = "chats can't start in your home folder: make a space for a project with /space new ~/src/api";
 // How long a chat started keeps the log on its first prompt, until its own view shows.
 const STARTING_MS = 4000;
 // The height of the line under the input box, which a notification's bar stands in for.
@@ -362,13 +365,6 @@ export default class Cosmic extends View {
     this.note = this.dir && this.argv ? "" : "this layout lacks the contract's props: run cosmic agent herdr to install it";
     this.okNote = null; // a note that tells what was done (drawn dim), not what went wrong
     this.reveal = null; // the entry id of a row whose fold just opened: the log shows what opened
-    this.after = null; // a chat held back while the line asks where its space's chats start ({task, argv, closing})
-    this.folders = {}; // space id -> the folder its new chats start in (/folder), kept beside the views
-    this.foldersText = null;
-    if (this.dir && !checking()) readTextFile(`${this.dir}/spaces.folders`).then((text) => {
-      this.foldersText = text;
-      try { this.folders = text ? JSON.parse(text) : {}; } catch (_e) { this.folders = {}; }
-    }).catch(() => {});
     // When the person last saw each chat (Will): address -> ms, kept beside the views. A list row whose last
     // activity is newer shows a dot.
     this.seen = {};
@@ -1165,14 +1161,6 @@ export default class Cosmic extends View {
     return last !== null && last > (this.seen[address] ?? 0) + 1000;
   }
 
-  // Keeps the spaces' folders beside the views, where the next start of the mod finds them.
-  keepFolders() {
-    if (!this.dir) return;
-    const text = JSON.stringify(this.folders);
-    const path = `${this.dir}/spaces.folders`;
-    writeTextFile(path, text, this.foldersText).then(() => { this.foldersText = text; }).catch(() => {});
-  }
-
   // herdr focuses the terminal of a chat it shows (agent.focus, tab.new, space.select); the keys come back to the
   // line once it has, and again a moment later where herdr was slow, so typing goes on in the line (Will).
   refocus(cx) {
@@ -1194,26 +1182,20 @@ export default class Cosmic extends View {
     return f === "" || (this.dir + "/").startsWith(f + "/");
   }
 
-  // The folder a new chat of the shown space starts in: its /folder, else where the focused terminal is, else the
-  // space's own (empty: the home folder).
+  // The folder herdr starts a new chat of the shown space in: where its focused terminal is, else the space's own
+  // (empty: the home folder). The mod keeps no folders of its own: a space's folder is herdr's.
   startFolder() {
     const sp = spaces().find((x) => x.active);
-    return this.folders[sp?.id ?? ""] ?? focused()?.cwd ?? sp?.folder ?? "";
+    return focused()?.cwd ?? sp?.folder ?? "";
   }
 
   start(task, cx, argv, closing) {
     // A chat can't start in the home folder (herdr's first space is there): rather than a chat that dies at once,
-    // the line asks where this space's chats start (/folder), then starts this one there.
+    // the note says to make a space in a project folder, and the prompt stays in the line.
     if (!spaces().find((x) => x.active)?.machine && this.holdsCosmic(this.startFolder())) {
-      const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "folder");
-      if (fn) {
-        this.after = { task, argv, closing };
-        // Behind the question, this space's list (not a chat of another space the screen showed last).
-        this.mode = "agents";
-        this.begin(fn, [], true, cx);
-        this.note = "chats can't start in your home folder: pick a project folder";
-        return cx.notify();
-      }
+      if (task && !task.startsWith("/")) this.setLine(task);
+      this.note = HOME_NOTE;
+      return cx.notify();
     }
     // The words alone show at once, as they will in the chat: the files go as lines cosmic reads and shows as chips.
     const words = task;
@@ -1232,9 +1214,8 @@ export default class Cosmic extends View {
     // On another machine the tool is the one its PATH finds, not this machine's path to it.
     const machine = spaces().find((sp) => sp.active)?.machine;
     if (machine) using = [baseName(using[0]), ...using.slice(1)];
-    // A space given a folder (/folder) starts its new chats there; else herdr starts them where the focused one is.
-    const folder = this.folders[spaces().find((sp) => sp.active)?.id ?? ""];
-    run(focused()?.space ? "tab.new" : "space.new", { argv: using, ...(task ? { task } : {}), ...(folder ? { folder } : {}) });
+    // herdr starts it in the space's folder (where the focused terminal is).
+    run(focused()?.space ? "tab.new" : "space.new", { argv: using, ...(task ? { task } : {}) });
     const first = words && !words.startsWith("/") ? this.pend(null, words) : null;
     if (first) {
       // Until the new chat shows, the log shows the prompt alone, not the chat it was started from; herdr's watch
@@ -2155,28 +2136,13 @@ export default class Cosmic extends View {
       // A space in the folder, its first chat what the layout starts (Will: /space new asks for the folder).
       if (!rest) this.note = "name a folder: /space new ~/src/api";
       else this.folderOf(rest, cx, (folder, cx) => {
-        if (this.argv) run("space.new", { folder, argv: this.argv });
-        this.mode = "chat";
-        this.refocus(cx);
-      });
-    } else if (fn.act === "folder") {
-      // The space picked in /spaces, else the one shown, starts its new chats in the folder from now on.
-      const row = this.mode === "spaces" ? this.listRows()[this.at] : null;
-      const id = row?.open?.space ?? spaces().find((sp) => sp.active)?.id;
-      const name = spaces().find((sp) => sp.id === id)?.name ?? "this space";
-      if (!rest) this.note = "name it: /folder and a folder";
-      else if (id) this.folderOf(rest, cx, (folder, cx) => {
-        if (!spaces().find((sp) => sp.id === id)?.machine && this.holdsCosmic(folder)) {
+        if (!spaces().find((sp) => sp.active)?.machine && this.holdsCosmic(folder)) {
           this.note = `chats can't start in ${folder}, where cosmic keeps its files: pick a project folder`;
           return;
         }
-        this.folders = { ...this.folders, [id]: folder };
-        this.keepFolders();
-        this.note = this.okNote = `${name}: new chats start in ${folder}`;
-        // The chat the line held back (start, in the home folder) starts now, there.
-        const after = this.after;
-        this.after = null;
-        if (after) { this.mode = "chat"; this.start(after.task, cx, after.argv, after.closing); }
+        if (this.argv) run("space.new", { folder, argv: this.argv });
+        this.mode = "chat";
+        this.refocus(cx);
       });
     } else if (fn.act === "rename") {
       if (!rest) this.note = "name it: /rename and the name";
@@ -2349,12 +2315,10 @@ export default class Cosmic extends View {
         } else if (e.key === "escape" && this.confirm) {
           this.confirm = null;
         } else if (e.key === "escape" && this.form) {
-          // Esc puts the form away, whatever it has asked so far; a prompt it held back comes back to the line.
-          const after = this.after;
+          // Esc puts the form away, whatever it has asked so far.
           this.form = null;
-          this.after = null;
           this.secret.set_value("");
-          this.setLine(after?.task && !after.task.startsWith("/") ? after.task : "");
+          this.setLine("");
         } else if (e.key === "backspace" && !this.typed && this.form) {
           // Backspace on an empty line goes back to the argument before (the first: the form goes).
           // A secret given before is asked again from empty: it never goes back into the line.

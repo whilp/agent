@@ -371,7 +371,7 @@ local function herdr_doc(r: Run, path: string, since?: string): integer
   return Base.OK
 end
 
---- `cosmic agent herdr folder PATH`: for the mod's /folder and /space NAME PATH. Prints [`HerdrView.folder`]:
+--- `cosmic agent herdr folder PATH`: for the mod's /space new PATH. Prints [`HerdrView.folder`]:
 --- where the folder is, or why it is none.
 local function herdr_folder(r: Run, path: string): integer
   local home = r.io.env("HOME") or "/"

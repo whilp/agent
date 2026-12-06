@@ -96,6 +96,11 @@ Enter. With no chat yet, the line starts one in a new tab of the
 focused space (a new space when there is none). From a shell in a herdr terminal,
 `cosmic agent chat` works too.
 
+A chat starts in the space's folder, as herdr keeps it. A cosmic chat
+does not start in your home folder, where herdr's first space is: there
+the line says so, and `/space new ~/src/api` makes a space in a
+project folder for your chats.
+
 ## use the line
 
 The line takes prompts, cosmic's functions and herdr's commands:
@@ -118,7 +123,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   `/space new ~/src/api` (a new space in that folder), `/rename` and
   `/close` (this tab; close asks OK? in the line first, as its
   terminals end; in the space list or an agent list, `/rename` names
-  the space), `/folder ~/src/api` (this space's new chats start there),
+  the space),
   `/stop` (stop the turn, listed only while one runs), `/exit` (end the
   chat), `/login` (keep a key, as `cosmic agent login` does),
   `/default` (what new chats start with), `/theme` and `/zoom` (the
