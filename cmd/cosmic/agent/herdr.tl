@@ -359,6 +359,14 @@ local function said_by_person(text: string): string?
   return left
 end
 
+--- `seconds` in words: "<1s", "4s", "1m 5s", "2h 3m".
+local function took_text(seconds: integer): string
+  if seconds < 1 then return "<1s" end
+  if seconds < 60 then return tostring(seconds) .. "s" end
+  if seconds < 3600 then return string.format("%dm %ds", seconds // 60, seconds % 60) end
+  return string.format("%dh %dm", seconds // 3600, seconds % 3600 // 60)
+end
+
 --- "Ran 3 actions": the title of a group of runs.
 local function runs_title(n: integer, running: boolean): string
   local verb = if running then "Running " else "Ran " end
@@ -367,22 +375,29 @@ local function runs_title(n: integer, running: boolean): string
 end
 
 --- `entries` with each stretch of runs side by side folded into one {kind = "runs", title, note, running, failed, runs};
---- `note` ("1 failed") is there when a run failed.
+--- `note` ("1 failed") is there when a run failed; `at` is when the first began and `took` ("4s") how long they all
+--- took, once none runs.
 local function group_runs(entries: {Json.Value}): {Json.Value}
   local out: mut {Json.Value} = {}
   local group: mut {Json.Value} = {}
   local function flush()
     if #group == 0 then return end
     local running, failed = false, 0
+    local first, last = 0, 0
     for _, r in ipairs(group) do
       local run = Json.object_of(r) or {}
       if run["running"] == true then running = true end
       if run["failed"] == true then failed = failed + 1 end
+      local at, ended = Json.integer_of(run["at"]) or 0, Json.integer_of(run["ended"]) or 0
+      if at > 0 and first == 0 then first = at end
+      if ended > last then last = ended end
     end
     local title = runs_title(#group, running)
     local runs = Json.array(group)
     local entry: mut {string: Json.Value} = { kind = "runs", title = title, running = running, failed = failed, runs = runs }
     if failed > 0 then entry["note"] = tostring(failed) .. " failed" end
+    if first > 0 then entry["at"] = first end
+    if first > 0 and last >= first and not running then entry["took"] = took_text(last - first) end
     out[#out + 1] = entry
     group = {}
   end
@@ -401,7 +416,7 @@ end
 
 --- The entries the mod draws of `messages`, in order: {kind = "you", parts, at}, {kind = "said", parts} (parts as
 --- [`Herdr.parts`] makes them), {kind = "run", summary, failed, code = {lang, text}, output} (a tool call: its first
---- line, its code and what it gave, `running` until its result comes), {kind = "picture"}. A tool result joins its
+--- line, its code and what it gave, `running` until its result comes, `at` when it began and `took` how long it took), {kind = "picture"}. A tool result joins its
 --- call; a run's reply is said after it. Runs side by side fold into {kind = "runs", title ("Ran 2 actions"),
 --- note ("1 failed"), running, failed, runs}.
 ---
@@ -446,6 +461,7 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
           local name = Json.string_of(block["name"]) or "run"
           local call: mut {string: Json.Value} = { kind = "run", summary = first_line(code) or name, failed = false,
             running = true, code = { lang = "lua", text = code:gsub("\n+$", "") } }
+          if at > 0 then call["at"] = at end
           out[#out + 1] = call
           local id = Json.string_of(block["id"])
           if id ~= nil then calls[id] = call end
@@ -462,6 +478,11 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
             if output ~= "" then call["output"] = output:gsub("\n+$", "") end
             call["failed"] = block["is_error"] == true
             call["running"] = false
+            local started = Json.integer_of(call["at"]) or 0
+            if at > 0 and started > 0 and at >= started then
+              call["ended"] = at
+              call["took"] = took_text(at - started)
+            end
           end
         end
       end

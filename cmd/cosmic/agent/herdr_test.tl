@@ -92,11 +92,15 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = "no", is_error = true },
       { type = "tool_result", tool_use_id = "b", content = "ok" } }) },
     { role = "assistant", content = Json.array({ { type = "text", text = "Next." }, use("c") }) },
-  })
+  }, { 100, 165, 170 })
   assert(#e == 3, tostring(#e))
   local done, said, now = Json.object_of(e[1]) or {}, Json.object_of(e[2]) or {}, Json.object_of(e[3]) or {}
   assert(done["title"] == "Ran 2 actions" and done["note"] == "1 failed" and done["failed"] == 1 and #(Json.array_of(done["runs"]) or {}) == 2)
+  assert(done["at"] == 100 and done["took"] == "1m 5s", tostring(done["took"]))
+  local first = Json.object_of((Json.array_of(done["runs"]) or {})[1]) or {}
+  assert(first["at"] == 100 and first["took"] == "1m 5s")
   assert(said["kind"] == "said")
+  assert(now["at"] == 170 and now["took"] == nil)
   assert(now["title"] == "Running 1 action" and now["running"] == true, tostring(now["title"]))
 end
 
