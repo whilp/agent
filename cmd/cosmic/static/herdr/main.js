@@ -53,6 +53,9 @@ const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 // The width of a list row's facts column, px: its cells start at its left edge, so they line up row to row.
 const FACTS = 200;
+// A window narrower than this (a phone, a split) is narrow: the lists leave out their facts column, and the column
+// keeps room at its sides for the rule and the input box that hang left of the text.
+const NARROW = 560;
 
 // How long ago ms-since-1970 `at` was: "now", "4m", "2h", "3d".
 const ago = (at) => {
@@ -210,9 +213,19 @@ export default class Cosmic extends View {
     return was !== undefined && step > was;
   }
 
+  // Whether the window is narrow (NARROW).
+  narrow() {
+    return this.size.w > 0 && this.size.w < NARROW;
+  }
+
+  // The room at each side of the column, px: in a narrow window, enough for the input box's 17 px hang and a gap.
+  side() {
+    return this.narrow() ? 30 : 24;
+  }
+
   // The transcript column's left and right edges, px.
   column() {
-    return [(this.size.w - MEASURE) / 2 - 24, (this.size.w + MEASURE) / 2 + 24];
+    return [(this.size.w - MEASURE) / 2 - this.side(), (this.size.w + MEASURE) / 2 + this.side()];
   }
 
   close() {
@@ -851,7 +864,7 @@ export default class Cosmic extends View {
     }
     return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
-      .items_center().px(24).pt(SHADE).pb(SHADE).gap(16).children(children);
+      .items_center().px(this.side()).pt(SHADE).pb(SHADE).gap(16).children(children);
   }
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
@@ -1029,7 +1042,7 @@ export default class Cosmic extends View {
       .when(!!v && v.state !== "idle", (el) => el.child(div().text_color(state).child(v.state)))
       .when(!!this.note, (el) => el.child(div().text_color(t.blocked).truncate().child(this.note)));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
-    return v_flex().items_center().px(24).pb(14)
+    return v_flex().items_center().px(this.side()).pb(14)
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
         // The box hangs out by its border and padding, so what is typed starts where the replies do.
@@ -1157,7 +1170,7 @@ export default class Cosmic extends View {
     const space = spaces().find((sp) => sp.active);
     const heading = this.mode === "spaces" ? "Spaces" : `Tabs of ${space?.name ?? "this space"}`;
     const color = (status) => t[status] ?? t.dim;
-    return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(24).pt(SHADE).pb(SHADE)
+    return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(this.side()).pt(SHADE).pb(SHADE)
       .child(this.measure()
         .child(h_flex().pb(12).gap(6).text_size(12).text_color(t.dim).children(slashed([div().child(heading),
           div().child(rows.length === 0 ? "none" : "type to filter / Enter opens / Esc goes back")])))
@@ -1184,7 +1197,8 @@ export default class Cosmic extends View {
         .text_size(row.section ? 12 : depth > 0 ? 14 : 16)
         .text_color(row.section ? t.dim : row.active ? t.foreground : depth > 0 ? t.muted : t.foreground)
         .child(row.name))
-      .child(h_flex().flex_none().w(FACTS).min_w(0).overflow_hidden().gap(6).text_size(12).text_color(t.dim).children(slashed(facts)))
+      .when(!this.narrow(), (el) => el.child(h_flex().flex_none().w(FACTS).min_w(0).overflow_hidden().gap(6).text_size(12)
+        .text_color(t.dim).children(slashed(facts))))
       .child(h_flex().flex_none().w(32).justify_end().text_size(12).text_color(t.dim).child(row.since ? ago(row.since) : ""))
       .child(h_flex().flex_none().w(56).justify_end().text_size(12).text_color(color(row.status))
         .child(row.status && row.status !== "idle" ? row.status : ""));
