@@ -276,6 +276,8 @@ export default class Cosmic extends View {
     // terminal -> the number of the newest view read begun, and of the newest one drawn.
     this.loads = {};
     this.loaded = {};
+    this.skews = {}; // terminal -> ms the chat's clock is ahead of this one's, from its newest view
+
     this.lives = {}; // terminal -> the words streaming in (its .live.json), null when none
     this.liveTexts = {}; // terminal -> the live text last parsed
     this.renamed = {}; // tab id -> the name last asked for (nameTabs)
@@ -754,6 +756,8 @@ export default class Cosmic extends View {
       if ((this.loaded[terminal] ?? 0) > gen) return;
       this.loaded[terminal] = gen;
       this.views[terminal] = view;
+      // How far the chat's clock is ahead of this one (another machine's may differ), less the moment the view took.
+      if (view?.perf?.at_ms) this.skews[terminal] = view.perf.at_ms - Date.now();
       this.shownPending(terminal, view);
       if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
       this.keepEditors(terminal, view);
@@ -1100,7 +1104,8 @@ export default class Cosmic extends View {
     const said = (view.entries ?? []).filter((e) => e.kind === "you")
       .map((e) => ({ at: e.waiting ? Infinity : e.at ?? 0, words: bare((e.parts ?? []).map((part) => part.text ?? "").join(" ")) }));
     this.pending = this.pending.filter((p) => !((p.terminal === terminal || p.terminal === null) &&
-      said.some((e) => e.at >= Math.floor(p.at / 1000) - 1 && e.words.includes(bare(p.text)))) && fresh(p));
+      said.some((e) => e.at >= Math.floor((p.at + (this.skews[terminal] ?? 0)) / 1000) - 2 && e.words.includes(bare(p.text)))) &&
+      fresh(p));
   }
 
   // The prompts sent to `terminal` that its view `v` does not show yet; a chat starting shows its own where it has none.
@@ -2055,11 +2060,20 @@ export default class Cosmic extends View {
       rows.push([null, more("earlier", `Show ${earlier} earlier ${earlier === 1 ? "entry" : "entries"}`,
         (cx) => this.drawEarlier(v, cx, true))]);
     } else if (w.lost) rows.push([null, this.small(t, "Earlier entries not shown")]);
+    // A prompt's rows are keyed by its words (and which time they come), not its id: a prompt waiting has another id
+    // once the turn takes it, and its rows stay as they are.
+    const said = {};
     for (const e of w.drawn) {
-      const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${e.id}` : null;
+      let key = e.id;
+      if (e.kind === "you") {
+        const words = bare((e.parts ?? []).map((part) => part.text ?? "").join(" ")).slice(0, 80);
+        said[words] = (said[words] ?? 0) + 1;
+        key = `you:${words}#${said[words]}`;
+      }
+      const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${key}` : null;
       // Each row keyed by its entry, so rows keep their ids as earlier entries come in above them.
-      if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${e.id}`), `s:${e.id}`, e.id]);
-      rows.push([block, this.entry(t, e, terminal), `e:${e.id}`, e.id]);
+      if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${key}`), `s:${key}`, e.id]);
+      rows.push([block, this.entry(t, e, terminal), `e:${key}`, e.id]);
       if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`), `x:${e.id}`, e.id]);
     }
     const turn = null;
@@ -2198,7 +2212,7 @@ export default class Cosmic extends View {
   // "Thinking 4s": what the turn does while nothing else moves, breathing as "Running actions" does; the seconds
   // count up, so the draw comes again each second while it shows.
   doing(t, doing, terminal, cx) {
-    const seconds = Math.max(0, Math.floor(Date.now() / 1000) - (doing.at ?? 0));
+    const seconds = Math.max(0, Math.floor((Date.now() + (this.skews[terminal] ?? 0)) / 1000) - (doing.at ?? 0));
     const since = seconds < 1 ? "" : seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
     if (!this.ticking) {
       this.ticking = true;
