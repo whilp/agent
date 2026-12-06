@@ -29,12 +29,12 @@ import { sky, seedOf, TWINKLE, meteor, streak, TAIL, spelled, drift, scattered }
 
 const MONO = "IBM Plex Mono";
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
-// text still starts there. Fold marks (▸) and rules hang in the margin left of it.
+// text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
 const PAD = 12; const EDITOR_INSET = 6;
 // Two corners: RADIUS for rows, code, buttons and chips; the line's box, which holds them, takes RADIUS_BOX.
 const RADIUS = 8;
 const RADIUS_BOX = 12;
-// Where a fold mark hangs, left of the edge, and where the rule beside open runs stands (as the prompt's does).
+// Where a dot hangs, left of the edge, and where the rule beside open runs stands (as the prompt's does).
 const MARK = 12;
 const RULE = 16;
 // The most lines of an ask's code shown above the line.
@@ -168,6 +168,10 @@ const clause = (about) => {
 const bare = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 // Whether prompt `p`, sent, still shows: until PENDING_MS after hc gave it to the terminal.
 const fresh = (p) => p.sent === null || Date.now() - p.sent < PENDING_MS;
+// The mark that folds or opens what is under a line: after its words, at the right, as every fold has it (Will). The glyph
+// sits low in its line: a box of its own, centred on the words, lifts it to their middle.
+const foldMark = (t, open) => div().flex_none().h(12).flex().items_center().text_size(10).line_height(12).text_color(t.dim)
+  .relative().top(1).child(open ? "▾" : "▸");
 const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);
 
 const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%")
@@ -2371,7 +2375,7 @@ export default class Cosmic extends View {
     const line = h_flex().id(`fold${key}`).relative().text_size(12).text_color(t.dim).cursor_pointer()
       .hover((s) => s.text_color(t.muted))
       .on_click((_e, cx) => { this.open[key] = !open; cx.notify(); })
-      .child(div().absolute().left(-MARK).child(open ? "▾" : "▸")).child("Details");
+      .gap(6).items_center().child("Details").child(foldMark(t, open));
     return v_flex().gap(6).child(said).child(line)
       .when(open, (el) => el.child(this.output(t, `${key}:out`, v.error_detail, "raw")));
   }
@@ -2397,7 +2401,7 @@ export default class Cosmic extends View {
         .child(all ? "Show fewer lines" : `Show all ${lines.length} lines`));
   }
 
-  // A line that opens and shuts what is under it: ▸/▾, then `cells` and how long `e` took; when it began and Copy
+  // A line that opens and shuts what is under it: `cells` and how long `e` took, then ▸/▾; when it began and Copy
   // show while the line is hovered, at its far end, so nothing moves. Its code views are made on the click.
   fold(t, terminal, key, open, cells, e) {
     const shown = this.overFold === key;
@@ -2423,9 +2427,9 @@ export default class Cosmic extends View {
         this.keepEditors(terminal, this.views[terminal]);
         cx.notify();
       })
-      // The mark hangs in the margin, so the line's words start at the column's edge.
-      .child(div().absolute().left(-MARK).child(open ? "▾" : "▸"))
+      // The words start at the column's edge; the mark follows them, at the right (Will).
       .children(slashed(facts))
+      .child(foldMark(t, open))
       .child(h_flex().gap(6).flex_none().ml_auto().children(slashed(ends)));
   }
 
@@ -3125,9 +3129,7 @@ export default class Cosmic extends View {
         .rounded(RADIUS).cursor_pointer().hover((s) => s.text_color(t.foreground)).when(picked, (e) => e.bg(t.selected))
         .on_click((_e, cx) => this.toggle(row, cx))
         .children(slashed([div().font_weight(600).child(row.name), div().child(String(row.count))]))
-        // The glyph sits low in its line: a box of its own, centred on the words, lifts it to their middle.
-        .child(div().h(12).flex().items_center().text_size(10).line_height(12).text_color(t.dim).relative().top(1)
-          .child(row.unfolded ? "▾" : "▸"));
+        .child(foldMark(t, row.unfolded));
     }
     if (row.more) {
       return div().id(key).mx(-PAD).px(PAD).py(4).pl(PAD + TIME_COL + DOT_COL).rounded(RADIUS).cursor_pointer()

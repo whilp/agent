@@ -290,8 +290,9 @@ string), and the chat turns them into:
   it to list the runs, and click a run to see its code and output. A run's
   line says what it does (the model's description, else what it runs or
   reads), and why it failed where it did; each line says how long it
-  took, and hovering that adds when it began, in parens. The ▸ marks hang in the
-  margin, so every line starts at the column's one left edge.
+  took, and hovering that adds when it began, in parens. Every line starts at
+  the column's one left edge; its ▸/▾ mark stands at the right, after its
+  words, as on every line that folds.
 - Code is highlighted by herdr's editor. Teal is shown as Lua. Code past
   30 lines shows its first 30, with "Show all N lines" under it. The
   wheel over code scrolls the log; click the code to select in it.
