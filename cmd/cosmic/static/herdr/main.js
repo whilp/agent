@@ -15,13 +15,15 @@
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
-import { window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
+import { shared, window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec } from "herdr";
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
 // The most lines of an ask's code shown above the line.
 const ASK_LINES = 6;
+// How long a notification shows in place of the line under the input box, unless it says.
+const TOAST_MS = 6000;
 const SANS = "IBM Plex Sans";
 // The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
 // lines that long want a line height near 1.45.
@@ -123,6 +125,8 @@ export default class Cosmic extends View {
     this.handle = cx.focus_handle();
     if (checking()) return;
     cx.spawn(async (cx) => this.follow(cx));
+    // Draws again `ms` from now (a notification's end).
+    this.later = (ms) => cx.spawn(async (cx) => { await cx.sleep(ms); cx.notify(); });
     // herdr's palette and picker keys, in the cosmic layout (keys.json "layout:cosmic"), open the line instead.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -869,8 +873,9 @@ export default class Cosmic extends View {
   // Entry `e` of `terminal`'s chat, keyed by its id.
   entry(t, e, terminal) {
     const key = `${terminal}:${e.id}`;
-    // Words given answering an ask say which ask they answer, above them.
-    if (e.kind === "you") return div().pl(14).border_l(2).border_color(t.input)
+    // Words given answering an ask say which ask they answer, above them. Its rule hangs in the margin, so its words
+    // start where the replies, the line and the lines under it do.
+    if (e.kind === "you") return div().ml(-16).pl(14).border_l(2).border_color(t.input)
       .when(!!e.asked, (el) => el.child(div().pb(4).text_size(12).text_color(t.dim).truncate().child(`OK? ${e.asked}`)))
       .child(this.parts(t, e, key));
     if (e.kind === "said") return this.parts(t, e, key);
@@ -995,7 +1000,8 @@ export default class Cosmic extends View {
       .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-tabs", space, "tabs", t.dim)))
       .when(!!v && this.mode === "chat", (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted)))
       .when(chats.length > 1, (el) => el.child(div().pl(6).child(`${at + 1} of ${chats.length}`)));
-    const facts = h_flex().gap(8).text_size(12).text_color(t.muted)
+    const toast = this.toast(t);
+    const facts = toast ?? h_flex().gap(8).text_size(12).text_color(t.muted)
       .child(div().child(v?.model ?? ""))
       .when(!!v?.effort, (el) => el.child(div().text_color(t.dim).child(v.effort)))
       .when(!!v && v.state !== "idle", (el) => el.child(div().text_color(state).child(v.state)))
@@ -1004,14 +1010,41 @@ export default class Cosmic extends View {
     return v_flex().items_center().px(24).pb(14)
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
-        .child(v_flex().rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
+        // The box hangs out by its border and padding, so what is typed starts where the replies do.
+        .child(v_flex().ml(-17).rounded(12).border(1).border_color(v?.ask ? t.blocked : t.input)
           .child(this.asked(t, v))
           .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
             // A click on the line is the line's: the root's own click handler would take the keys back.
             .child(div().flex_1().text_size(16).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .child(Input.new(this.line)))
             .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v))))
-        .child(v_flex().px(16).gap(2).child(facts).child(crumbs)));
+        .child(v_flex().gap(2).child(facts).child(crumbs)));
+  }
+
+  // The newest notification (the layout's toast mod hands each on: toast.js), in place of the line under the input
+  // box while it lasts: a dot of its level, its title and body; a click runs its action and lets it go. Null when
+  // none is showing.
+  toast(t) {
+    const n = shared("cosmic.toast");
+    if (!n?.at || n.at === this.toastGone) return null;
+    const lasts = Number(n.timeout) > 0 ? Number(n.timeout) : TOAST_MS;
+    if (Date.now() - n.at >= lasts) return null;
+    if (this.toastTimed !== n.at) {
+      // Draw again when it ends, so the line under the box comes back.
+      this.toastTimed = n.at;
+      this.later?.(lasts - (Date.now() - n.at) + 20);
+    }
+    const dot = { error: t.blocked, warning: t.working, success: t.done, info: t.accent }[n.level] ?? t.accent;
+    return h_flex().id("toast").gap(8).items_center().text_size(12).cursor_pointer().min_w(0)
+      .hover((s) => s.opacity(0.8))
+      .on_click(() => {
+        if (n.action?.name) run(n.action.name, n.action.args ?? {});
+        this.toastGone = n.at;
+      })
+      .child(div().flex_none().size(6).rounded(3).bg(dot))
+      .child(div().flex_none().text_color(t.foreground).child(n.title))
+      .when(!!n.body, (el) => el.child(div().text_color(t.dim).child("/")).child(div().truncate().text_color(t.muted)
+        .child(String(n.body).split("\n", 1)[0])));
   }
 
   // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary
