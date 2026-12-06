@@ -114,7 +114,7 @@ end
 
 Herdr.TITLE_MOST = 60
 
-Herdr.KIT_VERSION = 67
+Herdr.KIT_VERSION = 68
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -270,6 +270,24 @@ function Herdr.hc_out(args: {string}, limit: integer): string?, string
     return nil, if said ~= "" then said else "hc " .. (args[1] or "") .. " failed" end
   end
   return result.stdout or "", ""
+end
+
+--- The `herdr.seen` label that marks the terminal of `record` (`hc get`'s JSON) seen at its turn now, as herdr's
+--- clients share it (herdr-app docs/labels.md): nil where it is seen at that turn already. Only ever raised.
+---
+---     assert(Herdr.seen_label('{"turn":4,"labels":{"herdr.seen":"2"}}') == "herdr.seen=4")
+---     assert(Herdr.seen_label('{"turn":4,"labels":{"herdr.seen":"4"}}') == nil)
+---     assert(Herdr.seen_label('{"turn":0,"labels":{}}') == "herdr.seen=0")
+function Herdr.seen_label(record: string): string?
+  local o = Json.object_of((Json.decode(record)))
+  if o == nil then return nil end
+  local given = o["turn"]
+  local turn = if given is number then math.tointeger(given) else nil end
+  if turn == nil then return nil end
+  local labels = Json.object_of(o["labels"]) or {}
+  local seen = math.tointeger(tonumber(Json.string_of(labels["herdr.seen"]) or ""))
+  if seen ~= nil and seen >= turn then return nil end
+  return "herdr.seen=" .. tostring(turn)
 end
 
 --- `hc` with `args`, run here (outside a sandbox, where it reaches herdr-core): what it printed (stdout, then

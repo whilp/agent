@@ -1123,6 +1123,7 @@ export default class Cosmic extends View {
     if (!address) return;
     const now = Date.now();
     this.seen[address] = now;
+    this.shareSeen(address);
     if (!this.dir) return;
     if (this.seenKept && now - this.seenKept < SEEN_KEEP_MS) {
       // Kept again once the wait is over, so the last place read is kept too (a restart starts from it), not only
@@ -1143,8 +1144,22 @@ export default class Cosmic extends View {
     }
   }
 
-  // Whether `address` did something since the person last saw it: its last turn ended after, or it works now.
+  // The chat on screen is seen where herdr keeps it (its herdr.seen label), so every client shows it read: herdr-app
+  // marks only terminals it draws, and this layout draws none. Only a chat herdr calls done needs it, once at a time.
+  shareSeen(address) {
+    if (checking() || this.sharingSeen?.[address]) return;
+    if (agents().find((a) => a.address === address)?.status !== "done") return;
+    this.sharingSeen = { ...(this.sharingSeen ?? {}), [address]: true };
+    exec(this.program(null), ["agent", "herdr", "seen", address], { timeout: 15000 })
+      .catch(() => {})
+      .finally(() => { delete this.sharingSeen[address]; });
+  }
+
+  // Whether `address` did something since the person last saw it: its last turn ended after, or it works now. herdr's
+  // "done" and "idle" say it for every client (a chat read on the phone is idle here too).
   unseenSince(address, status) {
+    if (status === "done") return true;
+    if (status === "idle") return false;
     const v = this.views[address];
     const last = status === "working" ? Date.now() : v?.done ? v.done * 1000 : null;
     return last !== null && last > (this.seen[address] ?? 0) + 1000;

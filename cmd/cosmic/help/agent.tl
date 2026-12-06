@@ -66,6 +66,9 @@
 --- - `herdr shell CHAT` prints the address of the shell of the chat in
 ---   terminal CHAT, starting one in the chat's folder where none is live:
 ---   the mod runs it for /shell.
+--- - `herdr seen CHAT` marks the chat in terminal CHAT seen where herdr
+---   keeps it (its `herdr.seen` label), so every herdr client, the phone
+---   app too, shows it read: the mod runs it for the chat on screen.
 --- - `rpc` runs one session for another program. It reads commands as
 ---   JSON lines on standard input and writes events on standard output.
 ---   A failed turn does not end the session.

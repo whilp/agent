@@ -412,7 +412,27 @@ local function herdr_shell(r: Run, owner: string): integer
   return if out["error"] == nil then Base.OK else Base.FAILED end
 end
 
+--- `cosmic agent herdr seen CHAT`: marks the chat in terminal CHAT (`t7`, `box/t3`) seen at its turn now, where
+--- herdr keeps it, so every herdr client shows it read. The cosmic layout draws no terminal pane, so herdr-app never
+--- sees a chat looked at: the mod runs this for the chat on screen.
+local function herdr_seen(r: Run, terminal: string): integer
+  local about, got = Herdr.hc({ "get", terminal })
+  if got ~= 0 then
+    r.complain("herdr seen: " .. (about:gsub("%s+$", "")))
+    return Base.FAILED
+  end
+  local label = Herdr.seen_label(about)
+  if label == nil then return Base.OK end
+  local said, done = Herdr.hc({ "label", terminal, label })
+  if done ~= 0 then
+    r.complain("herdr seen: " .. (said:gsub("%s+$", "")))
+    return Base.FAILED
+  end
+  return Base.OK
+end
+
 local function herdr(r: Run, got: Flags.Parsed): integer
+  if #got.words == 2 and got.words[1] == "seen" then return herdr_seen(r, got.words[2]) end
   if #got.words == 1 and got.words[1] == "wait" then return herdr_wait(r, got) end
   if #got.words == 2 and got.words[1] == "shell" then return herdr_shell(r, got.words[2]) end
   if #got.words > 1 and got.words[1] == "folder" then
@@ -429,7 +449,7 @@ local function herdr(r: Run, got: Flags.Parsed): integer
     return herdr_fetch(r, on, got.words[2])
   end
   if #got.words > 0 then
-    r.complain("herdr: takes no words but wait, attach, fetch, folder, doc and shell; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
+    r.complain("herdr: takes no words but wait, attach, fetch, folder, doc, shell and seen; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
     return REFUSED
   end
   return herdr_install(r, false)
