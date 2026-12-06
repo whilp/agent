@@ -2689,8 +2689,9 @@ export default class Cosmic extends View {
   // A reply's line, with Copy for it: always its height, drawn only while the reply is hovered.
   saidEnd(t, e, block, key) {
     const shown = this.hovered === block || this.copied === key;
-    // Close under the reply, so its line does not stack the log's gaps into a hole.
-    return h_flex().h(16).mt(-10).gap(6).text_size(12).text_color(t.dim)
+    // Close under the reply, and taking no room (its bottom margin gives its height back), so the gap to the next
+    // block is the log's own gap, as between other blocks.
+    return h_flex().h(16).mt(-12).mb(-16).gap(6).text_size(12).text_color(t.dim)
       // The time last (Will): hovered, it widens to the whole date, so nothing after it moves.
       .when(shown, (el) => el.children(slashed([this.copy(t, key, () => this.copied_text(e), "Copy reply"),
         ...(e.at ? [this.time(t, e.at, key)] : [])])));
@@ -2855,10 +2856,8 @@ export default class Cosmic extends View {
         cx.notify();
         cx.spawn(async (cx) => { await cx.sleep(1500); if (this.copied === key) { this.copied = null; cx.notify(); } });
       })
-      // As wide as its longer word, so "Copied" moves nothing after it (the time, last on the line).
-      .relative()
-      .child(div().opacity(0).child(label.length >= "Copied".length ? label : "Copied"))
-      .child(div().absolute().left(0).top(0).child(copied ? "Copied" : label));
+      // As wide as the word it shows: room kept for "Copied" left a hole after "Copy" (t4z).
+      .child(copied ? "Copied" : label);
   }
 
   // Runs side by side: one line ("Ran 3 actions"), shut; a click lists them, and each run opens the same way.
