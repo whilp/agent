@@ -122,6 +122,9 @@ local record Bridge
     model?: string
     effort?: string
   end
+
+  --- The effort Claude Code asks for by itself; see [`Bridge.effort`].
+  EFFORT: string
 end
 
 local type State = Bridge.State
@@ -624,6 +627,23 @@ function Bridge.load_history(s: State, text: string)
   end
 end
 
+--- Claude Code's effort when the chat names none: effortLevel in its settings.json (under CLAUDE_CONFIG_DIR, else
+--- ~/.claude), else the effort Claude Code 2.1 asks of every model by itself (medium, seen in its requests).
+Bridge.EFFORT = "medium"
+function Bridge.effort(env: function(name: string): string?): string
+  local config = env("CLAUDE_CONFIG_DIR")
+  if config == nil or config == "" then
+    local home = env("HOME")
+    if home == nil then return Bridge.EFFORT end
+    config = home .. "/.claude"
+  end
+  local text = Fs.read(config .. "/settings.json")
+  local o = if text ~= nil then Json.object_of((Json.decode(text))) else nil end
+  local level = if o ~= nil then Json.string_of(o["effortLevel"]) else nil end
+  if level ~= nil and level ~= "" then return level end
+  return Bridge.EFFORT
+end
+
 --- Where Claude Code keeps session `id`'s transcript: under its config directory (CLAUDE_CONFIG_DIR, else
 --- ~/.claude), in projects/ by the working directory, else in whichever project directory holds it.
 function Bridge.transcript(env: function(name: string): string?, here: string, id: string): string?
@@ -759,7 +779,12 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     end
   end
   local program = Base.tool_program()
-  local view = Session.herdr(r, { program, "agent", "bridge", "--resume", session })
+  -- The effort named goes with the chat when herdr starts it again; the model comes back from the transcript.
+  local named_effort = got.values["--effort"]
+  local view = Session.herdr(r, if named_effort ~= nil
+    then { program, "agent", "bridge", "--resume", session, "--effort", named_effort }
+    else { program, "agent", "bridge", "--resume", session } end)
+  local effort = named_effort or Bridge.effort(r.io.env)
   if view == nil then
     r.complain("bridge: no herdr terminal")
     return FAILED
@@ -768,7 +793,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
   local function show(now: boolean)
     local messages, ats = Bridge.shown(s)
-    here_view.show({ terminal = here_view.terminal, cwd = here, model = s.model, effort = got.values["--effort"],
+    here_view.show({ terminal = here_view.terminal, cwd = here, model = s.model, effort = effort,
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),

@@ -47,6 +47,8 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
+// The share of the window left empty under the log's end, so new words come in above the box.
+const END_ROOM = 0.3;
 // Code: 14 px Plex Mono in a readonly editor sized to its lines, up to CODE_LINES (then it scrolls).
 const CODE_SIZE = 14;
 const CODE_LINE = 23; // the editor's line height at CODE_SIZE (measured)
@@ -1346,6 +1348,8 @@ export default class Cosmic extends View {
       .on_hover((over, cx) => {
         if (over && this.hovered !== n) { this.hovered = n; cx.notify(); }
       }));
+    // Room under the end (Will): following, the newest words, sent or received, sit well above the box, not at its edge.
+    children.push(div().flex_none().h(Math.round(Math.max(0, this.size.h) * END_ROOM)));
     children.push(div().h(0));
     if (this.end) {
       // Again a moment later, twice: a markdown row, or the line's box under an ask, can take its height frames later.
@@ -1631,8 +1635,10 @@ export default class Cosmic extends View {
         .child(crumb("crumb-spaces", "cosmic", "spaces", t.dim))
         .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-agents", space, "agents", t.dim)))
         .when(!!v && this.mode === "chat", (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted))))
-      .when(!!model && this.mode === "chat", (el) => el.child(h_flex().flex_none().gap(6)
-        .child(div().text_color(t.muted).child(model))
+      // Which agent answers (Will): cosmic or Claude Code, then its model and effort.
+      .when(!!v && this.mode === "chat", (el) => el.child(h_flex().flex_none().gap(6)
+        .child(div().child(v.agent ?? "cosmic"))
+        .when(!!model, (el) => el.child(div().text_color(t.muted).child(model)))
         .when(!!v?.effort, (el) => el.child(div().child(v.effort)))))
       // How the chat stands, in words: an ask waits for you; an error says the turn failed.
       .when(!!v && this.mode === "chat" && (v.state !== "idle" || !!v.ask), (el) => el.child(div().flex_none()

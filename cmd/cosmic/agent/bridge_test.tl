@@ -4,6 +4,7 @@
 local Bridge = require("cmd.cosmic.agent.bridge")
 local Entries = require("cmd.cosmic.agent.herdr_entries")
 local Json = require("cosmic.json")
+local Fs = require("cosmic.fs")
 
 local ID <const> = "2f1c0e7a-0000-4000-8000-000000000000"
 
@@ -375,4 +376,13 @@ local function test_a_login_line_never_goes_to_claude_code()
   end
   assert(#Bridge.typed(s, "/login anthropic sk-secret") == 0 and #s.messages == 0)
   assert(kept[1] == "/login anthropic sk-secret" and s.note == "kept the Anthropic key")
+end
+
+--- With no effort named, the chat shows Claude Code's own: its settings' effortLevel, else medium.
+local function test_the_effort_comes_from_claude_codes_settings(tmp: string)
+  local env = function(name: string): string? return if name == "CLAUDE_CONFIG_DIR" then tmp else nil end end
+  assert(Bridge.effort(env) == "medium")
+  assert(Bridge.effort(function(_: string): string? return nil end) == "medium")
+  assert(Fs.write(tmp .. "/settings.json", '{"effortLevel": "high"}'))
+  assert(Bridge.effort(env) == "high")
 end
