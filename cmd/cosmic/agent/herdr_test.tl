@@ -334,6 +334,30 @@ local function test_the_terminal_title_follows_the_chats_name_once_each_change()
   assert(#Herdr.title(string.rep("a", 200)) == Herdr.TITLE_MOST + 6)
 end
 
+local function test_a_blocked_chat_says_on_what_and_what_it_asks_through_a_held_line_too()
+  local direct: mut {string} = {}
+  local front = Herdr.direct({ put = function(text: string) direct[#direct + 1] = text end, pid = 1, program = "c",
+    cwd = "/" })
+  front.status("blocked", "rm -rf build", "permission")
+  assert(direct[1] == "\27]7501;state=blocked:kind=permission:app=cosmic:msg=cm0gLXJmIGJ1aWxk\27\\", direct[1])
+  -- A kind is only blocked's.
+  front.status("working", nil, "question")
+  assert(direct[2] == "\27]7501;state=working:app=cosmic\27\\", direct[2])
+  local lines: mut {string} = {}
+  local held = Front.lines(function(line: string) lines[#lines + 1] = line end)
+  held.status("blocked", "Which color?", "question")
+  held.status("idle")
+  local relayed: mut {string} = {}
+  local relay = Front.relay(Herdr.direct({ put = function(text: string)
+    relayed[#relayed + 1] = text
+  end, pid = 1,
+    program = "c", cwd = "/" }))
+  relay(table.concat(lines))
+  assert(relayed[1] == Herdr.status({ state = "blocked", kind = "question", app = "cosmic", msg = "Which color?" }),
+    relayed[1])
+  assert(relayed[2] == "\27]7501;state=idle:app=cosmic\27\\", relayed[2])
+end
+
 local function test_streaming_words_go_to_the_live_file_and_a_view_empties_it()
   local paths: mut {string} = {}
   local datas: mut {string} = {}

@@ -35,6 +35,8 @@ local record Herdr
   --- One OSC 7501 report: the root record of the terminal.
   record Report
     state: Herdr.State
+    --- What it is blocked on (permission, question), where it says.
+    kind?: Front.Waits
     --- The program's name, which herdr shows in place of the process's.
     app?: string
     --- One line on what it does, or what went wrong.
@@ -160,6 +162,8 @@ end
 ---     assert(Herdr.status({ state = "idle", msg = "hi" }) == "\27]7501;state=idle:msg=aGk=\27\\")
 function Herdr.status(r: Herdr.Report): string
   local fields: mut {string} = { "state=" .. r.state }
+  local kind = r.kind
+  if kind ~= nil and r.state == "blocked" then fields[#fields + 1] = "kind=" .. kind end
   local app = r.app
   if app ~= nil and app:match("^[%w_.-]+$") ~= nil then fields[#fields + 1] = "app=" .. app end
   local msg = r.msg
@@ -218,8 +222,8 @@ function Herdr.direct(d: Herdr.Direct): Front
   local time = d.time or seconds
   local token = d.token
   return {
-    status = function(state: Herdr.State, msg?: string)
-      d.put(Herdr.status({ state = state, app = HerdrView.APP, msg = msg }))
+    status = function(state: Herdr.State, msg?: string, kind?: Front.Waits)
+      d.put(Herdr.status({ state = state, kind = kind, app = HerdrView.APP, msg = msg }))
     end,
     resume = function(id: integer)
       if token == nil or token == "" then return end

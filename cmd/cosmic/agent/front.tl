@@ -15,8 +15,11 @@ local record Front
   --- chat ended.
   enum State "idle" "working" "blocked" "error" "clear" end
 
-  --- Reports `state`, with `msg` where given (why it failed).
-  status: function(state: Front.State, msg?: string)
+  --- What a chat is blocked on, where it says: a permission to grant, or a question to answer.
+  enum Waits "permission" "question" end
+
+  --- Reports `state`, with `msg` where given (why it failed, what it asks) and, blocked, what it waits on (`kind`).
+  status: function(state: Front.State, msg?: string, kind?: Front.Waits)
   --- Asks the frontend to start the chat of session `id` again where it loses it.
   resume: function(id: integer)
   --- Asks the frontend not to start the chat again.
@@ -28,7 +31,7 @@ end
 --- A front that hears nothing.
 function Front.none(): Front
   return {
-    status = function(_: Front.State, _?: string) end,
+    status = function(_: Front.State, _?: string, _?: Front.Waits) end,
     resume = function(_: integer) end,
     forget = function() end,
     title = function(_: string) end,
@@ -37,11 +40,12 @@ end
 
 --- The reports of a chat that cannot make them itself (a sandbox that passes no terminal controls, no token to sign
 --- with), as lines `append` adds to a file the process outside reads ([`Front.relay`]). A line is
---- `status <state> [<msg in base64>]`, `resume <id>`, `forget` or `title <text in base64>`.
+--- `status <state> [<msg in base64> or -] [<kind>]`, `resume <id>`, `forget` or `title <text in base64>`.
 function Front.lines(append: function(line: string)): Front
   return {
-    status = function(state: Front.State, msg?: string)
-      append("status " .. state .. (if msg ~= nil and msg ~= "" then " " .. Codec.base64(msg) else "" end) .. "\n")
+    status = function(state: Front.State, msg?: string, kind?: Front.Waits)
+      local said = if msg ~= nil and msg ~= "" then Codec.base64(msg) else "-" end
+      append("status " .. state .. " " .. said .. (if kind ~= nil then " " .. kind else "" end) .. "\n")
     end,
     resume = function(id: integer) append("resume " .. tostring(id) .. "\n") end,
     forget = function() append("forget\n") end,
@@ -85,10 +89,12 @@ function Front.relay(to: Front): function(data: string)
     local word, matched = line:match("^(%S+)%s*(.-)$")
     local rest = matched or ""
     if word == "status" then
-      local said, msg = rest:match("^(%S+)%s*(%S*)$")
+      local said, msg, waits = rest:match("^(%S+)%s*(%S*)%s*(%S*)$")
       local state = if said ~= nil then states[said] else nil end
+      local kind: Front.Waits? = if waits == "permission" then "permission" elseif waits == "question" then
+        "question" else nil end
       if state ~= nil then
-        to.status(state, (if msg ~= "" then Codec.unbase64(msg or "") else nil end))
+        to.status(state, (if msg ~= "" and msg ~= "-" then Codec.unbase64(msg or "") else nil end), kind)
       end
     elseif word == "resume" then
       local id = math.tointeger(tonumber(rest))

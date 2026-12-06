@@ -288,9 +288,17 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local function status()
     local state: Front.State = if s.state == "ended" then "clear" elseif s.state == "blocked" then "blocked" elseif
       s.state == "working" then "working" elseif s.state == "error" then "error" else "idle" end
-    if state ~= reported then
-      reported = state
-      here_view.front.status(state, if state == "error" then s.error else nil end)
+    -- Blocked, it says on what, and what is asked: herdr's lists (the phone's Inbox) show it under "needs you".
+    local ask_value = BridgeState.ask_view(s)
+    local ask = if ask_value ~= nil then Json.object_of(ask_value) else nil end
+    local asked = if state == "blocked" and ask ~= nil then Json.string_of(ask["summary"]) else nil end
+    local kind: Front.Waits? = if asked == nil then nil elseif ask ~= nil and ask["tool"] == "AskUserQuestion" then
+      "question" else "permission" end
+    local msg = if state == "error" then s.error else asked end
+    local said = state .. "\0" .. (msg or "")
+    if said ~= reported then
+      reported = said
+      here_view.front.status(state, msg, kind)
     end
   end
   here_view.front.resume(0)
