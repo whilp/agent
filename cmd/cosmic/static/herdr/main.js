@@ -3138,17 +3138,20 @@ export default class Cosmic extends View {
     }
     // Working, the time is "now", in the working color; else how long ago, dim (blank, never run). Too narrow for the hover's full date.
     const when = row.done ? short(row.done) : row.status === "working" ? "now" : "";
-    return h_flex().id(key).mx(-PAD).px(PAD).py(8).items_start().rounded(RADIUS).cursor_pointer()
+    // Two lines (Will): time, dot and title on the first, the dot in that line's middle; the line under the title
+    // starts where the title does.
+    return v_flex().id(key).mx(-PAD).px(PAD).py(8).gap(2).rounded(RADIUS).cursor_pointer()
       .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => open(cx))
-      .child(div().flex_none().w(TIME_COL).pt(2).text_size(14).flex().justify_end()
-        .text_color(row.done ? t.dim : t[row.status] ?? t.dim).child(when))
-      // The unseen dot (Will): activity newer than when the person last saw the chat, in the middle of the row's lines.
-      .child(div().flex_none().w(DOT_COL).self_center().flex().items_center().justify_center()
-        .children(row.unseen ? [div().size(DOT).rounded(DOT / 2).bg(t.accent)] : []))
-      .child(v_flex().flex_1().min_w(0).gap(2)
-        .child(div().truncate().text_size(16).text_color(t.foreground).child(row.name))
-        .when(!!row.about, (el) => el.child(div().truncate().text_size(14).text_color(t.muted).child(row.about))));
+      .child(h_flex().items_center()
+        .child(div().flex_none().w(TIME_COL).text_size(14).flex().justify_end()
+          .text_color(row.done ? t.dim : t[row.status] ?? t.dim).child(when))
+        // The unseen dot (Will): activity newer than when the person last saw the chat.
+        .child(div().flex_none().w(DOT_COL).flex().items_center().justify_center()
+          .children(row.unseen ? [div().size(DOT).rounded(DOT / 2).bg(t.accent)] : []))
+        .child(div().flex_1().min_w(0).truncate().text_size(16).text_color(t.foreground).child(row.name)))
+      .when(!!row.about, (el) => el.child(div().pl(TIME_COL + DOT_COL).truncate().text_size(14).text_color(t.muted)
+        .child(row.about)));
   }
 
   // No chat here, or a new one that has nothing yet: what the line below does, in the middle of the sky.
