@@ -15,9 +15,9 @@
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView } from "gpui-base";
-import { agents, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
+import { window as shown_window, agents, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings } from "herdr";
-import { sky } from "./sky.js";
+import { sky, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
 const SANS = "IBM Plex Sans";
@@ -92,6 +92,30 @@ export default class Cosmic extends View {
       }
     });
     cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.writePerf()));
+    cx.spawn(async (cx) => this.meteors(cx));
+  }
+
+  // Now and then a shooting star, more often as the context fills: drawn at its start, then moved to its end by a
+  // native transition, so the script draws twice for each and not each frame. None while the window is hidden.
+  async meteors(cx) {
+    for (let n = 1; !this.closed; n++) {
+      const share = Math.min(1, this.sky ?? this.views[this.target()]?.context?.share ?? 0);
+      await cx.sleep((20000 + Math.random() * 40000) * (1.2 - share));
+      if (this.closed || !shown_window()?.visible || this.size.w === 0) continue;
+      this.meteor = { ...meteor(this.size.w, this.size.h, this.column(), Date.now()), moved: false };
+      cx.notify();
+      await cx.sleep(50);
+      this.meteor.moved = true;
+      cx.notify();
+      await cx.sleep(1600);
+      this.meteor = null;
+      cx.notify();
+    }
+  }
+
+  // The transcript column's left and right edges, px.
+  column() {
+    return [(this.size.w - MEASURE) / 2 - 24, (this.size.w + MEASURE) / 2 + 24];
   }
 
   close() {
@@ -353,8 +377,11 @@ export default class Cosmic extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .children(sky(this.size.w, this.size.h, share, t,
-        [(this.size.w - MEASURE) / 2 - 24, (this.size.w + MEASURE) / 2 + 24]).map(([path, color]) => layer(path, color)))
+      .children(sky(this.size.w, this.size.h, share, t, this.column())
+        // The twinkle runs natively on a box around each group's path (a path itself takes no motion).
+        .map(([path, color, group]) => div().absolute().top(0).left(0).size_full()
+          .loop("opacity", { ...TWINKLE[group], to: 1 }).child(layer(path, color))))
+      .when(!!this.meteor, (el) => el.child(this.shooting(t)))
       .child(v_flex().absolute().top(0).left(0).size_full()
         .child(div().relative().flex_1().min_h(0)
           .child(view ? this.log(t, view, terminal, cx) : this.empty(t))
@@ -366,6 +393,19 @@ export default class Cosmic extends View {
     return tree;
   }
 
+  // The shooting star: a streak whose head leads, sliding from its start to its end and fading as it goes.
+  shooting(t) {
+    const m = this.meteor;
+    const at = m.moved ? [m.x1, m.y1] : [m.x0, m.y0];
+    const box = div().id(`meteor${m.id}`).absolute().w(TAIL).h(TAIL)
+      .left(at[0] - (m.dir > 0 ? TAIL : 0)).top(at[1] - TAIL).opacity(m.moved ? 0 : 1)
+      .transition("left", { duration: 900, easing: "ease-in" }).transition("top", { duration: 900, easing: "ease-in" })
+      .transition("opacity", { duration: 700, delay: 300, easing: "ease-in" });
+    const from = clear(t.foreground), to = t.foreground;
+    const angle = m.dir > 0 ? 90 + 0 : 270;
+    return box.child(window.paint_path(streak(m), Background.linear_gradient(angle, from, to)).absolute().top(0).left(0).size_full());
+  }
+
   // A shadow across the column at the log's top or bottom edge, darkest at the edge.
   edge(t, at) {
     const band = div().relative().w(MEASURE + 64).h(SHADE)
@@ -375,7 +415,7 @@ export default class Cosmic extends View {
   }
 
   // A column of the measure's width; the log and the foot centre it.
-  column() {
+  measure() {
     return v_flex().w_full().max_w(MEASURE);
   }
 
@@ -395,7 +435,7 @@ export default class Cosmic extends View {
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v);
     // Hovering any row of a turn shows its time; leaving the log hides it.
-    const children = rows.map(([n, row], i) => this.column().id(`row${i}`).child(row)
+    const children = rows.map(([n, row], i) => this.measure().id(`row${i}`).child(row)
       .on_hover((over, cx) => {
         if (over && this.hovered !== n) { this.hovered = n; cx.notify(); }
       }));
@@ -480,7 +520,7 @@ export default class Cosmic extends View {
       .when(!!this.note, (el) => el.child(div().text_color(t.blocked).truncate().child(this.note)));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
     return v_flex().items_center().px(24).pb(14)
-      .child(this.column().pt(4).gap(6)
+      .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
         .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center().rounded(12).border(1).border_color(t.input)
           .child(div().flex_1().text_size(16).child(Input.new(this.line)))

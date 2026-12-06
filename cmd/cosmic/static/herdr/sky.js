@@ -10,7 +10,10 @@ import { PathBuilder } from "gpui-kit";
 const STARS = 700;
 const LEVELS = 5; // star brightness steps, one path each
 const STEP = 0.02; // the share is drawn in steps of this
-const FADE = 120; // px over which a star fades out toward the column
+const FADE = 60; // px over which a star fades out toward the column
+const GROUPS = 6; // twinkle groups: each pulses on its own period, so the stars never pulse together
+// Each group's twinkle: its opacity swings between `from` and 1 every `period` ms (there and back).
+export const TWINKLE = Array.from({ length: GROUPS }, (_, g) => ({ from: 0.45 + 0.08 * (g % 3), period: 2300 + 900 * g }));
 
 // mulberry32: a small seeded random source.
 function seeded(seed) {
@@ -50,7 +53,8 @@ const alpha = (color, a) => color.slice(0, 7) + Math.round(Math.max(0, Math.min(
 
 let kept = { key: null, layers: [] };
 
-// The sky's layers for a window of `w` by `h` px at `share`, in theme `t`: [path, color] pairs, back to front.
+// The sky's layers for a window of `w` by `h` px at `share`, in theme `t`: [path, color, group] triples; `group`
+// indexes TWINKLE.
 export function sky(w, h, share, t, column) {
   const f = Math.round(Math.max(0, Math.min(1.2, share)) / STEP) * STEP;
   const [left, right] = column ?? [w / 2, w / 2];
@@ -60,11 +64,11 @@ export function sky(w, h, share, t, column) {
   if (w > 0 && h > 0) {
     // How far in the sky reaches, as a share of half the window: a rim at first, all of it at the target.
     const reach = 0.06 + 0.94 * Math.min(1, f);
-    const levels = Array.from({ length: LEVELS }, () => PathBuilder.fill());
-    const used = new Array(LEVELS).fill(false);
+    const levels = Array.from({ length: LEVELS * GROUPS }, () => PathBuilder.fill());
+    const used = new Array(LEVELS * GROUPS).fill(false);
     // Denser too: a quarter of the stars at first, all of them at the target.
     const shown = Math.round(STARS * (0.25 + 0.75 * Math.min(1, f)));
-    for (const s of stars.slice(0, shown)) {
+    for (const [i, s] of stars.slice(0, shown).entries()) {
       if (s.depth > reach) continue;
       // Brighter the farther the sky has passed it, and by its own light.
       const a = Math.min(1, (reach - s.depth) / 0.3 + 0.15) * s.light * (0.2 + 0.8 * Math.min(1, f));
@@ -73,11 +77,35 @@ export function sky(w, h, share, t, column) {
       const faded = a * Math.min(1, off / FADE);
       if (faded < 1 / LEVELS / 2) continue;
       const level = Math.min(LEVELS - 1, Math.floor(faded * LEVELS));
-      ellipse(levels[level], x, y, s.size, s.size);
-      used[level] = true;
+      const slot = (i % GROUPS) * LEVELS + level;
+      ellipse(levels[slot], x, y, s.size, s.size);
+      used[slot] = true;
     }
-    levels.forEach((b, i) => { if (used[i]) layers.push([b.build(), alpha(t.foreground, (i + 1) / LEVELS)]); });
+    levels.forEach((b, i) => {
+      if (used[i]) layers.push([b.build(), alpha(t.foreground, ((i % LEVELS) + 1) / LEVELS), Math.floor(i / LEVELS)]);
+    });
   }
   kept = { key, layers };
   return layers;
+}
+
+// A shooting star: where it starts and ends (px), away from the column, and the streak it draws. `seed` picks it.
+export function meteor(w, h, column, seed) {
+  const r = seeded(seed);
+  const [left, right] = column;
+  const leftSide = r() < 0.5 && left > 160 || right > w - 160;
+  const lo = leftSide ? 0 : right + 40, hi = leftSide ? left - 40 : w;
+  const x0 = lo + r() * Math.max(0, hi - lo), y0 = r() * h * 0.4;
+  // Down and away from the column, 25 to 45 degrees below level.
+  const angle = (25 + r() * 20) * Math.PI / 180, run = 140 + r() * 160;
+  const dir = leftSide ? -1 : 1;
+  return { id: seed, x0, y0, x1: x0 + dir * Math.cos(angle) * run, y1: y0 + Math.sin(angle) * run, dir, angle };
+}
+
+// The streak of meteor `m`, in a box TAIL px square: a line from its tail to its head, fading toward the tail.
+export const TAIL = 90;
+export function streak(m) {
+  const dx = Math.cos(m.angle) * TAIL * 0.95, dy = Math.sin(m.angle) * TAIL * 0.95;
+  const head = m.dir > 0 ? [TAIL, TAIL] : [0, TAIL];
+  return PathBuilder.stroke(1.5).move_to(head[0] - m.dir * dx, head[1] - dy).line_to(head[0], head[1]).build();
 }
