@@ -39,7 +39,7 @@ const CODE_LINES = 30;
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
 const MOST_ROWS = 8;
-// Before any chat: starting one is all the line can do.
+// Before any chat, when no view says what the line offers: starting one is all it can do (Herdr.FUNCTIONS[1]).
 const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" }];
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
@@ -56,7 +56,10 @@ const clear = (color) => color.slice(0, 7) + "00";
 const shade = (angle, from, to) => window.paint_path(RECT(), Background.linear_gradient(angle, from, to))
   .absolute().top(0).left(0).size_full();
 
+// A terminal's view file name, as Herdr.file_name makes it.
 const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
+// A layer that fills its box with `path` in `color`.
+const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 const now = () => Date.now();
 
 // A tally of milliseconds: how many, their sum and the most.
@@ -67,14 +70,16 @@ const summed = (t) => ({ n: t.n, avg_ms: t.n ? +(t.ms / t.n).toFixed(2) : 0, mos
 export default class Cosmic extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.dir = p.dir && p.dir !== "@VIEWS@" ? p.dir : `${home()}/.local/share/cosmic/agent/herdr`;
+    // `cosmic agent herdr` fills both in the layout; the defaults serve a layout copied by hand.
+    this.dir = p.dir ?? `${home()}/.local/share/cosmic/agent/herdr`;
     this.perfDir = `${this.dir}-perf`;
-    this.argv = Array.isArray(p.argv) && p.argv[0] !== "@PROGRAM@" ? p.argv : ["cosmic", "agent", "chat", "--new"];
+    this.argv = Array.isArray(p.argv) ? p.argv : ["cosmic", "agent", "chat", "--new"];
     this.views = {}; // terminal -> its view, null while none is read
     this.steps = {}; // terminal -> the tenths of its context target passed, for the shooting stars
     this.editors = new Map(); // key -> { text, state }: the code views, made outside render and freed when gone
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
-    this.open = {}; // terminal:index -> a run shown open
+    this.seqs = {}; // terminal -> the perf.seq of the view last read
+    this.open = {}; // terminal:entry id -> a run group or run shown open
     this.hovered = null; // the turn under the pointer, whose time shows
     this.overCode = null; // the code view under the pointer, whose Copy shows
     this.copied = null; // the code view just copied, which says so for a moment
@@ -138,21 +143,21 @@ export default class Cosmic extends View {
     return state;
   }
 
-  // Makes the code views a chat's view shows and frees those it no longer does (opened runs keep theirs).
   // Makes the code views this view shows (code parts, and the code and output of each open run) and frees the rest.
+  // Keys hold the entries' ids, which stay as the chat grows, so a code view outlives the entries around it.
   keepEditors(terminal, view) {
     const used = new Set();
     const keep = (key, lang, text) => { this.editor(key, lang, text); used.add(key); };
-    (view?.entries ?? []).forEach((e, i) => {
-      (e.parts ?? []).forEach((p, j) => { if (p.kind === "code") keep(`${terminal}:${i}:${j}`, p.lang, p.text); });
-      if (e.kind !== "runs" || !this.open[`${terminal}:${i}`]) return;
-      (e.runs ?? []).forEach((r, j) => {
-        const key = `${terminal}:${i}:${j}`;
+    for (const e of view?.entries ?? []) {
+      (e.parts ?? []).forEach((p, j) => { if (p.kind === "code") keep(`${terminal}:${e.id}:${j}`, p.lang, p.text); });
+      if (e.kind !== "runs" || !this.open[`${terminal}:${e.id}`]) continue;
+      (e.runs ?? []).forEach((r) => {
+        const key = `${terminal}:${r.id}`;
         if (!this.open[key]) return;
         keep(`${key}:code`, r.code?.lang ?? "lua", r.code?.text ?? "");
         if (r.output) keep(`${key}:out`, "", r.output);
       });
-    });
+    }
     for (const [key, kept] of this.editors) {
       if (key.startsWith(`${terminal}:`) && !used.has(key)) {
         kept.state.release();
@@ -160,7 +165,6 @@ export default class Cosmic extends View {
       }
     }
   }
-
 
   // Whether `terminal`'s context passed another tenth since the last view read; the first read only takes note.
   passed(terminal, view) {
@@ -179,6 +183,7 @@ export default class Cosmic extends View {
     this.closed = true;
     for (const kept of this.editors.values()) kept.state.release();
     this.editors.clear();
+    this.line.release?.();
     this.watch?.cancel();
   }
 
@@ -248,7 +253,10 @@ export default class Cosmic extends View {
       if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
       count(this.perf.parse, now() - parsing);
       this.keepEditors(terminal, view);
-      if (view?.perf?.at_ms) count(this.perf.lag, now() - view.perf.at_ms);
+      // Lag only for a view newer than the last one read: a reread of an old file is not lag.
+      const seq = view?.perf?.seq ?? 0;
+      if (view?.perf?.at_ms && seq > (this.seqs[terminal] ?? 0)) count(this.perf.lag, now() - view.perf.at_ms);
+      this.seqs[terminal] = seq;
     } catch (_e) {
       // The chat replaces the file whole, so a read is never torn; a bad file keeps the last good view.
     }
@@ -286,8 +294,7 @@ export default class Cosmic extends View {
   }
 
   title(agent) {
-    const v = this.views[agent.address];
-    return v?.name ?? (v?.session ? `#${v.session}` : agent.address);
+    return this.views[agent.address]?.title ?? agent.address;
   }
 
   async send(text, cx) {
@@ -322,7 +329,7 @@ export default class Cosmic extends View {
     const rows = this.rows(this.views[this.target()] ?? null);
     const row = rows[this.pick];
     if (row && !text.includes(" ") && row.call !== text) return this.take(row, cx);
-    if (row?.go && text.trim() === "/go") return this.take(row, cx);
+    if (row?.go && text.trim().startsWith("/go")) return this.take(row, cx);
     this.setLine("");
     const herdr = text.match(/^\/([a-z]+\.[a-z_.]+)\s*(.*)$/s);
     if (herdr) return this.command(herdr[1], herdr[2].trim(), cx);
@@ -335,7 +342,9 @@ export default class Cosmic extends View {
     } else if (fn?.act === "go") {
       const chats = this.chats();
       const n = Number(rest);
-      const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] : chats.find((a) => this.title(a).includes(rest));
+      const words = rest.toLowerCase();
+      const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] :
+        chats.find((a) => this.title(a).toLowerCase().includes(words));
       if (chosen) run("agent.focus", { terminal: chosen.address });
       else this.note = `no chat ${rest}`;
     } else if (fn?.act === "stop") {
@@ -418,7 +427,6 @@ export default class Cosmic extends View {
     const rows = this.rows(view);
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));
     const share = this.sky ?? view?.context?.share ?? 0;
-    const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
     const tree = div().id("root").relative().size_full().bg(t.canvas).font_family(SANS).text_color(t.foreground)
       .on_size_change((size, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
@@ -487,28 +495,27 @@ export default class Cosmic extends View {
 
   log(t, v, terminal, cx) {
     const rows = []; // [turn, element]
-    if (v.dropped) rows.push([-1, this.small(t, `${v.dropped} earlier entries not shown`)]);
+    if (v.earlier) rows.push([-1, this.small(t, "Earlier entries not shown")]);
     let turn = -1;
     let said = []; // the turn's replies, which its last line copies
     const close = () => {
       if (said.length > 0) rows.push([turn, this.turnEnd(t, said, turn, `end${terminal}:${turn}`)]);
       said = [];
     };
-    (v.entries ?? []).forEach((e, i) => {
+    for (const e of v.entries ?? []) {
       if (e.kind === "you") {
         close();
         turn += 1;
-        rows.push([turn, this.stamp(t, e, turn, `row${terminal}:${i}`)]);
+        rows.push([turn, this.stamp(t, e, turn, `stamp${terminal}:${e.id}`)]);
       }
       if (e.kind === "said") said.push(e);
-      rows.push([turn, this.entry(t, e, `${terminal}:${i}`)]);
-    });
+      rows.push([turn, this.entry(t, e, terminal)]);
+    }
     if (v.state !== "working") close();
     if (v.state === "working" && v.live) rows.push([turn, this.prose(`${terminal}:live`, v.live)]);
     if (v.state === "error" && v.error) rows.push([turn, div().text_size(14).text_color(t.blocked).child(v.error)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v);
-    // Hovering any row of a turn shows its time; leaving the log hides it.
     // Hovering any row of a turn shows its time and Copy lines; leaving the log hides them.
     const children = rows.map(([n, row], i) => this.measure().id(`row${i}`).child(row)
       .on_hover((over, cx) => {
@@ -531,9 +538,9 @@ export default class Cosmic extends View {
   // its end. The last child is an empty mark, so revealing it shows the end of a row taller than the log.
   follow_tail(terminal, v) {
     const was = this.shown;
-    const now = { terminal, updated: v.updated, live: (v.live ?? "").length };
-    this.shown = now;
-    if (was.terminal === now.terminal && was.updated === now.updated && was.live === now.live) return;
+    const seen = { terminal, updated: v.updated, live: (v.live ?? "").length };
+    this.shown = seen;
+    if (was.terminal === seen.terminal && was.updated === seen.updated && was.live === seen.live) return;
     const o = this.scroll.offset();
     const at_end = o.y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
     if (was.terminal !== terminal || at_end) this.end = true;
@@ -548,12 +555,11 @@ export default class Cosmic extends View {
 
   // A turn's time, with Copy for its prompt: always its line's height, drawn only while the turn is hovered.
   stamp(t, e, turn, key) {
-    const at = e.at;
-    const shown = this.hovered === turn;
-    const text = at ? clock(new Date(at * 1000)) : "";
-    const items = [div().child(text)];
-    if (shown || this.copied === key) items.push(this.copy(t, key, () => this.copied_text(e)));
-    return h_flex().h(16).gap(6).text_size(12).text_color(shown && at ? t.dim : t.background).children(slashed(items));
+    const shown = this.hovered === turn || this.copied === key;
+    const items = [];
+    if (shown && e.at) items.push(div().child(clock(new Date(e.at * 1000))));
+    if (shown) items.push(this.copy(t, key, () => this.copied_text(e)));
+    return h_flex().h(16).gap(6).text_size(12).text_color(t.dim).children(slashed(items));
   }
 
   prose(key, text) {
@@ -564,10 +570,12 @@ export default class Cosmic extends View {
     return div().text_size(12).text_color(t.dim).child(text);
   }
 
-  entry(t, e, key) {
+  // Entry `e` of `terminal`'s chat, keyed by its id.
+  entry(t, e, terminal) {
+    const key = `${terminal}:${e.id}`;
     if (e.kind === "you") return div().pl(14).border_l(2).border_color(t.input).child(this.parts(t, e, key));
     if (e.kind === "said") return this.parts(t, e, key);
-    if (e.kind === "runs") return this.runs(t, e, key);
+    if (e.kind === "runs") return this.runs(t, e, terminal);
     if (e.kind === "picture") return this.small(t, "(picture)");
     return div();
   }
@@ -618,22 +626,23 @@ export default class Cosmic extends View {
   }
 
   // Runs side by side: one line ("Ran 3 actions"), shut; a click lists them, and each run opens the same way.
-  runs(t, e, key) {
+  runs(t, e, terminal) {
+    const key = `${terminal}:${e.id}`;
     const open = this.open[key] === true;
     const cells = [div().child(e.title ?? "")];
     if (e.note) cells.push(div().child(e.note));
-    const line = this.fold(t, key, open, cells, e);
+    const line = this.fold(t, terminal, key, open, cells, e);
     if (!open) return line;
     return v_flex().gap(6).child(line)
-      .child(v_flex().gap(6).pl(16).children((e.runs ?? []).map((r, j) => this.run(t, r, `${key}:${j}`))));
+      .child(v_flex().gap(6).pl(16).children((e.runs ?? []).map((r) => this.run(t, r, terminal))));
   }
 
   // One run: its first line, shut; open, its code and what it gave.
-  run(t, r, key) {
+  run(t, r, terminal) {
+    const key = `${terminal}:${r.id}`;
     const open = this.open[key] === true;
-    const status = r.running ? "running" : r.failed ? "failed" : "ran";
-    const line = this.fold(t, key, open,
-      [h_flex().gap(6).min_w(0).child(div().flex_none().child(status)).child(div().font_family(MONO).truncate().min_w(0).child(r.summary ?? ""))], r);
+    const line = this.fold(t, terminal, key, open, [h_flex().gap(6).min_w(0).child(div().flex_none().child(r.status ?? ""))
+      .child(div().font_family(MONO).truncate().min_w(0).child(r.summary ?? ""))], r);
     const code = this.editors.get(`${key}:code`)?.state;
     const out = this.editors.get(`${key}:out`)?.state;
     if (!open || !code) return line;
@@ -643,8 +652,7 @@ export default class Cosmic extends View {
 
   // A line that opens and shuts what is under it: ▸/▾, then `cells` and how long `e` took; when it began and Copy
   // show while the line is hovered, at its far end, so nothing moves. Its code views are made on the click.
-  fold(t, key, open, cells, e) {
-    const terminal = key.split(":")[0];
+  fold(t, terminal, key, open, cells, e) {
     const shown = this.overFold === key;
     const facts = e.took ? [...cells, div().flex_none().child(e.took)] : cells;
     const ends = [];
@@ -666,13 +674,12 @@ export default class Cosmic extends View {
       .child(h_flex().gap(6).flex_none().ml_auto().children(slashed(ends)));
   }
 
-
   // Below the log: the rows "/" offers, the line with its send ring, then the model and where this is.
   foot(t, v, terminal, rows) {
     const chats = this.chats();
     const at = chats.findIndex((a) => a.address === terminal);
     const state = v ? ({ working: t.working, error: t.blocked, idle: t.dim }[v.state] ?? t.dim) : t.dim;
-    const name = v ? (v.name ?? (v.session ? `#${v.session}` : "new")) : "";
+    const name = v?.title ?? "";
     const crumbs = h_flex().gap(6).text_size(12).text_color(t.dim)
       .child(div().child("cosmic"))
       .when(!!v, (el) => el.child(div().child("/")).child(div().truncate().child(v.place ?? ""))
@@ -709,11 +716,10 @@ export default class Cosmic extends View {
       fill = PathBuilder.stroke(STROKE).move_to(c, STROKE)
         .arc_to(r, r, 0, share > 0.5, true, c + r * Math.sin(angle), c - r * Math.cos(angle)).build();
     }
-    const used = v?.context ? `context ${Math.round(share * 100)}% of ${Math.round(v.context.target / 1000)}k` : "";
+    const used = v?.context?.label ?? "";
     // The return glyph, drawn: fonts without ↵ fall back to a color emoji.
     const glyph = PathBuilder.stroke(1.5).move_to(c + 4, c - 4).line_to(c + 4, c + 1).line_to(c - 4, c + 1)
       .move_to(c - 1, c - 2).line_to(c - 4, c + 1).line_to(c - 1, c + 4).build();
-    const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
     return div().id("send").relative().size(RING).flex_none()
       .tooltip(used || "send")
       .on_hover((over, cx) => { this.overSend = over; cx.notify(); })

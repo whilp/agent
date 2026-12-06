@@ -79,7 +79,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   `/stop` (stop the turn) and `/exit` (end the chat). Type on and it
   finds herdr's own commands too (`/layout.switch`). Up and Down pick,
   Tab fills the line, Enter runs, Esc clears.
-- `/go ` lists the open chats and terminals.
+- `/go ` lists the open chats.
 - Ctrl+Shift+P (Cmd+Shift+P) puts `/` in the line: it is herdr's command
   palette. Ctrl+Shift+K (Cmd+Shift+K) puts `/go `: it is herdr's
   terminal picker.
@@ -137,9 +137,9 @@ mod ──hc send──▶ the chat's terminal (the line's prompts)
   the model, the state, the context and the functions. It stays under
   900 KB, dropping the oldest entries. While the model streams, it is
   written at most every 150 ms.
-- **The mod** only draws. It watches the folder, rereads the files that
-  changed, and sends what you type with `hc send`. The logic stays in
-  cosmic.
+- **The mod** draws. It watches the folder, rereads the files that
+  changed, sends what you type with `hc send`, and writes what it
+  measures. The logic stays in cosmic.
 - **A held chat.** On Linux a chat runs in a sandbox that drops every
   OSC its program writes. Its reports go as lines to
   `<data>/agent/herdr-reports/<terminal>.lines` instead, and the process
