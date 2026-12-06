@@ -2,6 +2,7 @@
 --- as cosmic answers Claude Code. The lines are the shapes Claude Code 2.1.337 wrote in print mode.
 
 local Bridge = require("cmd.cosmic.agent.bridge")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local ChatView = require("cmd.cosmic.agent.chat_view")
 local Json = require("cosmic.json")
@@ -392,13 +393,32 @@ local function test_claude_codes_own_rename_in_the_transcript_is_the_title()
 end
 
 local function test_the_namer_is_claude_code_in_print_mode_with_no_tools()
-  local argv = Bridge.namer_argv("/bin/claude")
+  local argv = assert(Bridge.helper_argv(Kinds.BRIDGE, "/bin/claude", "name"))
   local text = table.concat(argv, " ")
   assert(argv[1] == "/bin/claude" and text:find("-p --model haiku --no-session-persistence --tools  ", 1, true) ~= nil)
   assert(argv[#argv - 1] == "--system-prompt" and (argv[#argv] or ""):find("You name coding sessions", 1, true) == 1)
   assert(Bridge.named_by("server entry point\n") == "server entry point")
   assert(Bridge.named_by("Not logged in · Please run /login") == nil)
   assert(Bridge.named_by("one") == nil)
+end
+
+local function test_a_kind_advertises_its_helpers_and_a_turn_is_summed_up()
+  -- Claude Code offers both helpers through one-shot print mode; cosmic's chat does its own in its process.
+  local summing = assert(Bridge.helper_argv(Kinds.BRIDGE, "/bin/claude", "summarize"))
+  assert((summing[#summing] or ""):find("one line alone", 1, true) ~= nil)
+  assert(Bridge.helper_argv(Kinds.COSMIC, "/bin/claude", "summarize") == nil)
+  assert(Bridge.helper_argv(Kinds.BRIDGE, "/bin/claude", "nothing") == nil)
+  assert(Bridge.summed_by("\"fixed the redirect.\"\n") == "fixed the redirect")
+  assert(Bridge.summed_by("Credit balance is too low") == nil)
+  -- A turn that ends asks for a summing up; a new prompt lets the old line go.
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "fix it")
+  replay(s, "fix it")
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false, result = "ok" }))
+  assert(s.summing)
+  s.summing, s.summary = false, "fixed it"
+  local _ = Bridge.typed(s, "and the docs")
+  assert(s.summary == nil and not s.summing)
 end
 
 local function test_a_login_line_never_goes_to_claude_code()

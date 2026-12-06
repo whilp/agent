@@ -39,6 +39,14 @@ Add one `Kind` record to [`cmd/cosmic/agent/chat_kinds.tl`] and put it in
   permission. `ask` turns a waiting request into the view's `ask`
   (summary, code, choices); `answers` are the line's functions that
   answer it (`/allow`, `/deny`).
+- `once`: how to run a one-shot call of the agent, so the process that
+  hosts it can ask it for the helpers in [`Kinds.HELPERS`]: `name` (the
+  chat's title) and `summarize` (the lists' line on what the chat does
+  now). Give the command line for `program` and a system prompt; the
+  chat's words go on standard input, and the answer comes back on
+  standard output (Claude Code: `claude -p` on Haiku, no tools). Leave
+  it out where the chat names and sums itself up in its own process, as
+  cosmic's does with its namer.
 
 [`ChatView.view`] and [`cmd/cosmic/agent/chat_entries.tl`] have no branch
 for any kind. Keep it so: what differs goes into the record.

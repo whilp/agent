@@ -160,6 +160,8 @@ local record Agent
   title_words: function(messages: {Json.Value}): string?
   --- What a session's summary reads of `messages`: as `title_words`, but the conversation's end.
   recent_words: function(messages: {Json.Value}): string?
+  --- What a session's namer is told for its summary ([`Agent.Session.summary`]): one status line.
+  SUMMARY_SYSTEM: string
 end
 
 Agent.MODELS = Types.MODELS
@@ -172,6 +174,7 @@ Agent.billed = Types.billed
 Agent.TITLE_SYSTEM = Request.TITLE_SYSTEM
 Agent.title_words = Request.title_words
 Agent.recent_words = Request.recent_words
+Agent.SUMMARY_SYSTEM = Request.SUMMARY_SYSTEM
 
 --- A new agent, from `options`: a session kept where `options.db` is, or
 --- nowhere. A kept session's tool calls left without results are not settled

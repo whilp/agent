@@ -13,6 +13,7 @@
 ---
 --- @public
 
+local Agent = require("cosmic.agent")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local type Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
@@ -54,7 +55,20 @@ local record Kinds
     ask?: function(tool: string, input: {string: Json.Value}, n: integer, always: boolean, waiting: integer): Json.Value
     --- The functions that answer an ask, which the line lists while one waits.
     answers: {Answer}
+    --- What the kind offers to name and sum up a chat (Will): the command line of a one-shot call of its agent
+    --- (`program`) told `system`, the chat's words on standard input, its answer on standard output; the process
+    --- that hosts the agent runs [`Kinds.HELPERS`] through it, whatever the kind. Nil where the kind's own chat does
+    --- this in its process (cosmic's namer).
+    once?: function(program: string, system: string): {string}
   end
+  --- What a kind's `once` is asked for, by name: the system prompt it is told and the most bytes of its answer.
+  record Helper
+    system: string
+    most: integer
+  end
+  --- The helpers every kind is asked for: `name` (the chat's title) and `summarize` (the lists' line on what it
+  --- does now).
+  HELPERS: {string: Helper}
   COSMIC: Kind
   BRIDGE: Kind
   --- Every kind, cosmic's own first.
@@ -167,6 +181,13 @@ end
 
 local EFFORTS <const> = { "low", "medium", "high", "xhigh", "max" }
 
+--- Claude Code's one-shot call: print mode, Haiku, no tools, no MCP servers, nothing kept. It signs in as the chat's
+--- Claude Code does, so the chat needs no key of cosmic's own.
+local function claude_once(program: string, system: string): {string}
+  return { program, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+    "--system-prompt", system }
+end
+
 Kinds.COSMIC = {
   name = "cosmic", agent = "cosmic", command = "chat", start = { "agent", "chat", "--new" }, entry = "cosmic",
   routed_models = true, call = cosmic_call, answers = {},
@@ -182,7 +203,7 @@ Kinds.BRIDGE = {
       ["--effort"] = { value = "level", about = "Claude Code's effort level", choices = EFFORTS } } },
   starts = { call = "/claude", act = "new", word = "may",
     about = "Start a Claude Code chat (bridge mode); the rest of the line is its first prompt" },
-  call = claude_call, ask = claude_ask,
+  call = claude_call, ask = claude_ask, once = claude_once,
   answers = {
     { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },
     { call = "/always", act = "send", about = "Allow it, and keep the rule Claude Code suggests" },
@@ -205,5 +226,6 @@ function Kinds.names(): {string}
   end
   return out
 end
+Kinds.HELPERS = { name = { system = Agent.TITLE_SYSTEM, most = 60 }, summarize = { system = Agent.SUMMARY_SYSTEM, most = 120 } }
 
 return Kinds

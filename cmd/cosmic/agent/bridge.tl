@@ -41,6 +41,9 @@ local Defaults = require("cmd.cosmic.agent.defaults")
 local Login = require("cmd.cosmic.agent.login")
 local Usage = require("cmd.cosmic.agent.web.usage")
 
+--- The kind of agent this process hosts: what its helpers and asks are ([`Kinds.Kind`]).
+local KIND <const> = Kinds.BRIDGE
+
 local record Bridge
   --- A permission Claude Code asks for, waiting for the person.
   record Ask
@@ -100,7 +103,7 @@ local record Bridge
     --- How many of the oldest messages were let go: cosmic holds only the newest the view draws, as Claude Code
     --- holds the conversation itself.
     mut dropped: integer
-    --- The chat's title: the namer's ([`Bridge.namer_argv`]), the person's (/rename, or Claude Code's own /rename
+    --- The chat's title: the kind's name helper's ([`Bridge.helper_argv`]), the person's (/rename, or Claude Code's own /rename
     --- in its transcript), else the first prompt's words, kept before that prompt is let go.
     mut title?: string
     --- Whether the title is the namer's or the person's: no namer asks again.
@@ -109,6 +112,11 @@ local record Bridge
     mut naming: boolean
     --- Whether the title changed since it was last saved.
     mut title_changed: boolean
+    --- What the chat does now, as the kind's `summarize` helper ([`Kinds.HELPERS`]) put it after the last turn:
+    --- the lists' line. Nil while a turn runs, or before the first.
+    mut summary?: string
+    --- Whether a turn ended and the helper is to sum it up.
+    mut summing: boolean
   end
 
   --- A prompt sent: what it says, as Claude Code takes it, and when it was typed.
@@ -148,7 +156,8 @@ local MAX_LINE <const> = 16 * 1024 * 1024
 function Bridge.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
     state = "idle", context = 0, stopping = false, running = false, asked = {}, asked_changed = false,
-    dropped = 0, waiting = {}, named = false, naming = false, title_changed = false }
+    dropped = 0, waiting = {}, named = false, naming = false, title_changed = false,
+    summing = false }
 end
 
 --- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, each prompt
@@ -356,6 +365,7 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
       s.state = "working"
     else
       s.state = if s.error ~= nil then "error" else "idle" end
+      s.summing = true
     end
     return {}, "view"
   end
@@ -446,12 +456,29 @@ local function answer(s: State, ask: Ask, i: integer, response: {string: Json.Va
   return { control_response(ask.request, response) }
 end
 
---- The command line that asks Claude Code (`program`) for a chat's name, its words on standard input
---- ([`Agent.title_words`]): print mode, Haiku, no tools, no MCP servers, nothing kept, and cosmic's namer's
---- system prompt. It signs in as the chat's Claude Code does, so the chat needs no key of cosmic's own.
-function Bridge.namer_argv(program: string): {string}
-  return { program, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
-    "--system-prompt", Agent.TITLE_SYSTEM }
+--- The command line that asks the agent (`program`, of kind `kind`) for helper `name` ([`Kinds.HELPERS`]: "name"
+--- or "summarize"), the chat's words on standard input; nil where the kind offers none.
+function Bridge.helper_argv(kind: Kinds.Kind, program: string, name: string): {string}?
+  local once, helper = kind.once, Kinds.HELPERS[name]
+  if once == nil or helper == nil then return nil end
+  return once(program, helper.system)
+end
+
+--- The line in `said`, a summing up's answer: its first line, without quotes or a final period, at most the
+--- helper's bytes; nil where it is blank or reads as a failure (no sign in, no credit).
+---
+---     assert(Bridge.summed_by("\"fixing the login redirect.\"\nmore") == "fixing the login redirect")
+---     assert(Bridge.summed_by("Not logged in · Please run /login") == nil)
+function Bridge.summed_by(said: string): string?
+  local line = said:match("^%s*([^\n]*)") or ""
+  line = line:gsub("^[%s\"'`]+", ""):gsub("[%s\"'`%.]+$", "")
+  local lower = line:lower()
+  if line == "" or lower:find("please run /login", 1, true) ~= nil or lower:find("credit balance", 1, true) ~= nil or
+      lower:find("api error", 1, true) ~= nil then
+    return nil
+  end
+  local helper = Kinds.HELPERS["summarize"]
+  return line:sub(1, if helper ~= nil then helper.most else 120 end)
 end
 
 --- The title in `said`, the namer's answer: its first line, without quotes or a final period, where it is a short
@@ -579,6 +606,8 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
   if s.asks[1] == nil then s.state = "working" end
   s.error = nil
   s.note = nil
+  -- A new turn: the lists show its prompt until it is summed up.
+  s.summary, s.summing = nil, false
   return { Bridge.prompt_line(s, content) }
 end
 
@@ -609,7 +638,7 @@ end
 function Bridge.ask_view(s: State): Json.Value?
   local ask = s.asks[1]
   if ask == nil then return nil end
-  local ask_of = Kinds.BRIDGE.ask
+  local ask_of = KIND.ask
   if ask_of == nil then return nil end
   return ask_of(ask.tool, ask.input, ask.n, #(Json.array_of(ask.suggestions) or {}) > 0, #s.asks)
 end
@@ -773,17 +802,22 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local asked_path: string? = nil
   -- And so is its title, where the namer or the person gave one.
   local title_path: string? = nil
+  -- And what it does now, the summarize helper's line.
+  local summary_path: string? = nil
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   if data ~= nil then
     local made, _ = Fs.mkdirs(data .. "/agent/claude", 0x1c0)
     if made then
       asked_path = data .. "/agent/claude/" .. session .. ".asked.jsonl"
       title_path = data .. "/agent/claude/" .. session .. ".title"
+      summary_path = data .. "/agent/claude/" .. session .. ".doing"
     end
   end
   local saved = if asked_path ~= nil and history ~= nil then (Fs.read(asked_path)) else nil end
   if saved ~= nil then Bridge.load_asked(s, saved) end
   local kept_title = if title_path ~= nil and history ~= nil then (Fs.read(title_path)) else nil end
+  local kept_summary = if summary_path ~= nil and history ~= nil then (Fs.read(summary_path)) else nil end
+  if kept_summary ~= nil then s.summary = kept_summary:match("^%s*(.-)%s*$") end
   local kept_name = Name.rename("/rename " .. (kept_title or ""))
   if kept_name ~= nil and kept_name ~= "" and not s.named then
     s.title, s.named = kept_name, true
@@ -815,7 +849,8 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     here_view.show({ terminal = here_view.name, cwd = here, model = s.model, effort = effort,
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
-      dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),
+      dropped = s.dropped, title = s.title, summary = s.summary, context = s.context, target = target,
+      ask = Bridge.ask_view(s),
       program = program, kind = ChatView.BRIDGE }, now)
   end
   local reported = ""
@@ -954,7 +989,9 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           s.named = true
           local was = s.title
           local namer = Poll.spawn(function()
-            local done, _ = Child.run(Bridge.namer_argv(found), { input = words, cwd = here,
+            local argv = Bridge.helper_argv(KIND, found, "name")
+            if argv == nil then return end
+            local done, _ = Child.run(argv, { input = words, cwd = here,
               stdout = "capture", stderr = "null", timeout_ns = Clock.seconds(60) })
             local name = if done ~= nil and done.ok then Bridge.named_by(done.stdout or "") else nil end
             -- The person may have named it meanwhile (/rename).
@@ -966,6 +1003,27 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           end)
           namers[#namers + 1] = namer
         end
+        -- After each turn, the kind's summarize helper says what the chat does now, in a run of its own: the lists'
+        -- line under the title, kept beside the title for a resume.
+        local function sum_up()
+          local words = Agent.recent_words(s.messages)
+          local argv = Bridge.helper_argv(KIND, found, "summarize")
+          if words == nil or argv == nil then return end
+          local turns = #s.messages
+          local task = Poll.spawn(function()
+            local done, _ = Child.run(argv, { input = words, cwd = here, stdout = "capture", stderr = "null",
+              timeout_ns = Clock.seconds(60) })
+            local line = if done ~= nil and done.ok then Bridge.summed_by(done.stdout or "") else nil end
+            -- A turn begun meanwhile is not what this sums up.
+            if line ~= nil and not ended and #s.messages == turns and s.state ~= "working" then
+              s.summary = line
+              local path = summary_path
+              if path ~= nil then local _, _ = Fs.write(path, line .. "\n", 0x180) end
+              show(true)
+            end
+          end)
+          namers[#namers + 1] = task
+        end
         local pump = Poll.spawn(function()
           local why = read_lines(assert(child.stdout_stream), function(line: string)
             local back, changed = Bridge.take(s, line)
@@ -975,6 +1033,10 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
             if s.naming then
               s.naming = false
               name_chat()
+            end
+            if s.summing then
+              s.summing = false
+              sum_up()
             end
           end)
           if why ~= nil and failed == nil then failed = "reading Claude Code: " .. why end
