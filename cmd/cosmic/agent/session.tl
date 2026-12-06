@@ -765,7 +765,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program(),
-        title = chat_name, renames = true,
+        title = chat_name, kind = HerdrView.COSMIC,
         note = told or (if halted then "Stopped." else nil end) }, now)
     end
     show_now = show

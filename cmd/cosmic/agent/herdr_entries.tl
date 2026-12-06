@@ -7,6 +7,20 @@ local Json = require("cosmic.json")
 local Name = require("cmd.cosmic.agent.name")
 
 local record Entries
+  --- How the mod shows one tool call: its one line, its code's language and its code. An agent kind says it of its
+  --- own tools ([`cmd.cosmic.agent.herdr_kinds`]); [`Entries.call`] says it of any tool.
+  record Call
+    summary: string
+    lang: string
+    code: string
+    --- Words for the person the call carries (cosmic's run: its reply), said after the call.
+    reply?: string
+    --- Whether the call did nothing to show but its reply: then only the reply shows.
+    quiet?: boolean
+  end
+  --- What says how a tool call shows: an agent kind's ([`cmd.cosmic.agent.herdr_kinds`]).
+  type Describe = function(name: string, input: {string: Json.Value}): Entries.Call
+
   --- The most messages a view holds: the newest.
   MOST_MESSAGES: integer
   --- The most bytes of one tool output a view holds.
@@ -242,7 +256,8 @@ local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids
 end
 
 --- `text` with `mark` before each line: Edit's old and new strings as a diff.
-local function marked(mark: string, text: string): string
+--- Each line of `text` behind `mark` ("-", "+"), as a diff shows it.
+function Entries.marked(mark: string, text: string): string
   local out: mut {string} = {}
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
     out[#out + 1] = mark .. line
@@ -339,46 +354,13 @@ function Entries.error_sentence(why: string): string, string?
   return said, whole
 end
 
---- How the mod shows a call of tool `name` with `input`: its one line, the language of its code, and its code.
---- Cosmic's run (`code`) is Lua; Claude Code's tools (Bash, Read, Edit, Write, Grep, Glob, WebFetch, WebSearch, Task)
---- show what they act on; any other tool, its input as JSON.
+--- How the mod shows a call of tool `name` that no kind has words for: its name, and its input as JSON.
 ---
----     local summary, lang, code = Entries.tool("Bash", { command = "make test", description = "Run the tests" })
----     assert(summary == "Run the tests" and lang == "sh" and code == "make test")
-function Entries.tool(name: string, input: {string: Json.Value}): string, string, string
-  local function field(key: string): string
-    return Json.string_of(input[key]) or ""
-  end
-  local code = Json.string_of(input["code"])
-  if code ~= nil then
-    -- The model's own words first (run asks for a description, as Claude Code's Bash does), else what cosmic reads.
-    local about = field("description")
-    return (if about ~= "" then about else Entries.lua_summary(code) or Entries.code_line(code) or name end), "lua", code
-  end
-  local path = field("file_path")
-  if name == "Bash" then
-    local command = field("command")
-    local about = field("description")
-    return (if about ~= "" then about else Entries.first_line(command) or name end), "sh", command
-  elseif name == "Read" then
-    return "Read " .. path, "text", path
-  elseif name == "Edit" then
-    return "Edit " .. path, "diff", marked("-", field("old_string")) .. "\n" .. marked("+", field("new_string"))
-  elseif name == "Write" then
-    return "Write " .. path, "text", field("content")
-  elseif name == "Grep" or name == "Glob" then
-    local where = field("path")
-    return name .. " " .. field("pattern"), "text", field("pattern") .. (if where ~= "" then " in " .. where else "" end)
-  elseif name == "WebFetch" then
-    return "Fetch " .. field("url"), "text", field("url") .. "\n" .. field("prompt")
-  elseif name == "WebSearch" then
-    return "Search " .. field("query"), "text", field("query")
-  elseif name == "Task" or name == "Agent" then
-    local about = field("description")
-    return (if about ~= "" then about else name end), "markdown", field("prompt")
-  end
+---     local c = Entries.call("Fetch", { url = "x" })
+---     assert(c.summary == "Fetch" and c.lang == "json" and c.code == '{"url":"x"}')
+function Entries.call(name: string, input: {string: Json.Value}): Entries.Call
   local text, _ = Json.encode(input)
-  return name, "json", text or ""
+  return { summary = name, lang = "json", code = text or "" }
 end
 
 --- The entries the mod draws of the newest MOST_MESSAGES of `messages`, in order, and whether older ones were left out:
@@ -395,8 +377,9 @@ end
 ---     local e = Entries.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
 function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
-                         settled?: boolean, pictures?: Attach.Pictures): {Json.Value}, boolean
+                         settled?: boolean, pictures?: Attach.Pictures, describe?: Entries.Describe): {Json.Value}, boolean
   local offset = dropped or 0
+  local say_call: Entries.Describe = describe or Entries.call
   -- The images a picture block, a reply or a run's output holds, as chips ([`Attach.pictures`]); none without it.
   local function block_file(block: {string: Json.Value}): Json.Value?
     local source = Json.object_of(block["source"]) or {}
@@ -495,16 +478,18 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
     if role == "user" and content is string then
       prompt(tostring(i + offset), content)
     elseif role == "user" or role == "assistant" then
-      -- Words beside a run that is only a reply (no code) are the model's aside about the run ("Host.reply ends
+      -- Words beside a call that is only a reply (its kind says it is quiet: cosmic's run with no code) are the model's aside about it ("Host.reply ends
       -- this"), not words for the person: the reply says all of it.
       local aside = false
       local none: {Json.Value} = {}
       for _, one in ipairs(if role == "assistant" then Json.array_of(content) or none else none end) do
         local block = Json.object_of(one) or {}
-        local input = Json.object_of(block["input"]) or {}
-        local reply = Json.string_of(input["reply"])
-        if block["type"] == "tool_use" and input["code"] == nil and reply ~= nil and reply:match("^%s*$") == nil then
-          aside = true
+        if block["type"] == "tool_use" then
+          local described = say_call(Json.string_of(block["name"]) or "tool", Json.object_of(block["input"]) or {})
+          local reply = described.reply
+          if described.quiet == true and reply ~= nil and reply:match("^%s*$") == nil then
+            aside = true
+          end
         end
       end
       for b, one in ipairs(Json.array_of(content) or {}) do
@@ -540,15 +525,15 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           end
         elseif kind == "tool_use" then
           local input = Json.object_of(block["input"]) or {}
-          local name = Json.string_of(block["name"]) or "run"
-          local summary, lang, code = Entries.tool(name, input)
-          local shown = Entries.cut(code, Entries.MOST_TEXT):gsub("\n+$", "")
+          local name = Json.string_of(block["name"]) or "tool"
+          local described = say_call(name, input)
+          local summary = described.summary
+          local shown = Entries.cut(described.code, Entries.MOST_TEXT):gsub("\n+$", "")
           local call: mut {string: Json.Value} = { kind = "run", id = id, status = "running",
-            summary = summary, code = { lang = lang, text = shown } }
+            summary = summary, code = { lang = described.lang, text = shown } }
           if at > 0 then call["at"] = at end
-          -- A run with a reply and no code ran nothing: only its reply shows.
-          local reply_only = name == "run" and input["code"] == nil and Json.string_of(input["reply"]) ~= nil
-          if not reply_only then out[#out + 1] = call end
+          -- A call that did nothing to show (a run with a reply and no code): only its reply shows.
+          if described.quiet ~= true then out[#out + 1] = call end
           local use = Json.string_of(block["id"])
           if use ~= nil then calls[use] = call end
           local answered = if use ~= nil and asked ~= nil then Json.object_of(asked[use]) else nil end
@@ -564,7 +549,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
               saids[id] = you_said
             end
           end
-          local reply = Json.string_of(input["reply"])
+          local reply = described.reply
           if reply ~= nil and reply:match("^%s*$") == nil then
             local parts = parts_of(reply)
             local said: mut {string: Json.Value} = { kind = "said", id = id .. "r", parts = parts }
@@ -627,19 +612,6 @@ function Entries.named(messages: {Json.Value}): string?
     end
   end
   return nil
-end
-
---- The question of an AskUserQuestion `input` (its first; Claude Code is asked one at a time) and its options'
---- labels; nil and none where it holds none.
-function Entries.question(input: {string: Json.Value}): string?, {string}
-  local first = Json.object_of((Json.array_of(input["questions"]) or {})[1])
-  if first == nil then return nil, {} end
-  local labels: mut {string} = {}
-  for _, option in ipairs(Json.array_of(first["options"]) or {}) do
-    local label = Json.string_of((Json.object_of(option) or {})["label"])
-    if label ~= nil then labels[#labels + 1] = label end
-  end
-  return Json.string_of(first["question"]), labels
 end
 
 return Entries

@@ -1,6 +1,6 @@
 --- What cosmic presents to the herdr kit, all of it: the view of a chat the cosmic mod draws ([`HerdrView.view`]),
 --- the words streaming in ([`HerdrView.live`]), the line's functions ([`HerdrView.functions`]), an ask waiting
---- ([`HerdrView.ask`]), the layout's props ([`HerdrView.layout`]), and what `cosmic agent herdr wait` and `attach`
+--- (an agent kind's `ask`, [`HerdrView.Kind`]), the layout's props ([`HerdrView.layout`]), and what `cosmic agent herdr wait` and `attach`
 --- print ([`HerdrView.changes`], [`HerdrView.attached`]). doc/guides/herdr-contract.md is its schema, and its
 --- doctest builds each of these here and holds it to that schema. Pure: it reads and writes nothing.
 --- [`cmd.cosmic.agent.herdr`] writes the views, reports to herdr-core and installs the kit.
@@ -13,6 +13,7 @@
 local Attach = require("cmd.cosmic.agent.attach")
 local Entries = require("cmd.cosmic.agent.herdr_entries")
 local Json = require("cosmic.json")
+local Kinds = require("cmd.cosmic.agent.herdr_kinds")
 local LineKeys = require("cmd.cosmic.agent.line_keys")
 
 local record HerdrView
@@ -50,16 +51,13 @@ local record HerdrView
     target?: integer
     --- A quiet line for the person that is no message or failure ("stopped", "nothing waits for /allow").
     note?: string
-    --- What waits for the person (bridge mode: a permission Claude Code asks for), as {n, tool, summary, code = {lang,
-    --- text}, choices = {{label, call}}, waiting, typing} ([`cmd.cosmic.agent.bridge`]); the mod sends a choice's call.
+    --- What waits for the person (bridge mode: a permission Claude Code asks for), as the kind's `ask` makes it
+    --- ([`HerdrView.Kind`]); the mod sends a choice's call.
     ask?: Json.Value
-    --- The tool, the first word of the command line /claude starts bridge mode with; "cosmic" where nil.
+    --- The tool, the first word of the command lines the line's functions start; "cosmic" where nil.
     program?: string
-    --- Who answers, as the person calls it: "Claude Code" in bridge mode; "cosmic" where nil.
-    agent?: string
-    --- Whether the chat names itself on /rename (bridge mode): the mod sends the line to it, and names the tab after
-    --- the title that comes back, rather than naming the tab alone.
-    renames?: boolean
+    --- The kind of agent that answers ([`HerdrView.COSMIC`] where nil).
+    kind?: HerdrView.Kind
   end
 
   --- A page of a chat ([`HerdrView.next_page`]): the last message it holds (an index into the view's messages),
@@ -72,7 +70,8 @@ local record HerdrView
 
   --- One of the line's functions, as the mod offers it: what to type, what the mod does with it (new: start a chat,
   --- go: show another, stop: interrupt the turn, send: give the line to the chat) and what it does, for a person.
-  --- (In the view a new chat's function may carry `argv`, what it starts: /claude.)
+  --- (In the view a new chat's function carries `argv`, what it starts, and `reuse` where the chat on screen is empty
+  --- and of the kind it starts, so it takes the prompt itself.)
   record Function
     call: string
     act: string
@@ -82,14 +81,32 @@ local record HerdrView
     word?: string
   end
 
+  --- What [`HerdrView.functions`] needs of the chat on screen.
+  record Shown
+    model?: string
+    effort?: string
+    --- Whether an ask waits.
+    asking?: boolean
+    --- Whether the chat has nothing to show yet.
+    empty?: boolean
+  end
+
   --- A file a chip shows, and where a view's images no prompt attached become chips ([`HerdrView.view`]).
   type File = Attach.File
   type Pictures = Attach.Pictures
 
+  --- One kind of agent: who answers, how its tool calls show, how it asks ([`cmd.cosmic.agent.herdr_kinds`]).
+  type Kind = Kinds.Kind
+  --- Cosmic's own chat, and Claude Code in bridge mode.
+  COSMIC: Kind
+  BRIDGE: Kind
   --- The line's functions, in the order the mod lists them.
   FUNCTIONS: {HerdrView.Function}
   --- The model as people say it.
   model_name: function(model: string): string
+  --- The app name every chat cosmic writes a view of reports to herdr (OSC 7501), whatever agent answers in it: the
+  --- mod knows its chats by it (the layout's `app`).
+  APP: string
   --- The title of a chat with no name yet.
   UNNAMED: string
   --- The most bytes of a view file: the mod reads at most 1 MiB.
@@ -121,6 +138,9 @@ HerdrView.FUNCTIONS = {
   { call = "/zoom", act = "zoom", about = "Make everything bigger or smaller: /zoom in, out or reset", word = "must" },
   { call = "/settings", act = "settings", about = "Open herdr's Settings window" },
 }
+HerdrView.APP = "cosmic"
+HerdrView.COSMIC = Kinds.COSMIC
+HerdrView.BRIDGE = Kinds.BRIDGE
 HerdrView.HELP_ROLE = "herdr-help"
 HerdrView.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
 HerdrView.MOST_BYTES = 900 * 1000
@@ -170,14 +190,6 @@ function HerdrView.file_name(terminal: string): string
   return name .. ".json"
 end
 
---- The answers to an ask, as functions ([`HerdrView.view`] lists them while one waits).
-local ASK_FUNCTIONS <const>: {HerdrView.Function} = {
-  { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },
-  { call = "/always", act = "send", about = "Allow it, and keep the rule Claude Code suggests" },
-  { call = "/deny", act = "send", about = "Deny it; words after say why", word = "may" },
-  { call = "/answer", act = "send", about = "Answer a question: the ask's number, then an option", word = "must" },
-}
-
 --- Function `f` as the mod takes it.
 local function function_json(f: HerdrView.Function): Json.Value
   local out: mut {string: Json.Value} = { call = f.call, act = f.act, about = f.about }
@@ -186,27 +198,65 @@ local function function_json(f: HerdrView.Function): Json.Value
   return out
 end
 
---- The line's functions as the mod takes them: [`HerdrView.FUNCTIONS`], and /claude, which starts bridge mode with
---- `program`, and the answers to an ask where `asking`; /rename is the chat's own (act send) where it `renames`.
-function HerdrView.functions(program: string, asking?: boolean, renames?: boolean): Json.Value
+--- The line's functions as the mod takes them: [`HerdrView.FUNCTIONS`], /help and /claude, starting chats with
+--- `program`. Without `kind` (the layout's, before any chat says) /new starts what the layout says. In a chat's view
+--- (`kind`), /new starts a chat like it (its kind, `model` and `effort`), /help keeps the model where the kind's
+--- models are cosmic's, /rename is the chat's own where the kind `renames`, the kind's answers follow where an ask
+--- waits (`asking`), and a function that starts the chat's own kind is `reuse` where the chat is `empty`.
+---
+---     local fs = Json.array_of(HerdrView.functions("cosmic", HerdrView.BRIDGE, { model = "opus", empty = true }))!
+---     local new = Json.object_of(fs[1])!
+---     assert(Json.array_of(new["argv"])![5] == "bridge" and new["reuse"] == true)
+function HerdrView.functions(program: string, kind?: HerdrView.Kind, o?: HerdrView.Shown): Json.Value
+  local shown: HerdrView.Shown = o or {}
   local out: mut {Json.Value} = {}
+  local model_flags: mut {string} = {}
+  if shown.model ~= nil and shown.model ~= "" then
+    model_flags[#model_flags + 1] = "--model"
+    model_flags[#model_flags + 1] = shown.model
+    if shown.effort ~= nil and shown.effort ~= "" then
+      model_flags[#model_flags + 1] = "--effort"
+      model_flags[#model_flags + 1] = shown.effort
+    end
+  end
+  local function argv(head: {string}, tail?: {string}): Json.Value
+    local line: mut {Json.Value} = { program }
+    for _, w in ipairs(head) do
+      line[#line + 1] = w
+    end
+    for _, w in ipairs(tail or {}) do
+      line[#line + 1] = w
+    end
+    return Json.array(line)
+  end
+  local function starts(f: mut {string: Json.Value}, k: HerdrView.Kind): {string: Json.Value}
+    if kind ~= nil and shown.empty == true and k == kind then f["reuse"] = true end
+    return f
+  end
   for _, f in ipairs(HerdrView.FUNCTIONS) do
-    if f.call == "/rename" and renames == true then
+    if f.call == "/rename" and kind ~= nil and kind.renames then
       out[#out + 1] = { call = f.call, act = "send", about = "Name this chat: /rename fix login", word = "must" }
+    elseif f.call == "/new" and kind ~= nil then
+      local one: mut {string: Json.Value} = { call = f.call, act = f.act, about = f.about,
+        argv = argv({ "agent", "new", "--kind", kind.name }, model_flags) }
+      local word = f.word
+      if word ~= nil then one["word"] = word end
+      out[#out + 1] = starts(one, kind)
     else
       out[#out + 1] = function_json(f)
     end
   end
   out[#out + 1] = { call = "/help", act = "help",
     about = "Ask a new chat about cosmic and herdr; the rest of the line is your question", word = "may",
-    argv = Json.array({ program, "agent", "chat", "--new", "--role", HerdrView.HELP_ROLE }), first = HerdrView.HELP_FIRST }
-  out[#out + 1] = { call = "/claude", act = "new",
+    argv = argv({ "agent", "chat", "--new", "--role", HerdrView.HELP_ROLE },
+      if kind ~= nil and kind.cosmic_models then model_flags else nil end), first = HerdrView.HELP_FIRST }
+  out[#out + 1] = starts({ call = "/claude", act = "new",
     about = "Start a Claude Code chat (bridge mode); the rest of the line is its first prompt", word = "may",
-    argv = Json.array({ program, "agent", "bridge" }) }
+    argv = argv(Kinds.BRIDGE.start) }, Kinds.BRIDGE)
   -- While an ask waits, its answers are functions too, so "/" lists them and a picked row never runs another.
-  if asking == true then
-    for _, f in ipairs(ASK_FUNCTIONS) do
-      out[#out + 1] = function_json(f)
+  if shown.asking == true and kind ~= nil then
+    for _, f in ipairs(kind.answers) do
+      out[#out + 1] = function_json({ call = f.call, act = f.act, about = f.about, word = f.word })
     end
   end
   return Json.array(out)
@@ -286,7 +336,7 @@ function HerdrView.next_page(v: HerdrView.View, sealed: integer, pictures?: Atta
         times[#times + 1] = if ats ~= nil then ats[i] or 0 else 0 end
       end
     end
-    return Entries.entries(slice, times, v.asked, dropped + first - 1, true, pictures)
+    return Entries.entries(slice, times, v.asked, dropped + first - 1, true, pictures, (v.kind or Kinds.COSMIC).call)
   end
   local start, total = sealed + 1, 0
   for i = sealed + 2, #messages do
@@ -312,24 +362,25 @@ function HerdrView.next_page(v: HerdrView.View, sealed: integer, pictures?: Atta
 end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
---- state, error, note, ask, context = {target, share, label}, functions, perf, updated, about, entries, earlier}
+--- state, error, note, ask, context = {target, share, label}, functions, perf, updated, about, entries, earlier, empty}
 --- (`about`: the first line of the person's last prompt, which the lists show under the title; the words
 --- streaming in go to the live file instead: [`HerdrView.live`]); `title` is `v.title`, else the first prompt's first
 --- words (else "New chat": one number names a chat, its place in /go), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
 --- entries are left out. Where `v.sealed` messages are in pages, the view draws the rest and lists `v.pages`
 --- (`pages`), and `earlier` says only whether entries between those and its own are left out. `perf` ([`Herdr.open`]) goes in as given. `pictures` makes chips of the images no prompt
---- attached (a picture in the conversation, an image file a reply or a run names); none show without it. The functions are [`HerdrView.FUNCTIONS`] and /claude.
+--- attached (a picture in the conversation, an image file a reply or a run names); none show without it. The functions are [`HerdrView.functions`] for the chat's kind; `empty` is true where it
+--- has nothing to show yet.
 function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.Value}, pictures?: Attach.Pictures): string
   local name = v.title or Entries.named(v.messages)
   local session = v.session
   -- A name starts with a capital, as the namer's lower case ones would not.
   local title = if name ~= nil then (name:gsub("^%l", string.upper)) else HerdrView.UNNAMED end
+  local kind = v.kind or Kinds.COSMIC
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
-    place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time,
-    functions = HerdrView.functions(v.program or "cosmic", v.ask ~= nil, v.renames) }
+    place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time }
   if perf ~= nil then out["perf"] = perf end
-  out["agent"] = v.agent or "cosmic"
+  out["agent"] = kind.agent
   local model, effort, why = v.model, v.effort, v.error
   if model ~= nil then
     out["model"] = model
@@ -355,11 +406,16 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
   local sealed = math.max(0, math.min(v.sealed or 0, #v.messages))
   local pages = v.pages or {}
   local entries, earlier = Entries.entries(from(v.messages, sealed + 1), from(v.ats or {}, sealed + 1), v.asked,
-    (v.dropped or 0) + sealed, v.state ~= "working" and v.state ~= "blocked", pictures)
+    (v.dropped or 0) + sealed, v.state ~= "working" and v.state ~= "blocked", pictures, kind.call)
   if #pages > 0 then
     out["pages"] = Json.array(pages)
     earlier = #v.messages - sealed > Entries.MOST_MESSAGES
   end
+  -- Empty: nothing to show yet (no entries, no turn, nothing failed or waiting); a new chat's function then reuses it.
+  local empty = #entries == 0 and #pages == 0 and v.state == "idle" and why == nil and note == nil and ask == nil
+  if empty then out["empty"] = true end
+  out["functions"] = HerdrView.functions(v.program or "cosmic", kind,
+    { model = model, effort = effort, asking = ask ~= nil, empty = empty })
   -- What the session is about, for the lists: the person's last prompt, its first line.
   for i = #entries, 1, -1 do
     local entry = Json.object_of(entries[i]) or {}
@@ -441,7 +497,7 @@ end
 
 --- The kit's layout `text` (its layout.json) with the cosmic mod's props filled in: `dir` the folder of the views,
 --- `perf` the folder beside it the mod writes what it measures to (the views' folder, "-perf", beside the chats' perf
---- lines), `argv` starting new chats with `program`, `functions` the line's before any chat says, and `line_keys` the
+--- lines), `app` the app name its chats report ([`HerdrView.APP`]), `argv` starting new chats with `program`, `functions` the line's before any chat says, and `line_keys` the
 --- keys that edit the line ([`LineKeys.KEYS`]).
 ---
 ---     local text = HerdrView.layout('{"dir": "@VIEWS@", "perf": "@PERF@"}', "/v", "cosmic")
@@ -450,6 +506,7 @@ function HerdrView.layout(text: string, views: string, program: string): string
   local out = text:gsub("@VIEWS@", function(): string return in_json(views) end)
   out = out:gsub("@PERF@", function(): string return in_json(views .. "-perf") end)
   out = out:gsub("@PROGRAM@", function(): string return in_json(program) end)
+  out = out:gsub("@APP@", function(): string return in_json(HerdrView.APP) end)
   local functions, _ = Json.encode(HerdrView.functions(program))
   out = out:gsub("\"@FUNCTIONS@\"", function(): string return functions or "[]" end)
   local keys: mut {string: Json.Value} = {}
@@ -459,34 +516,6 @@ function HerdrView.layout(text: string, views: string, program: string): string
   local line_keys, _ = Json.encode(keys)
   out = out:gsub("\"@LINE_KEYS@\"", function(): string return line_keys or "{}" end)
   return out
-end
-
---- What the view shows of an ask waiting (bridge mode: Claude Code asks to use `tool` with `input`, ask number `n`):
---- {n, tool, summary, code = {lang, text}, choices = {{label, call}}, waiting, typing}. `always` offers /always (Claude
---- Code suggested rules to keep); `waiting` counts the asks that wait. A question's choices are its options.
----
----     local ask = Json.object_of(HerdrView.ask("Bash", { command = "ls", description = "List" }, 1, false, 1))!
----     assert(ask["summary"] == "List" and #Json.array_of(ask["choices"])! == 2)
-function HerdrView.ask(tool: string, input: {string: Json.Value}, n: integer, always: boolean, waiting: integer): Json.Value
-  local summary, lang, code = Entries.tool(tool, input)
-  local number = tostring(n)
-  local choices: mut {Json.Value} = {}
-  local question, labels = Entries.question(input)
-  if tool == "AskUserQuestion" and question ~= nil then
-    summary = question
-    for i, label in ipairs(labels) do
-      choices[#choices + 1] = { label = label, call = "/answer " .. number .. " " .. tostring(i) }
-    end
-    choices[#choices + 1] = { label = "Deny", call = "/deny " .. number }
-  else
-    choices[#choices + 1] = { label = "Allow", call = "/allow " .. number }
-    if always then choices[#choices + 1] = { label = "Always", call = "/always " .. number } end
-    choices[#choices + 1] = { label = "Deny", call = "/deny " .. number }
-  end
-  local view: {string: Json.Value} = { n = n, tool = tool, summary = summary, code = { lang = lang, text = code },
-    choices = Json.array(choices), waiting = waiting,
-    typing = if tool == "AskUserQuestion" then "Or type an answer" else "Or type what to do instead" end }
-  return view
 end
 
 --- What `cosmic agent herdr attach` prints for the `copies` [`Attach.stage`] made, `read` reading each: {paths, files},
@@ -582,6 +611,34 @@ function HerdrView.attached(copies: {string}, read: Attach.Read): {string: Json.
     files[#files + 1] = one
   end
   return { paths = Json.array(copies), files = Json.array(files) }
+end
+
+--- What a chat reads of a prompt the mod types (doc/guides/herdr-contract.md, "what the mod types"): {attach = the
+--- paths of its `[attach /path]` lines, comments = its comment lines in order, text = the rest, the person's own
+--- words}. A comment is {kind = "point", path, x, y, text} (`[point /path x y] words`, on an image), {kind = "note",
+--- path, start, stop, text} (`[note /path start stop] words`, on a text file's characters) or {kind = "quote", who,
+--- quote, text} (`[quote reply|prompt "words"] words`, on the chat's own words).
+---
+---     local got = HerdrView.input("[attach /a.png]\n[point /a.png 3 4] here\nfix it")
+---     assert(got["text"] == "fix it" and #Json.array_of(got["comments"])! == 1)
+function HerdrView.input(line: string): {string: Json.Value}
+  local paths, after = Attach.split(line)
+  local points, rest = Attach.split_points(after)
+  local attach: mut {Json.Value} = {}
+  for _, path in ipairs(paths) do
+    attach[#attach + 1] = path
+  end
+  local comments: mut {Json.Value} = {}
+  for _, pt in ipairs(points) do
+    if pt.kind == "chat" then
+      comments[#comments + 1] = { kind = "quote", who = pt.who or "", quote = pt.quote or "", text = pt.text }
+    elseif pt.kind == "text" then
+      comments[#comments + 1] = { kind = "note", path = pt.path, start = pt.start or 0, stop = pt.stop or 0, text = pt.text }
+    else
+      comments[#comments + 1] = { kind = "point", path = pt.path, x = pt.x, y = pt.y, text = pt.text }
+    end
+  end
+  return { attach = Json.array(attach), comments = Json.array(comments), text = rest }
 end
 
 return HerdrView

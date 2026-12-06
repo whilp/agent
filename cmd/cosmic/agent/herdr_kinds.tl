@@ -1,0 +1,156 @@
+--- What sets each kind of agent apart in its herdr views, one record a kind: cosmic's own chat ([`Kinds.COSMIC`]) and
+--- Claude Code in bridge mode ([`Kinds.BRIDGE`]). A kind says who answers, how a call of each of its tools shows, how
+--- it asks the person and what the line offers to answer. The rest of a view is the same for every kind
+--- ([`cmd.cosmic.agent.herdr_view`]), and the mod knows no kind at all: another agent is one more record here and the
+--- process that writes its view.
+---
+---     local c = Kinds.BRIDGE.call("Bash", { command = "make test", description = "Run the tests" })
+---     assert(c.summary == "Run the tests" and c.lang == "sh" and c.code == "make test")
+---     assert(Kinds.COSMIC.call("run", { reply = "Done." }).quiet == true)
+
+local Entries = require("cmd.cosmic.agent.herdr_entries")
+local Json = require("cosmic.json")
+
+local record Kinds
+  --- One of the line's functions a kind adds: what to type, what the mod does (doc/guides/herdr-contract.md), what
+  --- it does for a person, and whether words follow ("must", "may", nil).
+  record Answer
+    call: string
+    act: string
+    about: string
+    word?: string
+  end
+  --- One kind of agent.
+  record Kind
+    --- The kind as `cosmic agent new --kind` and /default take it.
+    name: string
+    --- Who answers, as the person calls it.
+    agent: string
+    --- What starts a chat of this kind, after the program: `agent chat --new`.
+    start: {string}
+    --- Whether its model names are cosmic's own, so a /help chat started from one of its chats keeps the model.
+    cosmic_models: boolean
+    --- Whether a chat of this kind names itself on /rename (it takes the line), rather than the mod naming the tab.
+    renames: boolean
+    --- How a call of its tool `name` with `input` shows.
+    call: Entries.Describe
+    --- What the view shows of an ask waiting (`tool` asked with `input`, its number `n`, whether a rule can be kept,
+    --- how many wait): {n, tool, summary, code = {lang, text}, choices = {{label, call}}, waiting, typing}. Nil where
+    --- the kind never asks.
+    ask?: function(tool: string, input: {string: Json.Value}, n: integer, always: boolean, waiting: integer): Json.Value
+    --- The functions that answer an ask, which the line lists while one waits.
+    answers: {Answer}
+  end
+  COSMIC: Kind
+  BRIDGE: Kind
+  --- The kinds by name.
+  BY_NAME: {string: Kind}
+  --- The question of an AskUserQuestion `input` (its first; Claude Code is asked one at a time) and its options'
+  --- labels; nil and none where it holds none.
+  question: function(input: {string: Json.Value}): string?, {string}
+end
+
+local function field(input: {string: Json.Value}, key: string): string
+  return Json.string_of(input[key]) or ""
+end
+
+--- Cosmic's tool is run: Lua (`code`) the model describes, else what its Host calls say; a reply with no code ran
+--- nothing, and only the reply shows.
+local function cosmic_call(name: string, input: {string: Json.Value}): Entries.Call
+  local code = Json.string_of(input["code"])
+  local reply = Json.string_of(input["reply"])
+  if code == nil then
+    if name == "run" and reply ~= nil then
+      return { summary = name, lang = "lua", code = "", reply = reply, quiet = true }
+    end
+    local c = Entries.call(name, input)
+    return { summary = c.summary, lang = c.lang, code = c.code, reply = reply }
+  end
+  local about = field(input, "description")
+  local summary = if about ~= "" then about else Entries.lua_summary(code) or Entries.code_line(code) or name end
+  return { summary = summary, lang = "lua", code = code, reply = reply }
+end
+
+--- Claude Code's tools (Bash, Read, Edit, Write, Grep, Glob, WebFetch, WebSearch, Task) show what they act on; any
+--- other tool, its input as JSON.
+local function claude_call(name: string, input: {string: Json.Value}): Entries.Call
+  local path = field(input, "file_path")
+  if name == "Bash" then
+    local command = field(input, "command")
+    local about = field(input, "description")
+    return { summary = if about ~= "" then about else Entries.first_line(command) or name end, lang = "sh", code = command }
+  elseif name == "Read" then
+    return { summary = "Read " .. path, lang = "text", code = path }
+  elseif name == "Edit" then
+    return { summary = "Edit " .. path, lang = "diff",
+      code = Entries.marked("-", field(input, "old_string")) .. "\n" .. Entries.marked("+", field(input, "new_string")) }
+  elseif name == "Write" then
+    return { summary = "Write " .. path, lang = "text", code = field(input, "content") }
+  elseif name == "Grep" or name == "Glob" then
+    local where = field(input, "path")
+    return { summary = name .. " " .. field(input, "pattern"), lang = "text",
+      code = field(input, "pattern") .. (if where ~= "" then " in " .. where else "" end) }
+  elseif name == "WebFetch" then
+    return { summary = "Fetch " .. field(input, "url"), lang = "text", code = field(input, "url") .. "\n" .. field(input, "prompt") }
+  elseif name == "WebSearch" then
+    return { summary = "Search " .. field(input, "query"), lang = "text", code = field(input, "query") }
+  elseif name == "Task" or name == "Agent" then
+    local about = field(input, "description")
+    return { summary = if about ~= "" then about else name end, lang = "markdown", code = field(input, "prompt") }
+  end
+  return Entries.call(name, input)
+end
+
+function Kinds.question(input: {string: Json.Value}): string?, {string}
+  local first = Json.object_of((Json.array_of(input["questions"]) or {})[1])
+  if first == nil then return nil, {} end
+  local labels: mut {string} = {}
+  for _, option in ipairs(Json.array_of(first["options"]) or {}) do
+    local label = Json.string_of((Json.object_of(option) or {})["label"])
+    if label ~= nil then labels[#labels + 1] = label end
+  end
+  return Json.string_of(first["question"]), labels
+end
+
+--- Claude Code's ask: a question's choices are its options; a permission's are Allow, Always (where it suggested a
+--- rule to keep) and Deny.
+local function claude_ask(tool: string, input: {string: Json.Value}, n: integer, always: boolean, waiting: integer): Json.Value
+  local c = claude_call(tool, input)
+  local summary = c.summary
+  local number = tostring(n)
+  local choices: mut {Json.Value} = {}
+  local question, labels = Kinds.question(input)
+  if tool == "AskUserQuestion" and question ~= nil then
+    summary = question
+    for i, label in ipairs(labels) do
+      choices[#choices + 1] = { label = label, call = "/answer " .. number .. " " .. tostring(i) }
+    end
+    choices[#choices + 1] = { label = "Deny", call = "/deny " .. number }
+  else
+    choices[#choices + 1] = { label = "Allow", call = "/allow " .. number }
+    if always then choices[#choices + 1] = { label = "Always", call = "/always " .. number } end
+    choices[#choices + 1] = { label = "Deny", call = "/deny " .. number }
+  end
+  local view: {string: Json.Value} = { n = n, tool = tool, summary = summary, code = { lang = c.lang, text = c.code },
+    choices = Json.array(choices), waiting = waiting,
+    typing = if tool == "AskUserQuestion" then "Or type an answer" else "Or type what to do instead" end }
+  return view
+end
+
+Kinds.COSMIC = {
+  name = "cosmic", agent = "cosmic", start = { "agent", "chat", "--new" }, cosmic_models = true, renames = true,
+  call = cosmic_call, answers = {},
+}
+Kinds.BRIDGE = {
+  name = "bridge", agent = "Claude Code", start = { "agent", "bridge" }, cosmic_models = false, renames = true,
+  call = claude_call, ask = claude_ask,
+  answers = {
+    { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },
+    { call = "/always", act = "send", about = "Allow it, and keep the rule Claude Code suggests" },
+    { call = "/deny", act = "send", about = "Deny it; words after say why", word = "may" },
+    { call = "/answer", act = "send", about = "Answer a question: the ask's number, then an option", word = "must" },
+  },
+}
+Kinds.BY_NAME = { cosmic = Kinds.COSMIC, bridge = Kinds.BRIDGE }
+
+return Kinds

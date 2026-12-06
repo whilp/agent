@@ -169,7 +169,7 @@ local record Herdr
   EVERY_NS: integer
 end
 
-Herdr.KIT_VERSION = 42
+Herdr.KIT_VERSION = 43
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -308,7 +308,7 @@ function Herdr.direct(d: Herdr.Direct): Herdr.Reporter
   local token = d.token
   return {
     status = function(state: Herdr.State, msg?: string)
-      d.put(Herdr.status({ state = state, app = "cosmic", msg = msg }))
+      d.put(Herdr.status({ state = state, app = HerdrView.APP, msg = msg }))
     end,
     resume = function(id: integer)
       if token == nil or token == "" then return end
@@ -426,7 +426,7 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
       model = given.model, effort = given.effort, state = given.state, error = given.error, live = given.live,
       messages = given.messages, ats = given.ats, dropped = given.dropped, title = given.title, asked = given.asked,
       context = given.context, target = given.target, note = given.note, ask = given.ask, program = given.program,
-      agent = given.agent, renames = given.renames, sealed = page(given, write_to), pages = pages }
+      kind = given.kind, sealed = page(given, write_to), pages = pages }
     local text = HerdrView.view(view, time(), { seq = seq, at_ms = started // 1000000, before_bytes = before_bytes,
       before_ms = before_ns / 1e6 }, o.pictures)
     local took = Clock.now_ns() - started

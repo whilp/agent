@@ -79,8 +79,11 @@ it measures to `<name>.ui.json` in the layout's `perf` folder.
 A function's `act` says what the mod does when the line runs it:
 
 - `new`: start a chat with the function's `argv` (else the layout's),
-  the rest of the line its first prompt. `help` does the same, with
-  `first` as the prompt where the line has no more.
+  the rest of the line its first prompt; where the function is `reuse`,
+  type the rest of the line into the chat on screen instead. `help` does
+  the same, with `first` as the prompt where the line has no more. In a
+  view, cosmic writes each new chat's `argv` whole (a chat like the one
+  on screen: its kind, model and effort); the mod adds nothing to it.
 - `send`: type the whole line into the chat, as a prompt.
 - `go`, `tabs`, `spaces`, `stop`, `run`, `rename`, `close`, `theme`,
   `zoom`, `settings`: the mod's own, done with herdr's commands.
@@ -90,12 +93,34 @@ A function's `act` says what the mod does when the line runs it:
 A choice of an `ask` is typed into the chat as its `call`, as if the
 person had typed it.
 
+## what the mod types
+
+The mod gives a chat one prompt at a time with `hc send` (a bracketed
+paste, so a prompt of many lines is still one). A prompt is the
+person's words, after a line for each file they attach and then a line
+for each comment they make, in this order:
+
+- `[attach PATH]`: a file the prompt carries, PATH as `cosmic agent
+  herdr attach` printed it (its `paths`).
+- `[point PATH X Y] WORDS`: a comment on the image at PATH, at pixel X,
+  Y (from the top left), its words to the line's end. PATH is a file
+  the chat can read: an attached copy, or an image of the chat's view.
+- `[note PATH START STOP] WORDS`: a comment on characters START to STOP
+  of the text file at PATH.
+- `[quote WHO "WORDS"] WORDS`: a comment on words of the chat's own
+  (WHO is `reply` or `prompt`; the quoted words a JSON string).
+
+A function typed alone (`/allow 1`) carries no such lines. The chat
+reads them, whatever kind of agent answers ([`HerdrView.input`] says
+how); the mod writes nothing else into a prompt. `input` below is what
+the chat reads of one.
+
 ## schema
 
 ```teal file=contract/schema.json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "cosmic-herdr/9",
+  "$id": "cosmic-herdr/10",
   "title": "What cosmic gives the herdr mod and layout",
   "description": "The contract between cosmic and the herdr kit: see doc/guides/herdr-contract.md.",
   "$defs": {
@@ -105,6 +130,7 @@ person had typed it.
       "additionalProperties": false,
       "required": [
         "dir",
+        "app",
         "argv",
         "functions"
       ],
@@ -113,13 +139,17 @@ person had typed it.
           "type": "string",
           "description": "The folder of the views (this machine)."
         },
+        "app": {
+          "type": "string",
+          "description": "The app name every chat cosmic writes a view of reports to herdr (OSC 7501), whatever agent answers in it (bridge mode too): the mod knows its chats by it."
+        },
         "perf": {
           "type": "string",
           "description": "The folder the mod writes what it measures to."
         },
         "argv": {
           "$ref": "#/$defs/argv",
-          "description": "What starts a new chat: cosmic, by name where PATH finds it (`cosmic agent new`, which starts the kind, model and effort `cosmic agent default` sets)."
+          "description": "What starts a new chat, its first word the program that answers the contract's commands (on another machine the mod runs its last name, as that machine's PATH finds it): cosmic, by name where PATH finds it (`cosmic agent new`, which starts the kind, model and effort `cosmic agent default` sets)."
         },
         "functions": {
           "type": "array",
@@ -199,9 +229,65 @@ person had typed it.
         "argv": {
           "$ref": "#/$defs/argv"
         },
+        "reuse": {
+          "description": "A new chat's function in a view: the chat on screen is empty and of the kind argv starts, so the mod types the rest of the line into it rather than start another.",
+          "const": true
+        },
         "first": {
           "type": "string"
         }
+      }
+    },
+    "input": {
+      "description": "What a chat reads of a prompt the mod types (see what the mod types): the attached paths, the comments, and the person's own words.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attach", "comments", "text"],
+      "properties": {
+        "attach": { "type": "array", "items": { "type": "string", "pattern": "^/" } },
+        "comments": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "path", "x", "y", "text"],
+                "properties": {
+                  "kind": { "const": "point" },
+                  "path": { "type": "string", "pattern": "^/" },
+                  "x": { "type": "integer", "minimum": 0 },
+                  "y": { "type": "integer", "minimum": 0 },
+                  "text": { "type": "string" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "path", "start", "stop", "text"],
+                "properties": {
+                  "kind": { "const": "note" },
+                  "path": { "type": "string", "pattern": "^/" },
+                  "start": { "type": "integer", "minimum": 0 },
+                  "stop": { "type": "integer", "minimum": 0 },
+                  "text": { "type": "string" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "who", "quote", "text"],
+                "properties": {
+                  "kind": { "const": "quote" },
+                  "who": { "enum": ["reply", "prompt"] },
+                  "quote": { "type": "string" },
+                  "text": { "type": "string" }
+                }
+              }
+            ]
+          }
+        },
+        "text": { "type": "string" }
       }
     },
     "view": {
@@ -237,7 +323,11 @@ person had typed it.
         },
         "agent": {
           "type": "string",
-          "description": "Who answers, as the person calls it: cosmic, or Claude Code in bridge mode."
+          "description": "Who answers, as the person calls it: cosmic, or Claude Code in bridge mode. The mod shows it and never compares it."
+        },
+        "empty": {
+          "description": "The chat has nothing to show yet: no entries, no turn, nothing failed or waiting. The mod draws its empty screen, and closes it when the person goes to another chat.",
+          "const": true
         },
         "about": {
           "type": "string",
@@ -1119,7 +1209,18 @@ A chat's view, its state idle:
       "call": "/new",
       "act": "new",
       "about": "Start a chat; the rest of the line is its first prompt",
-      "word": "may"
+      "word": "may",
+      "argv": [
+        "cosmic",
+        "agent",
+        "new",
+        "--kind",
+        "cosmic",
+        "--model",
+        "claude-sonnet-5-5",
+        "--effort",
+        "medium"
+      ]
     },
     {
       "call": "/help",
@@ -1131,7 +1232,11 @@ A chat's view, its state idle:
         "chat",
         "--new",
         "--role",
-        "herdr-help"
+        "herdr-help",
+        "--model",
+        "claude-sonnet-5-5",
+        "--effort",
+        "medium"
       ],
       "first": "How do I use cosmic in herdr? Show me around."
     }
@@ -1333,6 +1438,7 @@ The layout's props:
 {
   "dir": "/home/me/.local/share/cosmic/agent/herdr",
   "perf": "/home/me/.local/share/cosmic/agent/herdr-perf",
+  "app": "cosmic",
   "argv": [
     "cosmic",
     "agent",
@@ -1506,6 +1612,35 @@ Its second page, cut short here (a page holds whole turns):
 }
 ```
 
+What a chat reads of a prompt with a file, a comment on it and one on
+the last reply, typed as `[attach /home/me/shot.png]`, `[point
+/home/me/shot.png 640 200] bluer here`, `[quote reply "the banner"]
+which banner?` and `fix the colors`, each on its own line:
+
+```teal file=contract/13-input.json
+{
+  "attach": [
+    "/home/me/shot.png"
+  ],
+  "comments": [
+    {
+      "kind": "point",
+      "path": "/home/me/shot.png",
+      "x": 640,
+      "y": 200,
+      "text": "bluer here"
+    },
+    {
+      "kind": "quote",
+      "who": "reply",
+      "quote": "the banner",
+      "text": "which banner?"
+    }
+  ],
+  "text": "fix the colors"
+}
+```
+
 ## checking it
 
 Each example above is a file named after its part. This compiles the
@@ -1632,19 +1767,20 @@ print("chat views")
 A bridge's view, with a permission and then a question waiting:
 
 ```teal continue
-local bash = HerdrView.ask("Bash", { command = "echo hi > f.txt", description = "Write f.txt" }, 1, true, 2)
-local question = HerdrView.ask("AskUserQuestion", { questions = { { question = "Which?",
+local ask = assert(HerdrView.BRIDGE.ask)
+local bash = ask("Bash", { command = "echo hi > f.txt", description = "Write f.txt" }, 1, true, 2)
+local question = ask("AskUserQuestion", { questions = { { question = "Which?",
   options = { { label = "Red" }, { label = "Blue" } } } } }, 2, false, 1)
-for _, ask in ipairs({ bash, question }) do
+for _, one in ipairs({ bash, question }) do
   holds("view", HerdrView.view({ terminal = "t4", cwd = "/src", state = "working", messages = messages,
-    ask = ask, agent = "Claude Code" }, 1), "a bridge")
+    ask = one, kind = HerdrView.BRIDGE, program = "/usr/bin/cosmic", model = "claude-opus-5-5" }, 1), "a bridge")
 end
 print("bridge views")
 ```
 
 The layout `cosmic agent herdr` installs gives the mod the contract's
-props, and the mod's source names no path of cosmic's and no words
-herdr meant for the model:
+props, and the mod's source names no path of cosmic's, no words herdr
+meant for the model, and no kind of agent:
 
 ```teal continue
 local kit = "cmd/cosmic/static/herdr"
@@ -1657,6 +1793,12 @@ holds("layout_props", content["props"]!, "the layout's props")
 local main = assert(Fs.read(kit .. "/main.js"))
 for _, below in ipairs({ "/agent/", ".local/share", "hc read" }) do
   assert(main:find(below, 1, true) == nil, "main.js reaches below the contract: " .. below)
+end
+-- Nor does it know a kind of agent: it never makes a chat's command line, compares who answers, or names the
+-- program or app by a word of its own (the layout and the views give them).
+for _, kind in ipairs({ '"--kind"', '"--model"', '"--effort"', 'agent === "', 'agent !== "', 'agent ?? "cosmic"', '"claude',
+    'exec("cosmic"', 'a.app === "' }) do
+  assert(main:find(kind, 1, true) == nil, "main.js knows a kind of agent: " .. kind)
 end
 print("layout")
 ```
@@ -1683,6 +1825,12 @@ local listed = '{"terminals":[{"address":"t9","state":"finished"},{"address":"t1
 assert(HerdrView.shell_label("t7") == "cosmic.shell=t7" and HerdrView.live_address(listed) == "t12")
 holds("shell", HerdrView.shell(HerdrView.live_address(listed), false), "shell")
 holds("shell", HerdrView.shell(nil, true, "core did not start"), "shell")
+local typed = HerdrView.input("[attach /home/me/shot.png]\n[point /home/me/shot.png 640 200] bluer here\n" ..
+  '[quote reply "the banner"] which banner?\nfix the colors')
+holds("input", HerdrView.input("[note /home/me/plan.md 3 9] why?\nok"), "a note")
+holds("input", typed, "input")
+local example = Json.decode_object(assert(Fs.read(tmp .. "/contract/13-input.json")))!
+assert(Json.encode(typed) == Json.encode(example), "the input example is what the chat reads of its line")
 print("commands")
 ```
 
@@ -1699,6 +1847,7 @@ print("commands")
 10-doc.json
 11-view.json
 12-page.json
+13-input.json
 chat views
 bridge views
 layout
@@ -1707,3 +1856,4 @@ commands
 
 [`cmd.cosmic.agent.herdr_view`]: ../../cmd/cosmic/agent/herdr_view.tl
 [`Herdr.KIT_VERSION`]: ../../cmd/cosmic/agent/herdr.tl
+[`HerdrView.input`]: ../../cmd/cosmic/agent/herdr_view.tl

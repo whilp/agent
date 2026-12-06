@@ -21,6 +21,7 @@ local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local Entries = require("cmd.cosmic.agent.herdr_entries")
+local Kinds = require("cmd.cosmic.agent.herdr_kinds")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
@@ -363,7 +364,7 @@ end
 
 --- The question of an AskUserQuestion call, and its options' labels.
 local function question_of(ask: Ask): string?, {string}
-  return Entries.question(ask.input)
+  return Kinds.question(ask.input)
 end
 
 --- Keeps how the person answered `ask`: `word` (allowed, always allowed, denied, answered, stopped) and the words
@@ -590,7 +591,9 @@ end
 function Bridge.ask_view(s: State): Json.Value?
   local ask = s.asks[1]
   if ask == nil then return nil end
-  return HerdrView.ask(ask.tool, ask.input, ask.n, #(Json.array_of(ask.suggestions) or {}) > 0, #s.asks)
+  local ask_of = Kinds.BRIDGE.ask
+  if ask_of == nil then return nil end
+  return ask_of(ask.tool, ask.input, ask.n, #(Json.array_of(ask.suggestions) or {}) > 0, #s.asks)
 end
 
 --- Takes the conversation of a Claude Code transcript (its session JSONL) into `s`: its prompts and replies in order,
@@ -769,7 +772,9 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   if saved ~= nil then Bridge.load_asked(s, saved) end
   local kept_title = if title_path ~= nil and history ~= nil then (Fs.read(title_path)) else nil end
   local kept_name = Name.rename("/rename " .. (kept_title or ""))
-  if kept_name ~= nil and kept_name ~= "" and not s.named then s.title, s.named = kept_name, true end
+  if kept_name ~= nil and kept_name ~= "" and not s.named then
+    s.title, s.named = kept_name, true
+  end
   local function save_title()
     local path = title_path
     local title = s.title
@@ -797,7 +802,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),
-      program = program, agent = "Claude Code", renames = true }, now)
+      program = program, kind = HerdrView.BRIDGE }, now)
   end
   local reported = ""
   local function status()

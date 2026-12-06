@@ -13,6 +13,7 @@ local Assets = require("cosmic.web.assets")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Entries = require("cmd.cosmic.agent.herdr_entries")
+local Kinds = require("cmd.cosmic.agent.herdr_kinds")
 local Fs = require("cosmic.fs")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
@@ -584,7 +585,7 @@ function Term.on(c: Term.Chat): function(event: Agent.Event)
       c.pieces, c.fence = 0, false
     elseif e.kind == "tool" then
       local input = e.input
-      local summary, _, _ = Entries.tool(e.name, input)
+      local summary = Kinds.COSMIC.call(e.name, input).summary
       c.last = { name = e.name, input = input, summary = summary, started = c.io.now() }
       Term.doing(c, "running " .. plain(Entries.cut(summary, 60)))
     elseif e.kind == "result" then
@@ -594,8 +595,11 @@ function Term.on(c: Term.Chat): function(event: Agent.Event)
         r.is_error = e.result.is_error
         c.doing = "working"
         -- A run with a reply and no code ran nothing: its reply shows as the turn's words.
-        local reply_only = e.name == "run" and r.input["code"] == nil and r.input["reply"] ~= nil
-        if not reply_only then Term.print(c, ran(c, r, e.result.changes)) else Term.draw(c) end
+        if Kinds.COSMIC.call(r.name, r.input).quiet ~= true then
+          Term.print(c, ran(c, r, e.result.changes))
+        else
+          Term.draw(c)
+        end
       end
     elseif e.kind == "blocked" then
       Term.print(c, { sgr(c.io.color, RED, "✗ ", PLAIN) .. sgr(c.io.color, DIM, "blocked " .. plain(e.name) .. ": " ..
@@ -611,8 +615,8 @@ function Term.more(c: Term.Chat)
     Term.note(c, "No run yet.")
     return
   end
-  local _, lang, code = Entries.tool(r.name, r.input)
-  markdown(c, "```" .. lang .. "\n" .. code:gsub("\n+$", "") .. "\n```")
+  local call = Kinds.COSMIC.call(r.name, r.input)
+  markdown(c, "```" .. call.lang .. "\n" .. call.code:gsub("\n+$", "") .. "\n```")
   local output = r.output
   if output ~= nil and output ~= "" then
     markdown(c, "```output\n" .. output:gsub("\n+$", "") .. "\n```")

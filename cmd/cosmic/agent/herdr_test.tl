@@ -9,6 +9,15 @@ local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 
 -- herdr-core's own test vectors (crates/herdr-core/src/resume/protocol.rs), so a report here is one it takes.
+-- The entries of a conversation whose tools are cosmic's run and Claude Code's (a capital first letter).
+local function entries_of(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
+                          settled?: boolean, pictures?: Attach.Pictures): {Json.Value}, boolean
+  return Entries.entries(messages, ats, asked, dropped, settled, pictures, function(name: string, input: {string: Json.Value}): Entries.Call
+    if name:match("^%u") ~= nil then return HerdrView.BRIDGE.call(name, input) end
+    return HerdrView.COSMIC.call(name, input)
+  end)
+end
+
 local TOKEN <const> = "dummy-token-replace-me"
 local TIME <const> = 1795543200
 
@@ -63,7 +72,7 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
     }) },
     { role = "user", content = "[begin]" },
   }
-  local e = Entries.entries(messages)
+  local e = entries_of(messages)
   assert(#e == 4, tostring(#e))
   local you, said, group, reply = Json.object_of(e[1]), Json.object_of(e[2]), Json.object_of(e[3]), Json.object_of(e[4])
   assert(group ~= nil and group["kind"] == "runs" and group["title"] == "Ran 1 action" and group["id"] == "g2.2" and
@@ -102,7 +111,7 @@ end
 
 local function test_herdrs_note_about_a_helper_is_a_note()
   local messages: {Json.Value} = { { role = "user", content = "<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>" } }
-  local entries = Entries.entries(messages)
+  local entries = entries_of(messages)
   local note = Json.object_of(entries[1]) or {}
   assert(note["kind"] == "note" and note["text"] == "t9 fixer exited (exit 0).", tostring(note["kind"]))
 end
@@ -111,7 +120,7 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
   local function use(id: string): Json.Value
     return { type = "tool_use", id = id, name = "run", input = { code = id } }
   end
-  local e = Entries.entries({
+  local e = entries_of({
     { role = "assistant", content = Json.array({ use("a"), use("b") }) },
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = "no", is_error = true },
       { type = "tool_result", tool_use_id = "b", content = "ok" } }) },
@@ -127,14 +136,14 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
   assert(now["at"] == 170 and now["took"] == nil)
   assert(now["title"] == "Running actions" and now["running"] == true and now["took"] == nil, tostring(now["title"]))
   -- Runs that end a turn still going stay "Running actions", though each has its result: more may come.
-  local going = Entries.entries({
+  local going = entries_of({
     { role = "assistant", content = Json.array({ use("x") }) },
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "x", content = "no", is_error = true } }) },
   }, nil, nil, nil, false)
   local held = Json.object_of(going[1]) or {}
   assert(held["title"] == "Running actions" and held["note"] == nil and held["running"] == true, tostring(held["title"]))
   -- With no turn running, a call with no result was stopped: its process died.
-  local settled = Entries.entries({ { role = "assistant", content = Json.array({ use("d") }) } }, nil, nil, nil, true)
+  local settled = entries_of({ { role = "assistant", content = Json.array({ use("d") }) } }, nil, nil, nil, true)
   local stopped = Json.object_of(settled[1]) or {}
   assert(stopped["title"] == "Ran 1 action" and stopped["note"] == "1 stopped", tostring(stopped["note"]))
 end
@@ -146,7 +155,7 @@ end
 
 local function test_a_long_text_is_cut_and_a_view_names_its_chat()
   local long = string.rep("y", Entries.MOST_TEXT * 2)
-  local e = Entries.entries({ { role = "user", content = long } })
+  local e = entries_of({ { role = "user", content = long } })
   local you = Json.object_of(e[1]) or {}
   local part = Json.object_of((Json.array_of(you["parts"]) or {})[1]) or {}
   assert(#(Json.string_of(part["text"]) or "") < Entries.MOST_TEXT + 8 and you["id"] == "1")
@@ -164,7 +173,7 @@ end
 
 local function test_a_long_output_is_cut()
   local long = string.rep("é", Entries.MOST_OUTPUT)
-  local e = Entries.entries({
+  local e = entries_of({
     { role = "assistant", content = Json.array({ { type = "tool_use", id = "a", name = "run", input = { code = "x" } } }) },
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = long } }) },
   })
@@ -175,7 +184,7 @@ local function test_a_long_output_is_cut()
 end
 
 local function test_an_answered_ask_is_kept_on_its_run_and_its_words_follow_as_yours()
-  local e = Entries.entries({
+  local e = entries_of({
     { role = "assistant", content = Json.array({ { type = "tool_use", id = "a", name = "Bash",
       input = { command = "rm -rf build", description = "Clear the build" } } }) },
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", is_error = true,
@@ -462,7 +471,7 @@ end
 local function test_a_prompts_files_are_chips_not_pictures()
   local text = "[attached image /a/shot.png (PNG, 4 KB)]\n[attached text /a/n.md (1 KB)]\n<attached path=\"/a/n.md\">\n# x\n" ..
     "</attached>\nwhat is this?"
-  local e = Entries.entries({ { role = "user", content = { { type = "text", text = text },
+  local e = entries_of({ { role = "user", content = { { type = "text", text = text },
     { type = "image", source = { type = "base64", media_type = "image/png", data = "AAAA" } } } } })
   assert(#e == 1)
   local you = assert(Json.object_of(e[1]))
@@ -484,9 +493,12 @@ local function test_a_run_line_says_what_it_does_and_why_it_failed()
   assert(Entries.failure("catalog.tl\nError: run.tl:5: host: read: nope.txt: No such file or directory") ==
       "read: nope.txt: No such file or directory")
   -- A run's title: the model's description, else what it runs or reads, else the line that says what it does.
-  assert(Entries.tool("run", { description = "Run the tests", code = "print(1)" }) == "Run the tests")
-  assert(Entries.tool("run", { code = 'local r = Child.run({ argv = { "lua", "x.lua" } })' }) == "run lua")
-  assert(Entries.tool("run", { code = 'local Fs = require("cosmic.fs")\nprint(Fs.read("money.tl"))' }) == "read money.tl")
+  local function titled(input: {string: Json.Value}): string
+    return HerdrView.COSMIC.call("run", input).summary
+  end
+  assert(titled({ description = "Run the tests", code = "print(1)" }) == "Run the tests")
+  assert(titled({ code = 'local r = Child.run({ argv = { "lua", "x.lua" } })' }) == "run lua")
+  assert(titled({ code = 'local Fs = require("cosmic.fs")\nprint(Fs.read("money.tl"))' }) == "read money.tl")
   assert(Entries.code_line("local r = Child.run({\n  argv = {}\n})") == "local r = Child.run(…)")
   assert(Entries.code_line('local Fs = require("cosmic.fs")\n-- list the files\nprint(1)') == "list the files")
   assert(Entries.failure("The checker refused the snippet, so it did not run:\nrun.tl:5:34: x") == "type check failed")
@@ -511,7 +523,7 @@ local function test_a_runs_reply_shows_once()
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "u1", content = "(no snippet)" } }) },
     { role = "assistant", content = Json.array({ { type = "text", text = "hi" } }) },
   }
-  local e = Entries.entries(messages)
+  local e = entries_of(messages)
   assert(#e == 2, tostring(#e))
   local said = assert(Json.object_of(e[2]))
   assert(said["kind"] == "said" and said["id"] == "2.1r")
@@ -525,7 +537,7 @@ local function test_words_beside_a_run_that_replies_are_left_out()
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "u1", content = "(no snippet)" } }) },
     { role = "assistant", content = Json.array({ { type = "text", text = "Blue and green." } }) },
   }
-  local e = Entries.entries(messages)
+  local e = entries_of(messages)
   assert(#e == 2, tostring(#e))
   local said = assert(Json.object_of(e[2]))
   assert(said["id"] == "2.2r", tostring(said["id"]))
@@ -546,8 +558,38 @@ local function test_a_chat_that_renames_itself_takes_rename_as_its_line()
     return {}
   end
   assert(rename_of(HerdrView.functions("cosmic"))["act"] == "rename", "the mod names the tab alone")
-  local own = rename_of(HerdrView.functions("cosmic", false, true))
+  local own = rename_of(HerdrView.functions("cosmic", HerdrView.COSMIC))
   assert(own["act"] == "send" and tostring(own["about"]):find("chat", 1, true) ~= nil)
+end
+
+-- Each kind's view says what a new chat like it starts, and an empty chat takes the prompt itself: the mod knows no kind.
+local function test_a_new_chat_is_like_the_chat_on_screen()
+  local function fn(view: string, call: string): {string: Json.Value}
+    for _, f in ipairs(Json.array_of(Json.decode_object(view)!["functions"]) or {}) do
+      local one = Json.object_of(f) or {}
+      if one["call"] == call then return one end
+    end
+    return {}
+  end
+  local function words(v: Json.Value): string
+    local out: mut {string} = {}
+    for _, w in ipairs(Json.array_of(v) or {}) do
+      out[#out + 1] = tostring(w)
+    end
+    return table.concat(out, " ")
+  end
+  local bridge = HerdrView.view({ terminal = "t4", cwd = "/", state = "idle", messages = {}, program = "/c",
+    model = "claude-opus-5-5", effort = "high", kind = HerdrView.BRIDGE }, 1)
+  assert(Json.decode_object(bridge)!["empty"] == true and Json.decode_object(bridge)!["agent"] == "Claude Code")
+  assert(words(fn(bridge, "/new")["argv"]!) == "/c agent new --kind bridge --model claude-opus-5-5 --effort high")
+  assert(fn(bridge, "/new")["reuse"] == true and fn(bridge, "/claude")["reuse"] == true)
+  assert(words(fn(bridge, "/help")["argv"]!) == "/c agent chat --new --role herdr-help", "Claude Code's model is not cosmic's")
+  local cosmic = HerdrView.view({ terminal = "t5", cwd = "/", state = "working", program = "/c", model = "m",
+    messages = { { role = "user", content = "hi" } } }, 1)
+  assert(Json.decode_object(cosmic)!["empty"] == nil and fn(cosmic, "/new")["reuse"] == nil)
+  assert(words(fn(cosmic, "/new")["argv"]!) == "/c agent new --kind cosmic --model m")
+  assert(words(fn(cosmic, "/help")["argv"]!) == "/c agent chat --new --role herdr-help --model m")
+  assert(fn(cosmic, "/claude")["reuse"] == nil)
 end
 
 local function test_images_a_reply_names_or_a_result_holds_are_chips()
@@ -557,7 +599,7 @@ local function test_images_a_reply_names_or_a_result_holds_are_chips()
     return nil, "gone"
   end, function(_p: string, _d: string): boolean return true end)
   local data = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAQ"
-  local e = Entries.entries({
+  local e = entries_of({
     { role = "user", content = "look" },
     { role = "assistant", content = { { type = "tool_use", id = "u1", name = "Read", input = { file_path = "/w/shot.png" } } } },
     { role = "user", content = { { type = "tool_result", tool_use_id = "u1",
@@ -578,11 +620,11 @@ local function test_images_a_reply_names_or_a_result_holds_are_chips()
   local file = assert(Json.object_of(by["picture"]!["file"]))
   assert(tostring(file["asset"]):match("^cosmic%-files/seen/") ~= nil and file["width"] == 32)
   -- A run's reply names one too.
-  local replied = Entries.entries({ { role = "assistant", content = { { type = "tool_use", id = "u2", name = "run",
+  local replied = entries_of({ { role = "assistant", content = { { type = "tool_use", id = "u2", name = "run",
     input = { reply = "Saved /w/shot.png" } } } } }, nil, nil, nil, true, pictures)
   assert(#assert(Json.array_of(assert(Json.object_of(replied[1]))["files"])) == 1)
   -- Without pictures, as before: no chips.
-  local plain = Entries.entries({ { role = "assistant", content = { { type = "text", text = "see /w/shot.png" } } } })
+  local plain = entries_of({ { role = "assistant", content = { { type = "text", text = "see /w/shot.png" } } } })
   assert(assert(Json.object_of(plain[1]))["files"] == nil)
 end
 
@@ -608,10 +650,14 @@ local function test_a_long_chat_writes_its_older_turns_to_pages_once()
     here.show({ terminal = "t7", session = session, cwd = "/", state = "idle", messages = messages })
     return Json.decode_object(files["/v/t7.json"]!)!
   end
-  for i = 1, 3 do turn(i) end
+  for i = 1, 3 do
+    turn(i)
+  end
   local view = shown(1)
   assert(view["pages"] == nil and #(Json.array_of(view["entries"]) or {}) == 6, "a short chat has no pages")
-  for i = 4, 14 do turn(i) end
+  for i = 4, 14 do
+    turn(i)
+  end
   -- A view past a page's bytes makes the next one page its older turns.
   view = shown(1)
   assert(view["pages"] == nil)

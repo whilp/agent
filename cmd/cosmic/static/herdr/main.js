@@ -87,7 +87,7 @@ const MOST_PLACES = 50;
 // starting one is all it can do. The layout carries cosmic's list (Herdr.functions).
 const START = [{ call: "/new", act: "new", about: "Start a chat; the rest of the line is its first prompt", word: "may" }];
 
-// A name as one word of the line: "Claude Code" -> "claude-code".
+// A name as one word of the line: "Open Code" -> "open-code".
 const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
@@ -134,8 +134,6 @@ const WORD_REVEAL = 750; // ms from the start: the word shows in the middle
 const WORD_DOWN = 2150; // ms from the start: it slides down
 const WORD_APART = 3250; // ms from the start: its stars drift apart and the box shows
 const BOX_CENTER_FROM_FOOT = 80; // px from the window's foot to the middle of the line's box
-// A chat that has nothing to show yet: no entries, no turn running, nothing failed or waiting.
-const fresh = (v) => (v.entries ?? []).length === 0 && v.state === "idle" && !v.error && !v.ask && !v.note;
 // All of `rows`: the picker shows MOST_ROWS of them at a time, around the one picked ([`picker`]).
 const capped = (rows) => rows;
 // What a command does, in its first clause, cut near 50 characters at a word.
@@ -166,6 +164,8 @@ const SHELL_EVERY_MS = 500;
 const SHELL_WINDOW = "cosmic.shell.window";
 // How far in from the box's border the shell's terminal starts, past its rounded corners.
 const SHELL_INSET = 6;
+// The last name of path `p`: "/usr/bin/cosmic" -> "cosmic".
+const baseName = (p) => String(p).slice(String(p).lastIndexOf("/") + 1);
 const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null;
 const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
 // A layer that fills its box with `path` in `color`.
@@ -205,7 +205,9 @@ export default class Cosmic extends View {
     // writes them. Without them there is nothing to read, and the line says how to get them.
     this.dir = typeof p.dir === "string" ? p.dir : null;
     this.perfDir = typeof p.perf === "string" ? p.perf : null;
-    this.argv = Array.isArray(p.argv) && p.argv.length > 0 ? p.argv : ["cosmic", "agent", "chat", "--new"];
+    this.argv = Array.isArray(p.argv) && p.argv.length > 0 ? p.argv : null;
+    // The app name the chats cosmic writes views of report to herdr (OSC 7501), whatever agent answers in them.
+    this.app = typeof p.app === "string" ? p.app : null;
     this.views = {}; // terminal -> its view, null while none is read
     this.dirs = {}; // machine -> its views folder, as its cosmic says (`cosmic agent herdr wait`)
     this.polling = new Set(); // the machines whose views a long poll follows
@@ -229,7 +231,7 @@ export default class Cosmic extends View {
     this.pages = {}; // terminal -> file -> {bytes, entries, earlier}: the pages read (a page never changes)
     this.paging = false; // a page is being read
     this.unreadable = new Set(); // terminal:file of pages that could not be read, not tried again on their own
-    this.note = this.dir ? "" : "this layout names no views folder: run cosmic agent herdr to install it";
+    this.note = this.dir && this.argv ? "" : "this layout lacks the contract's props: run cosmic agent herdr to install it";
     this.okNote = null; // a note that tells what was done (drawn dim), not what went wrong
     this.folders = {}; // space id -> the folder its new chats start in (/folder), kept beside the views
     this.foldersText = null;
@@ -364,7 +366,7 @@ export default class Cosmic extends View {
     cx.spawn(async (cx) => {
       try {
         // cosmic finds the chat's shell, or starts one in its folder (doc/guides/herdr-contract.md, shell).
-        const r = await exec(this.argv[0], ["agent", "herdr", "shell", on ? chat.slice(on.length + 1) : chat], { on });
+        const r = await exec(this.program(on), ["agent", "herdr", "shell", on ? chat.slice(on.length + 1) : chat], { on });
         const out = JSON.parse(r.stdout || "{}");
         if (!out.shell) throw new Error(out.error ?? (r.stderr || "no shell").trim());
         if (this.shell?.chat !== chat) return;
@@ -592,11 +594,11 @@ export default class Cosmic extends View {
     cx.spawn(async (cx) => {
       let since = null;
       // It ends once no chat is left on that machine; a new one starts it again.
-      while (!this.closed && agents().some((a) => a.app === "cosmic" && machineOf(a.address) === on)) {
+      while (!this.closed && agents().some((a) => this.mine(a) && machineOf(a.address) === on)) {
         let r = null;
         try {
           const args = ["agent", "herdr", "wait", ...(since === null ? [] : ["--since", String(since)])];
-          const out = await exec("cosmic", args, { on, timeout: 70000 });
+          const out = await exec(this.program(on), args, { on, timeout: 70000 });
           r = out.code === 0 ? JSON.parse(out.stdout) : null;
         } catch (_e) {
           r = null;
@@ -702,9 +704,21 @@ export default class Cosmic extends View {
     Object.assign(p, { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally() });
   }
 
-  // The cosmic chats, in herdr's agent order.
+  // Whether herdr's agent `a` is a chat cosmic writes a view of: it reports the layout's app, or a view was read.
+  mine(a) {
+    return (!!this.app && a.app === this.app) || !!this.views[a.address];
+  }
+
+  // The program that answers the contract's commands (`agent herdr wait` and the rest) on machine `on`: the layout's,
+  // by its path here; on another machine, by its name, as that machine's PATH finds it.
+  program(on) {
+    const p = this.argv?.[0] ?? "";
+    return on ? baseName(p) : p;
+  }
+
+  // The chats cosmic writes views of, in herdr's agent order.
   chats() {
-    return agents().filter((a) => a.app === "cosmic" || this.views[a.address]);
+    return agents().filter((a) => this.mine(a));
   }
 
   // The space this is in: the shown chat's, else the one herdr has active.
@@ -785,7 +799,7 @@ export default class Cosmic extends View {
     cx.spawn(async (cx) => {
       let copies = given.map((path) => ({ path }));
       try {
-        const r = await exec(this.argv[0], ["agent", "herdr", "attach", ...given]);
+        const r = await exec(this.program(null), ["agent", "herdr", "attach", ...given]);
         const out = r.code === 0 ? JSON.parse(r.stdout) : null;
         const got = out?.files ?? out?.paths?.map((path) => ({ path }));
         if (Array.isArray(got) && got.length === given.length) copies = got;
@@ -807,13 +821,11 @@ export default class Cosmic extends View {
   }
 
   // A new chat in a tab of the space shown, or in a space of its own where none is open.
-  // `argv`, where a function gives one (/claude), starts another program than the layout's.
-  // The tab of the chat on screen where it is an empty cosmic chat alone in its tab, else null: an empty chat left
-  // behind closes, so /go does not fill with chats that never began.
+  // The tab of the chat on screen where it is empty (cosmic says so) and alone in its tab, else null: an empty chat
+  // left behind closes, so /go does not fill with chats that never began.
   emptyTab() {
     const terminal = this.target();
-    const v = this.views[terminal];
-    if (!terminal || !v || !fresh(v) || (v.agent ?? "cosmic") !== "cosmic") return null;
+    if (!terminal || !this.views[terminal]?.empty) return null;
     const tab = agents().find((a) => a.address === terminal)?.tab;
     if (!tab || agents().filter((a) => a.tab === tab).length !== 1) return null;
     return tab;
@@ -832,7 +844,7 @@ export default class Cosmic extends View {
     const on = spaces().find((sp) => sp.active)?.machine ?? null;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec(this.argv[0], ["agent", "herdr", "folder", path], { on });
+        const r = await exec(this.program(on), ["agent", "herdr", "folder", path], { on });
         const out = JSON.parse(r.stdout || "{}");
         if (out.folder) then(out.folder);
         else this.note = out.error ?? (r.stderr || "cosmic could not find the folder").trim();
@@ -871,8 +883,10 @@ export default class Cosmic extends View {
       this.files = [];
     }
     let using = argv ?? this.argv;
+    if (!using) { this.note = "this layout names nothing to start: run cosmic agent herdr to install it"; return cx.notify(); }
     // On another machine the tool is the one its PATH finds, not this machine's path to it.
-    if (spaces().find((sp) => sp.active)?.machine && using[0]?.includes("/")) using = ["cosmic", ...using.slice(1)];
+    const machine = spaces().find((sp) => sp.active)?.machine;
+    if (machine) using = [baseName(using[0]), ...using.slice(1)];
     // A space given a folder (/folder) starts its new chats there; else herdr starts them where the focused one is.
     const folder = this.folders[spaces().find((sp) => sp.active)?.id ?? ""];
     run(focused()?.space ? "tab.new" : "space.new", { argv: using, ...(task ? { task } : {}), ...(folder ? { folder } : {}) });
@@ -1051,26 +1065,23 @@ export default class Cosmic extends View {
     const word = text.match(/^(\/\w+)\s*(.*)$/s);
     const fn = word ? this.functions(view).find((f) => f.call === word[1]) : null;
     const rest = word ? word[2].trim() : "";
-    // A new chat keeps the model and effort of the cosmic chat on screen.
-    const v = this.views[this.target()];
-    const model = v && (v.agent ?? "cosmic") === "cosmic" && v.model
-      ? ["--kind", "cosmic", "--model", v.model, ...(v.effort ? ["--effort", v.effort] : [])] : [];
     if (fn?.call === "/rename" && this.mode !== "chat") {
       // In a list, /rename names a space (Will): the one picked in /spaces, else the space whose agents show.
       const row = this.mode === "spaces" ? this.listRows()[this.at] : null;
       const id = row?.open?.space ?? spaces().find((sp) => sp.active)?.id;
       if (!rest) this.note = "name it: /rename and the name";
       else if (id) run("space.rename", { id, name: rest });
-    } else if (fn?.act === "new" && !fn.argv && this.emptyTab()) {
-      // The chat on screen is empty: it takes the prompt, so empty chats do not pile up.
+    } else if (fn?.act === "new" && fn.reuse && this.emptyTab()) {
+      // The chat on screen is empty and what the function starts (cosmic says so): it takes the prompt, so empty
+      // chats do not pile up.
       if (rest) cx.spawn(async (cx) => this.send(rest, cx));
       this.toEnd();
     } else if (fn?.act === "new") {
-      this.start(rest, cx, !fn.argv && model.length > 0 ? [...this.argv, ...model] : fn.argv, this.emptyTab());
+      // cosmic writes what a new chat starts with (a chat like the one on screen); none: the layout's.
+      this.start(rest, cx, fn.argv, this.emptyTab());
     } else if (fn?.act === "help") {
       // A chat whose role is to help, its first prompt the question (or a tour where there is none).
-      // Its argv is a chat's own (`agent chat`), which takes no --kind.
-      this.start(rest || fn.first, cx, fn.argv ? [...fn.argv, ...model.slice(2)] : fn.argv, this.emptyTab());
+      this.start(rest || fn.first, cx, fn.argv, this.emptyTab());
     } else if (fn?.act === "go") {
       const rows = this.goRows();
       const n = Number(rest);
@@ -1297,7 +1308,7 @@ export default class Cosmic extends View {
     const helped = new Set(all.filter((x) => x.parent).map((x) => x.address));
     const mine = only ? [only] : agents().filter((a) => a.tab === tab.id && !helped.has(a.address));
     const pane = panes().find((p) => p.tab === tab.id && p.terminal);
-    const named = (a) => a.app === "cosmic" ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
+    const named = (a) => this.mine(a) ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
     // When a terminal last changed: its status, else when it ended or began (herdr's own times start only at the
     // app's start, or at an agent's first report).
     const changed = (address) => {
@@ -1305,14 +1316,14 @@ export default class Cosmic extends View {
       return x ? x.status_ms ?? x.finished_ms ?? x.created_ms ?? null : null;
     };
     const lead = mine.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
-    const about = (a) => a.app === "cosmic" ? this.views[a.address]?.about ?? "" :
+    const about = (a) => this.mine(a) ? this.views[a.address]?.about ?? "" :
       a.title && a.title !== named(a) ? a.title : a.program?.name ?? "";
     const folder = (cwd) => (cwd ?? "").replace(/\/+$/, "").split("/").pop() || "~";
     // An agent's own name first (a cosmic chat's title): a tab's name may lag behind it, or be another's.
-    const name = mine.length === 1 && mine[0].app === "cosmic" ? named(mine[0]) : tab.named && !only ? tab.name : mine.length > 0 ? mine.map(named).join(" / ") : pane?.program?.name ?? tab.name;
+    const name = mine.length === 1 && this.mine(mine[0]) ? named(mine[0]) : tab.named && !only ? tab.name : mine.length > 0 ? mine.map(named).join(" / ") : pane?.program?.name ?? tab.name;
     const since = tab.status === "working" ? tab.working_since ?? lead?.since :
       lead ? lead.since ?? changed(lead.address) : tab.changed_at ?? changed(pane?.terminal);
-    const open = mine.length === 1 && mine[0].app === "cosmic" ? { tab: tab.id, agent: mine[0].address } :
+    const open = mine.length === 1 && this.mine(mine[0]) ? { tab: tab.id, agent: mine[0].address } :
       mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
       mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
     return { key: tab.id, name, status: (only ? only.status : null) ?? tab.status ?? null, since: since ?? null, agents: mine.map((a) => a.address),
@@ -1345,7 +1356,7 @@ export default class Cosmic extends View {
   nameTabs() {
     const all = agents();
     const titled = (a) => {
-      const title = a.app === "cosmic" ? this.views[a.address]?.title : null;
+      const title = this.mine(a) ? this.views[a.address]?.title : null;
       return title && title !== "New chat" && title !== "new" && !title.startsWith("#") ? title : null;
     };
     for (const tab of spaces().flatMap((sp) => sp.tabs)) {
@@ -1420,7 +1431,7 @@ export default class Cosmic extends View {
     if (word === "/go") {
       // Chats are named by their views: read those not read yet, and draw again once read.
       for (const a of this.chats()) {
-        if (a.app === "cosmic" && this.views[a.address] === undefined) {
+        if (this.mine(a) && this.views[a.address] === undefined) {
           this.views[a.address] = null;
           this.load(a.address).then(() => this.later?.(0));
         }
@@ -1483,7 +1494,7 @@ export default class Cosmic extends View {
       // A name and a folder make a space there, its first chat cosmic's (Will): /space api ~/src/api.
       const [, name, path] = rest.match(/^(.*?)\s*((?:~|\.{1,2})?\/\S*|~)$/);
       this.folderOf(path, cx, (folder) => {
-        run("space.new", { ...(name ? { name } : {}), folder, argv: this.argv });
+        if (this.argv) run("space.new", { ...(name ? { name } : {}), folder, argv: this.argv });
         this.mode = "chat";
         this.refocus(cx);
       });
@@ -1592,7 +1603,7 @@ export default class Cosmic extends View {
     const view = terminal ? this.views[terminal] : null;
     // Chats on other machines: a long poll each follows their views.
     for (const a of agents()) {
-      const on = a.app === "cosmic" ? machineOf(a.address) : null;
+      const on = this.mine(a) ? machineOf(a.address) : null;
       if (on) this.poll(on, cx);
     }
     this.nameTabs();
@@ -1720,7 +1731,7 @@ export default class Cosmic extends View {
           // Through the intro the chat waits unseen, and fades in with the box.
           .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.boxHidden(terminal) ? 0 : 1)
             .when(this.fading(terminal), (el) => el.transition("opacity", { duration: WORD_DRIFT, easing: "ease-out" }))
-            .child(shell ? div() : this.mode !== "chat" ? this.list(t, cx) : view && !fresh(view) ? this.log(t, view, terminal, cx) : this.empty(t, view, cx)))
+            .child(shell ? div() : this.mode !== "chat" ? this.list(t, cx) : view && !view.empty ? this.log(t, view, terminal, cx) : this.empty(t, view, cx)))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar. The
           // shell has none: nothing scrolls under them, and they would darken its box (Will).
           .when(!shell, (el) => el.child(this.edge(t, "top")).child(this.edge(t, "bottom")))
@@ -2159,7 +2170,7 @@ export default class Cosmic extends View {
       // Which agent answers (Will): cosmic or Claude Code, then its model and effort; at the right, with how the chat
       // stands and which chat it is after it (Will: right aligned).
       .when(!!v && this.mode === "chat", (el) => el.child(h_flex().ml_auto().flex_none().gap(6)
-        .child(div().child(v.agent ?? "cosmic"))
+        .child(div().child(v.agent ?? ""))
         .when(!!model, (el) => el.child(div().text_color(t.muted).child(model)))
         .when(!!v?.effort, (el) => el.child(div().child(v.effort)))))
       // No word for how the chat stands (Will): the log shows it working, an ask or an error.
@@ -2246,7 +2257,7 @@ export default class Cosmic extends View {
     if (v?.ask) return v.ask.typing ?? "Or type what to do instead";
     // An empty window says how to begin, where you type (Will: not in the middle).
     if (!v) return "Type a prompt to start a chat, or / for functions";
-    return `Message ${v?.agent ?? "cosmic"}, or / for functions`;
+    return v.agent ? `Message ${v.agent}, or / for functions` : "Type a message, or / for functions";
   }
 
   // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary
@@ -2531,7 +2542,7 @@ export default class Cosmic extends View {
     const terminal = this.target();
     const on = terminal ? machineOf(terminal) : null;
     try {
-      const r = await exec(this.argv[0], ["agent", "herdr", "doc", path], on ? { on } : {});
+      const r = await exec(this.program(on), ["agent", "herdr", "doc", path], on ? { on } : {});
       const data = JSON.parse(r.stdout || "{}");
       if (this.doc?.path !== path) return;
       if (data.error) { this.doc = { path, data: null, error: data.error }; return cx.notify(); }
@@ -2739,7 +2750,7 @@ export default class Cosmic extends View {
   list(t, cx) {
     // The chats listed are named by their views: read those not read yet.
     for (const a of agents()) {
-      if (a.app === "cosmic" && this.views[a.address] === undefined) {
+      if (this.mine(a) && this.views[a.address] === undefined) {
         this.views[a.address] = null;
         cx.spawn(async (cx) => { await this.load(a.address); cx.notify(); });
       }
