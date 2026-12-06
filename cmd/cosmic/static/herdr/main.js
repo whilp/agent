@@ -157,6 +157,8 @@ const clause = (about) => {
   if (first.length <= 52) return first;
   return first.slice(0, 50).replace(/\s+\S*$/, "") + "…";
 };
+// `text` as letters and digits alone, to know a prompt sent in the entry that shows it.
+const bare = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 // Whether prompt `p`, sent, still shows: until PENDING_MS after hc gave it to the terminal.
 const fresh = (p) => p.sent === null || Date.now() - p.sent < PENDING_MS;
 const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);
@@ -264,6 +266,9 @@ export default class Cosmic extends View {
     // Prompts sent that no view shows yet, drawn at once at the log's end ({terminal, text, at}; terminal null: the
     // first prompt of a chat starting), so Enter shows its words before hc and the chat answer.
     this.pending = [];
+    // terminal -> the number of the newest view read begun, and of the newest one drawn.
+    this.loads = {};
+    this.loaded = {};
     this.lives = {}; // terminal -> the words streaming in (its .live.json), null when none
     this.liveTexts = {}; // terminal -> the live text last parsed
     this.renamed = {}; // tab id -> the name last asked for (nameTabs)
@@ -723,11 +728,15 @@ export default class Cosmic extends View {
     if (text === this.texts[terminal] && this.views[terminal] !== undefined) return;
     this.texts[terminal] = text;
     const parsing = now();
+    // Reads may overlap (the watch, a chat starting): one that began earlier never replaces one that began later.
+    const gen = (this.loads[terminal] = (this.loads[terminal] ?? 0) + 1);
     try {
       const view = text ? JSON.parse(text) : null;
       count(this.perf.parse, now() - parsing);
       // The pages first, so the log never draws the view without the turns it just moved to one.
       await this.catchUp(terminal, view);
+      if ((this.loaded[terminal] ?? 0) > gen) return;
+      this.loaded[terminal] = gen;
       this.views[terminal] = view;
       this.shownPending(terminal, view);
       if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
@@ -854,7 +863,8 @@ export default class Cosmic extends View {
     const points = sent !== text ? this.points : [];
     if (points.length > 0) { this.points = []; this.marking = null; }
     // What the person sends, they want to see answered: the log goes to its end, wherever they had scrolled.
-    const shown = text.startsWith("/") ? null : this.pend(terminal, text);
+    // While the chat asks, a line typed answers it (cosmic says what it does): it is no prompt to show.
+    const shown = text.startsWith("/") || this.views[terminal]?.ask ? null : this.pend(terminal, text);
     if (shown) { this.toEnd(); cx.notify(); }
     const r = await hc(["send", "--force", terminal, sent]);
     if (shown) shown.sent = Date.now();
@@ -982,6 +992,8 @@ export default class Cosmic extends View {
   }
 
   start(task, cx, argv, closing) {
+    // The words alone show at once, as they will in the chat: the files go as lines cosmic reads and shows as chips.
+    const words = task;
     if (this.files.length > 0) {
       // A new chat on another machine has no address yet to send the files to: they go with a prompt to it later.
       if (spaces().find((sp) => sp.active)?.machine) {
@@ -1000,22 +1012,30 @@ export default class Cosmic extends View {
     // A space given a folder (/folder) starts its new chats there; else herdr starts them where the focused one is.
     const folder = this.folders[spaces().find((sp) => sp.active)?.id ?? ""];
     run(focused()?.space ? "tab.new" : "space.new", { argv: using, ...(task ? { task } : {}), ...(folder ? { folder } : {}) });
-    const first = task && !task.startsWith("/") ? this.pend(null, task) : null;
+    const first = words && !words.startsWith("/") ? this.pend(null, words) : null;
     if (first) {
       // Until the new chat shows, the log shows the prompt alone, not the chat it was started from; herdr's watch
       // can take half a second to name a new file, so its first view is read as soon as it is there.
       const from = this.target();
       // herdr may show another of the chats there were while it makes the tab: none of them is the new one.
-      this.startedFrom = { from, at: first.at, had: new Set(this.chats().map((a) => a.address)) };
+      const starting = { from, at: first.at, had: new Set(this.chats().map((a) => a.address)) };
+      this.startedFrom = starting;
       cx.spawn(async (cx) => {
-        for (let i = 0; i < STARTING_MS / 100; i++) {
+        let came = false;
+        for (let i = 0; i < STARTING_MS / 100 && !came; i++) {
           await cx.sleep(100);
           const t = this.target();
-          if (!t || t === from || this.startedFrom?.had.has(t)) continue;
+          if (!t || t === from || starting.had.has(t)) continue;
+          came = true;
           if (!this.views[t]?.entries?.length) { await this.load(t); cx.notify(); }
-          if (this.views[t]?.entries?.length) break;
         }
-        this.startedFrom = null;
+        // A later /new has its own; one that never came gives its words back to the line, and says so.
+        if (this.startedFrom === starting) this.startedFrom = null;
+        if (!came && !this.chats().some((a) => !starting.had.has(a.address))) {
+          this.pending = this.pending.filter((p) => p !== first);
+          if (!this.typed) this.setLine(words);
+          this.note = "the new chat did not start";
+        }
         cx.notify();
       });
     }
@@ -1042,10 +1062,11 @@ export default class Cosmic extends View {
     if (this.pending.length === 0 || !view) return;
     // Only prompts that came since it was sent count (the same words sent twice), and its words in one are enough: a
     // prompt taken with files or comments shows them beside its words.
+    // Letters and digits only: the entry's parts drop fences and the breaks between them.
     const said = (view.entries ?? []).filter((e) => e.kind === "you")
-      .map((e) => ({ at: e.waiting ? Infinity : e.at ?? 0, words: (e.parts ?? []).map((part) => part.text ?? "").join("").trim() }));
+      .map((e) => ({ at: e.waiting ? Infinity : e.at ?? 0, words: bare((e.parts ?? []).map((part) => part.text ?? "").join(" ")) }));
     this.pending = this.pending.filter((p) => !((p.terminal === terminal || p.terminal === null) &&
-      said.some((e) => e.at >= Math.floor(p.at / 1000) - 1 && e.words.includes(p.text))) && fresh(p));
+      said.some((e) => e.at >= Math.floor(p.at / 1000) - 1 && e.words.includes(bare(p.text)))) && fresh(p));
   }
 
   // The prompts sent to `terminal` that its view `v` does not show yet; a chat starting shows its own where it has none.
@@ -1179,7 +1200,9 @@ export default class Cosmic extends View {
   interrupt(cx) {
     const terminal = this.target();
     const state = this.views[terminal]?.state;
-    if (terminal && (state === "working" || state === "blocked")) cx.spawn(async (cx) => this.send("/stop", cx));
+    // Right after Enter the view may not say working yet: a prompt sent and not yet shown is a turn starting.
+    const starting = terminal && this.pendingFor(terminal, this.views[terminal]).length > 0;
+    if (terminal && (state === "working" || state === "blocked" || starting)) cx.spawn(async (cx) => this.send("/stop", cx));
   }
 
   // The line's functions: the chat's, then the layout's it lacks (a chat started before the kit was updated).
@@ -1877,7 +1900,8 @@ export default class Cosmic extends View {
         } else if (e.key === "escape" && this.typed && this.mode === "chat") {
           // Esc steps back one thing at a time: the rows, then what is typed, then the turn.
           this.setLine("");
-        } else if (e.key === "escape" && (view?.state === "working" || view?.state === "blocked")) {
+        } else if (e.key === "escape" && (view?.state === "working" || view?.state === "blocked" ||
+          (terminal && this.pendingFor(terminal, view).length > 0))) {
           this.interrupt(cx);
         } else if ((e.key === "down" || e.key === "up") && rows.length > 0) {
           this.step(e.key, rows, list);
@@ -2001,9 +2025,10 @@ export default class Cosmic extends View {
     if (later > 0) v = { ...v, state: v.state === "working" ? "idle" : v.state, error: null, note: null };
     // Sent, not yet in the view: the words at once, dim, their rule dashed as a prompt waiting is.
     if (later === 0) {
-      for (const [i, p] of this.pendingFor(terminal, v).entries()) {
-        rows.push([null, div().opacity(0.6).child(this.entry(t, { kind: "you", id: `pending${i}`, waiting: true,
-          parts: [{ kind: "text", text: p.text }] }, terminal)), `p:${i}`]);
+      // Dimmer while hc still types it, a little less once the terminal has it.
+      for (const p of this.pendingFor(terminal, v)) {
+        rows.push([null, div().opacity(p.sent === null ? 0.4 : 0.6).child(this.entry(t, { kind: "you", id: `pending${p.at}`,
+          waiting: true, parts: [{ kind: "text", text: p.text }] }, terminal)), `p:${p.at}`]);
       }
     }
     // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
@@ -2132,7 +2157,12 @@ export default class Cosmic extends View {
     if (!this.ticking) {
       this.ticking = true;
       cx.spawn(async (cx) => {
-        do { await cx.sleep(1000); cx.notify(); } while (!this.closed && this.views[this.target()]?.doing && this.mode === "chat");
+        const showing = () => {
+          const t = this.target();
+          const v = this.views[t];
+          return !this.closed && this.mode === "chat" && v?.doing && v.state === "working" && !this.live(t, v);
+        };
+        do { await cx.sleep(1000); cx.notify(); } while (showing());
         this.ticking = false;
       });
     }
