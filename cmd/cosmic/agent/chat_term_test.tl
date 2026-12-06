@@ -65,6 +65,9 @@ local function test_a_number_answers_the_ask_on_screen()
   assert(count(f, "1 Allow · 2 Always · 3 Deny") >= 1, table.concat(f.written))
   assert(ChatTerm.typed(c, "2") == "/always 1")
   assert(ChatTerm.typed(c, "keep it") == "keep it")
+  -- The answer echoes as its label, typed here as a number or by another view as the call.
+  local echo = c.term.echo
+  assert(echo ~= nil and echo("2") == "Always" and echo("/deny 1") == "Deny" and echo("/deny 9") == "/deny 9")
   ChatTerm.show(c, { terminal = "t7", cwd = "/", state = "working", messages = { PROMPT, CALL } })
   assert(ChatTerm.typed(c, "2") == "2", "with no ask a number is a prompt")
 end

@@ -129,10 +129,15 @@ function ChatTerm.new(term: Term.Chat, kind: Kinds.Kind): ChatTerm.Chat
   own[#own + 1] = { call = "/help", about = "List these functions and the keys" }
   term.functions = own
   term.more = function() ChatTerm.more(c) end
-  -- A number answering an ask echoes as the choice it names.
+  -- A number answering an ask echoes as the choice it names; so does the choice's call, as another view of the
+  -- chat (the herdr mod's buttons) types it.
   term.echo = function(text: string): string
     local n = math.tointeger(tonumber(text:match("^%s*(%d+)%s*$") or ""))
-    return (if n ~= nil then c.labels[n] else nil end) or text
+    local label = if n ~= nil then c.labels[n] else nil end
+    for i, call in ipairs(c.choices) do
+      if label == nil and call == text then label = c.labels[i] end
+    end
+    return label or text
   end
   return c
 end

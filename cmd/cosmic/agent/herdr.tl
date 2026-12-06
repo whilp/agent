@@ -141,6 +141,8 @@ Herdr.KEYS = {
   ["ctrl-shift-w"] = "cosmic.close", ["cmd-w"] = "cosmic.close",
   -- The chat's shell and back: it wins with the shell's terminal holding the keyboard too.
   ["ctrl-`"] = "cosmic.shell",
+  -- The chat's own terminal in place of the chat, and back (the layout's stack; the terminal's bar takes it there).
+  ["cmd-j"] = "cosmic.view", ["ctrl-shift-j"] = "cosmic.view",
 }
 
 --- The terminal title of `text` (OSC 2), which herdr's lists and its phone app show for the terminal: its controls

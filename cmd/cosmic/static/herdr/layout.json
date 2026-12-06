@@ -6,9 +6,16 @@
   "ui_font": "IBM Plex Sans",
   "toast": "cosmic-toast",
   "children": [
-    { "id": "chat", "type": "block", "size": { "weight": 1 },
-      "content": { "mod": "cosmic", "props": { "dir": "@VIEWS@", "perf": "@PERF@", "app": "@APP@",
-        "argv": ["@PROGRAM@", "agent", "new"],
-        "functions": "@FUNCTIONS@", "line_keys": "@LINE_KEYS@" } } }
+    { "id": "main", "type": "stack", "active": "chat", "size": { "weight": 1 },
+      "children": [
+        { "id": "chat", "type": "block", "size": { "weight": 1 },
+          "content": { "mod": "cosmic", "props": { "dir": "@VIEWS@", "perf": "@PERF@", "app": "@APP@",
+            "argv": ["@PROGRAM@", "agent", "new"],
+            "functions": "@FUNCTIONS@", "line_keys": "@LINE_KEYS@" } } },
+        { "id": "term", "type": "column", "children": [
+          { "id": "term-body", "type": "block", "size": { "weight": 1 }, "content": { "agent": "focused" } },
+          { "id": "term-bar", "type": "block", "size": { "px": 28 }, "content": { "mod": "cosmic", "props": { "role": "bar" } } }
+        ] }
+      ] }
   ]
 }

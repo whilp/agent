@@ -50,6 +50,12 @@ const STARTING_MS = 4000;
 // The height of the line under the input box, which a notification's bar stands in for.
 const FOOT_LINE = 18;
 const SANS = "IBM Plex Sans";
+// The layout's stack that shows the chat or its own terminal (layout.json), its two children, and the shared state
+// the bar sets when it goes back to the chat.
+const VIEW_STACK = "main";
+const VIEW_CHAT = "chat";
+const VIEW_TERMINAL = "term";
+const VIEW_BACK = "cosmic.view.back";
 // The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
 // lines that long want a line height near 1.45.
 const MEASURE = 600;
@@ -323,6 +329,9 @@ const summed = (t) => ({ n: t.n, avg_ms: t.n ? +(t.ms / t.n).toFixed(2) : 0, mos
 export default class Cosmic extends View {
   init(_props, cx) {
     const p = props() ?? {};
+    // The terminal's bar (props.role "bar", under the chat's own terminal in the layout's stack): it draws one line
+    // and takes the layout's commands while the terminal shows, as the chat's copy is hidden then.
+    if (p.role === "bar") return this.initBar(cx);
     // The layout's props are all the mod knows of cosmic (doc/guides/herdr-contract.md): `cosmic agent herdr`
     // writes them. Without them there is nothing to read, and the line says how to get them.
     this.dir = typeof p.dir === "string" ? p.dir : null;
@@ -495,6 +504,8 @@ export default class Cosmic extends View {
         if (c === "back" || c === "forward") { this.travel(c === "back" ? -1 : 1, cx); continue; }
         // ctrl-`: the chat's shell, and back.
         if (c === "shell") { this.toggleShell(cx); continue; }
+        // cmd-j: the chat's own terminal in place of the chat (the layout's stack), and back (the bar's copy).
+        if (c === "view") { this.toTerminal(); continue; }
         // cmd-shift-i: the empty chat's intro once more, to look at it.
         if (c === "intro") { this.replays += 1; this.replaying = true; cx.notify(); continue; }
         // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
@@ -1161,6 +1172,52 @@ export default class Cosmic extends View {
     const v = this.views[address];
     const last = status === "working" ? Date.now() : v?.done ? v.done * 1000 : null;
     return last !== null && last > (this.seen[address] ?? 0) + 1000;
+  }
+
+  // The chat's own terminal in place of the chat: the layout's stack shows its other child, herdr's agent block,
+  // which shows the agent herdr focuses, the chat on screen. herdr counts that terminal seen and focused itself.
+  toTerminal() {
+    const terminal = this.target();
+    if (!terminal || this.mode !== "chat") return;
+    try {
+      run("agent.focus", { terminal });
+      run("layout.select", { stack: VIEW_STACK, child: VIEW_TERMINAL });
+    } catch (e) { this.note = `cosmic could not show the terminal: ${e.message ?? e}`; }
+  }
+
+  initBar(cx) {
+    this.bar = true;
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "view" || c === "shell") this.toChat();
+        cx.notify();
+      }
+    });
+    cx.timer.every(1000, (cx) => cx.notify());
+  }
+
+  // Back to the chat: the stack's chat child, and the chat's line takes the keys (it watches VIEW_BACK).
+  toChat() {
+    try {
+      run("layout.select", { stack: VIEW_STACK, child: VIEW_CHAT });
+      setShared(VIEW_BACK, Date.now());
+    } catch (e) { console.log(`cosmic bar: ${e}`); }
+  }
+
+  // One line under the terminal, as the chat has under its box: where it is, and the way back.
+  drawBar(_cx) {
+    const t = theme();
+    const f = hostFocused();
+    const a = f?.agent ? hostAgents().find((x) => x.address === f.agent) : null;
+    const where = [a?.space_name, a?.title].filter((x) => !!x);
+    return h_flex().id("bar").size_full().px(12).gap(6).items_center().justify_between().bg(t.canvas).font_family(SANS)
+      .text_size(12).text_color(t.dim)
+      .child(h_flex().gap(6).min_w(0).truncate().children(slashed(["cosmic", ...where].map((w, i, all) =>
+        i === all.length - 1 ? div().text_color(t.foreground).child(w) : div().child(w)))))
+      .child(div().id("to-chat").flex_none().cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => { this.toChat(); cx.notify(); }).child("Chat  ⌘J"));
   }
 
   // herdr focuses the terminal of a chat it shows (agent.focus, tab.new, space.select); the keys come back to the
@@ -2211,6 +2268,7 @@ export default class Cosmic extends View {
   }
 
   render(cx) {
+    if (this.bar) return this.drawBar(cx);
     frame = {};
     // The images the draw asked for go after it ([`asset`]).
     try { return this.drawn(cx); } finally { frame = null; this.fetchAssets(cx); }
@@ -2218,6 +2276,9 @@ export default class Cosmic extends View {
 
   drawn(cx) {
     const started = now();
+    // Back from the chat's terminal (the bar): the line takes the keys again.
+    const back = shared(VIEW_BACK);
+    if (back && back !== this.backAt) { this.backAt = back; this.refocus(cx); }
     const t = theme();
     const terminal = this.target();
     this.remember(terminal);
