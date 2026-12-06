@@ -121,7 +121,9 @@ The line takes prompts, cosmic's functions and herdr's commands:
   `cosmic agent login` does), `/theme` and `/zoom` (the look) and
   `/settings` (herdr's Settings window), and `/help`: a new chat that
   has read this guide and answers your questions (`/help how do I resume
-  a chat?`), or shows you around when you ask nothing. `/new` and
+  a chat?`), or shows you around when you ask nothing. Its role
+  (`--role herdr-help`) is herdr's, so a chat outside herdr refuses it.
+  `/new` and
   `/help` keep the model and effort of the chat on screen. `/new` on an
   empty chat gives it the prompt, and an empty chat you leave closes, so
   `/go` lists only chats that began. Enter on a function that takes no
@@ -427,7 +429,8 @@ cosmic agent chat ──OSC 7501──▶ herdr-core: working, idle, error
 mod ──watches, reads──▶ those files, draws them
 mod ──hc send──▶ the chat's terminal (the line's prompts, files as [attach /path] lines)
 
-held chat (Linux sandbox) ──lines──▶ <data>/agent/herdr-reports/<terminal>.{lines,calls}
+held chat (Linux sandbox) ──lines──▶ <data>/agent/herdr-reports/<terminal>.lines (reports)
+                          ──lines──▶ <data>/agent/chat-calls/<terminal>.calls (terminal calls)
 outer process ──reads──▶ them: signs the OSC reports, runs hc for the calls
 ```
 
@@ -491,7 +494,7 @@ runs reach herdr with.
   so a chat gets it only where its runs may run anything already.
 
 A held chat cannot reach herdr-core from its sandbox. Its calls go as
-lines to `<data>/agent/herdr-reports/<terminal>.calls`, and the process
+lines to `<data>/agent/chat-calls/<terminal>.calls`, and the process
 outside the sandbox runs `hc` and writes each answer beside it. That
 process makes the calls file only where it answers it (an interactive
 `cosmic agent chat`), so a held chat without one, such as `ask`, has no

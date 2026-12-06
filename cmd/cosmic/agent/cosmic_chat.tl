@@ -6,6 +6,7 @@
 local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local ChatView = require("cmd.cosmic.agent.chat_view")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Clock = require("cosmic.clock")
 local Defaults = require("cmd.cosmic.agent.defaults")
 local Flags = require("cosmic.flags")
@@ -63,8 +64,12 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
     return REFUSED
   end
   local events = Show.text(r.io.out, r.io.err)
-  -- The frontend the chat writes for, if any reads it ([`Fronts.open`]).
-  local here = Fronts.open(r)
+  -- The frontend the chat writes for, if any reads it ([`Fronts.open`]); one that asked and cannot be served refuses.
+  local here, front_why = Fronts.open(r)
+  if front_why ~= "" then
+    r.complain("chat: " .. front_why)
+    return REFUSED
+  end
   return Session.with_session(r, "chat", got, function(s: Agent.Session): integer
     local later: mut {string} = {}
     if first ~= nil then later[1] = first end
@@ -233,7 +238,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = messages, ats = shown_ats, context = context, target = target, program = Base.tool_program(),
-        title = chat_name, summary = summary, kind = ChatView.COSMIC,
+        title = chat_name, summary = summary, kind = Kinds.COSMIC,
         note = told or (if halted then ChatView.STOPPED elseif stop_asked and state == "working" then ChatView.STOPPING else nil end) },
         now)
     end
@@ -471,9 +476,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
     end
   end, nil, { briefs = if here ~= nil then here.briefs else nil end,
     terminals = function(model: string?, full: boolean): Session.Terminals?
-      local given = Fronts.terminals(r, model, full)
-      if given == nil then return nil end
-      return { serve = given.serve, brief = given.brief }
+      return Fronts.terminals(r, model, full)
     end })
 end
 

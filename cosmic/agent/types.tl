@@ -127,7 +127,7 @@ local record Types
     accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
     --- What serves a snippet's terminal.* calls ([`cosmic.agent.host.terminals`] and the rest: the terminals around a chat
     --- whose frontend gives them), as [`Tools.Context`] `terminals`; nil for none.
-    terminals?: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
+    terminals?: Tools.Terminals
     --- The build of cosmic, kept with each request.
     build?: string
     --- The conversation so far, each message as the API takes it; none by default.
@@ -369,7 +369,7 @@ local record Types
     --- What serves a snippet's budget and provider.get, as [`Types.Options`] `accounts`; nil for none.
     mut accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
     --- What serves a snippet's terminal.* calls, as [`Types.Options`] `terminals`; nil for none.
-    mut terminals?: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
+    mut terminals?: Tools.Terminals
     --- The build of cosmic, kept with each request.
     mut build?: string
     --- Hears each [`Types.Event`]; nil for none. An error it raises does not

@@ -1392,6 +1392,7 @@ run still going:
 
 ```teal continue
 local ChatView = require("cmd.cosmic.agent.chat_view")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local copy = "/home/me/.local/share/cosmic/agent/herdr-files/1-1/shot.png"
 local function use(id: string, name: string, input: {string: Json.Value}): Json.Value
   return { type = "tool_use", id = id, name = name, input = input }
@@ -1471,13 +1472,13 @@ print("chat views")
 A bridge's view, with a permission and then a question waiting:
 
 ```teal continue
-local ask = assert(ChatView.BRIDGE.ask)
+local ask = assert(Kinds.BRIDGE.ask)
 local bash = ask("Bash", { command = "echo hi > f.txt", description = "Write f.txt" }, 1, true, 2)
 local question = ask("AskUserQuestion", { questions = { { question = "Which?",
   options = { { label = "Red" }, { label = "Blue" } } } } }, 2, false, 1)
 for _, one in ipairs({ bash, question }) do
   holds("view", ChatView.view({ terminal = "t4", cwd = "/src", state = "working", messages = messages,
-    ask = one, kind = ChatView.BRIDGE, program = "/usr/bin/cosmic", model = "claude-opus-5-5" }, 1), "a bridge")
+    ask = one, kind = Kinds.BRIDGE, program = "/usr/bin/cosmic", model = "claude-opus-5-5" }, 1), "a bridge")
 end
 print("bridge views")
 ```

@@ -1,9 +1,9 @@
---- What sets each kind of agent apart in its herdr views, one record a kind: cosmic's own chat ([`Kinds.COSMIC`]) and
+--- What sets each kind of agent apart in its chat views, one record a kind: cosmic's own chat ([`Kinds.COSMIC`]) and
 --- Claude Code in bridge mode ([`Kinds.BRIDGE`]). A kind says who answers, how a call of each of its tools shows, how
 --- it asks the person and what the line offers to answer. The rest of a view is the same for every kind
 --- ([`cmd.cosmic.agent.chat_view`]), and the mod knows no kind at all. A kind also says what starts it: its command,
---- its help, the line's function and herdr's + menu entry that start one, and which models it takes. Every list of
---- kinds (`cosmic agent new --kind`, /default, the help, herdr's menu) is read from [`Kinds.ALL`], so another agent is
+--- its help, the line's function that starts one, and which models it takes. Every list of kinds (`cosmic agent new
+--- --kind`, /default, the help, the line's functions) is read from [`Kinds.ALL`], so another agent is
 --- one more record here, the process that writes its view, and the line in cmd/cosmic/agent/init.tl that names that
 --- process's function (doc/guides/chat-backends.md).
 ---
@@ -19,7 +19,7 @@ local type Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
 
 local record Kinds
-  --- One of the line's functions a kind adds: what to type, what the mod does (doc/guides/herdr-contract.md), what
+  --- One of the line's functions a kind adds: what to type, what a frontend does (doc/guides/chat-protocol.md), what
   --- it does for a person, and whether words follow ("must", "may", nil).
   record Answer
     call: string
@@ -37,14 +37,12 @@ local record Kinds
     command: string
     --- What starts a new chat of this kind, after the program: `agent chat --new`.
     start: {string}
-    --- The command's help and options; nil where cmd/cosmic/help/agent.tl writes it (cosmic's chat shares its
-    --- options with ask).
+    --- The command's help and options, which the command line needs to take the command at all; nil only for
+    --- cosmic's chat, which cmd/cosmic/help/agent.tl writes (it shares its options with ask).
     help?: Flags.Command
     --- The line's function that starts a chat of this kind, the rest of the line its first prompt (/claude); nil for
     --- none beyond /new.
     starts?: Answer
-    --- The key of herdr's + menu entry that starts a chat of this kind (programs.json).
-    entry?: string
     --- Whether it takes an OpenRouter model (vendor/name): a default such model leaves out --model where it does not.
     routed_models: boolean
     --- How a call of its tool `name` with `input` shows.
@@ -189,14 +187,14 @@ local function claude_once(program: string, system: string): {string}
 end
 
 Kinds.COSMIC = {
-  name = "cosmic", agent = "cosmic", command = "chat", start = { "agent", "chat", "--new" }, entry = "cosmic",
+  name = "cosmic", agent = "cosmic", command = "chat", start = { "agent", "chat", "--new" },
   routed_models = true, call = cosmic_call, answers = {},
 }
 Kinds.BRIDGE = {
-  name = "bridge", agent = "Claude Code", command = "bridge", start = { "agent", "bridge" }, entry = "claude",
+  name = "bridge", agent = "Claude Code", command = "bridge", start = { "agent", "bridge" },
   routed_models = false,
   help = {
-    about = "bridge mode: Claude Code, run by cosmic and drawn by its herdr mod; words given are the first prompt",
+    about = "bridge mode: Claude Code, run by cosmic and drawn by a frontend (herdr's cosmic mod); words given are the first prompt",
     usage = "[options] [prompt...]",
     spec = { ["--resume"] = { value = "id", about = "go on with this Claude Code session" },
       ["--model"] = { value = "model", about = "the model Claude Code uses (an alias such as sonnet, or a full name)" },

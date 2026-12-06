@@ -64,11 +64,11 @@ local record Holding
   unheld: boolean
 end
 
---- The session's own policy ([`Policy.session`]) for `got` in `here`. It
+--- The session's own policy ([`Policy.session`]) for `got` in `here`, for its `command` (chat, ask, ...). It
 --- runs unheld under --sandbox off, with an MCP server whose config runs
 --- it unsandboxed, and where the run itself refuses its options (which it
 --- then says why); it is refused where a part of the policy cannot be had.
-local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
+local function session_policy(r: Run, got: Flags.Parsed, here: string, command: string?): Holding
   local tools, _ = policy_of(r, got, here)
   if tools == nil then return { why = "", unheld = true } end
   local servers, _ = mcp_servers(r, got)
@@ -110,9 +110,12 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string): Holding
     keeps[#keeps + 1] = dir
   end
   -- A frontend other than herdr names the folder it reads the chat's files from (cmd.cosmic.agent.fronts): the held
-  -- chat writes them there.
+  -- chat writes them there. Only a chat it names, where herdr does not read it, as Fronts.open picks.
   local chat_dir = r.io.env("COSMIC_CHAT_DIR")
-  if chat_dir ~= nil and chat_dir:sub(1, 1) == "/" then
+  local chat_name = r.io.env("COSMIC_CHAT_NAME")
+  local in_herdr = (r.io.env("HC_TERMINAL_ID") or "") ~= ""
+  if command == "chat" and not in_herdr and chat_dir ~= nil and chat_dir:sub(1, 1) == "/" and chat_name ~= nil and
+      chat_name ~= "" then
     local made, made_why = Fs.mkdirs(chat_dir, 0x1c0)
     if not made then return { why = chat_dir .. ": " .. tostring(made_why), unheld = false } end
     keeps[#keeps + 1] = chat_dir
@@ -336,7 +339,7 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local terminal = r.io.env("HC_TERMINAL_ID")
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   if terminal ~= nil and terminal ~= "" and data ~= nil then herdr_reset(data, terminal) end
-  local holding = session_policy(r, got, here)
+  local holding = session_policy(r, got, here, argv[2])
   local held_to = holding.policy
   if held_to == nil then
     if holding.unheld then

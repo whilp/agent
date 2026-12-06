@@ -133,6 +133,17 @@ local type Run = Base.Run
 local REFUSED = Base.REFUSED
 local complainer = Base.complainer
 local subcommands = Verb.subcommands or {}
+
+-- The commands, as an error or the verb list names them: "ask, bridge, ... or worker" (each kind's own among them),
+-- leaving out bridge's old name.
+local function commands(): string
+  local names: mut {string} = {}
+  for name, _ in pairs(subcommands) do
+    if name ~= "claude" then names[#names + 1] = name end
+  end
+  table.sort(names)
+  return table.concat(names, ", ", 1, #names - 1) .. " or " .. (names[#names] or "")
+end
 local standard = Base.standard
 local ask = Session.ask
 local chat = CosmicChat.run
@@ -475,7 +486,7 @@ function Cli.run(argv: {string}, io?: Cli.Io): integer
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, bridge, chat, default, herdr, login, new, resume, rpc, serve, sessions, show, prompt, policy or worker" else
+    complain((if sub == nil then "name " .. commands() else
       "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
     return REFUSED
   end
@@ -530,7 +541,7 @@ Cli.spec = {
   tests = { "cmd.cosmic.agent_test", "build.agent_held_test", "cmd.cosmic.agent.web.serve_test" },
   run = function(argv: {string}): integer return Cli.run(argv) end,
   bare = true,
-  takes = "ask, bridge, chat, default, herdr, login, new, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
+  takes = commands() .. ", and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }

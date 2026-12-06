@@ -10,6 +10,7 @@ local ChatFiles = require("cmd.cosmic.agent.chat_files")
 local Front = require("cmd.cosmic.agent.front")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local ChatView = require("cmd.cosmic.agent.chat_view")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 
@@ -18,8 +19,8 @@ local Json = require("cosmic.json")
 local function entries_of(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
                           settled?: boolean, pictures?: Attach.Pictures): {Json.Value}, boolean
   return Entries.entries(messages, ats, asked, dropped, settled, pictures, function(name: string, input: {string: Json.Value}): Entries.Call
-    if name:match("^%u") ~= nil then return ChatView.BRIDGE.call(name, input) end
-    return ChatView.COSMIC.call(name, input)
+    if name:match("^%u") ~= nil then return Kinds.BRIDGE.call(name, input) end
+    return Kinds.COSMIC.call(name, input)
   end)
 end
 
@@ -536,7 +537,7 @@ local function test_a_run_line_says_what_it_does_and_why_it_failed()
       "read: nope.txt: No such file or directory")
   -- A run's title: the model's description, else what it runs or reads, else the line that says what it does.
   local function titled(input: {string: Json.Value}): string
-    return ChatView.COSMIC.call("run", input).summary
+    return Kinds.COSMIC.call("run", input).summary
   end
   assert(titled({ description = "Run the tests", code = "print(1)" }) == "Run the tests")
   assert(titled({ code = 'local r = Child.run({ argv = { "lua", "x.lua" } })' }) == "run lua")
@@ -601,7 +602,7 @@ local function test_a_chat_that_renames_itself_takes_rename_as_its_line()
   end
   assert(rename_of(ChatView.functions("cosmic"))["call"] == nil, "before any chat, /rename is the frontend's")
   assert(rename_of(HerdrView.functions("cosmic"))["act"] == "rename", "the mod names the tab alone")
-  local own = rename_of(ChatView.functions("cosmic", ChatView.COSMIC))
+  local own = rename_of(ChatView.functions("cosmic", Kinds.COSMIC))
   assert(own["act"] == "send" and tostring(own["about"]):find("chat", 1, true) ~= nil)
 end
 
@@ -622,7 +623,7 @@ local function test_a_new_chat_is_like_the_chat_on_screen()
     return table.concat(out, " ")
   end
   local bridge = ChatView.view({ terminal = "t4", cwd = "/", state = "idle", messages = {}, program = "/c",
-    model = "claude-opus-5-5", effort = "high", kind = ChatView.BRIDGE }, 1)
+    model = "claude-opus-5-5", effort = "high", kind = Kinds.BRIDGE }, 1)
   assert(Json.decode_object(bridge)!["empty"] == true and Json.decode_object(bridge)!["agent"] == "Claude Code")
   assert(words(fn(bridge, "/new")["argv"]!) == "/c agent new --kind bridge --model claude-opus-5-5 --effort high")
   assert(fn(bridge, "/new")["reuse"] == true and fn(bridge, "/claude")["reuse"] == true)

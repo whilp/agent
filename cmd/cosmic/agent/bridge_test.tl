@@ -92,7 +92,7 @@ local function test_a_prompt_sent_during_a_turn_steers_it()
   local _ = Bridge.typed(s, "also say banana", 3)
   -- Until Claude Code takes it, the view shows it last, waiting.
   local shown, shown_ats = Bridge.shown(s)
-  local e = Entries.entries(shown, shown_ats, nil, nil, nil, nil, ChatView.BRIDGE.call)
+  local e = Entries.entries(shown, shown_ats, nil, nil, nil, nil, Kinds.BRIDGE.call)
   local last = Json.object_of(e[#e]) or {}
   assert(last["kind"] == "you" and last["waiting"] == true and last["steered"] == nil)
   -- Claude Code takes it beside the tool result, within the turn: it follows the result, and the turn's one result
@@ -102,7 +102,7 @@ local function test_a_prompt_sent_during_a_turn_steers_it()
   replay(s, "also say banana")
   assert(#s.waiting == 0 and #s.messages == 4 and s.ats[4] == 3)
   assert((Json.object_of(s.messages[4]) or {})["content"] == "also say banana")
-  local after = Entries.entries(s.messages, s.ats, nil, nil, nil, nil, ChatView.BRIDGE.call)
+  local after = Entries.entries(s.messages, s.ats, nil, nil, nil, nil, Kinds.BRIDGE.call)
   local steered = Json.object_of(after[#after]) or {}
   assert(steered["kind"] == "you" and steered["steered"] == true and steered["waiting"] == nil)
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false }))
@@ -310,7 +310,7 @@ local function test_a_long_chat_holds_only_the_newest_messages()
   assert(s.dropped == keep + 1 and s.title == "fix the build" and s.asked["toolu_old"] == nil)
   assert(s.ats[#s.ats] == 2 * keep + 1)
   -- The view's ids still count from the chat's first message.
-  local e = Entries.entries(s.messages, s.ats, s.asked, s.dropped, nil, nil, ChatView.BRIDGE.call)
+  local e = Entries.entries(s.messages, s.ats, s.asked, s.dropped, nil, nil, Kinds.BRIDGE.call)
   assert((Json.object_of(e[#e]) or {})["id"] == tostring(2 * keep + 1))
 end
 

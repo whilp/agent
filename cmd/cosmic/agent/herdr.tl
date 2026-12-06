@@ -24,6 +24,7 @@ local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
+local type Tools = require("cosmic.agent.tools")
 
 local record Herdr
   --- A status word of OSC 7501: a front's state ([`Front.State`]). herdr-app shows idle after a turn as done until the
@@ -68,10 +69,6 @@ local record Herdr
     path: string
     text: string
   end
-
-  --- What serves a chat's herdr calls (cosmic.agent.tools' `terminals`): the answer to call `name` with `args`, or
-  --- nil and why; a wait ends where `stopped` says the person stopped the turn.
-  type Serve = function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
 
   --- What answers a chat's herdr calls where hc reaches herdr-core ([`Herdr.serving`]).
   record Serving
@@ -229,8 +226,6 @@ function Herdr.reports_path(data: string, terminal: string): string
   return data .. "/agent/herdr-reports/" .. ChatView.base_name(terminal) .. ".lines"
 end
 
---- `hc` with `args`, run here (outside a sandbox, where it reaches herdr-core): what it printed (stdout, then
---- stderr), and its exit code.
 --- What `hc` with `args` writes to standard output, whole (bytes: `hc exec` passes a program's output through),
 --- within `limit` seconds; nil and why where it fails.
 function Herdr.hc_out(args: {string}, limit: integer): string?, string
@@ -246,6 +241,8 @@ function Herdr.hc_out(args: {string}, limit: integer): string?, string
   return result.stdout or "", ""
 end
 
+--- `hc` with `args`, run here (outside a sandbox, where it reaches herdr-core): what it printed (stdout, then
+--- stderr), and its exit code.
 function Herdr.hc(args: {string}): (string, integer)
   local found, why = Proc.find("hc")
   if found == nil then return "no hc on PATH: " .. tostring(why), 127 end
@@ -255,7 +252,6 @@ function Herdr.hc(args: {string}): (string, integer)
   return (result.stdout or "") .. (result.stderr or ""), result.code or 1
 end
 
---- The longest a held chat waits for one answer.
 --- How often a held chat looks for an answer, and a wait for a status.
 local WAIT_LOOK_NS <const> = 500 * 1000000
 
@@ -370,7 +366,7 @@ end
 --- working (its status, or "finished" where it ended), or `seconds` (60, at most 600) run out or `stopped` says the
 --- person stopped the turn ("working").
 function Herdr.waiting(ask: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure),
-                       sleep: function(ns: integer), clock: function(): integer): Herdr.Serve
+                       sleep: function(ns: integer), clock: function(): integer): Tools.Terminals
   return function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
     if name ~= "terminal.wait" then return ask(name, args) end
     local given = args["seconds"]
@@ -398,7 +394,7 @@ end
 local function nap(ns: integer) local _, _ = sys.nanosleep(ns) end
 
 --- What serves the herdr calls of a chat that is not held (macOS, --sandbox off): [`Herdr.serving`] in this process.
-function Herdr.unheld(o: Herdr.Serving): Herdr.Serve
+function Herdr.unheld(o: Herdr.Serving): Tools.Terminals
   local serve = Herdr.serving(o)
   return Herdr.waiting(function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
     local got, why = serve(name, args)
@@ -429,13 +425,6 @@ function Herdr.terminals_brief(terminal: string, hc: boolean): string
   return text
 end
 
---- Installs `files` (paths under `home`) as cosmic's own: a file is written where it is not there, or where it holds
---- what an earlier install wrote (its digest is in `<home>/mods/cosmic/.installed`); a file the person changed is
---- left. `read` and `write` reach the files; `entries` are the + menu's entries by key ([`Herdr.programs`]), each
---- added to programs.json where it has none. Returns the paths written and left. The stamp keeps the kit's
---- version ([`Herdr.KIT_VERSION`]): where `newer_only` (a chat's own install at its start), a kit an older cosmic
---- carries leaves a newer one alone, so two cosmics on one machine (one on PATH, one being built) do not undo
---- each other.
 --- The one line a chat in a herdr terminal says at its start, after its install, for a person who sees the terminal
 --- (in the cosmic layout nobody does): from the kit's stamp in herdr-app's home (`<home>/mods/cosmic/.installed`), nil
 --- where there is no home or no kit, how to add the kit, how to update an older one, else how to see the full view.
@@ -452,6 +441,13 @@ function Herdr.hint(stamp?: string): string
   return "Switch to the Cosmic layout (palette) for the full view."
 end
 
+--- Installs `files` (paths under `home`) as cosmic's own: a file is written where it is not there, or where it holds
+--- what an earlier install wrote (its digest is in `<home>/mods/cosmic/.installed`); a file the person changed is
+--- left. `read` and `write` reach the files; `entries` are the + menu's entries by key ([`Herdr.programs`]), each
+--- added to programs.json where it has none. Returns the paths written and left. The stamp keeps the kit's
+--- version ([`Herdr.KIT_VERSION`]): where `newer_only` (a chat's own install at its start), a kit an older cosmic
+--- carries leaves a newer one alone, so two cosmics on one machine (one on PATH, one being built) do not undo
+--- each other.
 function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {string: Json.Value}},
                        read: function(path: string): string?, write: function(path: string, data: string): boolean,
                        newer_only?: boolean): Herdr.Installed
@@ -597,18 +593,11 @@ function Herdr.entry(program: string): {string: Json.Value}
     run = started(program, Kinds.COSMIC) }
 end
 
---- The + menu's entries cosmic adds to programs.json, by key: each kind's `entry` starts a chat of that kind, so the
---- mod draws it. Cosmic's is its own ([`Herdr.entry`]); another kind's runs herdr's entry of that key (claude, herdr's
---- own Claude Code entry) through cosmic.
+--- The + menu's entries cosmic adds to programs.json, by key, each starting a chat of a kind so the mod draws it:
+--- Cosmic, cosmic's own ([`Herdr.entry`]), and herdr's own Claude Code entry (key "claude"), which keeps herdr's name
+--- and icon and runs bridge mode. Another kind gets an entry here with its own name and icon, where herdr has none.
 function Herdr.programs(program: string): {string: {string: Json.Value}}
-  local out: mut {string: {string: Json.Value}} = {}
-  for _, k in ipairs(Kinds.ALL) do
-    local key = k.entry
-    if key ~= nil then
-      out[key] = if k == Kinds.COSMIC then Herdr.entry(program) else { run = started(program, k) } end
-    end
-  end
-  return out
+  return { cosmic = Herdr.entry(program), claude = { run = started(program, Kinds.BRIDGE) } }
 end
 
 return Herdr

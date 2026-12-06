@@ -14,16 +14,11 @@ local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local HostCalls = require("cmd.cosmic.agent.host_calls")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
+local type Session = require("cmd.cosmic.agent.session")
 
 local type Run = Base.Run
 
 local record Fronts
-  --- The terminals a frontend gives a chat ([`Fronts.terminals`]): what serves its calls, and how the prompt tells the
-  --- model of them ([`Prompt.Options`] `terminals`).
-  record Terminals
-    serve: HostCalls.Serve
-    brief: string
-  end
 end
 
 local function write(path: string, text: string): boolean
@@ -72,20 +67,28 @@ local function herdr(r: Run, terminal: string, again?: {string}): ChatFiles.Chat
     end })
 end
 
---- The chat's files and front, or nil where no frontend reads them. `again` is the command line a frontend that
---- starts chats again (herdr) starts, where it is not `chat --session <id>` (the bridge's).
-function Fronts.open(r: Run, again?: {string}): ChatFiles.Chat?
+--- The chat's files and front, or nil where no frontend reads them, with why where one asked and cannot be served
+--- (COSMIC_CHAT_DIR relative, or set without COSMIC_CHAT_NAME): "" where none asked. `again` is the whole command line,
+--- program first, that a frontend which starts chats again (herdr) runs to start this one again; nil for cosmic's
+--- chat, which it starts again as `chat --session <id>`.
+function Fronts.open(r: Run, again?: {string}): (ChatFiles.Chat?, string)
   local terminal = r.io.env("HC_TERMINAL_ID")
-  if terminal ~= nil and terminal ~= "" then return herdr(r, terminal, again) end
+  if terminal ~= nil and terminal ~= "" then return herdr(r, terminal, again), "" end
   -- Any other frontend: it names the folder it reads and the chat's name, and hears nothing else.
   local dir, name = r.io.env("COSMIC_CHAT_DIR"), r.io.env("COSMIC_CHAT_NAME")
+  if dir == nil or dir == "" then return nil, "" end
   -- An absolute folder: a held chat's sandbox keeps it writable by that path (cmd.cosmic.agent.held).
-  if dir == nil or dir:sub(1, 1) ~= "/" or name == nil or name == "" then return nil end
-  local made, _ = Fs.mkdirs(dir, 0x1c0)
-  if made == nil then return nil end
+  if dir:sub(1, 1) ~= "/" then
+    return nil, "COSMIC_CHAT_DIR must be an absolute folder, not " .. dir
+  end
+  if name == nil or name == "" then
+    return nil, "COSMIC_CHAT_DIR is set but COSMIC_CHAT_NAME is not"
+  end
+  local made, why = Fs.mkdirs(dir, 0x1c0)
+  if made == nil then return nil, dir .. ": " .. tostring(why) end
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   return ChatFiles.open({ name = name, front = Front.none(), dir = dir, clock = Clock.monotonic_ns,
-    pictures = pictures_of(data), write = write })
+    pictures = pictures_of(data), write = write }), ""
 end
 
 --- The terminals around the chat, where its frontend gives them (herdr: HC_TERMINAL_ID), with the model `model` a
@@ -93,7 +96,7 @@ end
 --- outside the sandbox ([`HostCalls.asking`]), which makes the calls file only where it answers it
 --- (cmd.cosmic.agent.held). `full`: whether the chat may run any of the frontend's commands, as its runs may run
 --- anything.
-function Fronts.terminals(r: Run, model: string?, full: boolean): Fronts.Terminals?
+function Fronts.terminals(r: Run, model: string?, full: boolean): Session.Terminals?
   local terminal = r.io.env("HC_TERMINAL_ID")
   if terminal == nil or terminal == "" then return nil end
   local brief = Herdr.terminals_brief(terminal, full)

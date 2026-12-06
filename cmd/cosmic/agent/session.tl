@@ -1,4 +1,4 @@
---- The session a run of `cosmic agent` holds: opening or starting it, its turns, and ask, chat and resume.
+--- The session a run of `cosmic agent` holds: opening or starting it, its turns, and ask and resume (a chat's host, cmd.cosmic.agent.cosmic_chat, runs its turns here).
 
 local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
@@ -8,7 +8,6 @@ local Base = require("cmd.cosmic.agent.base")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
-local Failure = require("cosmic.failure")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
 local Meta = require("cmd.cosmic.agent.meta")
@@ -22,6 +21,7 @@ local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Tutorial = require("cosmic.agent.tutorial")
+local type Tools = require("cosmic.agent.tools")
 local Verb = require("cmd.cosmic.help.agent")
 local Worker = require("cosmic.agent.worker")
 
@@ -32,7 +32,7 @@ local record Session
 
   --- The terminals a session's host gives it: what serves its terminal calls, and how the prompt tells of them.
   record Terminals
-    serve: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
+    serve: Tools.Terminals
     brief: string
   end
 

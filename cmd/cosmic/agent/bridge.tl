@@ -789,6 +789,19 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     id = made
   end
   local session: string = id
+  -- The frontend first: with none, nothing would draw the chat, so it reads and writes nothing.
+  local program = Base.tool_program()
+  -- The effort named goes with the chat when herdr starts it again; the model comes back from the transcript.
+  local named_effort = got.values["--effort"]
+  local view, front_why = Fronts.open(r, if named_effort ~= nil
+    then { program, "agent", "bridge", "--resume", session, "--effort", named_effort }
+    else { program, "agent", "bridge", "--resume", session } end)
+  if view == nil then
+    r.complain("bridge: " .. (if front_why ~= "" then front_why else
+      "no frontend reads this chat (a herdr terminal, or COSMIC_CHAT_DIR and COSMIC_CHAT_NAME); in a plain terminal run claude" end))
+    return REFUSED
+  end
+  local here_view: ChatFiles.Chat = view
   local here = cwd(r)
   local s = Bridge.new(session)
   s.login = function(line: string): string
@@ -830,19 +843,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       local _, _ = Fs.write(path, title .. "\n", 0x180)
     end
   end
-  local program = Base.tool_program()
-  -- The effort named goes with the chat when herdr starts it again; the model comes back from the transcript.
-  local named_effort = got.values["--effort"]
-  local view = Fronts.open(r, if named_effort ~= nil
-    then { program, "agent", "bridge", "--resume", session, "--effort", named_effort }
-    else { program, "agent", "bridge", "--resume", session } end)
   local effort = named_effort or Bridge.effort(r.io.env)
-  if view == nil then
-    r.complain("bridge: no frontend reads this chat (a herdr terminal, or COSMIC_CHAT_DIR and COSMIC_CHAT_NAME); " ..
-        "in a plain terminal run claude")
-    return REFUSED
-  end
-  local here_view: ChatFiles.Chat = view
   local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
   local function show(now: boolean)
     local messages, ats = Bridge.shown(s)
@@ -851,7 +852,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, summary = s.summary, context = s.context, target = target,
       ask = Bridge.ask_view(s),
-      program = program, kind = ChatView.BRIDGE }, now)
+      program = program, kind = Kinds.BRIDGE }, now)
   end
   local reported = ""
   local function status()

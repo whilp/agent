@@ -58,7 +58,7 @@ local record ChatView
     ask?: Json.Value
     --- The tool, the first word of the command lines the line's functions start; "cosmic" where nil.
     program?: string
-    --- The kind of agent that answers ([`ChatView.COSMIC`] where nil).
+    --- The kind of agent that answers ([`Kinds.ALL`]; cosmic's own where nil).
     kind?: ChatView.Kind
   end
 
@@ -99,9 +99,6 @@ local record ChatView
 
   --- One kind of agent: who answers, how its tool calls show, how it asks ([`cmd.cosmic.agent.chat_kinds`]).
   type Kind = Kinds.Kind
-  --- Cosmic's own chat, and Claude Code in bridge mode.
-  COSMIC: Kind
-  BRIDGE: Kind
   --- The chat's own functions, in the order a frontend lists them; a frontend adds its own after them.
   FUNCTIONS: {ChatView.Function}
   --- The model as people say it.
@@ -123,13 +120,12 @@ end
 
 ChatView.FUNCTIONS = {
   { call = "/new", act = "new", about = "Start a chat; the rest of the line is its first prompt", word = "may" },
-  { call = "/stop", act = "stop", about = "Stop the turn (Esc does too)" },
+  { call = "/stop", act = "stop", about = "Stop the turn" },
   { call = "/exit", act = "send", about = "End this chat" },
   { call = "/login", act = "send", about = "Keep an API key for every chat: /login anthropic <key> (or openrouter, anthropic-admin, github)", word = "must" },
-  { call = "/default", act = "send", about = "What new chats start with (cmd-n): /default bridge opus high, or clear", word = "may" },
+  { call = "/default", act = "send", about = "What new chats start with: /default " .. table.concat(Kinds.names(), "|") ..
+      ", a model, an effort, or clear", word = "may" },
 }
-ChatView.COSMIC = Kinds.COSMIC
-ChatView.BRIDGE = Kinds.BRIDGE
 ChatView.MOST_BYTES = 900 * 1000
 ChatView.PAGE_BYTES = 128 * 1000
 ChatView.UNNAMED = "New chat"
@@ -167,6 +163,7 @@ function ChatView.model_name(model: string): string
   return name
 end
 
+--- A chat's name as its files are named: what a file name must not hold (outside `[A-Za-z0-9_-]`) made `_`.
 function ChatView.base_name(terminal: string): string
   local name = terminal:gsub("[^%w_-]", "_")
   return name
@@ -180,8 +177,7 @@ function ChatView.file_name(terminal: string): string
   return name .. ".json"
 end
 
---- Function `f` as the mod takes it.
---- One function as JSON: {call, act, about, word?}.
+--- Function `f` as a frontend takes it, as JSON: {call, act, about, word?}.
 function ChatView.function_json(f: ChatView.Function): Json.Value
   local out: mut {string: Json.Value} = { call = f.call, act = f.act, about = f.about }
   local word = f.word
@@ -195,7 +191,7 @@ end
 --- `effort`), /rename names the chat, the kind's answers follow where an ask waits (`asking`), and a function that
 --- starts the chat's own kind is `reuse` where the chat is `empty`.
 ---
----     local fs = Json.array_of(ChatView.functions("cosmic", ChatView.BRIDGE, { model = "opus", empty = true }))!
+---     local fs = Json.array_of(ChatView.functions("cosmic", Kinds.BRIDGE, { model = "opus", empty = true }))!
 ---     local new = Json.object_of(fs[1])!
 ---     assert(Json.array_of(new["argv"])![5] == "bridge" and new["reuse"] == true)
 function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.Shown): Json.Value
@@ -495,7 +491,7 @@ function ChatView.live_name(terminal: string): string
   return ChatView.base_name(terminal) .. ".live.json"
 end
 
---- What a chat reads of a prompt the mod types (doc/guides/herdr-contract.md, "what the mod types"): {attach = the
+--- What a chat reads of a prompt a frontend types (doc/guides/chat-protocol.md, "what a frontend types"): {attach = the
 --- paths of its `[attach /path]` lines, comments = its comment lines in order, text = the rest, the person's own
 --- words}. A comment is {kind = "point", path, x, y, text} (`[point /path x y] words`, on an image), {kind = "note",
 --- path, start, stop, quote, text} (`[note /path start stop "words"] words`, on a text file's bytes) or {kind =

@@ -364,10 +364,12 @@ local subcommands: mut {string: Flags.Command} = {
     usage = "[" .. kinds .. "] [model] [low|medium|high|xhigh|max] | clear" },
 }
 
--- Each kind's own command, where its record holds its help (cosmic's chat is above: it shares ask's options).
+-- Each kind's own command, where its record holds its help (cosmic's chat is above: it shares ask's options). A
+-- command with no help is one the command line refuses, so a kind with neither stops here.
 for _, k in ipairs(Kinds.ALL) do
   local help = k.help
   if help ~= nil then subcommands[k.command] = help end
+  assert(subcommands[k.command] ~= nil, "agent: kind " .. k.name .. " has no help for its command " .. k.command)
 end
 -- TODO: remove once no herdr keeps a `cosmic agent claude --resume` from the first builds (2026-12-06).
 local bridge = Kinds.BRIDGE.help

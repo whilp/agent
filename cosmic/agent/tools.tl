@@ -39,6 +39,9 @@ local String = require("cosmic.string")
 local Worker = require("cosmic.agent.worker")
 
 local record Tools
+  --- What serves the terminal calls (terminal.*) of a chat whose frontend gives terminals: the answer to call `name`
+  --- with `args`, or nil and why; a wait ends where `stopped` says the person stopped the turn.
+  type Terminals = function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
   --- A JSON object.
   type Object = {string: Json.Value}
 
@@ -122,7 +125,7 @@ local record Tools
     --- What serves terminal.list, terminal.read, terminal.start, terminal.send, terminal.wait (which ends where
     --- `stopped` says so) and terminal.hc: the terminals around a chat, which its host asks its frontend
     --- for; nil where no frontend gives them, and a snippet's call fails.
-    terminals?: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
+    terminals?: Tools.Terminals
     --- Whether the user stopped the turn: a tool that waits asks it, and
     --- ends its wait when it says so.
     stopped?: function(): boolean

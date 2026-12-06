@@ -12,9 +12,6 @@ local Json = require("cosmic.json")
 local record HostCalls
   --- What answers one call `name` with `args`: its answer, or nil and why.
   type Ask = function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-  --- What serves a chat's host calls (cosmic.agent.tools' `terminals`): a wait ends where `stopped` says the person
-  --- stopped the turn.
-  type Serve = function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
 
   --- What a held chat asks its host through ([`HostCalls.asking`]): the process outside its sandbox answers ([`HostCalls.answering`]).
   record Asking
