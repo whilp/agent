@@ -187,6 +187,14 @@ local function result_text(content?: Json.Value): string
   return table.concat(out, "\n")
 end
 
+--- A prompt without the wrapper hc puts around what the person types (`<hc from="t4z">words\n</hc>`): the log shows
+--- their words, and the mod knows the prompt it sent by them. herdr's own notes (`<hc>...</hc>`, no `from`) stay.
+local function relayed(text: string): string
+  local words = text:match('^%s*<hc from="[^"]*">(.-)</hc>%s*$')
+  if words == nil then return text end
+  return (words:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
 --- A prompt as the person wrote it: without the lines programs add before ("[you ran ...]") and after it ("[sent
 --- ...]"); nil for one that is all such lines ("[begin]").
 local function said_by_person(text: string): string?
@@ -480,15 +488,17 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
       if steered then entry["steered"] = true end
       if waiting then entry["waiting"] = true end
     end
+    local function noted(id: string, text: string)
+      local entry: mut {string: Json.Value} = { kind = "note", id = id, text = Entries.cut(text, Entries.MOST_TEXT) }
+      if at > 0 then entry["at"] = at end
+      out[#out + 1] = entry
+    end
     local function you(id: string, text: string)
       -- herdr types notes about a chat's helpers into it, as `<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>`:
       -- herdr's words, not the person's, so they show as a note, without the command meant for the model.
       local note = text:match("^%s*<hc>(.-)</hc>%s*$")
       if note ~= nil then
-        note = note:gsub("%s*Read: hc read %S+%s*$", "")
-        local entry: mut {string: Json.Value} = { kind = "note", id = id, text = Entries.cut(note, Entries.MOST_TEXT) }
-        if at > 0 then entry["at"] = at end
-        out[#out + 1] = entry
+        noted(id, (note:gsub("%s*Read: hc read %S+%s*$", "")))
         return
       end
       local parts = parts_of(text)
@@ -500,6 +510,15 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
     -- A prompt's files show as chips above its words, never their bytes: the person's words follow them. Whether
     -- it had any.
     local function prompt(id: string, text: string): boolean
+      -- Claude Code tells the model a background task ended in a turn of its own: its words, not the person's, so
+      -- its summary shows as a note. Before the files: the notice names its output file.
+      local notice = text:match("^%s*<task%-notification>.-</task%-notification>%s*$")
+      if notice ~= nil then
+        local summary = notice:match("<summary>(.-)</summary>")
+        noted(id, summary or "A background task ended")
+        return false
+      end
+      text = relayed(text)
       local files, words, points = Attach.shown(text)
       local mine = said_by_person(words)
       if #files == 0 and #points == 0 then

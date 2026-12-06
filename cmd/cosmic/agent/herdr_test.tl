@@ -163,6 +163,24 @@ local function test_herdrs_note_about_a_helper_is_a_note()
   assert(note["kind"] == "note" and note["text"] == "t9 fixer exited (exit 0).", tostring(note["kind"]))
 end
 
+local function test_a_prompt_hc_relays_shows_the_persons_words_alone()
+  local messages: {Json.Value} = { { role = "user", content = "<hc from=\"t4z\">where are we\n</hc>" } }
+  local entries = entries_of(messages)
+  local said = Json.object_of(entries[1]) or {}
+  local part = Json.object_of((Json.array_of(said["parts"]) or {})[1]) or {}
+  assert(said["kind"] == "you" and part["text"] == "where are we", tostring(part["text"]))
+end
+
+local function test_a_background_tasks_notice_is_a_note_of_its_summary()
+  local messages: {Json.Value} = { { role = "user", content = "<task-notification>\n<task-id>b1</task-id>\n" ..
+      "<output-file>/tmp/tasks/b1.output</output-file>\n<status>completed</status>\n" ..
+      "<summary>Background command \"Boot\" completed (exit code 0)</summary>\n</task-notification>" } }
+  local entries = entries_of(messages)
+  local note = Json.object_of(entries[1]) or {}
+  assert(#entries == 1 and note["kind"] == "note" and note["text"] == "Background command \"Boot\" completed (exit code 0)",
+    tostring(note["text"]))
+end
+
 local function test_runs_side_by_side_fold_into_one_titled_group()
   local function use(id: string): Json.Value
     return { type = "tool_use", id = id, name = "run", input = { code = id } }
