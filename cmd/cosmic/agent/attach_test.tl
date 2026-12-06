@@ -145,6 +145,20 @@ local function test_comments_tell_the_model_where_and_bring_the_image()
   assert(#back == 1 and back[1].x == 1 and back[1].y == 2 and back[1].text == "here")
 end
 
+local function test_comments_on_the_chat_quote_its_words()
+  local read = reader({})
+  local text, images = Attach.expand('[quote reply "Use \\"peas\\"\\nnot beans"] why peas?\n[quote prompt "my words"] meant it\n' ..
+      "[quote other \"x\"] kept\nok", read)
+  assert(#images == 0)
+  local want = "[comments on this chat]\n1. on your reply, \"Use 'peas' not beans\": why peas?\n" ..
+    "2. on my prompt, \"my words\": meant it\n[quote other \"x\"] kept\nok"
+  assert(text == want, text)
+  local _, words, points = Attach.shown(text)
+  assert(words == "[quote other \"x\"] kept\nok" and #points == 2, words)
+  assert(points[1].kind == "chat" and points[1].who == "reply" and points[1].quote == "Use 'peas' not beans")
+  assert(points[2].who == "prompt" and points[2].text == "meant it")
+end
+
 local function test_comments_on_a_text_file_name_its_lines_and_words()
   local doc = "# Plan\n\nWe ship it \"soon\".\nThen more.\n"
   local read = reader({ ["/d/plan.md"] = doc, ["/d/shot.png"] = PNG })

@@ -48,6 +48,7 @@ local record Attach
     line?: integer
     last_line?: integer
     quote?: string
+    who?: string
   end
 
   --- Reads up to `most` bytes of the file at `path`: its bytes, or nil and why.
@@ -87,6 +88,8 @@ local record Attach
   --- The comments of the `[point /path x y] words` (on an image) and `[note /path start stop] words` (on a text
   --- file, its bytes from `start` to `stop`) lines that start `line` (after its `[attach]` lines, which [`split`]
   --- took), numbered in order, and the rest of it.
+  --- `[quote reply|prompt "words"] words` lines (JSON string, on words of the chat itself: a reply's or the person's
+  --- own prompt's) come too, as kind "chat".
   split_points: function(line: string): {Attach.Point}, string
   --- `line` as the model gets it: the rest of it after its `[attach]` and `[point]` lines, behind one line for each
   --- file (and the words of each text file), then the comments, image by image (where each points, in pixels and as
@@ -99,6 +102,8 @@ local record Attach
   --- Adds to `out` the lines that tell the model of the comments `list` on the text file at `path` ([`expand`]):
   --- the file, then each comment's lines, the words it is on, and what it says.
   say_notes: function(out: mut {string}, path: string, list: {Attach.Point}, read: Attach.Read)
+  --- Adds to `out` the lines that tell the model of the comments `list` on the chat's own words ([`expand`]).
+  say_quotes: function(out: mut {string}, list: {Attach.Point})
   --- The comments of [`shown`] as the view's JSON.
   points_json: function(points: {Attach.Point}): Json.Value
   --- An image's pixels across and down, read from its header (PNG, GIF, WebP, JPEG); nil where it says none.
@@ -192,10 +197,53 @@ end
 local OPEN <const> = "<attached path=\""
 local CLOSE <const> = "</attached>"
 
+-- The end of the JSON string that starts at `at` in `s` (its closing quote), or nil.
+local function string_end(s: string, at: integer): integer?
+  if s:sub(at, at) ~= '"' then return nil end
+  local i = at + 1
+  while i <= #s do
+    local c = s:sub(i, i)
+    if c == "\\" then
+      i = i + 2
+    elseif c == '"' then
+      return i
+    elseif c == "\n" then
+      return nil
+    else
+      i = i + 1
+    end
+  end
+  return nil
+end
+
+-- Adds the `[quote who "words"] words` line that starts `rest` to `points`, as a comment: the rest after it; nil
+-- where `rest` starts with none.
+local function quote_line(rest: string, points: mut {Attach.Point}): string?
+  local who = rest:match("^%[quote (%a+) ")
+  if who ~= "reply" and who ~= "prompt" then return nil end
+  local at = (rest:find(" ", #"[quote " + 1, true) or #rest) + 1
+  local stop = string_end(rest, at)
+  if stop == nil or rest:sub(stop + 1, stop + 1) ~= "]" then return nil end
+  local decoded, _ = Json.decode(rest:sub(at, stop))
+  local quote = Json.string_of(decoded)
+  if quote == nil then return nil end
+  local text, after = rest:sub(stop + 2):match("^ ?([^\n]*)\n?(.*)$")
+  if text == nil or after == nil then return nil end
+  local pt: Attach.Point = { n = #points + 1, path = "", width = 0, height = 0, x = 0, y = 0, text = text, kind = "chat",
+    who = who, quote = quote }
+  points[#points + 1] = pt
+  return after
+end
+
 function Attach.split_points(line: string): {Attach.Point}, string
   local points: mut {Attach.Point} = {}
   local rest = line
   while true do
+    local after_quote = quote_line(rest, points)
+    if after_quote ~= nil then
+      rest = after_quote
+      continue
+    end
     local word, path, a, b, text, after = rest:match("^%[(%a+) (/[^\n]-) (%d+) (%d+)%] ?([^\n]*)\n?(.*)$")
     if (word ~= "point" and word ~= "note") or path == nil or after == nil then break end
     local first, second = math.tointeger(tonumber(a)) or 0, math.tointeger(tonumber(b)) or 0
@@ -261,6 +309,15 @@ function Attach.say_notes(out: mut {string}, path: string, list: {Attach.Point},
   end
 end
 
+function Attach.say_quotes(out: mut {string}, list: {Attach.Point})
+  out[#out + 1] = "[comments on this chat]"
+  for _, pt in ipairs(list) do
+    local whose = if pt.who == "prompt" then "my prompt" else "your reply" end
+    local said = tostring(pt.n) .. ". on " .. whose .. ', "' .. quoted(pt.quote or "", 300) .. '": ' .. pt.text
+    out[#out + 1] = said
+  end
+end
+
 function Attach.expand(line: string, read: Attach.Read): string, {Image.Picture}
   local paths, after_files = Attach.split(line)
   local points, rest = Attach.split_points(after_files)
@@ -322,6 +379,10 @@ function Attach.expand(line: string, read: Attach.Read): string, {Image.Picture}
   end
   for _, path in ipairs(order) do
     local list = by[path]!
+    if list[1]!.kind == "chat" then
+      Attach.say_quotes(out, list)
+      continue
+    end
     if list[1]!.kind == "text" then
       Attach.say_notes(out, path, list, read)
       continue
@@ -428,6 +489,20 @@ function Attach.shown(text: string): {Attach.File}, string, {Attach.Point}
     end
   end
   while true do
+    local qafter = rest:match("^%[comments on this chat%]\n?(.*)$")
+    if qafter ~= nil then
+      rest = qafter
+      while true do
+        local n, whose, quote, words, later = rest:match('^(%d+)%. on (%a+ %a+), "([^"\n]*)": ([^\n]*)\n?(.*)$')
+        if n == nil or later == nil or (whose ~= "my prompt" and whose ~= "your reply") then break end
+        local pt: Attach.Point = { n = math.tointeger(tonumber(n)) or 0, path = "", width = 0, height = 0, x = 0, y = 0,
+          text = words or "", kind = "chat", who = if whose == "my prompt" then "prompt" else "reply" end,
+          quote = quote or "" }
+        points[#points + 1] = pt
+        rest = later
+      end
+      continue
+    end
     local fpath, about, fafter = rest:match("^%[comments on file (/[^\n]-) %(([^()\n]*)%)%]\n?(.*)$")
     if fpath ~= nil and about ~= nil and fafter ~= nil then
       rest = fafter
@@ -466,8 +541,11 @@ end
 function Attach.points_json(points: {Attach.Point}): Json.Value
   local out: mut {Json.Value} = {}
   for _, pt in ipairs(points) do
-    local one: mut {string: Json.Value} = { n = pt.n, path = pt.path, name = name_of(pt.path), text = pt.text }
-    if pt.kind == "text" then
+    local one: mut {string: Json.Value} = { n = pt.n, text = pt.text }
+    if pt.kind ~= "chat" then one["path"], one["name"] = pt.path, name_of(pt.path) end
+    if pt.kind == "chat" then
+      one["kind"], one["who"], one["quote"] = "chat", pt.who or "reply", pt.quote or ""
+    elseif pt.kind == "text" then
       one["kind"], one["line"], one["last_line"], one["quote"] = "text", pt.line or 0, pt.last_line or 0, pt.quote or ""
     else
       one["x"], one["y"] = pt.x, pt.y

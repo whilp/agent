@@ -258,6 +258,20 @@ offsets in the file, end not included), and the chat turns them into:
 1. line 8, on "Beans go in the middle bed.": use peas here instead
 ```
 
+## comment on the chat itself
+
+Select words in a reply, or in one of your own prompts, and the same
+comment box opens where the selection ends. Enter keeps the comment as
+a chip in the line ("reply" or "your prompt"); cmd-Enter sends it now.
+The words of comments you have not sent yet stay painted. Each goes as
+a `[quote reply|prompt "words"] comment` line (the words as a JSON
+string), and the chat turns them into:
+
+```text
+[comments on this chat]
+1. on your reply, "Host.reply is needed to end the turn": why say this?
+```
+
 ## read a chat
 
 - Your prompts have a rule on their left. Hover over a prompt for its

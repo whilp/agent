@@ -577,13 +577,11 @@ person had typed it.
       }
     },
     "point": {
-      "description": "A comment on an image or a text file: n its number in the prompt, text its words. On an image, x and y the pixel it points at in the image's own pixels; on a text file (kind text), line and last_line the lines it covers and quote the words it is on, cut.",
+      "description": "A comment on an image, a text file or the chat's own words: n its number in the prompt, text its words. On an image (path, name), x and y the pixel it points at in the image's own pixels; on a text file (kind text, path, name), line and last_line the lines it covers and quote the words it is on, cut; on the chat (kind chat, no path), who says whose words (reply or prompt) and quote the words, cut.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "n",
-        "path",
-        "name",
         "text"
       ],
       "properties": {
@@ -606,7 +604,16 @@ person had typed it.
           "type": "string"
         },
         "kind": {
-          "const": "text"
+          "enum": [
+            "text",
+            "chat"
+          ]
+        },
+        "who": {
+          "enum": [
+            "reply",
+            "prompt"
+          ]
         },
         "line": {
           "type": "integer"
@@ -1586,7 +1593,8 @@ local function kept(name: string): HerdrView.File
 end
 holds("view", HerdrView.view({ terminal = "t2", cwd = "/src", state = "idle", messages = {
   { role = "user", content = "[comments on image " .. seen .. " (1280x800)]\n1. at x=640, y=200 (50% across, 25% down): " ..
-    "bluer here\n[comments on file /src/plan.md (40 lines)]\n2. lines 3-4, on \"ship it\": why?\ndraw it" },
+    "bluer here\n[comments on file /src/plan.md (40 lines)]\n2. lines 3-4, on \"ship it\": why?\n" ..
+    "[comments on this chat]\n3. on your reply, \"It is blue\": bluer\ndraw it" },
   { role = "assistant", content = Json.array({ use("e", "run", { code = "draw()" }) }) },
   { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "e", content = "wrote /tmp/a.png" } }) },
   { role = "assistant", content = Json.array({ { type = "text", text = "It is at /tmp/a.png." }, image() }) },
