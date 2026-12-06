@@ -226,9 +226,9 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
   if kind == "system" then
     local subtype = Json.string_of(o["subtype"])
     if subtype == "init" then
+      -- Its session_id is the one cosmic gave (--session-id or --resume): the resume command, the transcript and the
+      -- answers' file all go by that.
       s.model = Json.string_of(o["model"]) or s.model
-      local id = Json.string_of(o["session_id"])
-      if id ~= nil then s.session = id end
       return {}, "view"
     elseif subtype == "status" and o["status"] == "requesting" and s.state ~= "blocked" then
       if s.state ~= "working" then
@@ -269,9 +269,15 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
     if request["subtype"] ~= "can_use_tool" then
       return { control_response(id, nil, "cosmic does not answer " .. tostring(request["subtype"])) }, ""
     end
-    local ask: Ask = { n = s.next_ask, request = id, tool = Json.string_of(request["tool_name"]) or "tool",
-      input = Json.object_of(request["input"]) or {}, suggestions = request["permission_suggestions"],
-      use = Json.string_of(request["tool_use_id"]) }
+    local input = Json.object_of(request["input"]) or {}
+    local tool = Json.string_of(request["tool_name"]) or "tool"
+    -- The line answers one question at a time; Claude Code asks the rest again, one each.
+    if tool == "AskUserQuestion" and #(Json.array_of(input["questions"]) or {}) > 1 then
+      return { control_response(id, { behavior = "deny",
+        message = "This person's screen answers one question at a time: ask each question on its own." }) }, ""
+    end
+    local ask: Ask = { n = s.next_ask, request = id, tool = tool, input = input,
+      suggestions = request["permission_suggestions"], use = Json.string_of(request["tool_use_id"]) }
     s.next_ask = s.next_ask + 1
     s.asks[#s.asks + 1] = ask
     s.state = "blocked"
@@ -292,6 +298,8 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
     s.asks = {}
     s.turns = math.max(0, s.turns - 1)
     if s.stopping then
+      -- A stopped turn takes the prompts queued behind it with it.
+      s.turns = 0
       s.error = nil
       s.note = "stopped"
     elseif o["is_error"] == true then
@@ -546,6 +554,54 @@ function Bridge.transcript(env: function(name: string): string?, here: string, i
   return nil
 end
 
+--- Reads `stream` a line at a time into `each` until its end: nil there, else why it could not.
+local function read_lines(stream: Stream.Reader, each: function(line: string)): string?
+  local lines = Stream.lines(stream, MAX_LINE)
+  while true do
+    local line, why = lines:read()
+    if line == false then return nil end
+    if line == nil then
+      if why.kind ~= "cancelled" then return tostring(why) end
+      local _, _ = Clock.sleep(Clock.seconds(1) // 50)
+    else
+      each(line)
+    end
+  end
+end
+
+--- The bytes left of `held`, the bytes typed so far, and the next input in them: a line (a bracketed paste, its lines in
+--- `pasting` meanwhile, joined into one), "\27" for a lone Esc, or nil where `held` holds no whole one yet. An Esc
+--- that ends `held` may begin a paste mark or a key whose bytes come in the next read: it is Esc only when `quiet`
+--- says none came. Esc [ and Esc O begin keys and marks, not Esc.
+---
+---     local rest, line = Bridge.split("hi\nthere", {}, false)
+---     assert(line == "hi" and rest == "there")
+function Bridge.split(held: string, pasting: mut {string}, quiet: boolean): string, string?
+  local rest = held
+  while rest ~= "" do
+    if rest:sub(1, 1) == "\27" then
+      if #rest == 1 and not quiet then return rest, nil end
+      local after = rest:sub(2, 2)
+      if after ~= "[" and after ~= "O" then return rest:sub(2), "\27" end
+    end
+    local nl = rest:find("\n", 1, true)
+    if nl == nil then return rest, nil end
+    local typed = rest:sub(1, nl - 1):gsub("\r$", "")
+    rest = rest:sub(nl + 1)
+    local line = Herdr.joined(pasting, typed)
+    if line ~= nil and not line:match("^%s*$") then return rest, line end
+  end
+  return rest, nil
+end
+
+--- Takes back the prompt [`Bridge.typed`] just added, which could not be sent.
+function Bridge.take_back(s: State)
+  table.remove(s.messages)
+  table.remove(s.ats)
+  s.turns = math.max(0, s.turns - 1)
+  if s.turns == 0 and s.state == "working" then s.state = "idle" end
+end
+
 --- The last lines Claude Code wrote to standard error, kept to say why it failed.
 local MOST_STDERR <const> = 20
 
@@ -564,6 +620,10 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     return REFUSED
   end
   local id = got.values["--resume"]
+  if id ~= nil and id:match("^%x+%-%x+%-%x+%-%x+%-%x+$") == nil then
+    r.complain("bridge: --resume takes a Claude Code session id (a UUID), not " .. id)
+    return REFUSED
+  end
   if id == nil then
     local made, why = Rand.uuid()
     if made == nil then
@@ -626,37 +686,37 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   status()
   show(true)
   -- The terminal reads a byte at a time (stty -icanon), so Esc, which herdr's stop key (`hc interrupt`) presses,
-  -- comes at once; a line comes at its Enter, a bracketed paste's marks begin with Esc [. `next_input` waits for the
-  -- next: a line (paste joined), "\27" for a lone Esc, or nil at the end of input; `still` says whether to go on.
+  -- comes at once. `next_input` waits for the next input ([`Bridge.split`]): a line, "\27" for Esc, nil at the end
+  -- of input (the terminal closed: with -icanon, Ctrl-D is a byte, not the end; or the terminal failed: `lost` says
+  -- why), "" once `still` says to stop waiting.
   local held = ""
   local pasting: mut {string} = {}
+  local lost: string? = nil
   local function next_input(still: function(): boolean): string?
+    local quiet = false
     while true do
-      while held ~= "" do
-        if held:sub(1, 1) == "\27" and held:sub(2, 2) ~= "[" then
-          held = held:sub(2)
-          return "\27"
-        end
-        local nl = held:find("\n", 1, true)
-        if nl == nil then break end
-        local typed = held:sub(1, nl - 1):gsub("\r$", "")
-        held = held:sub(nl + 1)
-        local line = Herdr.joined(pasting, typed)
-        if line ~= nil and not line:match("^%s*$") then return line end
-      end
+      local rest, input = Bridge.split(held, pasting, quiet)
+      held = rest
+      if input ~= nil then return input end
       if not still() then return "" end
-      local ready, _ = Poll.readable(Fs.stdin, Clock.seconds(1) // 4)
+      -- An Esc at the end may begin a paste mark split across reads: it counts once no more bytes come.
+      local esc = held:sub(-1) == "\27"
+      local ready, _ = Poll.readable(Fs.stdin, if esc then Clock.seconds(1) // 20 else Clock.seconds(1) // 4 end)
       if ready then
-        local chunk, _ = Fs.take(Fs.stdin, 4096)
+        local chunk, why = Fs.take(Fs.stdin, 4096)
+        if chunk == nil then lost = "reading the terminal: " .. tostring(why) end
         if chunk == nil or chunk == "" then return nil end
         held = held .. chunk
+        quiet = false
+      else
+        quiet = esc
       end
     end
   end
+  -- Each turn of this loop runs one Claude Code. Only the person ends the chat for good (/exit, or the terminal's
+  -- end): then herdr forgets it. A signal, or a terminal that fails, ends it for herdr to start again. Claude Code
+  -- ending by itself leaves the chat open, saying why; the next line starts Claude Code again, as its first prompt.
   local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
-  -- Only the person ends the chat for good (/exit, or the end of what they type): then herdr forgets it. A signal
-  -- ends it for herdr to start again. Claude Code failing leaves the chat open, saying why; the next line starts
-  -- Claude Code again, the line its first prompt.
   local by_person = false
   local signalled = false
   while true do
@@ -669,21 +729,43 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       local child = started
       local ended = false
       local stderr: mut {string} = {}
-      local function send(lines: {string})
+      local result: Child.Result? = nil
+      -- Writes `lines` to Claude Code; false, the chat's end with why, where it cannot.
+      local function send(lines: {string}): boolean
         local stdin = child.stdin_stream
-        if ended or stdin == nil then return end
+        if ended or stdin == nil then return false end
         for _, line in ipairs(lines) do
-          local _, _ = stdin:write(line .. "\n")
+          local wrote, why = stdin:write(line .. "\n")
+          if wrote == nil then
+            failed = "writing to Claude Code: " .. tostring(why)
+            ended = true
+            return false
+          end
         end
         local path = asked_path
         if path ~= nil and s.asked_changed then
           s.asked_changed = false
           local _, _ = Fs.write(path, Bridge.asked_text(s), 0x180)
         end
+        return true
+      end
+      -- A line the person typed, to Claude Code; one it cannot take waits for the next Claude Code.
+      local function deliver(line: string)
+        if ended then
+          first = line
+          return
+        end
+        local before = #s.messages
+        if not send(Bridge.typed(s, line)) then
+          if #s.messages > before then Bridge.take_back(s) end
+          first = line
+        end
+        status()
+        show(true)
       end
       Poll.run(function()
-        -- Ctrl-C (and `hc interrupt`) stops the turn, not cosmic. A caught signal stays on its guard, failing each
-        -- read of the child's streams, so each is taken on a guard of its own, closed once it has one.
+        -- Ctrl-C stops the turn, not cosmic; SIGTERM ends the chat. A caught signal stays on its guard, failing
+        -- each read and write of the child's streams, so each is taken on a guard of its own, closed once it has one.
         local guard: Signal.Guard? = (Signal.guard())
         local signals = Poll.spawn(function()
           while not ended do
@@ -696,8 +778,6 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
               if signal == 15 then
                 signalled = true
                 ended = true
-                local stdin = child.stdin_stream
-                if stdin ~= nil then local _, _ = stdin:close() end
               else
                 send(Bridge.typed(s, "/stop"))
               end
@@ -705,87 +785,97 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           end
         end)
         local errors = Poll.spawn(function()
-          local lines = Stream.lines(assert(child.stderr_stream), MAX_LINE)
-          while true do
-            local line, why = lines:read()
-            if line == false then break end
-            if line == nil then
-              if why.kind ~= "cancelled" then break end
-              local _, _ = Clock.sleep(Clock.seconds(1) // 50)
-            else
-              stderr[#stderr + 1] = line
-              if #stderr > MOST_STDERR then table.remove(stderr, 1) end
-            end
-          end
+          read_lines(assert(child.stderr_stream), function(line: string)
+            stderr[#stderr + 1] = line
+            if #stderr > MOST_STDERR then table.remove(stderr, 1) end
+          end)
         end)
         local pump = Poll.spawn(function()
-          local lines = Stream.lines(assert(child.stdout_stream), MAX_LINE)
-          while true do
-            local line, why = lines:read()
-            if line == false then break end
-            if line == nil then
-              if why.kind ~= "cancelled" then
-                failed = "reading Claude Code: " .. tostring(why)
-                break
-              end
-              local _, _ = Clock.sleep(Clock.seconds(1) // 50)
-            else
-              local back, changed = Bridge.take(s, line)
-              send(back)
-              status()
-              if changed ~= "" then show(changed ~= "live") end
-            end
-          end
+          local why = read_lines(assert(child.stdout_stream), function(line: string)
+            local back, changed = Bridge.take(s, line)
+            send(back)
+            status()
+            if changed ~= "" then show(changed ~= "live") end
+          end)
+          if why ~= nil and failed == nil then failed = "reading Claude Code: " .. why end
           ended = true
         end)
         local prompt = first
         first = nil
-        if prompt ~= nil then
-          send(Bridge.typed(s, prompt))
-          status()
-          show(true)
-        end
+        if prompt ~= nil then deliver(prompt) end
         while not ended do
           local input = next_input(function(): boolean return not ended end)
           if input == nil or input == "/exit" then
-            by_person = true
+            by_person = lost == nil
             break
           elseif input == "\27" then
             send(Bridge.typed(s, "/stop"))
           elseif input ~= "" then
-            send(Bridge.typed(s, input))
-            status()
-            show(true)
+            deliver(input)
           end
         end
+        -- Claude Code finishes a turn under way before it reads the end of its input: stop it first, and end it
+        -- if it is still there a few seconds later, so no second Claude Code runs on this session after a restart.
+        local stopping = not ended
+        if stopping and (s.state == "working" or s.state == "blocked") then send(Bridge.typed(s, "/stop")) end
         ended = true
         local stdin = child.stdin_stream
         if stdin ~= nil then local _, _ = stdin:close() end
+        result = (child:wait(Clock.seconds(5)))
         local _, _ = pump:join()
         local _, _ = errors:join()
         local _, _ = signals:join()
         local g = guard
         if g ~= nil then local _, _ = g:release() end
       end)
-      local result, _ = child:wait()
-      if not by_person and not signalled and failed == nil and (result == nil or not result.ok) then
-        local how = if result == nil then "ended" elseif result.signal ~= nil then "ended by signal " ..
-          tostring(result.signal) else "exited " .. tostring(result.code) end
+      if not by_person and not signalled and lost == nil and failed == nil then
+        local done = result
+        local how = if done == nil then "ended" elseif done.signal ~= nil then "ended by signal " ..
+          tostring(done.signal) elseif done.ok then "ended" else "exited " .. tostring(done.code) end
         failed = "Claude Code " .. how .. (if #stderr > 0 then ": " .. table.concat(stderr, "\n") else "" end)
       end
     end
     local why = failed
-    if by_person or signalled or why == nil then break end
+    if by_person or signalled or lost ~= nil or why == nil then break end
     s.state, s.error, s.note = "error", why, "type to start Claude Code again"
     s.asks, s.turns, s.stopping, s.live = {}, 0, false, {}
     status()
     show(true)
-    local again: string? = nil
+    -- Wait for the next line; SIGTERM still ends the chat, and Ctrl-C does nothing here.
+    local again: string? = first
     Poll.run(function()
-      repeat
-        again = next_input(function(): boolean return true end)
-      until again ~= "\27"
+      local waiting = again == nil
+      local guard: Signal.Guard? = (Signal.guard())
+      local watcher = Poll.spawn(function()
+        while waiting do
+          local g = guard
+          if g == nil then break end
+          local signal, _ = g:wait(Clock.seconds(1) // 4)
+          if signal ~= nil then
+            local _, _ = g:release()
+            guard = (Signal.guard())
+            if signal == 15 then
+              signalled = true
+              waiting = false
+            end
+          end
+        end
+      end)
+      while waiting do
+        local input = next_input(function(): boolean return waiting end)
+        if input ~= "\27" and input ~= "" then
+          again = input
+          waiting = false
+        elseif input == "" then
+          break
+        end
+      end
+      waiting = false
+      local _, _ = watcher:join()
+      local g = guard
+      if g ~= nil then local _, _ = g:release() end
     end)
+    if signalled or lost ~= nil then break end
     local line = again
     if line == nil or line == "/exit" then
       by_person = true
@@ -796,7 +886,12 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   stty("icanon")
   local _, _ = put("\27[?2004l")
-  if by_person then here_view.report.forget() end
+  if by_person then
+    here_view.report.forget()
+    -- The chat is over: its answers go with it (Claude Code keeps its own transcript).
+    local path = asked_path
+    if path ~= nil then local _, _ = Fs.remove(path) end
+  end
   s.state = "ended"
   status()
   show(true)

@@ -151,6 +151,63 @@ local function test_stop_interrupts_and_other_requests_are_refused()
   assert(refused["subtype"] == "error" and refused["request_id"] == "h")
 end
 
+local function test_a_cancel_takes_back_the_ask_and_two_questions_are_refused()
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "go")
+  local _, _ = Bridge.take(s, line({ type = "control_request", request_id = "a", request = { subtype = "can_use_tool",
+    tool_name = "Bash", input = { command = "ls" } } }))
+  assert(s.state == "blocked")
+  local _, changed = Bridge.take(s, line({ type = "control_cancel_request", request_id = "a" }))
+  assert(changed == "view" and #s.asks == 0 and s.state == "working")
+  local back, _ = Bridge.take(s, line({ type = "control_request", request_id = "q", request = { subtype = "can_use_tool",
+    tool_name = "AskUserQuestion", input = { questions = { { question = "One?" }, { question = "Two?" } } } } }))
+  local denied = Json.object_of((Json.object_of(decoded(back[1])["response"]) or {})["response"]) or {}
+  assert(denied["behavior"] == "deny" and #s.asks == 0 and s.state == "working")
+end
+
+local function test_stop_ends_the_prompts_queued_behind_the_turn()
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "one")
+  local _ = Bridge.typed(s, "two")
+  assert(s.turns == 2)
+  local _ = Bridge.typed(s, "/stop")
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "error_during_execution", is_error = true }))
+  assert(s.turns == 0 and s.state == "idle" and s.note == "stopped" and s.error == nil)
+  -- Without a stop, a queued prompt keeps the chat working.
+  local _ = Bridge.typed(s, "three")
+  local _ = Bridge.typed(s, "four")
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success" }))
+  assert(s.turns == 1 and s.state == "working")
+end
+
+local function test_a_prompt_that_could_not_be_sent_is_taken_back()
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "hello", 3)
+  Bridge.take_back(s)
+  assert(#s.messages == 0 and #s.ats == 0 and s.turns == 0 and s.state == "idle")
+end
+
+local function test_typed_bytes_split_into_lines_pastes_and_esc()
+  local rest, input = Bridge.split("hi\r\nthere", {}, false)
+  assert(input == "hi" and rest == "there")
+  -- A paste is one input, however many lines it holds.
+  local pasting = {}
+  rest, input = Bridge.split("\27[200~one\n", pasting, false)
+  assert(input == nil and rest == "" and #pasting == 1)
+  rest, input = Bridge.split("two\27[201~\n", pasting, false)
+  assert(input == "one\ntwo" and rest == "")
+  -- An Esc at the end waits for the next read, unless none came.
+  rest, input = Bridge.split("\27", {}, false)
+  assert(input == nil and rest == "\27")
+  rest, input = Bridge.split("\27", {}, true)
+  assert(input == "\27" and rest == "")
+  -- Esc O and Esc [ begin keys, not Esc; blank lines are skipped.
+  rest, input = Bridge.split("\27OA\n\nok\n", {}, false)
+  assert(input == "\27OA" and rest == "\nok\n")
+  rest, input = Bridge.split(rest, {}, false)
+  assert(input == "ok" and rest == "")
+end
+
 local function test_the_transcript_gives_the_conversation_back()
   local text = table.concat({
     line({ type = "queue-operation", operation = "enqueue" }),
