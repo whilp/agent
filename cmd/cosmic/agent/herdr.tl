@@ -12,6 +12,7 @@
 ---     assert(line == "\27]7501;state=working:app=cosmic\27\\")
 
 local type Assets = require("cosmic.web.assets")
+local Attach = require("cmd.cosmic.agent.attach")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -615,7 +616,7 @@ end
 ---     local e = Herdr.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
 function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
-  settled?: boolean): {Json.Value}, boolean
+                       settled?: boolean): {Json.Value}, boolean
   local offset = dropped or 0
   local out: mut {Json.Value} = {}
   local saids: mut {string: Json.Value} = {}
@@ -648,9 +649,23 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
       if at > 0 then entry["at"] = at end
       out[#out + 1] = entry
     end
+    -- A prompt's files show as chips above its words, never their bytes: the person's words follow them.
+    local function prompt(id: string, text: string)
+      local files, words = Attach.shown(text)
+      local mine = said_by_person(words)
+      if #files == 0 then
+        if mine ~= nil then you(id, mine) end
+        return
+      end
+      local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts_of(mine or ""),
+        files = Attach.json(files) }
+      if mine == nil then entry["parts"] = Json.array({}) end
+      if at > 0 then entry["at"] = at end
+      out[#out + 1] = entry
+    end
+    local has_files = false
     if role == "user" and content is string then
-      local text = said_by_person(content)
-      if text ~= nil then you(tostring(i + offset), text) end
+      prompt(tostring(i + offset), content)
     elseif role == "user" or role == "assistant" then
       for b, one in ipairs(Json.array_of(content) or {}) do
         local id = tostring(i + offset) .. "." .. tostring(b)
@@ -662,11 +677,14 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
             local parts = parts_of(text)
             out[#out + 1] = { kind = "said", id = id, parts = parts }
           else
-            local mine = said_by_person(text)
-            if mine ~= nil then you(id, mine) end
+            if text:match("^%[attached %a+ ") ~= nil then has_files = true end
+            prompt(id, text)
           end
         elseif kind == "image" then
-          out[#out + 1] = { kind = "picture", id = id }
+          -- A file the prompt carries is a chip of its prompt already.
+          if not (role == "user" and has_files) then
+            out[#out + 1] = { kind = "picture", id = id }
+          end
         elseif kind == "tool_use" then
           local input = Json.object_of(block["input"]) or {}
           local name = Json.string_of(block["name"]) or "run"
@@ -738,7 +756,8 @@ function Herdr.named(messages: {Json.Value}): string?
     local first = Json.object_of((Json.array_of(content) or {})[1])
     local text = if content is string then content elseif first ~= nil then Json.string_of(first["text"]) else nil end
     if text ~= nil then
-      local name = Name.from_prompt(text)
+      local _, words = Attach.shown(text)
+      local name = Name.from_prompt(words)
       if name ~= nil then return name end
     end
   end
@@ -923,7 +942,9 @@ function Herdr.relay(to: Herdr.Reporter): function(data: string)
     if word == "status" then
       local said, msg = rest:match("^(%S+)%s*(%S*)$")
       local state = if said ~= nil then states[said] else nil end
-      if state ~= nil then to.status(state, (if msg ~= "" then Codec.unbase64(msg or "") else nil end)) end
+      if state ~= nil then
+        to.status(state, (if msg ~= "" then Codec.unbase64(msg or "") else nil end))
+      end
     elseif word == "resume" then
       local id = math.tointeger(tonumber(rest))
       if id ~= nil and rest:match("^%d+$") ~= nil then to.resume(id) end
@@ -1100,11 +1121,15 @@ function Herdr.serving(o: Herdr.Serving): function(name: string, args: {string: 
   end
   local function start(args: {string: Json.Value}): (Json.Value) | (nil, string)
     local task = args["task"]
-    if not (task is string) or task:match("^%s*$") ~= nil then return nil, "the call has no task" end
+    if not (task is string) or task:match("^%s*$") ~= nil then
+      return nil, "the call has no task"
+    end
     local run: mut {string} = { "run", "--bg", "--json" }
     local named = args["name"]
     if named is string and named ~= "" then
-      if named:match("^[a-z0-9_-]+$") == nil or #named > 32 then return nil, "a name is 1-32 of a-z 0-9 - _" end
+      if named:match("^[a-z0-9_-]+$") == nil or #named > 32 then
+        return nil, "a name is 1-32 of a-z 0-9 - _"
+      end
       table.insert(run, "--name")
       table.insert(run, named)
     end
@@ -1154,7 +1179,9 @@ function Herdr.serving(o: Herdr.Serving): function(name: string, args: {string: 
     if name == "terminal.read" then
       local lines = args["lines"]
       local more = if lines is number then math.tointeger(lines) else nil end
-      if more ~= nil and more > 0 then return ran({ "read", address, "--lines", tostring(more) }) end
+      if more ~= nil and more > 0 then
+        return ran({ "read", address, "--lines", tostring(more) })
+      end
       return ran({ "read", address })
     end
     if name == "terminal.send" then
@@ -1184,7 +1211,9 @@ function Herdr.waiting(ask: function(name: string, args: {string: Json.Value}): 
     local most = math.min(600, math.max(0, if given is number then given else 60 end))
     local deadline = clock() + math.floor(most * 1e9)
     local which = args["terminal"]
-    if not (which is string) then return nil, Failure.new("terminal.wait: the call names no terminal") end
+    if not (which is string) then
+      return nil, Failure.new("terminal.wait: the call names no terminal")
+    end
     while true do
       local got, why = ask("terminal.get", { terminal = which })
       if got == nil then return nil, Failure.new("terminal.wait: " .. tostring(why)) end

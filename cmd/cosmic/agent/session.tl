@@ -4,6 +4,7 @@ local Agent = require("cosmic.agent")
 local AgentGithub = require("cosmic.agent.github")
 local AgentMcp = require("cosmic.agent.mcp")
 local Audio = require("cosmic.agent.audio")
+local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -639,6 +640,9 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         elseif line:sub(1, 7) == "/later " then
           local rest = line:sub(8)
           later[#later + 1] = rest
+        elseif line:sub(1, 8) == "[attach " then
+          -- Steering words go in as text: a prompt that carries files waits for the turn to end.
+          later[#later + 1] = line
         elseif not line:match("^%s*$") then
           steers[#steers + 1] = line
         end
@@ -768,7 +772,9 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         return OK
       end
       if not line:match("^%s*$") then
-        local ok, trouble = turn(Session.prompting(line))
+        -- Files the mod attached are read here, where the chat runs: the mod sends their paths.
+        local text, images = Attach.expand(line, Attach.read)
+        local ok, trouble = turn(Session.prompting(text, images))
         if not ok then r.complain("chat: " .. trouble) end
       end
     end

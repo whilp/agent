@@ -15,6 +15,7 @@
 ---     assert(#out == 1 and s.state == "working")
 
 local Child = require("cosmic.child")
+local Image = require("cosmic.agent.image")
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
@@ -26,6 +27,7 @@ local Rand = require("cosmic.rand")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
+local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Session = require("cmd.cosmic.agent.session")
 local Usage = require("cmd.cosmic.agent.web.usage")
@@ -400,7 +402,7 @@ function Bridge.load_asked(s: State, text: string)
 end
 
 local function answer(s: State, ask: Ask, i: integer, response: {string: Json.Value}, word: string, said?: string,
-  at?: integer): {string}
+                      at?: integer): {string}
   record(s, ask, word, said, at)
   table.remove(s.asks, i)
   if #s.asks == 0 and s.state == "blocked" then s.state = "working" end
@@ -412,8 +414,9 @@ end
 --- /always and /deny [why] answer the ask they number, or the oldest; /answer picks an option of a question; /stop
 --- interrupts the turn, denying each ask first. Any other line, a slash command for Claude Code too, answers the
 --- oldest waiting ask, as Claude Code's own "tell Claude what to do differently" does: it denies it with the line as
---- the reason, or answers a question with it. With no ask waiting, it is a prompt.
-function Bridge.typed(s: State, line: string, at?: integer): {string}
+--- the reason, or answers a question with it. With no ask waiting, it is a prompt, and `read` reads the files it
+--- attaches ([`Attach.expand`]).
+function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read): {string}
   local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
   if word == "/allow" or word == "/always" or word == "/deny" or word == "/answer" then
     local number, more = (rest or ""):match("^(%d*)%s*(.-)$")
@@ -478,14 +481,28 @@ function Bridge.typed(s: State, line: string, at?: integer): {string}
     return answer(s, ask, 1, { behavior = "deny", message = "The person denied this: " .. line }, "denied", line, at)
   end
   local when = at or now_seconds()
-  s.messages[#s.messages + 1] = { role = "user", content = line }
+  -- Files the mod attached (`[attach /path]` lines) are read here: a text file's words and each file's line go in
+  -- the prompt's text, and images as image blocks after it, as Claude Code's stream-json takes them.
+  local content: Json.Value = line
+  if read ~= nil then
+    local text, images = Attach.expand(line, read)
+    content = text
+    if #images > 0 then
+      local blocks: mut {Json.Value} = { { type = "text", text = text } }
+      for _, image in ipairs(images) do
+        blocks[#blocks + 1] = Image.block(image)
+      end
+      content = Json.array(blocks)
+    end
+  end
+  s.messages[#s.messages + 1] = { role = "user", content = content }
   s.ats[#s.ats + 1] = when
   Bridge.trim(s)
   s.turns = s.turns + 1
   s.state = "working"
   s.error = nil
   s.note = nil
-  return { encoded({ type = "user", session_id = s.session, message = { role = "user", content = line } }) }
+  return { encoded({ type = "user", session_id = s.session, message = { role = "user", content = content } }) }
 end
 
 --- What the view shows of the oldest ask: {n, tool, summary, code = {lang, text}, choices = {{label, call}}, waiting =
@@ -761,7 +778,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           return
         end
         local before = #s.messages
-        if not send(Bridge.typed(s, line)) then
+        if not send(Bridge.typed(s, line, nil, Attach.read)) then
           if #s.messages > before then Bridge.take_back(s) end
           first = line
         end
@@ -822,7 +839,9 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         -- Claude Code finishes a turn under way before it reads the end of its input: stop it first, and end it
         -- if it is still there a few seconds later, so no second Claude Code runs on this session after a restart.
         local stopping = not ended
-        if stopping and (s.state == "working" or s.state == "blocked") then send(Bridge.typed(s, "/stop")) end
+        if stopping and (s.state == "working" or s.state == "blocked") then
+          send(Bridge.typed(s, "/stop"))
+        end
         ended = true
         local stdin = child.stdin_stream
         if stdin ~= nil then local _, _ = stdin:close() end
@@ -836,7 +855,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       if not by_person and not signalled and lost == nil and failed == nil then
         local done = result
         local how = if done == nil then "ended" elseif done.signal ~= nil then "ended by signal " ..
-          tostring(done.signal) elseif done.ok then "ended" else "exited " .. tostring(done.code) end
+            tostring(done.signal) elseif done.ok then "ended" else "exited " .. tostring(done.code) end
         failed = "Claude Code " .. how .. (if #stderr > 0 then ": " .. table.concat(stderr, "\n") else "" end)
       end
     end

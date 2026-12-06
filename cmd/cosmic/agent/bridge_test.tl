@@ -252,3 +252,19 @@ local function test_claude_code_starts_in_print_mode_asking_cosmic()
   local fresh = table.concat(Bridge.argv({ program = "claude", session = ID, resume = false }), " ")
   assert(fresh:find("--session-id " .. ID, 1, true) ~= nil)
 end
+
+local function test_a_prompts_attached_image_goes_as_an_image_block()
+  local s = Bridge.new("abc")
+  local png = "\137PNG\r\n\26\n" .. string.rep("x", 10)
+  local out = Bridge.typed(s, "[attach /a/shot.png]\nwhat is it?", 1, function(path: string, _most: integer): string?, string
+    if path == "/a/shot.png" then return png, "" end
+    return nil, "no such file"
+  end)
+  assert(#out == 1)
+  local sent = assert(Json.object_of((Json.decode(out[1]))))
+  local content = assert(Json.array_of(assert(Json.object_of(sent["message"]))["content"]))
+  assert(#content == 2)
+  local text = assert(Json.object_of(content[1]))
+  assert(text["type"] == "text" and text["text"] == "[attached image /a/shot.png (PNG, 18 B)]\nwhat is it?")
+  assert(assert(Json.object_of(content[2]))["type"] == "image")
+end

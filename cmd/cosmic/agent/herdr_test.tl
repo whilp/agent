@@ -280,7 +280,8 @@ local function test_herdr_calls_run_hc_and_send_only_to_the_chats_own_helpers()
   answer("\"name\":\"nope\"}\n{\"id\":\"../x\",\"name\":\"terminal.list\"}\n")
   assert(tostring(answers["1-2"]):find("error", 1, true) ~= nil and answers["../x"] == nil)
   -- A wait ends where the person stopped the turn.
-  local working = Herdr.unheld({ terminal = "t7", program = "/bin/cosmic", sleep = function(_: integer) end,
+  local working = Herdr.unheld({ terminal = "t7", program = "/bin/cosmic", sleep = function(_: integer)
+  end,
     clock = function(): integer return 0 end, run = function(_: {string}): (string, integer)
       return "{\"state\": \"live\", \"status\": {\"state\": \"working\"}}", 0
     end })
@@ -428,4 +429,20 @@ local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   assert(help["call"] == "/help" and help_argv[#help_argv] == Herdr.HELP_ROLE and help["first"] == Herdr.HELP_FIRST)
   local missing, why = Herdr.kit(Assets.memory({}), "/v", "cosmic")
   assert(missing == nil and why:find("main.js", 1, true) ~= nil)
+end
+
+local function test_a_prompts_files_are_chips_not_pictures()
+  local text = "[attached image /a/shot.png (PNG, 4 KB)]\n[attached text /a/n.md (1 KB)]\n<attached path=\"/a/n.md\">\n# x\n" ..
+    "</attached>\nwhat is this?"
+  local e = Herdr.entries({ { role = "user", content = { { type = "text", text = text },
+    { type = "image", source = { type = "base64", media_type = "image/png", data = "AAAA" } } } } })
+  assert(#e == 1)
+  local you = assert(Json.object_of(e[1]))
+  assert(you["kind"] == "you")
+  local files = assert(Json.array_of(you["files"]))
+  assert(#files == 2 and assert(Json.object_of(files[1]))["name"] == "shot.png")
+  assert(assert(Json.object_of(files[2]))["kind"] == "text")
+  local parts = assert(Json.array_of(you["parts"]))
+  assert(#parts == 1 and assert(Json.object_of(parts[1]))["text"] == "what is this?")
+  assert(Herdr.named({ { role = "user", content = text } }) == "what is this?")
 end
