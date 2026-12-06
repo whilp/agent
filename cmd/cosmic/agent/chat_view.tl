@@ -408,19 +408,21 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
     earlier = #v.messages - sealed > Entries.MOST_MESSAGES
   end
   -- Waiting on the model, nothing else moves: the last message (not a waiting prompt) is the person's or a tool's,
-  -- and no runs at the end breathe "Running actions" already.
+  -- or prompts wait after it (on their way to the model, so Thinking starts with the first), and no runs at the end breathe "Running actions" already.
   local last_entry = Json.object_of(entries[#entries]) or {}
   if v.state == "working" and ask == nil and last_entry["running"] ~= true then
     local ats = v.ats or {}
+    local waited, waited_at = false, 0
     for i = #v.messages, 1, -1 do
       local message = Json.object_of(v.messages[i]) or {}
       if message["waiting"] ~= true then
-        if message["role"] == "user" then
-          local at = ats[i] or 0
+        if message["role"] == "user" or waited then
+          local at = if message["role"] == "user" then ats[i] or 0 else waited_at end
           out["doing"] = { word = ChatView.THINKING, at = if at > 0 then at else time end }
         end
         break
       end
+      waited, waited_at = true, ats[i] or waited_at
     end
   end
   -- Empty: nothing to show yet (no entries, no turn, nothing failed or waiting); a new chat's function then reuses it.

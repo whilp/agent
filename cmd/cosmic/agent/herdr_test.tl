@@ -44,11 +44,14 @@ local function test_a_turn_waiting_on_the_model_says_so_and_prompts_typed_meanwh
   local asked: Json.Value = { role = "user", content = "hi" }
   local doing = Json.object_of(viewed("working", { asked }, { 40 })["doing"])
   assert(doing ~= nil and doing["word"] == ChatView.THINKING and doing["at"] == 40)
-  -- A prompt typed during the turn shows waiting, and does not count as what the turn waits on.
+  -- A prompt typed after the last reply shows waiting, and the turn thinks from the time it was typed.
   local said: Json.Value = { role = "assistant", content = { { type = "text", text = "Hello" } } }
   local typed: Json.Value = { role = "user", content = "also this", waiting = true }
   local going = viewed("working", { asked, said, typed }, { 40, 41, 42 })
-  assert(going["doing"] == nil)
+  local thinking = Json.object_of(going["doing"])
+  assert(thinking ~= nil and thinking["at"] == 42)
+  -- The reply last and nothing waiting: the words are what moves, no Thinking.
+  assert(viewed("working", { asked, said }, { 40, 41 })["doing"] == nil)
   local entries = assert(Json.array_of(going["entries"]))
   local last = assert(Json.object_of(entries[#entries]))
   assert(last["kind"] == "you" and last["waiting"] == true)

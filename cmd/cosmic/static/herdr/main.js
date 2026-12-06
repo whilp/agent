@@ -263,6 +263,11 @@ const S = 1.5;
 const up = (c) => PathBuilder.stroke(S).move_to(c, c + 5).line_to(c, c - 5).move_to(c - 4, c - 1).line_to(c, c - 5).line_to(c + 4, c - 1).build();
 const square = (c) => PathBuilder.fill().add_polygon([[c - 4, c - 4], [c + 4, c - 4], [c + 4, c + 4], [c - 4, c + 4]], true).build();
 const star4 = (c, r, k) => PathBuilder.fill().add_polygon([[c, c - r], [c + k, c - k], [c + r, c], [c + k, c + k], [c, c + r], [c - k, c + k], [c - r, c], [c - k, c - k]], true).build();
+// The send ring's star, small, in a box `size` px square: the one mark for what is new or going on (Will: the star
+// for continuity), drawn in `color`.
+const star = (size, color) => div().relative().flex_none().size(size)
+  .child(layer(PathBuilder.fill().add_polygon([[size / 2, 0], [size * 0.63, size * 0.37], [size, size / 2], [size * 0.63, size * 0.63],
+    [size / 2, size], [size * 0.37, size * 0.63], [0, size / 2], [size * 0.37, size * 0.37]], true).build(), color));
 // The set the ring draws (Will picks among them).
 const GLYPHS = "star";
 const GLYPH_SETS = {
@@ -2333,8 +2338,9 @@ export default class Cosmic extends View {
         this.ticking = false;
       });
     }
-    return h_flex().gap(6).text_size(12).text_color(t.dim)
-      .child(div().id(`doing${terminal}`).child(div().loop("opacity", { from: 0.5, to: 1, period: 1600 }).child(doing.word)))
+    return h_flex().gap(6).items_center().text_size(12).text_color(t.dim)
+      .child(div().id(`doing${terminal}`).child(div().loop("opacity", { from: 0.5, to: 1, period: 1600 })
+        .child(h_flex().gap(6).items_center().child(star(8, t.dim)).child(doing.word))))
       .when(!!since, (el) => el.child(div().child(since)));
   }
 
