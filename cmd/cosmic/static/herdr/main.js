@@ -2242,6 +2242,8 @@ export default class Cosmic extends View {
       this.pickedFor = this.typed;
       this.rowTop = 0;
       this.pick = Math.max(0, rows.findIndex((r) => r.current));
+      // /agent's top row is the agent active last; where that is the chat shown, start on the one below it (t4z).
+      if (rows.length > 1 && rows[0].call?.startsWith("/agent ") && rows[0].go && rows[0].go === this.target()) this.pick = 1;
     }
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));
     // A few stars from the start, so an empty chat has its sky too.
