@@ -41,6 +41,10 @@ local record Attach
   STAGE_MOST: integer
   --- How long a staged copy stays, in seconds.
   STAGE_KEEP: integer
+  --- The folder under <data>/agent that [`stage`] copies into, and the link to it in herdr-app's home, the only place
+  --- herdr draws a mod's images from.
+  FOLDER: string
+  LINK: string
   --- Copies the files at `paths` into a folder of their own under `dir` (named by `now`, in milliseconds), where a
   --- held chat can read them, as the chat's own sandbox reaches its data folder and not the person's files: the copies'
   --- paths, in order; a path that cannot be copied stays as it is (the chat says why it cannot read it). Copies older
@@ -64,6 +68,8 @@ Attach.TEXT_MOST = 256 * 1024
 Attach.MOST = 20
 Attach.STAGE_MOST = 64 * 1024 * 1024
 Attach.STAGE_KEEP = 7 * 24 * 3600
+Attach.FOLDER = "herdr-files"
+Attach.LINK = "cosmic-files"
 
 --- `n` bytes in words: "812 B", "3 KB", "1.2 MB".
 local function size_of(n: integer): string
@@ -242,15 +248,44 @@ function Attach.shown(text: string): {Attach.File}, string
   return files, rest
 end
 
+--- Where herdr's image() finds the copy at `path`: its path under herdr-app's home, through the [`LINK`] to the
+--- [`FOLDER`]; nil for a file that is no copy [`stage`] made. The mod draws an image only where this is given.
+function Attach.asset(path: string): string?
+  local mark = "/agent/" .. Attach.FOLDER .. "/"
+  local _, ends = path:find(mark, 1, true)
+  return if ends ~= nil and ends < #path then Attach.LINK .. "/" .. path:sub(ends + 1) else nil end
+end
+
 function Attach.json(files: {Attach.File}): Json.Value
   local out: mut {Json.Value} = {}
   for _, f in ipairs(files) do
     local one: mut {string: Json.Value} = { name = f.name, path = f.path, kind = f.kind, size = f.size }
     if f.why ~= "" then one["why"] = f.why end
     if f.width > 0 and f.height > 0 then one["width"], one["height"] = f.width, f.height end
+    local asset = Attach.asset(f.path)
+    if f.kind == "image" and asset ~= nil then one["asset"] = asset end
     out[#out + 1] = one
   end
   return Json.array(out)
+end
+
+--- What `cosmic agent herdr attach` prints for the `copies` [`stage`] made, `read` reading each: {paths, files},
+--- `paths` the copies (the prompt's `[attach]` lines) and `files` each as the line's chip takes it, {path, kind =
+--- "image", width, height, asset} where it is an image, else {path}.
+function Attach.staged(copies: {string}, read: Attach.Read): {string: Json.Value}
+  local files: mut {Json.Value} = {}
+  for _, copy in ipairs(copies) do
+    local head, _ = read(copy, 256 * 1024)
+    local w, h = Attach.dimensions(head or "")
+    local one: mut {string: Json.Value} = { path = copy }
+    local asset = Attach.asset(copy)
+    if w ~= nil and h ~= nil then
+      one["kind"], one["width"], one["height"] = "image", w, h
+      if asset ~= nil then one["asset"] = asset end
+    end
+    files[#files + 1] = one
+  end
+  return { paths = Json.array(copies), files = Json.array(files) }
 end
 
 return Attach

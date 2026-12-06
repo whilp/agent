@@ -90,7 +90,7 @@ local function test_herdrs_note_about_a_helper_is_a_note()
   local messages: {Json.Value} = { { role = "user", content = "<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>" } }
   local entries = Herdr.entries(messages)
   local note = Json.object_of(entries[1]) or {}
-  assert(note["kind"] == "note" and note["text"] == "t9 fixer exited (exit 0). Read: hc read t9", tostring(note["kind"]))
+  assert(note["kind"] == "note" and note["text"] == "t9 fixer exited (exit 0).", tostring(note["kind"]))
 end
 
 local function test_runs_side_by_side_fold_into_one_titled_group()

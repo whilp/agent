@@ -240,7 +240,7 @@ Herdr.FUNCTIONS = {
   { call = "/zoom", act = "zoom", about = "make everything bigger or smaller: /zoom in, out or reset" },
   { call = "/settings", act = "settings", about = "open herdr's Settings window" },
 }
-Herdr.KIT_VERSION = 8
+Herdr.KIT_VERSION = 9
 Herdr.HELP_ROLE = "herdr-help"
 Herdr.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
 Herdr.HELP_BRIEF = [[
@@ -713,9 +713,10 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
     local at = if ats ~= nil then ats[i] or 0 else 0 end
     local function you(id: string, text: string)
       -- herdr types notes about a chat's helpers into it, as `<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>`:
-      -- herdr's words, not the person's, so they show as a note.
+      -- herdr's words, not the person's, so they show as a note, without the command meant for the model.
       local note = text:match("^%s*<hc>(.-)</hc>%s*$")
       if note ~= nil then
+        note = note:gsub("%s*Read: hc read %S+%s*$", "")
         local entry: mut {string: Json.Value} = { kind = "note", id = id, text = cut(note, Herdr.MOST_TEXT) }
         if at > 0 then entry["at"] = at end
         out[#out + 1] = entry
@@ -910,7 +911,9 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
       for _, part in ipairs(Json.array_of(entry["parts"]) or {}) do
         local text = Json.string_of((Json.object_of(part) or {})["text"])
         local line = if text ~= nil then first_line(text) else nil end
-        if line ~= nil and out["about"] == nil then out["about"] = (cut(line, 200):gsub("\n", "")) end
+        if line ~= nil and out["about"] == nil then
+          out["about"] = (cut(line, 200):gsub("\n", ""))
+        end
       end
       if out["about"] ~= nil then break end
     end
@@ -1506,6 +1509,8 @@ function Herdr.kit(source: Assets.Source, views: string, program: string): {Herd
     local text = asset.data
     if one.text == "layout.json" then
       text = text:gsub("@VIEWS@", function(): string return in_json(views) end)
+      -- The mod's perf files go beside the chats' (Herdr.perf_path): the views' folder, "-perf".
+      text = text:gsub("@PERF@", function(): string return in_json(views .. "-perf") end)
       text = text:gsub("@PROGRAM@", function(): string return in_json(program) end)
       local functions, _ = Json.encode(Herdr.functions(program))
       text = text:gsub("\"@FUNCTIONS@\"", function(): string return functions or "[]" end)

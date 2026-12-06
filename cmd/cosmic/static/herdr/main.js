@@ -1,21 +1,22 @@
 // Cosmic: the whole chat with a cosmic agent (or Claude Code in bridge mode), as one view and one line. The agent
-// runs in a herdr-core terminal that nothing shows: it writes its session to <data>/agent/herdr/<terminal>.json, which this
-// draws, and this sends what is typed with `hc send` (a bracketed paste the chat reads as one prompt).
+// runs in a herdr-core terminal that nothing shows: it writes its session as a view in the folder the layout names
+// (props.dir), which this draws, and this sends what is typed with `hc send` (a bracketed paste the chat reads as one
+// prompt). All this knows of cosmic is doc/guides/herdr-contract.md.
 //
 // Layers: cosmic decides what a chat says and offers (entries as Markdown, run summaries, the context's share,
-// the place, the line's functions: Herdr.view in cmd/cosmic/agent/herdr.tl). This draws it and does what only
+// the place, the line's functions: Herdr.view in cosmic). This draws it and does what only
 // herdr can: watch the folder, send keys, start and show chats. Colors are theme() names only, so any herdr
 // theme restyles it; the layout picks one.
 //
 // Perf: each view says when cosmic wrote it and what the one before cost (perf). This keeps what reading,
-// parsing and drawing cost here, and the lag from cosmic's write to its draw, in
-// <data>/agent/herdr-perf/<terminal>.ui.json, beside cosmic's own lines (<terminal>.jsonl, one a turn).
+// parsing and drawing cost here, and the lag from cosmic's write to its draw, in the layout's perf folder (props.perf),
+// as <terminal>.ui.json, beside cosmic's own lines (<terminal>.jsonl, one a turn).
 //
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
 import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
-import { shared, window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
+import { shared, window as shown_window, agents, spaces, panes, focused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles } from "herdr";
 import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
 
@@ -100,12 +101,6 @@ const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
 const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null;
 const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
 // A layer that fills its box with `path` in `color`.
-// An attached image's preview: herdr draws images only from its own home, where `cosmic agent herdr attach` links
-// `cosmic-files` to the copies it makes; null for a path that is not such a copy.
-const imageAsset = (path) => {
-  const at = String(path).indexOf("/agent/herdr-files/");
-  return at < 0 ? null : `cosmic-files/${String(path).slice(at + "/agent/herdr-files/".length)}`;
-};
 // The room a popped-out image leaves around it, px.
 const POP_MARGIN = 48;
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
@@ -119,10 +114,11 @@ const summed = (t) => ({ n: t.n, avg_ms: t.n ? +(t.ms / t.n).toFixed(2) : 0, mos
 export default class Cosmic extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    // `cosmic agent herdr` fills both in the layout; the defaults serve a layout copied by hand.
-    this.dir = p.dir ?? `${home()}/.local/share/cosmic/agent/herdr`;
-    this.perfDir = `${this.dir}-perf`;
-    this.argv = Array.isArray(p.argv) ? p.argv : ["cosmic", "agent", "chat", "--new"];
+    // The layout's props are all the mod knows of cosmic (doc/guides/herdr-contract.md): `cosmic agent herdr`
+    // writes them. Without them there is nothing to read, and the line says how to get them.
+    this.dir = typeof p.dir === "string" ? p.dir : null;
+    this.perfDir = typeof p.perf === "string" ? p.perf : null;
+    this.argv = Array.isArray(p.argv) && p.argv.length > 0 ? p.argv : ["cosmic", "agent", "chat", "--new"];
     this.views = {}; // terminal -> its view, null while none is read
     this.dirs = {}; // machine -> its views folder, as its cosmic says (`cosmic agent herdr wait`)
     this.polling = new Set(); // the machines whose views a long poll follows
@@ -139,7 +135,7 @@ export default class Cosmic extends View {
     this.copied = null; // the code view just copied, which says so for a moment
     this.overFold = null; // the run line under the pointer, whose start time and Copy show
     this.shown = {};
-    this.note = "";
+    this.note = this.dir ? "" : "this layout names no views folder: run cosmic agent herdr to install it";
     this.typed = "";
     this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
     this.popped = null; // the image shown over the chat (a chip clicked): {path, width, height}
@@ -284,7 +280,7 @@ export default class Cosmic extends View {
     while (!this.closed) {
       let watch = null;
       try {
-        watch = watchFolder(this.dir);
+        watch = this.dir ? watchFolder(this.dir) : null;
       } catch (_e) {
         watch = null;
       }
@@ -337,7 +333,7 @@ export default class Cosmic extends View {
   // known yet (its long poll reads the views once it knows).
   where(terminal, suffix) {
     const on = machineOf(terminal);
-    if (!on) return { path: `${this.dir}/${fileOf(terminal)}${suffix}`, on: undefined };
+    if (!on) return this.dir ? { path: `${this.dir}/${fileOf(terminal)}${suffix}`, on: undefined } : null;
     const dir = this.dirs[on];
     if (!dir) return null;
     return { path: `${dir}/${fileOf(localOf(terminal))}${suffix}`, on };
@@ -445,7 +441,7 @@ export default class Cosmic extends View {
   async writePerf() {
     const p = this.perf;
     const terminal = this.target();
-    if (!terminal || p.read.n + p.render.n === 0) return;
+    if (!terminal || !this.perfDir || p.read.n + p.render.n === 0) return;
     const text = JSON.stringify({ v: 1, terminal, from_ms: p.since, to_ms: now(), read: summed(p.read),
       parse: summed(p.parse), lag: summed(p.lag), render: summed(p.render),
       entries: this.views[terminal]?.entries?.length ?? 0, bytes: this.texts[terminal]?.length ?? 0 });
@@ -1130,7 +1126,7 @@ export default class Cosmic extends View {
     if (e.kind === "runs") return this.runs(t, e, terminal);
     if (e.kind === "picture") return this.small(t, "(picture)");
     // herdr's note about a helper (it exited, its turn ended): a quiet line, without the hc command it suggests.
-    if (e.kind === "note") return this.small(t, (e.text ?? "").replace(/\s*Read: hc read \S+\s*$/, ""));
+    if (e.kind === "note") return this.small(t, e.text ?? "");
     return div();
   }
 
@@ -1413,7 +1409,7 @@ export default class Cosmic extends View {
       const name = file.name ?? String(file.path).split("/").filter(Boolean).pop() ?? file.path;
       const about = [file.size, file.why].filter(Boolean).join(", ");
       // An image cosmic copied pops out over the chat on a click ([`pop`]).
-      const opens = file.kind === "image" && file.width > 0 && file.height > 0 && !!imageAsset(file.path);
+      const opens = file.kind === "image" && file.width > 0 && file.height > 0 && !!file.asset;
       const popped = this.popped?.path === file.path;
       return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(RADIUS).border(1)
         .border_color(file.why ? t.blocked : popped ? t.accent : t.input).text_size(14).max_w(280)
@@ -1439,7 +1435,7 @@ export default class Cosmic extends View {
   // margin, in its shape. A click anywhere or Esc puts it away.
   pop(t) {
     const p = this.popped;
-    const asset = imageAsset(p.path);
+    const asset = p.asset;
     // Never past its own pixels (blurred), but a small one (an icon, a crop) at up to twice.
     const most = Math.max(p.width, p.height) < 320 ? 2 : 1;
     const scale = Math.min(most, (this.size.w - 2 * POP_MARGIN) / p.width, (this.size.h - 2 * POP_MARGIN) / p.height);

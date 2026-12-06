@@ -1,0 +1,1187 @@
+# the herdr contract
+
+What cosmic gives the herdr kit: the cosmic mod (`mods/cosmic`), the
+toast mod (`mods/cosmic-toast`) and the cosmic layout
+(`layouts/cosmic.json`). A chat (`cosmic agent chat`) and a bridge
+(`cosmic agent bridge`) both keep to it. The schema below defines each
+part, and the examples show one of each.
+
+The kit depends on this contract and nothing below it. The mod reads no
+file of cosmic's but the views and live files named here, runs no cosmic
+command but the two named here, and keeps no logic of its own about a
+conversation: what a chat is, how it is cut into entries, what its title
+or state is, and which functions the line offers are all cosmic's. The
+mod also uses herdr's own API (`agents()`, `spaces()`, `hc send`, and the
+rest), which is herdr's contract, not cosmic's.
+
+This page enforces itself. Its schema and examples are files of one
+doctest, and the code at the end holds each example to its part.
+[`cmd/cosmic/agent/herdr_contract_test.tl`] reads the same schema from
+this page and holds to it what cosmic itself makes: views of a chat and
+of a bridge, the live file, the layout's props, and what `wait` and
+`attach` print. It also fails where the mod's source names a path of
+cosmic's (`/agent/`). Each object is closed: a field cosmic adds must be
+added here first, or a test fails.
+
+## the parts
+
+- **Layout props** (`layout_props`): the props of the mod's block in
+  `layouts/cosmic.json`. `cosmic agent herdr` writes them: the folder of
+  the views, the folder the mod writes what it measures to, what starts a
+  new chat, and the line's functions before any chat says.
+- **The view** (`view`): one JSON file for each chat, everything the mod
+  draws of it. It is written whole and atomically, and stays under 900
+  KB (the mod reads at most 1 MiB), dropping the oldest entries
+  (`earlier` says so). Its `entries` are the log; its `functions` the
+  line's; `ask` what waits for the person; `context` how full the
+  context is; `perf` when it was written.
+- **The live file** (`live`): the model's words streaming in, at most
+  every 150 ms, beside the view. The mod shows it only while its `seq` is
+  above the view's `perf.seq`. An empty file is no stream.
+- **The commands** (`wait`, `attach`): `cosmic agent herdr wait` follows
+  the views on another machine, which the mod cannot watch;
+  `cosmic agent herdr attach` copies a file the person attaches to where
+  a sandboxed chat can read it. Each prints one JSON object.
+- **The toast** (`toast`): what the toast mod passes the cosmic mod
+  through `shared("cosmic.toast")`.
+- **The kit's version**: [`Herdr.KIT_VERSION`], kept in
+  `mods/cosmic/.installed`. It goes up with each change to the kit or
+  this contract, so a chat started by an older cosmic leaves a newer kit
+  alone.
+
+## where the files are
+
+A chat in terminal T (its herdr address, as `HC_TERMINAL_ID` gives it)
+names its files after T, with each character outside `[A-Za-z0-9_-]`
+made `_`: `t7`, `box_t3`. Its view is `<name>.json` and its live file
+`<name>.live.json`, in the layout's `dir` (on another machine, in the
+`dir` that `cosmic agent herdr wait` prints there). The mod writes what
+it measures to `<name>.ui.json` in the layout's `perf` folder.
+
+## what the mod does with a function
+
+A function's `act` says what the mod does when the line runs it:
+
+- `new`: start a chat with the function's `argv` (else the layout's),
+  the rest of the line its first prompt. `help` does the same, with
+  `first` as the prompt where the line has no more.
+- `send`: type the whole line into the chat, as a prompt.
+- `go`, `tabs`, `spaces`, `stop`, `run`, `rename`, `close`, `theme`,
+  `zoom`, `settings`: the mod's own, done with herdr's commands.
+
+A choice of an `ask` is typed into the chat as its `call`, as if the
+person had typed it.
+
+## schema
+
+```teal file=contract/schema.json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cosmic-herdr/9",
+  "title": "What cosmic gives the herdr mod and layout",
+  "description": "The contract between cosmic and the herdr kit: see doc/guides/herdr-contract.md.",
+  "$defs": {
+    "layout_props": {
+      "description": "The props of the cosmic mod's block in layouts/cosmic.json, as `cosmic agent herdr` writes them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dir",
+        "argv",
+        "functions"
+      ],
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "The folder of the views (this machine)."
+        },
+        "perf": {
+          "type": "string",
+          "description": "The folder the mod writes what it measures to."
+        },
+        "argv": {
+          "$ref": "#/$defs/argv",
+          "description": "What starts a new chat: cosmic, by name where PATH finds it."
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/function"
+          },
+          "description": "The line's functions before any chat's view says, and those an older chat's view lacks."
+        },
+        "sky": {
+          "type": "number",
+          "description": "For looking only: a context share the stars show, whatever the chat's."
+        }
+      }
+    },
+    "argv": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1
+    },
+    "function": {
+      "description": "One of the line's functions. act says what the mod does: new (start a chat with argv, the rest of the line its first prompt), help (the same, with first where the line has no more), go, tabs, spaces, stop, run, rename, close, theme, zoom, settings (the mod's own, with herdr's commands), send (type the line into the chat).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "call",
+        "act",
+        "about"
+      ],
+      "properties": {
+        "call": {
+          "type": "string",
+          "minLength": 2
+        },
+        "act": {
+          "enum": [
+            "new",
+            "help",
+            "go",
+            "tabs",
+            "spaces",
+            "stop",
+            "send",
+            "run",
+            "rename",
+            "close",
+            "theme",
+            "zoom",
+            "settings"
+          ]
+        },
+        "about": {
+          "type": "string"
+        },
+        "argv": {
+          "$ref": "#/$defs/argv"
+        },
+        "first": {
+          "type": "string"
+        }
+      }
+    },
+    "view": {
+      "description": "<name>.json: one chat, all the mod draws of it. Written whole, atomically, under 900 KB.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "terminal",
+        "title",
+        "agent",
+        "place",
+        "state",
+        "updated",
+        "functions",
+        "entries",
+        "earlier"
+      ],
+      "properties": {
+        "v": {
+          "const": 2
+        },
+        "terminal": {
+          "type": "string",
+          "description": "The chat's herdr address."
+        },
+        "session": {
+          "type": "integer",
+          "description": "cosmic's session number (chat mode)."
+        },
+        "title": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string",
+          "description": "Who answers, as the person calls it: cosmic, or Claude Code in bridge mode."
+        },
+        "about": {
+          "type": "string",
+          "description": "What the chat works on, one line: the person's last prompt. The lists show it under the title."
+        },
+        "place": {
+          "type": "string",
+          "description": "The last name of the chat's folder."
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "working",
+            "blocked",
+            "error",
+            "ended"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "description": "Why the last turn failed."
+        },
+        "error_detail": {
+          "type": "string",
+          "description": "The whole failure, which the mod folds under Details; error is its one sentence."
+        },
+        "note": {
+          "type": "string",
+          "description": "A quiet line that is no message or failure (\"stopped\")."
+        },
+        "ask": {
+          "$ref": "#/$defs/ask"
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/function"
+          }
+        },
+        "perf": {
+          "$ref": "#/$defs/perf"
+        },
+        "updated": {
+          "type": "integer",
+          "description": "When it was written, seconds since 1970."
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        },
+        "earlier": {
+          "type": "boolean",
+          "description": "Whether older entries are left out."
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "share",
+        "label"
+      ],
+      "properties": {
+        "target": {
+          "type": "integer",
+          "description": "The session length to aim for, tokens."
+        },
+        "share": {
+          "type": "number",
+          "description": "How full the context is, as a share of target (0.25)."
+        },
+        "label": {
+          "type": "string",
+          "description": "That in words: \"context 25% of 250k\"."
+        }
+      }
+    },
+    "perf": {
+      "description": "What writing views costs, for the mod's lag and perf files.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "at_ms"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "description": "Counts the views and live files written: a live file is shown only while its seq is above the view's."
+        },
+        "at_ms": {
+          "type": "integer",
+          "description": "When it was written, ms since 1970."
+        },
+        "before_bytes": {
+          "type": "integer"
+        },
+        "before_ms": {
+          "type": "number"
+        }
+      }
+    },
+    "ask": {
+      "description": "What waits for the person (bridge mode: a permission Claude Code asks for). The mod sends a choice's call as if typed; a line typed instead answers it in words.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n",
+        "tool",
+        "summary",
+        "code",
+        "choices",
+        "waiting",
+        "typing"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "code": {
+          "$ref": "#/$defs/code"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "call"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "call": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "waiting": {
+          "type": "integer",
+          "description": "How many asks wait, this one first."
+        },
+        "typing": {
+          "type": "string",
+          "description": "The line's placeholder while it waits."
+        }
+      }
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lang",
+        "text"
+      ],
+      "properties": {
+        "lang": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "part": {
+      "description": "A piece of a text: prose (Markdown) or a fenced code block, its language as herdr's editor names it.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "lang",
+            "text"
+          ],
+          "properties": {
+            "kind": {
+              "const": "code"
+            },
+            "lang": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/part"
+      }
+    },
+    "file": {
+      "description": "A file a prompt attaches, shown as a chip: never its bytes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "kind",
+        "size"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Where the chat reads it, for the chip's tooltip."
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "text",
+            "file"
+          ],
+          "description": "image (sent as an image), text (its words in the prompt) or file (named only)."
+        },
+        "size": {
+          "type": "string",
+          "description": "Its size in words: 4 KB."
+        },
+        "why": {
+          "type": "string",
+          "description": "Why the chat could not read it."
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "asset": {
+          "$ref": "#/$defs/asset"
+        }
+      }
+    },
+    "asset": {
+      "type": "string",
+      "description": "Where herdr's image() finds an image cosmic copied: a path under herdr-app's home. The mod opens an image only where it has one, and never makes one of a path."
+    },
+    "run": {
+      "description": "One tool call: its first line, its code, what it gave, when it began and how long it took.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "status",
+        "summary",
+        "code"
+      ],
+      "properties": {
+        "kind": {
+          "const": "run"
+        },
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "ran",
+            "failed",
+            "stopped"
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "code": {
+          "$ref": "#/$defs/code"
+        },
+        "output": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why a failed run failed, in a few words."
+        },
+        "at": {
+          "type": "integer"
+        },
+        "took": {
+          "type": "string",
+          "description": "\"<1s\", \"4s\", \"2m\"."
+        },
+        "asked": {
+          "type": "string",
+          "description": "How the person answered its permission ask: \"you allowed\"."
+        }
+      }
+    },
+    "entry": {
+      "description": "One thing in the log. Each has an id that stays while the chat grows.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "parts"
+          ],
+          "description": "The person's prompt; asked: the run whose ask these words answer.",
+          "properties": {
+            "kind": {
+              "const": "you"
+            },
+            "id": {
+              "type": "string"
+            },
+            "parts": {
+              "$ref": "#/$defs/parts"
+            },
+            "at": {
+              "type": "integer"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/file"
+              }
+            },
+            "asked": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "parts"
+          ],
+          "description": "The model's words.",
+          "properties": {
+            "kind": {
+              "const": "said"
+            },
+            "id": {
+              "type": "string"
+            },
+            "parts": {
+              "$ref": "#/$defs/parts"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "text"
+          ],
+          "description": "herdr's note about one of the chat's helpers, in herdr's words, drawn quiet.",
+          "properties": {
+            "kind": {
+              "const": "note"
+            },
+            "id": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "at": {
+              "type": "integer"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id"
+          ],
+          "description": "A picture in the conversation, not shown.",
+          "properties": {
+            "kind": {
+              "const": "picture"
+            },
+            "id": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/run"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "title",
+            "runs"
+          ],
+          "description": "Runs side by side, folded: \"Ran 3 actions\"; note \"1 failed\"; asked the answers given.",
+          "properties": {
+            "kind": {
+              "const": "runs"
+            },
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "asked": {
+              "type": "string"
+            },
+            "at": {
+              "type": "integer"
+            },
+            "took": {
+              "type": "string"
+            },
+            "runs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/run"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "live": {
+      "description": "<name>.live.json: the model's words streaming in, beside the view; empty when none stream. A code block not closed yet is held back: holding counts its lines.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "seq",
+        "at_ms",
+        "parts",
+        "holding"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "at_ms": {
+          "type": "integer"
+        },
+        "parts": {
+          "$ref": "#/$defs/parts"
+        },
+        "holding": {
+          "type": "integer"
+        }
+      }
+    },
+    "wait": {
+      "description": "`cosmic agent herdr wait [--since ms] [--timeout s]`, run on a chat's machine: once a view or live file there changed at or after since, or the timeout passed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dir",
+        "now",
+        "changed"
+      ],
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "now": {
+          "type": "integer",
+          "description": "The since of the next wait."
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "File names in dir."
+        }
+      }
+    },
+    "attach": {
+      "description": "`cosmic agent herdr attach PATH...`: each file copied where the chat can read it, in order. paths are the copies, which the mod sends as the prompt's [attach] lines; files are the same copies as the line's chips take them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paths",
+        "files"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/staged"
+          }
+        }
+      }
+    },
+    "staged": {
+      "description": "One file `attach` copied: its copy's path, and an image's kind and pixels so the mod can show it in shape.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "image"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "asset": {
+          "$ref": "#/$defs/asset"
+        }
+      }
+    },
+    "toast": {
+      "description": "shared(\"cosmic.toast\"), which the cosmic-toast mod sets from herdr's notification and the cosmic mod shows in the line under the input box.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "body",
+        "level",
+        "at"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "info",
+            "success",
+            "warning",
+            "error"
+          ]
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "action": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "timeout": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}
+```
+
+## examples
+
+A chat's view, its state idle:
+
+```teal file=contract/01-view.json
+{
+  "v": 2,
+  "terminal": "t7",
+  "session": 12,
+  "title": "fix the login bug",
+  "agent": "cosmic",
+  "about": "the session cookie expires too soon",
+  "place": "shop",
+  "model": "claude-sonnet-5-5",
+  "effort": "medium",
+  "state": "idle",
+  "context": {
+    "target": 250000,
+    "share": 0.12,
+    "label": "context 12% of 250k"
+  },
+  "functions": [
+    {
+      "call": "/new",
+      "act": "new",
+      "about": "start a chat; the rest of the line is its first prompt"
+    },
+    {
+      "call": "/help",
+      "act": "help",
+      "about": "ask a new chat about cosmic and herdr",
+      "argv": [
+        "cosmic",
+        "agent",
+        "chat",
+        "--new",
+        "--role",
+        "herdr-help"
+      ],
+      "first": "How do I use cosmic in herdr? Show me around."
+    }
+  ],
+  "perf": {
+    "seq": 41,
+    "at_ms": 1796528000123,
+    "before_bytes": 5120,
+    "before_ms": 0.21
+  },
+  "updated": 1796528000,
+  "entries": [
+    {
+      "kind": "you",
+      "id": "1",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "the session cookie expires too soon"
+        }
+      ],
+      "at": 1796527900,
+      "files": [
+        {
+          "name": "shot.png",
+          "path": "/home/me/.local/share/cosmic/agent/herdr-files/1/shot.png",
+          "kind": "image",
+          "size": "20 KB",
+          "width": 800,
+          "height": 600,
+          "asset": "cosmic-files/1/shot.png"
+        }
+      ]
+    },
+    {
+      "kind": "said",
+      "id": "2.1",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "Looking at the cookie code."
+        }
+      ]
+    },
+    {
+      "kind": "runs",
+      "id": "g2.2",
+      "title": "Ran 2 actions",
+      "note": "1 failed",
+      "at": 1796527905,
+      "took": "3s",
+      "runs": [
+        {
+          "kind": "run",
+          "id": "2.2",
+          "status": "ran",
+          "summary": "grep -rn maxAge src",
+          "code": {
+            "lang": "lua",
+            "text": "print(Host.bash(\"grep -rn maxAge src\"))"
+          },
+          "output": "src/session.lua:12: maxAge = 60",
+          "at": 1796527905,
+          "took": "<1s"
+        },
+        {
+          "kind": "run",
+          "id": "2.3",
+          "status": "failed",
+          "summary": "run the tests",
+          "code": {
+            "lang": "sh",
+            "text": "make test"
+          },
+          "output": "1 failed",
+          "at": 1796527906,
+          "took": "2s",
+          "asked": "you allowed"
+        }
+      ]
+    },
+    {
+      "kind": "note",
+      "id": "3",
+      "text": "t9 fixer exited (exit 0)",
+      "at": 1796527950
+    },
+    {
+      "kind": "said",
+      "id": "4.1",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "Fixed:"
+        },
+        {
+          "kind": "code",
+          "lang": "lua",
+          "text": "maxAge = 3600"
+        }
+      ]
+    }
+  ],
+  "earlier": false
+}
+```
+
+A bridge's view while Claude Code asks to run a command:
+
+```teal file=contract/02-view.json
+{
+  "v": 2,
+  "terminal": "box/t3",
+  "title": "tidy the README",
+  "agent": "Claude Code",
+  "place": "site",
+  "model": "claude-opus-5-5",
+  "state": "blocked",
+  "ask": {
+    "n": 1,
+    "tool": "Bash",
+    "summary": "rm -rf build",
+    "code": {
+      "lang": "sh",
+      "text": "rm -rf build"
+    },
+    "choices": [
+      {
+        "label": "Allow",
+        "call": "/allow 1"
+      },
+      {
+        "label": "Always",
+        "call": "/always 1"
+      },
+      {
+        "label": "Deny",
+        "call": "/deny 1"
+      }
+    ],
+    "waiting": 1,
+    "typing": "Or type what to do instead"
+  },
+  "functions": [
+    {
+      "call": "/allow",
+      "act": "send",
+      "about": "allow the ask (or ask N)"
+    }
+  ],
+  "updated": 1796528100,
+  "entries": [
+    {
+      "kind": "you",
+      "id": "1",
+      "parts": [
+        {
+          "kind": "text",
+          "text": "tidy the README"
+        }
+      ]
+    },
+    {
+      "kind": "run",
+      "id": "2.1",
+      "status": "running",
+      "summary": "rm -rf build",
+      "code": {
+        "lang": "sh",
+        "text": "rm -rf build"
+      }
+    }
+  ],
+  "earlier": false
+}
+```
+
+A live file, three lines of a code block held back:
+
+```teal file=contract/03-live.json
+{
+  "v": 1,
+  "seq": 42,
+  "at_ms": 1796528000300,
+  "parts": [
+    {
+      "kind": "text",
+      "text": "Here is the fix:"
+    }
+  ],
+  "holding": 3
+}
+```
+
+The layout's props:
+
+```teal file=contract/04-layout_props.json
+{
+  "dir": "/home/me/.local/share/cosmic/agent/herdr",
+  "perf": "/home/me/.local/share/cosmic/agent/herdr-perf",
+  "argv": [
+    "cosmic",
+    "agent",
+    "chat",
+    "--new"
+  ],
+  "functions": [
+    {
+      "call": "/new",
+      "act": "new",
+      "about": "start a chat; the rest of the line is its first prompt"
+    }
+  ]
+}
+```
+
+What `cosmic agent herdr wait` prints:
+
+```teal file=contract/05-wait.json
+{
+  "dir": "/home/me/.local/share/cosmic/agent/herdr",
+  "now": 1796528000500,
+  "changed": [
+    "t3.json",
+    "t3.live.json"
+  ]
+}
+```
+
+What `cosmic agent herdr attach` prints:
+
+```teal file=contract/06-attach.json
+{
+  "paths": [
+    "/home/me/.local/share/cosmic/agent/herdr-files/1/shot.png"
+  ],
+  "files": [
+    {
+      "path": "/home/me/.local/share/cosmic/agent/herdr-files/1/shot.png",
+      "kind": "image",
+      "width": 1280,
+      "height": 800,
+      "asset": "cosmic-files/1/shot.png"
+    }
+  ]
+}
+```
+
+A toast:
+
+```teal file=contract/07-toast.json
+{
+  "title": "fix the login bug",
+  "body": "Done",
+  "level": "success",
+  "icon": null,
+  "action": {
+    "name": "agent.focus",
+    "args": {
+      "terminal": "t7"
+    }
+  },
+  "timeout": null,
+  "at": 1796528000600
+}
+```
+
+## checking it
+
+Each example above is a file named after its part. This compiles the
+schema and holds each example to its part:
+
+```teal
+local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
+local JsonSchema = require("cosmic.jsonschema")
+
+local schema = Json.decode_object(assert(Fs.read(tmp .. "/contract/schema.json")))!
+local defs = assert(Json.object_of(schema["$defs"]))
+assert(JsonSchema.compile(schema))
+
+-- Holds the JSON `text` to part `name`, a null kept as one so a null the part does not allow fails.
+local function holds(name: string, text: string, what: string)
+  local part = assert(JsonSchema.compile({ ["$ref"] = "#/$defs/" .. name, ["$defs"] = defs }))
+  local value, bad = Json.decode(text, { null_value = Json.null })
+  assert(value ~= nil, what .. ": " .. tostring(bad))
+  local ok, why = part:check(value)
+  assert(ok, what .. " is no " .. name .. ": " .. tostring(why and why.path) .. " " .. tostring(why and why.message))
+end
+
+local names: mut {string} = {}
+for _, file in ipairs(assert(Fs.list(tmp .. "/contract"))) do
+  names[#names + 1] = file
+end
+table.sort(names)
+for _, file in ipairs(names) do
+  local name = file:match("^%d+%-([%w_]+)%.json$")
+  if name ~= nil then
+    holds(name, assert(Fs.read(tmp .. "/contract/" .. file)), file)
+    print(file)
+  end
+end
+```
+
+```output
+01-view.json
+02-view.json
+03-live.json
+04-layout_props.json
+05-wait.json
+06-attach.json
+07-toast.json
+```
+
+[`cmd/cosmic/agent/herdr_contract_test.tl`]: ../../cmd/cosmic/agent/herdr_contract_test.tl
+[`Herdr.KIT_VERSION`]: ../../cmd/cosmic/agent/herdr.tl

@@ -277,7 +277,8 @@ outer process ──reads──▶ them: signs the OSC reports, runs hc for the 
   `~/.local/share/cosmic` on Linux). The file holds all the mod draws:
   the entries (prompts, replies split into prose and code, run groups),
   the model, the state, the context and the functions. It stays under
-  900 KB, dropping the oldest entries.
+  900 KB, dropping the oldest entries. [The herdr contract] defines it,
+  field by field, with all else the kit reads from cosmic.
 - **The live file.** While the model streams, the chat writes only the
   new words, at most every 150 ms, to `<terminal>.live.json` beside the
   view. It never rewrites the whole view for a stream. A code block shows
@@ -286,7 +287,9 @@ outer process ──reads──▶ them: signs the OSC reports, runs hc for the 
   view empties the live file.
 - **The mod** draws. It watches the folder, rereads the files that
   changed, sends what you type with `hc send`, and writes what it
-  measures. The logic stays in cosmic.
+  measures. The logic stays in cosmic: the mod and the layout read
+  nothing of cosmic's but [the herdr contract], and tests hold cosmic's
+  views to it.
 - **A held chat.** On Linux a chat runs in a sandbox that drops every
   OSC its program writes. Its reports go as lines to
   `<data>/agent/herdr-reports/<terminal>.lines` instead, and the process
@@ -350,3 +353,4 @@ every 10 seconds, so the lag from write to screen can be read.
   checks it, and the mod's `console.log` goes to herdr-app's log.
 
 [`Host.terminals()`]: ../../cosmic/agent/host.tl
+[The herdr contract]: herdr-contract.md
