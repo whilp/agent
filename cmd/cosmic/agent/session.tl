@@ -637,7 +637,11 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       elseif Login.is(line) or Defaults.is(line) then
         login(line)
       elseif line == "/stop" then
-        stop_asked = true
+        -- Said at once ("Stopping…"): the turn ends at its next look, a moment later.
+        if not stop_asked then
+          stop_asked = true
+          show_now(true)
+        end
       elseif line == "/exit" then
         later[#later + 1] = line
       elseif line:sub(1, 7) == "/later " then
@@ -657,7 +661,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       if tty ~= nil then
         local typed = Term.read(tty, 0)
         for _, line in ipairs(typed or { "/exit" }) do
-          if line == "\27" then stop_asked = true else steer(line) end
+          if line == "\27" then steer("/stop") else steer(line) end
         end
         Term.tick(tty)
         return stop_asked
@@ -716,8 +720,9 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     end
     -- Messages kept with no time (older sessions) have none: 0.
     while #ats < #s.messages do ats[#ats + 1] = 0 end
-    -- When each waiting prompt was first shown, by its words.
-    local waited: mut {string: integer} = {}
+    -- When each prompt waiting now was first shown, by its words; one taken leaves, so the same words sent again
+    -- later get their own time.
+    local waited: {string: integer} = {}
     local function show(now: boolean)
       if here == nil then return end
       -- The words streaming in are joined only for a view that is written.
@@ -729,6 +734,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       -- Then the prompts typed during the turn that it has not taken yet, marked waiting.
       local messages, shown_ats = s.messages, ats
       local queued = waiting_prompts(steers, later)
+      local still: mut {string: integer} = {}
       if #queued > 0 then
         local all: mut {Json.Value} = {}
         local all_ats: mut {integer} = {}
@@ -736,19 +742,21 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
           all[i], all_ats[i] = m, ats[i] or 0
         end
         for _, line in ipairs(queued) do
-          local first_at = waited[line] or at
-          waited[line] = first_at
+          local first_at = still[line] or waited[line] or at
+          still[line] = first_at
           all[#all + 1] = { role = "user", content = line, waiting = true }
           all_ats[#all_ats + 1] = first_at
         end
         messages, shown_ats = all, all_ats
       end
+      waited = still
       here.show({ terminal = here.name, session = s.id, cwd = here_cwd, model = s.model, effort = s.effort,
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = messages, ats = shown_ats, context = context, target = target, program = Base.tool_program(),
         title = chat_name, kind = ChatView.COSMIC,
-        note = told or (if halted then "Stopped." else nil end) }, now)
+        note = told or (if halted then "Stopped." elseif stop_asked and state == "working" then "Stopping…" else nil end) },
+        now)
     end
     show_now = show
     rename = function(name: string)
