@@ -48,4 +48,6 @@ for ext in pairs(counts) do exts[#exts + 1] = ext end
 table.sort(exts)
 for _, ext in ipairs(exts) do print(ext .. " " .. tostring(counts[ext]!)) end
 Host.reply("{{"{{"}}.n}} kinds of file; the counts are printed above", { n = #exts })
+
+A question you can answer from what you know needs no run: write the answer itself, in plain words.
 {{- "" -}}
