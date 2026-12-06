@@ -2758,7 +2758,7 @@ export default class Cosmic extends View {
     }
     return h_flex().gap(6).items_center().text_size(12).text_color(t.dim)
       .child(div().id(`doing${terminal}`).child(div().loop("opacity", { from: 0.5, to: 1, period: 1600 })
-        .child(h_flex().gap(6).items_center().child(cstar(14, t.dim)).child(doing.word))))
+        .child(doing.word)))
       .when(!!since, (el) => el.child(div().child(since)));
   }
 

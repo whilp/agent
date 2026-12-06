@@ -186,6 +186,14 @@ local function test_a_background_tasks_notice_is_a_note_of_its_summary()
     tostring(note["text"]))
 end
 
+local function test_a_compaction_summary_is_a_note_not_a_prompt()
+  local messages: {Json.Value} = { { role = "user", content = "This session is being continued from a previous " ..
+      "conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. Hi" } }
+  local entries = entries_of(messages)
+  local note = Json.object_of(entries[1]) or {}
+  assert(#entries == 1 and note["kind"] == "note" and note["text"] == "Conversation compacted", tostring(note["text"]))
+end
+
 local function test_runs_side_by_side_fold_into_one_titled_group()
   local function use(id: string): Json.Value
     return { type = "tool_use", id = id, name = "run", input = { code = id } }

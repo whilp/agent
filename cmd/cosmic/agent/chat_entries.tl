@@ -518,6 +518,11 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
         noted(id, summary or "A background task ended")
         return false
       end
+      -- Claude Code compacts a chat by sending its summary as a prompt: not the person's words, so a note says so.
+      if text:match("^%s*This session is being continued from a previous conversation") ~= nil then
+        noted(id, "Conversation compacted")
+        return false
+      end
       text = relayed(text)
       local files, words, points = Attach.shown(text)
       local mine = said_by_person(words)
