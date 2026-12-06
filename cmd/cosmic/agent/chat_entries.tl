@@ -17,6 +17,27 @@ local record Entries
     reply?: string
     --- Whether the call did nothing to show but its reply: then only the reply shows.
     quiet?: boolean
+    --- The code's first line, shown after the summary on the run's line (a shell command); nil where the summary
+    --- says it all.
+    command?: string
+    --- The code as it shows when the run is open: the command laid out, then heredoc bodies and programs, each
+    --- with its label. `code` stays the whole text, for Copy.
+    parts?: {Part}
+    --- How the call's result reads (an agent kind's words for its tool): nil where [`Entries.failure`] says it.
+    ended?: function(output: string, failed: boolean): Ending
+  end
+  --- One box of a run's code: its label, language and text.
+  record Part
+    label: string
+    lang: string
+    text: string
+  end
+  --- How a call ended, as an agent kind reads its result: its words ("exit 1: 1 failed", "timed out after 2s",
+  --- "in background"; nil where it simply ran), its output as it shows, and whether a long output shows its end.
+  record Ending
+    ending?: string
+    output: string
+    from_end: boolean
   end
   --- What says how a tool call shows: an agent kind's ([`cmd.cosmic.agent.chat_kinds`]).
   type Describe = function(name: string, input: {string: Json.Value}): Entries.Call
@@ -462,6 +483,8 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
   -- same words again and is left out.
   local replied: string? = nil
   local ended: mut {string: integer} = {}
+  -- How each call's result reads, where its kind says it, by tool call id.
+  local endings: mut {string: function(string, boolean): Entries.Ending} = {}
   local first = math.max(1, #messages - Entries.MOST_MESSAGES + 1)
   local function id_of(call: {string: Json.Value}): string
     return Json.string_of(call["id"]) or ""
@@ -596,11 +619,25 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           local shown = Entries.cut(described.code, Entries.MOST_TEXT):gsub("\n+$", "")
           local call: mut {string: Json.Value} = { kind = "run", id = id, status = "running",
             summary = summary, code = { lang = described.lang, text = shown } }
+          local command, boxes_of = described.command, described.parts
+          if command ~= nil and command ~= "" then call["command"] = command end
+          if boxes_of ~= nil and #boxes_of > 0 then
+            local boxes: mut {Json.Value} = {}
+            for _, part in ipairs(boxes_of) do
+              boxes[#boxes + 1] = { label = part.label, lang = code_language(part.lang),
+                text = Entries.cut(part.text, Entries.MOST_TEXT) }
+            end
+            call["parts"] = Json.array(boxes)
+          end
           if at > 0 then call["at"] = at end
           -- A call that did nothing to show (a run with a reply and no code): only its reply shows.
           if described.quiet ~= true then out[#out + 1] = call end
           local use = Json.string_of(block["id"])
-          if use ~= nil then calls[use] = call end
+          if use ~= nil then
+            calls[use] = call
+            local reads = described.ended
+            if reads ~= nil then endings[use] = reads end
+          end
           if use ~= nil and described.lang == "lua" then
             writes[use] = Entries.written(described.code, cwd)
           end
@@ -608,6 +645,9 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           if answered ~= nil then
             local word = Json.string_of(answered["answer"]) or "answered"
             call["asked"] = "you " .. word
+            -- It ran once the person answered: its time counts from then, not from the call.
+            local answered_at = Json.integer_of(answered["at"]) or 0
+            if answered_at > at and at > 0 then call["at"] = answered_at end
             local said = Json.string_of(answered["said"])
             if said ~= nil then
               local you_said: mut {string: Json.Value} = { kind = "you", id = id .. "y", parts = parts_of(said),
@@ -631,8 +671,19 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           local call = if use ~= nil then calls[use] else nil end
           if call ~= nil then
             local whole = result_text(block["content"])
-            local output = Entries.cut(whole, Entries.MOST_OUTPUT)
+            local failed = block["is_error"] == true
+            local reads = if use ~= nil then endings[use] else nil end
+            local reading = if reads ~= nil then reads(whole, failed) else nil end
+            local shown = if reading ~= nil then reading.output else whole end
+            -- A failed output keeps its end, where the error is.
+            local output = if failed and #shown > Entries.MOST_OUTPUT then
+              "…\n" .. shown:sub(#shown - Entries.MOST_OUTPUT + 1) else Entries.cut(shown, Entries.MOST_OUTPUT) end
             if output ~= "" then call["output"] = output:gsub("\n+$", "") end
+            if reading ~= nil then
+              local ending = reading.ending
+              if ending ~= nil then call["ending"] = ending end
+              if reading.from_end then call["output_from"] = "end" end
+            end
             -- Pictures the result holds (Claude Code reading a screenshot), then image files its output names.
             local files: mut {Json.Value} = {}
             for _, part in ipairs(Json.array_of(block["content"]) or {}) do
@@ -658,8 +709,8 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
               end
             end
             if #files > 0 then call["files"] = Json.array(files) end
-            call["status"] = if block["is_error"] == true then "failed" else "ran" end
-            local reason = if block["is_error"] == true then Entries.failure(output) else nil end
+            call["status"] = if failed then "failed" else "ran" end
+            local reason = if failed then Entries.failure(output) else nil end
             if reason ~= nil then call["reason"] = reason end
             local started = Json.integer_of(call["at"]) or 0
             if at > 0 and started > 0 and at >= started then

@@ -854,13 +854,51 @@ what the chat reads of one.
           ]
         },
         "summary": {
-          "type": "string"
+          "type": "string",
+          "description": "What it does: the model's words for it, else what its code acts on. Prose: a frontend sets it as text, not code."
+        },
+        "command": {
+          "type": "string",
+          "description": "The code's first line, shown after the summary on the run's line (a shell command laid out, without what continues it); none where the summary is the code."
         },
         "code": {
           "$ref": "#/$defs/code"
         },
+        "parts": {
+          "type": "array",
+          "description": "The code as it shows when the run is open, one box each: the command laid out (label \"command\", or \"in DIR\" where a leading cd went to the label), then each heredoc body and quoted program, labelled by what it is (\"report.sh\", \"python3 input\", \"commit message\"). Only spaces and line breaks differ from code, and … stands where a body moved to its own box; code stays the whole text, for Copy.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "lang",
+              "text"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "lang": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "output": {
-          "type": "string"
+          "type": "string",
+          "description": "What it printed, as it shows: without lines the ending says (\"Exit code 1\")."
+        },
+        "output_from": {
+          "const": "end",
+          "description": "A long output shows its last lines first (a failed run's, where the error is)."
+        },
+        "ending": {
+          "type": "string",
+          "description": "How it ended, in cosmic's words, shown after the summary in place of the status: \"exit 1: 1 failed in 0.01s\", \"not found: frobnicate\", \"timed out after 2s\", \"in background\", \"no output\"."
         },
         "reason": {
           "type": "string",

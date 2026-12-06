@@ -8,7 +8,9 @@
 --- process's function (doc/guides/chat-backends.md).
 ---
 ---     local c = Kinds.BRIDGE.call("Bash", { command = "make test", description = "Run the tests" })
----     assert(c.summary == "Run the tests" and c.lang == "sh" and c.code == "make test")
+---     assert(c.summary == "Run the tests" and c.lang == "sh" and c.code == "make test" and c.command == "make test")
+---     local e = c.ended("Exit code 127\n/bin/bash: line 1: frobnicate: command not found", true)
+---     assert(e.ending == "not found: frobnicate" and e.output == "/bin/bash: line 1: frobnicate: command not found")
 ---     assert(Kinds.COSMIC.call("run", { reply = "Done." }).quiet == true)
 ---
 --- @public
@@ -17,6 +19,7 @@ local Agent = require("cosmic.agent")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local type Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
+local ShellLayout = require("cmd.cosmic.agent.shell_layout")
 
 local record Kinds
   --- One of the line's functions a kind adds: what to type, what a frontend does (doc/guides/chat-protocol.md), what
@@ -136,12 +139,50 @@ end
 
 --- Claude Code's tools (Bash, Read, Edit, Write, Grep, Glob, WebFetch, WebSearch, Task) show what they act on; any
 --- other tool, its input as JSON.
+-- How a Bash result reads: Claude Code writes "Exit code N" first where a command failed (127: not found, 143 with
+-- "Command timed out after 2s": its timeout), its notice where a command runs in the background, and a sentence
+-- where it printed nothing. The words go on the run's line; the output keeps what the command printed.
+local function bash_ending(output: string, failed: boolean): Entries.Ending
+  if failed then
+    local code, after = output:match("^Exit code (%d+)\n?(.*)$")
+    if code == nil or after == nil then
+      return { ending = Entries.failure(output), output = output, from_end = true }
+    end
+    local rest: string = after
+    local timeout = rest:match("Command timed out after (%S+)")
+    if timeout ~= nil then
+      return { ending = "timed out after " .. timeout, output = rest, from_end = true }
+    end
+    local missing = rest:match("([^%s:]+): command not found")
+    if code == "127" and missing ~= nil then
+      return { ending = "not found: " .. missing, output = rest, from_end = true }
+    end
+    local why = Entries.failure(rest)
+    return { ending = "exit " .. code .. (if why ~= nil then ": " .. why else "" end), output = rest, from_end = true }
+  end
+  local id = output:match("^Command running in background with ID: ([%w_-]+)")
+  if id ~= nil then
+    return { ending = "in background", output = "Runs in background as " .. id, from_end = false }
+  end
+  if output:match("^%s*%(Bash completed with no output%)%s*$") ~= nil then
+    return { ending = "no output", output = "", from_end = false }
+  end
+  return { output = output, from_end = false }
+end
+
 local function claude_call(name: string, input: {string: Json.Value}): Entries.Call
   local path = field(input, "file_path")
   if name == "Bash" then
     local command = field(input, "command")
     local about = field(input, "description")
-    return { summary = if about ~= "" then about else Entries.first_line(command) or name end, lang = "sh", code = command }
+    -- The command laid out to be read; its first line follows Claude's words on the run's line.
+    local laid = ShellLayout.layout(command)
+    local parts: mut {Entries.Part} = {}
+    for _, part in ipairs(laid.parts) do
+      parts[#parts + 1] = { label = part.label, lang = part.lang, text = part.text }
+    end
+    return { summary = if about ~= "" then about else laid.first end, lang = "sh", code = command,
+      command = if about ~= "" then laid.first else nil end, parts = parts, ended = bash_ending }
   elseif name == "Read" then
     return { summary = "Read " .. path, lang = "text", code = path }
   elseif name == "Edit" then
