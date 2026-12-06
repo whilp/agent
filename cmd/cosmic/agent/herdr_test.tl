@@ -141,7 +141,7 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local context = if timed ~= nil then Json.object_of(timed["context"]) else nil end
   assert(context ~= nil and context["label"] == "context 1% of 250k" and context["target"] == 250000 and
       context["share"] == 0.005, tostring(context and context["label"]))
-  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #ChatView.FUNCTIONS + 2)
+  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #ChatView.FUNCTIONS + 1)
   -- What the session is about, for the lists: the person's last prompt.
   assert(timed["about"] == "list the files", tostring(timed["about"]))
   -- Where the namer summed up the last turn, its line instead.
@@ -499,11 +499,11 @@ local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   assert(decoded["dir"] == "/home/a \"b\"/v", text)
   local argv = Json.array_of(decoded["argv"]) or {}
   assert(argv[1] == "cosmic")
-  -- The line's functions before any chat are the chat's own (/claude among them), then herdr's, /help (a chat of the
+  -- The line's functions before any chat are the chat's own (/agent new first), then herdr's, /help (a chat of the
   -- help role) last.
   local functions = Json.array_of(decoded["functions"]) or {}
-  assert(#functions == #ChatView.FUNCTIONS + 1 + #HerdrView.FUNCTIONS + 1)
-  assert((Json.object_of(functions[2]) or {})["call"] == "/claude")
+  assert(#functions == #ChatView.FUNCTIONS + #HerdrView.FUNCTIONS + 1)
+  assert((Json.object_of(functions[1]) or {})["call"] == "/agent new")
   local help = Json.object_of(functions[#functions]) or {}
   local help_argv = Json.array_of(help["argv"]) or {}
   assert(help["call"] == "/help" and help_argv[#help_argv] == HerdrView.HELP_ROLE and help["first"] == HerdrView.HELP_FIRST)
@@ -625,14 +625,26 @@ local function test_a_new_chat_is_like_the_chat_on_screen()
   local bridge = ChatView.view({ terminal = "t4", cwd = "/", state = "idle", messages = {}, program = "/c",
     model = "claude-opus-5-5", effort = "high", kind = Kinds.BRIDGE }, 1)
   assert(Json.decode_object(bridge)!["empty"] == true and Json.decode_object(bridge)!["agent"] == "Claude Code")
-  assert(words(fn(bridge, "/new")["argv"]!) == "/c agent new --kind bridge --model claude-opus-5-5 --effort high")
-  assert(fn(bridge, "/new")["reuse"] == true and fn(bridge, "/claude")["reuse"] == true)
+  -- /agent new's agent choices, the chat's own kind first.
+  local function choices(view: string): {{string: Json.Value}}
+    local agent = Json.object_of(Json.array_of(fn(view, "/agent new")["args"])![1])!
+    local out: mut {{string: Json.Value}} = {}
+    for _, c in ipairs(Json.array_of(agent["choices"])!) do
+      out[#out + 1] = Json.object_of(c)!
+    end
+    return out
+  end
+  local b = choices(bridge)
+  assert(b[1]!["value"] == "claude" and b[2]!["value"] == "cosmic")
+  assert(words(b[1]!["argv"]!) == "/c agent new --kind bridge --model claude-opus-5-5 --effort high")
+  assert(b[1]!["reuse"] == true and b[2]!["reuse"] == nil)
+  assert(words(b[2]!["argv"]!) == "/c agent new --kind cosmic")
   assert(fn(bridge, "/help")["call"] == nil, "/help is herdr's, not the chat's")
   local cosmic = ChatView.view({ terminal = "t5", cwd = "/", state = "working", program = "/c", model = "m",
     messages = { { role = "user", content = "hi" } } }, 1)
-  assert(Json.decode_object(cosmic)!["empty"] == nil and fn(cosmic, "/new")["reuse"] == nil)
-  assert(words(fn(cosmic, "/new")["argv"]!) == "/c agent new --kind cosmic --model m")
-  assert(fn(cosmic, "/claude")["reuse"] == nil)
+  local c = choices(cosmic)
+  assert(Json.decode_object(cosmic)!["empty"] == nil and c[1]!["reuse"] == nil)
+  assert(c[1]!["value"] == "cosmic" and words(c[1]!["argv"]!) == "/c agent new --kind cosmic --model m")
 end
 
 local function test_images_a_reply_names_or_a_result_holds_are_chips()

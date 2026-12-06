@@ -5,7 +5,7 @@
 --- nothing. [`cmd.cosmic.agent.herdr`] writes the views' frontend glue, reports to herdr-core and installs the kit.
 ---
 ---     local fs = Json.array_of(HerdrView.functions("cosmic"))!
----     assert(Json.object_of(fs[1])!["call"] == "/go")
+---     assert(Json.object_of(fs[1])!["call"] == "/agent")
 --- @public
 
 local Attach = require("cmd.cosmic.agent.attach")
@@ -26,17 +26,21 @@ local record HerdrView
 end
 
 HerdrView.FUNCTIONS = {
-  { call = "/go", act = "go", about = "Show another agent of this space, by its title: /go login", word = "must" },
-  { call = "/agents", act = "agents", about = "List the agents of this space" },
-  { call = "/spaces", act = "spaces", about = "List the spaces" },
-  { call = "/space", act = "space", about = "Show another space, by its name: /space docs", word = "must" },
-  { call = "/run", act = "run", about = "Start another agent in a new tab: /run codex", word = "must" },
-  { call = "/folder", act = "folder", about = "Start this space's new chats in a folder: /folder ~/src/api", word = "must" },
-  { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must" },
+  { call = "/agent", act = "agents", about = "List this space's agents, or show one by its title or number: /agent login", word = "may" },
+  { call = "/space", act = "spaces", about = "List the spaces, or show one by its name: /space docs", word = "may" },
+  { call = "/space new", act = "new_space", about = "Make a space in a folder, its first chat a new agent", word = "must",
+    args = { { name = "folder", ask = "Which folder? Such as ~/src/api", required = true, rest = true } } },
+  { call = "/folder", act = "folder", about = "Start this space's new chats in a folder: /folder ~/src/api", word = "must",
+    args = { { name = "folder", ask = "Which folder? Such as ~/src/api", required = true, rest = true } } },
+  { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must",
+    args = { { name = "name", ask = "Its new name", required = true, rest = true } } },
   { call = "/close", act = "close", about = "Close this tab and end its terminals" },
   { call = "/shell", act = "shell", about = "Switch to this chat's shell, in its folder, and back (ctrl-`)" },
-  { call = "/theme", act = "theme", about = "Use another theme: /theme atom-one-dark", word = "must" },
-  { call = "/zoom", act = "zoom", about = "Make everything bigger or smaller: /zoom in, out or reset", word = "must" },
+  { call = "/theme", act = "theme", about = "Use another theme: /theme atom-one-dark", word = "must",
+    args = { { name = "theme", ask = "Which theme?", required = true, more = true } } },
+  { call = "/zoom", act = "zoom", about = "Make everything bigger or smaller: /zoom in, out or reset", word = "must",
+    args = { { name = "how", ask = "Bigger, smaller or as it was?", required = true, choices = {
+      { value = "in", about = "Bigger" }, { value = "out", about = "Smaller" }, { value = "reset", about = "As it was" } } } } },
   { call = "/settings", act = "settings", about = "Open herdr's Settings window" },
 }
 HerdrView.APP = "cosmic"

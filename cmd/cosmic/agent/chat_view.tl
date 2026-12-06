@@ -14,6 +14,7 @@ local Attach = require("cmd.cosmic.agent.attach")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local Json = require("cosmic.json")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
+local Login = require("cmd.cosmic.agent.login")
 
 local record ChatView
   --- What [`ChatView.view`] draws: one chat session as the mod shows it.
@@ -81,14 +82,23 @@ local record ChatView
     --- Whether words follow the call: "must" (Enter on the bare call waits for them), "may", or nil for none
     --- (Enter on a row runs it).
     word?: string
+    --- The words that follow the call, in order ([`ChatView.Arg`]): where one it needs is missing, the line asks
+    --- for each in turn.
+    args?: {Arg}
   end
+
+  --- One word (or the rest of the line) a function takes ([`Kinds.Arg`]); a view's choices may carry more
+  --- ([`ChatView.functions`]).
+  type Arg = Kinds.Arg
+  type Choice = Kinds.Choice
 
   --- What [`ChatView.functions`] needs of the chat on screen.
   record Shown
     model?: string
     effort?: string
-    --- Whether an ask waits.
+    --- Whether an ask waits, and what it is (the view's `ask`): /answer's choices are its number and options.
     asking?: boolean
+    ask?: Json.Value
     --- Whether the chat has nothing to show yet.
     empty?: boolean
   end
@@ -118,13 +128,44 @@ local record ChatView
   PAGE_BYTES: integer
 end
 
+-- /login's services, /default's kinds and efforts, as choices.
+local function service_choices(): {Kinds.Choice}
+  local out: mut {Kinds.Choice} = {}
+  for _, one in ipairs(Login.SERVICES) do
+    out[#out + 1] = { value = one.name, about = one.label .. ": " .. one.about }
+  end
+  return out
+end
+local function kind_choices(): {Kinds.Choice}
+  local out: mut {Kinds.Choice} = {}
+  for _, k in ipairs(Kinds.ALL) do
+    out[#out + 1] = { value = k.name, about = k.pick.about }
+  end
+  out[#out + 1] = { value = "clear", about = "Forget the defaults" }
+  return out
+end
+local function effort_choices(): {Kinds.Choice}
+  local out: mut {Kinds.Choice} = {}
+  for _, e in ipairs({ "low", "medium", "high", "xhigh", "max" }) do
+    out[#out + 1] = { value = e, about = e .. " effort" }
+  end
+  return out
+end
+
 ChatView.FUNCTIONS = {
-  { call = "/new", act = "new", about = "Start a chat; the rest of the line is its first prompt", word = "may" },
+  { call = "/agent new", act = "new", about = "Start an agent: which one, then its first prompt", word = "must",
+    args = { { name = "agent", ask = "Which agent?", required = true, more = true },
+      { name = "prompt", ask = "Its first prompt, or Enter for none", rest = true } } },
   { call = "/stop", act = "stop", about = "Stop the turn" },
   { call = "/exit", act = "send", about = "End this chat" },
-  { call = "/login", act = "send", about = "Keep an API key for every chat: /login anthropic <key> (or openrouter, anthropic-admin, github)", word = "must" },
+  { call = "/login", act = "send", about = "Keep an API key for every chat: /login anthropic <key> (or openrouter, anthropic-admin, github)", word = "must",
+    args = { { name = "service", ask = "Which service?", required = true, choices = service_choices() },
+      { name = "key", ask = "Its key or token", required = true, rest = true, secret = true } } },
   { call = "/default", act = "send", about = "What new chats start with: /default " .. table.concat(Kinds.names(), "|") ..
-      ", a model, an effort, or clear", word = "may" },
+      ", a model, an effort, or clear", word = "may",
+    args = { { name = "agent", ask = "Which agent new chats start as? Enter: keep", choices = kind_choices() },
+      { name = "model", ask = "Which model? Enter: keep" },
+      { name = "effort", ask = "Which effort? Enter: keep", choices = effort_choices() } } },
 }
 ChatView.MOST_BYTES = 900 * 1000
 ChatView.PAGE_BYTES = 128 * 1000
@@ -177,23 +218,53 @@ function ChatView.file_name(terminal: string): string
   return name .. ".json"
 end
 
---- Function `f` as a frontend takes it, as JSON: {call, act, about, word?}.
+--- Argument `a` as a frontend takes it, as JSON: {name, ask, required?, rest?, more?, choices?}.
+local function arg_json(a: ChatView.Arg): mut {string: Json.Value}
+  local out: mut {string: Json.Value} = { name = a.name, ask = a.ask }
+  if a.required == true then out["required"] = true end
+  if a.rest == true then out["rest"] = true end
+  if a.more == true then out["more"] = true end
+  if a.secret == true then out["secret"] = true end
+  local choices = a.choices
+  if choices ~= nil then
+    local list: mut {Json.Value} = {}
+    for _, c in ipairs(choices) do
+      list[#list + 1] = { value = c.value, about = c.about }
+    end
+    out["choices"] = Json.array(list)
+  end
+  return out
+end
+
+--- Function `f` as a frontend takes it, as JSON: {call, act, about, word?, args?}.
 function ChatView.function_json(f: ChatView.Function): Json.Value
   local out: mut {string: Json.Value} = { call = f.call, act = f.act, about = f.about }
   local word = f.word
   if word ~= nil then out["word"] = word end
+  local args = f.args
+  if args ~= nil then
+    local list: mut {Json.Value} = {}
+    for _, a in ipairs(args) do
+      list[#list + 1] = arg_json(a)
+    end
+    out["args"] = Json.array(list)
+  end
   return out
 end
 
---- The chat's own functions as a frontend takes them: [`ChatView.FUNCTIONS`], /rename and each kind's `starts` (/claude), starting chats
---- with `program`. Without `kind` (a frontend's list before any chat says) /new starts what the frontend says and
---- /rename is left to the frontend. In a chat's view (`kind`), /new starts a chat like it (its kind, `model` and
---- `effort`), /rename names the chat, the kind's answers follow where an ask waits (`asking`), and a function that
---- starts the chat's own kind is `reuse` where the chat is `empty`.
+--- The chat's own functions as a frontend takes them: [`ChatView.FUNCTIONS`] and /rename, starting chats with
+--- `program`. /agent new's first argument chooses the kind, one choice per kind ([`Kinds.ALL`], by its `pick`), each
+--- with the `argv` that starts it. Without `kind` (a frontend's list before any chat says) /rename is left to the
+--- frontend. In a chat's view (`kind`), the chat's own kind comes first and starts a chat like it (its `model` and
+--- `effort`), /rename names the chat, the kind's answers follow where an ask waits (`asking`), and the choice of the
+--- chat's own kind is `reuse` where the chat is `empty`.
 ---
 ---     local fs = Json.array_of(ChatView.functions("cosmic", Kinds.BRIDGE, { model = "opus", empty = true }))!
 ---     local new = Json.object_of(fs[1])!
----     assert(Json.array_of(new["argv"])![5] == "bridge" and new["reuse"] == true)
+---     local agent = Json.object_of(Json.array_of(new["args"])![1])!
+---     local claude = Json.object_of(Json.array_of(agent["choices"])![1])!
+---     assert(new["call"] == "/agent new" and claude["value"] == "claude")
+---     assert(Json.array_of(claude["argv"])![5] == "bridge" and claude["reuse"] == true)
 function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.Shown): Json.Value
   local shown: ChatView.Shown = o or {}
   local out: mut {Json.Value} = {}
@@ -206,48 +277,70 @@ function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.
       model_flags[#model_flags + 1] = shown.effort
     end
   end
-  local function argv(head: {string}, tail?: {string}): Json.Value
-    local line: mut {Json.Value} = { program }
-    for _, w in ipairs(head) do
-      line[#line + 1] = w
+  -- The kinds as /agent new's choices: the chat's own first, a chat like it.
+  local function choices(): Json.Value
+    local kinds: mut {ChatView.Kind} = {}
+    if kind ~= nil then kinds[1] = kind end
+    for _, k in ipairs(Kinds.ALL) do
+      if k ~= kind then kinds[#kinds + 1] = k end
     end
-    for _, w in ipairs(tail or {}) do
-      line[#line + 1] = w
+    local list: mut {Json.Value} = {}
+    for _, k in ipairs(kinds) do
+      local line: mut {Json.Value} = { program, "agent", "new", "--kind", k.name }
+      if k == kind then
+        for _, w in ipairs(model_flags) do
+          line[#line + 1] = w
+        end
+      end
+      local one: mut {string: Json.Value} = { value = k.pick.word, about = k.pick.about, argv = Json.array(line) }
+      if kind ~= nil and shown.empty == true and k == kind then one["reuse"] = true end
+      list[#list + 1] = one
     end
-    return Json.array(line)
-  end
-  local function starts(f: mut {string: Json.Value}, k: ChatView.Kind): {string: Json.Value}
-    if kind ~= nil and shown.empty == true and k == kind then f["reuse"] = true end
-    return f
+    return Json.array(list)
   end
   for _, f in ipairs(ChatView.FUNCTIONS) do
-    if f.call == "/new" and kind ~= nil then
-      local one: mut {string: Json.Value} = { call = f.call, act = f.act, about = f.about,
-        argv = argv({ "agent", "new", "--kind", kind.name }, model_flags) }
+    if f.act == "new" then
+      local one: mut {string: Json.Value} = { call = f.call, act = f.act, about = f.about }
       local word = f.word
       if word ~= nil then one["word"] = word end
-      out[#out + 1] = starts(one, kind)
+      local args: mut {Json.Value} = {}
+      for i, a in ipairs(f.args or {}) do
+        local aj = arg_json(a)
+        if i == 1 then aj["choices"] = choices() end
+        args[#args + 1] = aj
+      end
+      one["args"] = Json.array(args)
+      out[#out + 1] = one
     else
       out[#out + 1] = ChatView.function_json(f)
     end
-    if f.call == "/new" then
-      for _, k in ipairs(Kinds.ALL) do
-        local s = k.starts
-        if s ~= nil then
-          local one: mut {string: Json.Value} = { call = s.call, act = s.act, about = s.about, argv = argv(k.start) }
-          if s.word ~= nil then one["word"] = s.word end
-          out[#out + 1] = starts(one, k)
-        end
-      end
-      if kind ~= nil then
-        out[#out + 1] = { call = "/rename", act = "send", about = "Name this chat: /rename fix login", word = "must" }
-      end
+    if f.act == "new" and kind ~= nil then
+      out[#out + 1] = { call = "/rename", act = "send", about = "Name this chat: /rename fix login", word = "must",
+        args = Json.array({ { name = "name", ask = "Its new name", required = true, rest = true } }) }
     end
   end
   -- While an ask waits, its answers are functions too, so "/" lists them and a picked row never runs another.
   if shown.asking == true and kind ~= nil then
+    local ask = Json.object_of(shown.ask) or {}
     for _, f in ipairs(kind.answers) do
-      out[#out + 1] = ChatView.function_json({ call = f.call, act = f.act, about = f.about, word = f.word })
+      local args = f.args
+      if f.call == "/answer" and args ~= nil and ask["n"] ~= nil then
+        -- The ask waiting is the one choice of its number; its options (/answer N i) are the option's.
+        local n = tostring(math.tointeger(ask["n"]) or ask["n"])
+        local options: mut {Kinds.Choice} = {}
+        for _, c in ipairs(Json.array_of(ask["choices"]) or {}) do
+          local choice = Json.object_of(c) or {}
+          local i = (Json.string_of(choice["call"]) or ""):match("^/answer %d+ (%d+)$")
+          if i ~= nil then
+            options[#options + 1] = { value = i, about = Json.string_of(choice["label"]) or i }
+          end
+        end
+        local first, second = args[1]!, args[2]!
+        args = { { name = first.name, ask = first.ask, required = true,
+          choices = { { value = n, about = Json.string_of(ask["summary"]) or ("ask " .. n) } } },
+          { name = second.name, ask = second.ask, required = true, choices = options } }
+      end
+      out[#out + 1] = ChatView.function_json({ call = f.call, act = f.act, about = f.about, word = f.word, args = args })
     end
   end
   return Json.array(out)
@@ -425,7 +518,7 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
   local empty = #entries == 0 and #pages == 0 and v.state == "idle" and why == nil and note == nil and ask == nil
   if empty then out["empty"] = true end
   out["functions"] = ChatView.functions(v.program or "cosmic", kind,
-    { model = model, effort = effort, asking = ask ~= nil, empty = empty })
+    { model = model, effort = effort, asking = ask ~= nil, ask = ask, empty = empty })
   -- What the session is about, for the lists: what the namer says it does now, else the person's last prompt.
   local summary = v.summary
   if summary ~= nil and summary ~= "" then out["about"] = Entries.cut(summary, 200) end

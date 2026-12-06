@@ -75,9 +75,14 @@ says what the mod does when the line runs it:
 
 - `help`: start a chat with the function's `argv`, the rest of the line
   its first prompt, or `first` where the line has no more.
-- `go`, `agents`, `spaces`, `space`, `run`, `folder`, `rename`,
-  `close`, `theme`, `zoom`, `settings`: the mod's own, done with herdr's
-  commands.
+- `agents`, `spaces`: list this space's agents, or the spaces, a
+  "New" row first; words after show the one they name (a title or
+  number, a space's name).
+- `new_space`: make a space in the folder its argument names, its
+  first chat what the layout's `argv` starts. The line asks for the
+  folder where it is missing, as the chat protocol says.
+- `folder`, `rename`, `close`, `theme`, `zoom`, `settings`: the mod's
+  own, done with herdr's commands.
 - `shell`: switch the column to the chat's shell (`cosmic agent herdr
   shell` names it), and back.
 
@@ -93,7 +98,7 @@ PATH]` lines name what `cosmic agent herdr attach` printed (its
 ```teal file=contract/schema.json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "cosmic-herdr/11",
+  "$id": "cosmic-herdr/12",
   "title": "What cosmic gives the herdr mod and layout, beside the chat protocol",
   "description": "The herdr kit's own parts: see doc/guides/herdr-contract.md. A $ref to a part it does not define is the chat protocol's (doc/guides/chat-protocol.md).",
   "$defs": {
@@ -170,7 +175,7 @@ PATH]` lines name what `cosmic agent herdr attach` printed (its
       }
     },
     "herdr_function": {
-      "description": "One of herdr's functions on the line, which the mod lists after the chat's own (chat protocol, function). act says what the mod does: help (start a chat with argv, first its prompt where the line has no more), go, agents, spaces, space, folder, run, rename, close, theme, zoom, settings, shell (the mod's own, with herdr's commands).",
+      "description": "One of herdr's functions on the line, which the mod lists after the chat's own (chat protocol, function). act says what the mod does: help (start a chat with argv, first its prompt where the line has no more), agents, spaces, new_space, folder, rename, close, theme, zoom, settings, shell (the mod's own, with herdr's commands).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -181,17 +186,15 @@ PATH]` lines name what `cosmic agent herdr attach` printed (its
       "properties": {
         "call": {
           "type": "string",
-          "pattern": "^/[a-z]+$"
+          "pattern": "^/[a-z]+( [a-z]+)?$"
         },
         "act": {
           "enum": [
             "help",
-            "go",
             "agents",
             "spaces",
-            "space",
+            "new_space",
             "folder",
-            "run",
             "rename",
             "close",
             "theme",
@@ -215,6 +218,12 @@ PATH]` lines name what `cosmic agent herdr attach` printed (its
         },
         "first": {
           "type": "string"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/arg"
+          }
         }
       }
     },
@@ -482,16 +491,24 @@ The layout's props:
   },
   "functions": [
     {
-      "call": "/new",
-      "act": "new",
-      "about": "Start a chat; the rest of the line is its first prompt",
+      "call": "/agent",
+      "act": "agents",
+      "about": "List this space's agents, or show one by its title or number: /agent login",
       "word": "may"
     },
     {
-      "call": "/go",
-      "act": "go",
-      "about": "Show another agent of this space, by its title: /go login",
-      "word": "must"
+      "call": "/space new",
+      "act": "new_space",
+      "about": "Make a space in a folder, its first chat a new agent",
+      "word": "must",
+      "args": [
+        {
+          "name": "folder",
+          "ask": "Which folder? Such as ~/src/api",
+          "required": true,
+          "rest": true
+        }
+      ]
     },
     {
       "call": "/help",

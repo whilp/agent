@@ -2,7 +2,7 @@
 --- Claude Code in bridge mode ([`Kinds.BRIDGE`]). A kind says who answers, how a call of each of its tools shows, how
 --- it asks the person and what the line offers to answer. The rest of a view is the same for every kind
 --- ([`cmd.cosmic.agent.chat_view`]), and the mod knows no kind at all. A kind also says what starts it: its command,
---- its help, the line's function that starts one, and which models it takes. Every list of kinds (`cosmic agent new
+--- its help, how the line's /agent new picks it, and which models it takes. Every list of kinds (`cosmic agent new
 --- --kind`, /default, the help, the line's functions) is read from [`Kinds.ALL`], so another agent is
 --- one more record here, the process that writes its view, and the line in cmd/cosmic/agent/init.tl that names that
 --- process's function (doc/guides/chat-backends.md).
@@ -26,6 +26,31 @@ local record Kinds
     act: string
     about: string
     word?: string
+    --- The words after the call, which the line asks for one at a time ([`Kinds.Arg`]).
+    args?: {Arg}
+  end
+  --- One word (or the rest of the line) a function takes: its name, what the line asks for it, whether the function
+  --- needs it, whether it takes the rest of the line, whether it is a secret (a frontend shows it as dots once
+  --- given), and the choices it is one of. `more`: a frontend may add choices of its own (herdr: the agents of its
+  --- + menu, its themes).
+  record Arg
+    name: string
+    ask: string
+    required?: boolean
+    rest?: boolean
+    more?: boolean
+    secret?: boolean
+    choices?: {Choice}
+  end
+  --- One value an argument takes: what the line types for it, and what it is, for a person.
+  record Choice
+    value: string
+    about: string
+  end
+  --- A kind as a choice of the line's /agent new: the word that picks it, and what it is.
+  record Pick
+    word: string
+    about: string
   end
   --- One kind of agent.
   record Kind
@@ -40,9 +65,8 @@ local record Kinds
     --- The command's help and options, which the command line needs to take the command at all; nil only for
     --- cosmic's chat, which cmd/cosmic/help/agent.tl writes (it shares its options with ask).
     help?: Flags.Command
-    --- The line's function that starts a chat of this kind, the rest of the line its first prompt (/claude); nil for
-    --- none beyond /new.
-    starts?: Answer
+    --- How the line's /agent new picks this kind: its word (`/agent new claude`) and what it is, for a person.
+    pick: Pick
     --- Whether it takes an OpenRouter model (vendor/name): a default such model leaves out --model where it does not.
     routed_models: boolean
     --- How a call of its tool `name` with `input` shows.
@@ -188,6 +212,7 @@ end
 
 Kinds.COSMIC = {
   name = "cosmic", agent = "cosmic", command = "chat", start = { "agent", "chat", "--new" },
+  pick = { word = "cosmic", about = "cosmic's own agent, which runs Lua" },
   routed_models = true, call = cosmic_call, answers = {},
 }
 Kinds.BRIDGE = {
@@ -199,14 +224,15 @@ Kinds.BRIDGE = {
     spec = { ["--resume"] = { value = "id", about = "go on with this Claude Code session" },
       ["--model"] = { value = "model", about = "the model Claude Code uses (an alias such as sonnet, or a full name)" },
       ["--effort"] = { value = "level", about = "Claude Code's effort level", choices = EFFORTS } } },
-  starts = { call = "/claude", act = "new", word = "may",
-    about = "Start a Claude Code chat (bridge mode); the rest of the line is its first prompt" },
+  pick = { word = "claude", about = "Claude Code, run by cosmic (bridge mode)" },
   call = claude_call, ask = claude_ask, once = claude_once,
   answers = {
     { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },
     { call = "/always", act = "send", about = "Allow it, and keep the rule Claude Code suggests" },
-    { call = "/deny", act = "send", about = "Deny it; words after say why", word = "may" },
-    { call = "/answer", act = "send", about = "Answer a question: the ask's number, then an option", word = "must" },
+    { call = "/deny", act = "send", about = "Deny it; words after say why", word = "may",
+      args = { { name = "why", ask = "Why? Enter for no reason", rest = true } } },
+    { call = "/answer", act = "send", about = "Answer a question: the ask's number, then an option", word = "must",
+      args = { { name = "ask", ask = "Which ask?", required = true }, { name = "option", ask = "Which option?", required = true } } },
   },
 }
 Kinds.ALL = { Kinds.COSMIC, Kinds.BRIDGE }

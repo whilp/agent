@@ -90,7 +90,7 @@ const LINE_CONTEXT = `${LINE_BOX} > Input`;
 const MOST_PLACES = 50;
 // Before any chat, where no view says what the line offers and the layout names nothing (a layout copied by hand):
 // starting one is all it can do. The layout carries cosmic's list (Herdr.functions).
-const START = [{ call: "/new", act: "new", about: "Start a chat; the rest of the line is its first prompt", word: "may" }];
+const START = [{ call: "/agent new", act: "new", about: "Start an agent; the rest of the line is its first prompt", word: "may" }];
 
 // A name as one word of the line: "Open Code" -> "open-code".
 const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -497,8 +497,9 @@ export default class Cosmic extends View {
         // cmd-shift-i: the empty chat's intro once more, to look at it.
         if (c === "intro") { this.replays += 1; this.replaying = true; cx.notify(); continue; }
         // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
-        const at = { palette: "/", help: "/help ", picker: "/go ", new: "/new ", rename: "/rename ", close: "/close" }[c];
-        if (at !== undefined) this.setLine(at);
+        const at = { palette: "/", help: "/help ", picker: "/agent ", rename: "/rename ", close: "/close" }[c];
+        if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.begin(fn, [], true, cx); }
+        else if (at !== undefined) this.setLine(at);
         else if (c !== "focus") continue; // focus: the line takes the keys
         this.line.focus();
         cx.notify();
@@ -1093,7 +1094,8 @@ export default class Cosmic extends View {
       try {
         const r = await exec(this.program(on), ["agent", "herdr", "folder", path], { on });
         const out = JSON.parse(r.stdout || "{}");
-        if (out.folder) then(out.folder);
+        // The callback's cx is this one: the caller's is gone by the time cosmic answers.
+        if (out.folder) then(out.folder, cx);
         else this.note = out.error ?? (r.stderr || "cosmic could not find the folder").trim();
       } catch (e) {
         this.note = `cosmic could not find the folder: ${e}`;
@@ -1387,7 +1389,91 @@ export default class Cosmic extends View {
     const own = view?.functions ?? [];
     const layout = props()?.functions;
     const offered = Array.isArray(layout) ? layout : START;
-    return [...own, ...offered.filter((f) => !own.some((o) => o.call === f.call))];
+    const all = [...own, ...offered.filter((f) => !own.some((o) => o.call === f.call))];
+    // A call before the longer calls that start with it (/agent before /agent new), else in cosmic's order.
+    const firstWord = (f) => f.call.split(" ")[0];
+    const order = [...new Set(all.map(firstWord))];
+    return order.flatMap((w) => all.filter((f) => firstWord(f) === w).sort((a, b) => a.call.length - b.call.length));
+  }
+
+  // The function `text` runs and the words after its call: the longest call the text starts with (/agent new
+  // before /agent). Null where it names none.
+  named(text, view) {
+    const t = text.replace(/^\s+/, "");
+    let best = null;
+    for (const f of this.functions(view)) {
+      if ((t === f.call || t.startsWith(`${f.call} `) || t.startsWith(`${f.call}\n`)) && (!best || f.call.length > best.call.length)) best = f;
+    }
+    return best ? { fn: best, rest: t.slice(best.call.length).trim() } : null;
+  }
+
+  // The words `rest` gives `fn`'s arguments, in order: one that is `rest` takes the rest of the line.
+  argsOf(fn, rest) {
+    const values = [];
+    let left = rest.trim();
+    for (const a of fn.args ?? []) {
+      if (!left) break;
+      if (a.rest) { values.push(left); left = ""; break; }
+      const m = left.match(/^(\S+)\s*(.*)$/s);
+      values.push(m[1]);
+      left = m[2];
+    }
+    return values;
+  }
+
+  // Runs `fn` with argument values `given`, else asks for those missing one at a time in the line (Will: the line
+  // works as a form). `ask`: ask for every argument after those given, the ones it may go without too (a row taken
+  // from the list); else only where one it needs is missing.
+  begin(fn, given, ask, cx) {
+    const args = fn.args ?? [];
+    const missing = args.findIndex((a, i) => a.required && !given[i]);
+    if (args.length === 0 || (missing < 0 && (!ask || given.length >= args.length))) {
+      this.form = null;
+      this.runFn(fn, given.filter(Boolean).join(" "), `${fn.call} ${given.join(" ")}`.trim(), cx);
+      return cx.notify();
+    }
+    this.form = { fn, values: [...given], at: given.length };
+    this.setLine("");
+    this.line.focus();
+    cx.notify();
+  }
+
+  // The form's answer to the argument it asks (typed, or a choice picked): the next is asked, or after the last the
+  // function runs.
+  answer(value, cx) {
+    const f = this.form;
+    const a = f.fn.args[f.at];
+    const v = String(value ?? "").trim();
+    if (a.required && !v) { this.note = a.ask; return cx.notify(); }
+    // A choice it must be one of, unless a frontend may add its own (more) and knows it.
+    if (v && a.choices && !a.more && !a.choices.some((c) => c.value === v)) {
+      this.note = `${a.name}: one of ${a.choices.map((c) => c.value).join(", ")}`;
+      return cx.notify();
+    }
+    f.values[f.at] = v;
+    f.at += 1;
+    this.setLine("");
+    if (f.at >= f.fn.args.length) {
+      this.form = null;
+      this.runFn(f.fn, f.values.filter(Boolean).join(" "), `${f.fn.call} ${f.values.join(" ")}`.trim(), cx);
+    }
+    cx.notify();
+  }
+
+  // The choices of `fn`'s argument `a` as rows, those `words` match: cosmic's, then, where it has `more`, herdr's
+  // own (/theme: its themes, the one in use marked; else the agents its + menu starts that cosmic does not).
+  choiceRows(fn, a, words, call) {
+    const own = (a.choices ?? []).map((c) => ({ value: c.value, about: c.about }));
+    // herdr's own start of an agent cosmic runs too (its Claude Code beside cosmic's claude) is left out.
+    const more = !a.more ? [] : fn.act === "theme"
+      ? this.picks("theme").map((r) => ({ value: r.value, about: r.about, current: r.current }))
+      : this.programs().filter((p) => !own.some((c) => c.value === p.value || c.about.startsWith(p.name)));
+    const w = words.toLowerCase();
+    // By the start of its value, or of a word of what it is.
+    return [...own, ...more].filter((c) => !w || c.value.toLowerCase().startsWith(w) ||
+      c.about.toLowerCase().split(/[^a-z0-9]+/).some((x) => x.startsWith(w)))
+      .map((c) => ({ call: call ? `${call} ${c.value}` : c.value, label: c.value, about: c.about, choice: c.value,
+        current: !!c.current }));
   }
 
   // What the line does with what was typed: a function's act where it names one, else it is the chat's.
@@ -1398,6 +1484,11 @@ export default class Cosmic extends View {
       const c = this.confirm;
       this.confirm = null;
       if (!text.trim()) { c.run(); cx.notify(); return; }
+    }
+    // The line asks for a function's argument (a form): what is typed, or the choice picked, answers it.
+    if (this.form) {
+      const row = this.rows(this.views[this.target()] ?? null)[this.pick];
+      return this.answer(row?.choice ?? text, cx);
     }
     // /splash: the intro again, as cmd-shift-i plays it; for looking at it, so no list or guide names it.
     if (text.trim() === "/splash") {
@@ -1422,57 +1513,88 @@ export default class Cosmic extends View {
     const rows = this.rows(this.views[this.target()] ?? null);
     const row = rows[this.pick];
     if (row && !text.includes(" ") && row.call !== text) return this.take(row, cx);
-    if ((row?.go && text.trim().startsWith("/go")) || row?.pick) return this.take(row, cx);
+    if (row?.go || row?.pick || row?.choice || (row?.act && row.call !== text.trim())) return this.take(row, cx);
     this.setLine("");
     const herdr = text.match(/^\/([a-z]+\.[a-z_.]+)\s*(.*)$/s);
     if (herdr) return this.command(herdr[1], herdr[2].trim(), cx);
     const view = this.views[this.target()] ?? null;
-    const word = text.match(/^(\/\w+)\s*(.*)$/s);
-    const fn = word ? this.functions(view).find((f) => f.call === word[1]) : null;
-    const rest = word ? word[2].trim() : "";
-    if (fn?.call === "/rename" && this.mode !== "chat") {
-      // In a list, /rename names a space (Will): the one picked in /spaces, else the space whose agents show.
+    const named = this.named(text, view);
+    if (named?.fn.args) return this.begin(named.fn, this.argsOf(named.fn, named.rest), false, cx);
+    if (named) this.runFn(named.fn, named.rest, text, cx);
+    else cx.spawn(async (cx) => this.send(text, cx));
+    cx.notify();
+  }
+
+  // Runs function `fn` on the words after its call (`rest`); `text` is the whole line, which the chat takes where
+  // the function is the chat's own.
+  runFn(fn, rest, text, cx) {
+    const view = this.views[this.target()] ?? null;
+    if (fn.call === "/rename" && this.mode !== "chat") {
+      // In a list, /rename names a space (Will): the one picked in the spaces, else the space whose agents show.
       const row = this.mode === "spaces" ? this.listRows()[this.at] : null;
       const id = row?.open?.space ?? spaces().find((sp) => sp.active)?.id;
       if (!rest) this.note = "name it: /rename and the name";
       else if (id) run("space.rename", { id, name: rest });
-    } else if (fn?.act === "new" && fn.reuse && this.emptyTab()) {
-      // The chat on screen is empty and what the function starts (cosmic says so): it takes the prompt, so empty
-      // chats do not pile up.
+    } else if (fn.act === "new" && fn.args) {
+      // cosmic writes what each agent starts (the chat's own kind first, a chat like it); herdr's + menu the rest.
+      const kind = rest.split(/\s+/)[0] ?? "";
+      const prompt = rest.slice(kind.length).trim();
+      const choice = (fn.args[0].choices ?? []).find((c) => c.value === kind);
+      const program = choice ? null : this.programs().find((p) => p.value === kind || p.value === slug(kind));
+      if (choice?.reuse && this.emptyTab()) {
+        // The chat on screen is empty and of that kind (cosmic says so): it takes the prompt, so empty chats do not
+        // pile up.
+        if (prompt) cx.spawn(async (cx) => this.send(prompt, cx));
+        this.show("chat", cx);
+        this.toEnd();
+      } else if (choice) {
+        this.mode = "chat";
+        this.start(prompt, cx, choice.argv, this.emptyTab());
+      } else if (program) {
+        // A new tab runs it: the chat shows it, and the keys come back to the line.
+        this.mode = "chat";
+        this.start("", cx, program.argv);
+      } else this.note = `no agent ${kind}`;
+    } else if (fn.act === "new" && fn.reuse && this.emptyTab()) {
+      // An older chat's /new: as above, with its own argv.
       if (rest) cx.spawn(async (cx) => this.send(rest, cx));
       this.toEnd();
-    } else if (fn?.act === "new") {
-      // cosmic writes what a new chat starts with (a chat like the one on screen); none: the layout's.
+    } else if (fn.act === "new") {
+      this.mode = "chat";
       this.start(rest, cx, fn.argv, this.emptyTab());
-    } else if (fn?.act === "help") {
+    } else if (fn.act === "help") {
       // A chat whose role is to help, its first prompt the question (or a tour where there is none).
+      this.mode = "chat";
       this.start(rest || fn.first, cx, fn.argv, this.emptyTab());
-    } else if (fn?.act === "go") {
+    } else if (fn.act === "agents" && rest) {
+      // /agent login, /agent 2: the agent of this space it names, by its title or its number in the list.
       const rows = this.goRows();
       const n = Number(rest);
       const words = rest.toLowerCase();
       const chosen = Number.isInteger(n) && n >= 1 ? rows[n - 1] : rows.find((r) => r.name.toLowerCase().includes(words));
-      if (chosen?.open.agent) this.leave(() => run("agent.focus", { terminal: chosen.open.agent }), cx);
+      if (chosen?.open.agent) { this.leave(() => run("agent.focus", { terminal: chosen.open.agent }), cx); this.show("chat", cx); }
       else if (chosen) this.openRow(chosen, cx);
       else this.note = `no agent ${rest}`;
-    } else if (fn?.act === "agents" || fn?.act === "tabs" || fn?.act === "spaces") {
+    } else if (fn.act === "spaces" && rest) {
+      this.goSpace(rest, cx);
+    } else if (fn.act === "agents" || fn.act === "tabs" || fn.act === "spaces") {
       // "tabs": a chat started before /tabs became /agents.
       this.show(fn.act === "tabs" ? "agents" : fn.act, cx);
-    } else if (fn?.act === "stop") {
+    } else if (fn.act === "stop") {
       this.interrupt(cx);
-    } else if (fn && this.act(fn, rest, cx)) {
+    } else if (this.act(fn, rest, cx)) {
       // done
     } else {
       cx.spawn(async (cx) => this.send(text, cx));
     }
-    cx.notify();
   }
 
   // Tab: the row picked goes into the line, with a space after where its function takes words.
   complete(cx) {
     const row = this.rows(this.views[this.target()] ?? null)[this.pick];
     if (!row) return;
-    if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
+    if (this.form && row.choice) this.setLine(row.choice);
+    else if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
     else this.setLine(`${row.call} `);
     this.line.focus();
     cx.notify();
@@ -1638,7 +1760,7 @@ export default class Cosmic extends View {
   // A row: {key, name, about (the line under it), since (ms), agents (addresses), active, open: what Enter does},
   // or a heading {key, heading, name, fold?: the key it folds}.
   listRows() {
-    const words = this.typed.startsWith("/") ? "" : this.typed.trim().toLowerCase();
+    const words = this.typed.startsWith("/") || this.form ? "" : this.typed.trim().toLowerCase();
     const space = spaces().find((sp) => sp.active) ?? spaces()[0];
     let rows = [];
     let settled = [];
@@ -1654,6 +1776,12 @@ export default class Cosmic extends View {
     }
     const match = (r) => !words || [r.name, r.about].join(" ").toLowerCase().includes(words);
     const out = [];
+    // "New" rows first (Will): a new space, or a new agent of each kind cosmic names (/agent new's choices).
+    const fresh = this.mode === "spaces" ? [{ key: "new:space", name: "New space", about: "Make a space in a folder",
+      agents: [], open: { fresh: "space" } }]
+      : (this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new" && f.args)?.args[0].choices ?? [])
+        .map((c) => ({ key: `new:${c.value}`, name: `New ${c.value} agent`, about: c.about, agents: [], open: { fresh: c.value } }));
+    out.push(...fresh.filter(match));
     // Each group (Will): "Name / count" and its fold mark, which folds or unfolds it; open, it shows LIST_PAGE rows,
     // then a row that shows LIST_PAGE more. Settled tabs start folded. Typing to filter shows every match.
     const group = (key, name, these, open) => {
@@ -1776,7 +1904,12 @@ export default class Cosmic extends View {
       return cx.notify();
     }
     this.setLine("");
-    if (row.open.space) {
+    if (row.open.fresh) {
+      // A New row: the line asks for what the new space or agent needs (its folder; its first prompt).
+      const fns = this.functions(this.views[this.target()] ?? null);
+      const fn = row.open.fresh === "space" ? fns.find((f) => f.act === "new_space") : fns.find((f) => f.act === "new" && f.args);
+      if (fn) return this.begin(fn, row.open.fresh === "space" ? [] : [row.open.fresh], true, cx);
+    } else if (row.open.space) {
       run("space.select", { id: row.open.space });
       this.show("agents", cx);
       this.refocus(cx);
@@ -1809,13 +1942,30 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
-  // The rows "/" offers for what is typed: for "/go", the chats; else cosmic's functions, then herdr's commands
-  // (its palette), whose name or words match.
+  // The rows "/" offers for what is typed: in a form, the choices of the argument asked; for "/agent ", the
+  // functions under it and this space's agents; for "/space ", those and the spaces; a function's argument's choices
+  // as its word is typed; else cosmic's functions, then herdr's commands (its palette), whose name or words match.
   rows(view) {
+    if (this.form) {
+      const a = this.form.fn.args[this.form.at];
+      return a?.choices || a?.more ? capped(this.choiceRows(this.form.fn, a, this.typed.trim(), null)) : [];
+    }
     const typed = this.typed;
     if (!typed.startsWith("/")) return [];
     const [word, ...more] = typed.split(/\s+/);
-    if (word === "/go") {
+    const words = more.join(" ").toLowerCase();
+    // The functions whose call the line has started into (/agent n: /agent new).
+    const under = typed.includes(" ") ? this.functions(view).filter((f) => f.call.includes(" ") && f.call.startsWith(typed.replace(/\s+/g, " ")) && f.call !== typed.trim()) : [];
+    const named = this.named(typed, view);
+    // (A space after the call, not the newline Enter leaves in the box as it submits.)
+    if (named?.fn.args && (named.rest !== "" || / $/.test(typed))) {
+      // An argument's choices as it is typed: /agent new cl lists claude.
+      const given = named.rest.split(/\s+/);
+      const a = named.fn.args[0];
+      if ((named.rest === "" || (given.length === 1 && !/\s$/.test(typed))) && (a?.choices || a?.more)) return capped(this.choiceRows(named.fn, a, given[0], named.fn.call));
+      return [];
+    }
+    if (word === "/agent" && typed.includes(" ") && named?.fn.call === "/agent") {
       // Chats are named by their views: read those not read yet, and draw again once read.
       for (const a of this.chats()) {
         if (this.mine(a) && this.views[a.address] === undefined) {
@@ -1823,18 +1973,17 @@ export default class Cosmic extends View {
           this.load(a.address).then(() => this.later?.(0));
         }
       }
-      const words = more.join(" ").toLowerCase();
-      return this.goRows().map((r, i) => ({ call: `/go ${i + 1}`, about: r.name, status: r.status,
+      return [...under, ...this.goRows().map((r, i) => ({ call: `/agent ${i + 1}`, about: r.name, status: r.status,
         go: r.open.agent ?? null, open: r.open, row: r }))
-        .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/go ${words}`);
+        .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/agent ${words}`)];
     }
-    // A function that picks from a list (a theme, an agent to start) lists it as the rest of the line is typed.
-    const fn = this.functions(view).find((f) => f.call === word);
-    if (fn && (fn.act === "theme" || fn.act === "run" || fn.act === "space") && typed.includes(" ")) {
-      const words = more.join(" ").toLowerCase();
-      return capped(this.picks(fn.act).filter((r) => !words || r.call.toLowerCase().includes(words) ||
-        r.about.toLowerCase().includes(words)));
+    // A function that picks from a list (a theme, a space) lists it as the rest of the line is typed.
+    const fn = named?.fn;
+    if (fn && (fn.act === "theme" || fn.act === "spaces") && typed.includes(" ")) {
+      return capped([...under, ...this.picks(fn.act).filter((r) => !words || r.call.toLowerCase().includes(words) ||
+        r.about.toLowerCase().includes(words))]);
     }
+    if (under.length > 0) return capped(under);
     if (more.length > 0 && more.some((w) => w)) return [];
     const q = word.slice(1).toLowerCase();
     // Only what can be done now: /stop while a turn runs.
@@ -1848,40 +1997,61 @@ export default class Cosmic extends View {
     return capped([...own, ...theirs]);
   }
 
-  // What /theme and /run pick from, as rows {call, about, act, pick, value}: herdr's themes, the current one marked; the
-  // agents programs.json can start, those not installed marked (asked of the shell once, then kept).
-  picks(act) {
-    if (act === "space") {
-      // Each space by its name, with what its latest agent works on, as /spaces lists them.
-      const rows = this.spaceRows();
-      return rows.map((r) => ({ call: `/space ${r.name}`, label: r.name, act, pick: true, value: r.key, current: r.active,
-        about: r.about, status: r.status }));
-    }
-    if (act === "theme") {
-      const now = settings()?.theme;
-      // herdr shows the theme of the system's lightness: one of the other lightness says when it would show.
-      const dark = settings()?.appearance !== "light";
-      return themes().map((th) => ({ call: `/theme ${th.name}`, label: th.name, act, pick: true, value: th.name, current: th.name === now,
-        about: [th.light ? "light" : "dark", th.name === now ? "in use" : "",
-          th.light === dark ? `shows while the system is ${th.light ? "light" : "dark"}` : ""].filter(Boolean).join(" / ") }));
-    }
+  // The agents herdr's + menu (programs.json) can start, as choices {value, about, argv}: installed ones first, those
+  // not installed marked (asked of the shell once, then kept).
+  programs() {
     if (!this.known) {
       this.known = [];
       knownAgents().then((list) => { this.known = list; this.later?.(0); }).catch(() => { this.known = null; });
     }
-    return [...this.known].sort((a, b) => Number(b.installed) - Number(a.installed)).map((p) => ({ call: `/run ${slug(p.name)}`, label: slug(p.name), act, pick: true, value: p.run,
-      about: `${p.name}${p.installed ? "" : " / not installed"}` }));
+    return [...(this.known ?? [])].sort((a, b) => Number(b.installed) - Number(a.installed))
+      .map((p) => ({ value: slug(p.name), name: p.name, argv: p.run, about: `${p.name}${p.installed ? "" : " / not installed"}` }));
+  }
+
+  // What /theme and /space pick from, as rows {call, about, act, pick, value}: herdr's themes, the current one
+  // marked; the spaces.
+  picks(act) {
+    if (act === "spaces") {
+      // Each space by its name, with what its latest agent works on, as the space list shows them.
+      const rows = this.spaceRows();
+      return rows.map((r) => ({ call: `/space ${r.name}`, label: r.name, act, pick: true, value: r.key, current: r.active,
+        about: r.about, status: r.status }));
+    }
+    const now = settings()?.theme;
+    // herdr shows the theme of the system's lightness: one of the other lightness says when it would show.
+    const dark = settings()?.appearance !== "light";
+    return themes().map((th) => ({ call: `/theme ${th.name}`, label: th.name, act, pick: true, value: th.name, current: th.name === now,
+      about: [th.light ? "light" : "dark", th.name === now ? "in use" : "",
+        th.light === dark ? `shows while the system is ${th.light ? "light" : "dark"}` : ""].filter(Boolean).join(" / ") }));
+  }
+
+  // The space `rest` names (all of its name, else a part): its latest chat shows; a space with none lists its agents.
+  goSpace(rest, cx) {
+    const words = rest.toLowerCase();
+    const rows = this.spaceRows();
+    const chosen = rows.find((r) => r.name.toLowerCase() === words) ?? rows.find((r) => r.name.toLowerCase().includes(words));
+    if (!chosen) { this.note = `no space ${rest}: /space new makes one`; return; }
+    const tabs = spaces().find((sp) => sp.id === chosen.key)?.tabs ?? [];
+    const chats = tabs.filter((tab) => !tab.settled).flatMap((tab) => this.agentRows(tab)).filter((r) => r.open.agent);
+    const latest = chats.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
+    run("space.select", { id: chosen.key });
+    if (latest) {
+      run("agent.focus", { terminal: latest.open.agent });
+      this.show("chat", cx);
+    } else this.show("agents", cx);
+    this.goKept = null;
+    this.refocus(cx);
   }
 
   // A function's act on what follows its call: run, rename, close, theme, zoom, settings. False where it is none of
   // those.
   act(fn, rest, cx) {
     const tab = agents().find((a) => a.address === this.target())?.tab ?? focused()?.tab;
-    if (fn.act === "space" && /^(.*?)\s*((?:~|\.{1,2})?\/\S*|~)$/.test(rest)) {
-      // A name and a folder make a space there, its first chat cosmic's (Will): /space api ~/src/api.
-      const [, name, path] = rest.match(/^(.*?)\s*((?:~|\.{1,2})?\/\S*|~)$/);
-      this.folderOf(path, cx, (folder) => {
-        if (this.argv) run("space.new", { ...(name ? { name } : {}), folder, argv: this.argv });
+    if (fn.act === "new_space") {
+      // A space in the folder, its first chat what the layout starts (Will: /space new asks for the folder).
+      if (!rest) this.note = "name a folder: /space new ~/src/api";
+      else this.folderOf(rest, cx, (folder, cx) => {
+        if (this.argv) run("space.new", { folder, argv: this.argv });
         this.mode = "chat";
         this.refocus(cx);
       });
@@ -1896,29 +2066,6 @@ export default class Cosmic extends View {
         this.keepFolders();
         this.note = this.okNote = `${name}: new chats start in ${folder}`;
       });
-    } else if (fn.act === "space") {
-      const words = rest.toLowerCase();
-      const rows = this.spaceRows();
-      const chosen = rows.find((r) => r.name.toLowerCase() === words) ?? rows.find((r) => r.name.toLowerCase().includes(words));
-      if (chosen) {
-        // The space's latest chat shows; a space with none lists its agents.
-        const tabs = spaces().find((sp) => sp.id === chosen.key)?.tabs ?? [];
-        const chats = tabs.filter((tab) => !tab.settled).flatMap((tab) => this.agentRows(tab)).filter((r) => r.open.agent);
-        const latest = chats.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
-        run("space.select", { id: chosen.key });
-        if (latest) {
-          run("agent.focus", { terminal: latest.open.agent });
-          this.show("chat", cx);
-        } else this.show("agents", cx);
-        this.goKept = null;
-        this.refocus(cx);
-      } else this.note = rest ? `no space ${rest}: /space ${rest} ~/folder makes one` : "pick one: /space and a name";
-    } else if (fn.act === "run") {
-      const chosen = this.picks("run").find((r) => r.call === `/run ${rest}` || r.call === `/run ${slug(rest)}`);
-      // A new tab runs it, as /new does: the chat shows it, and the keys come back to the line (Will: it seemed to
-      // do nothing, the new tab starting behind the chat or list on screen).
-      if (chosen) { this.mode = "chat"; this.start("", cx, chosen.value); }
-      else this.note = rest ? `no agent ${rest}` : "pick one: /run and a name";
     } else if (fn.act === "rename") {
       if (!rest) this.note = "name it: /rename and the name";
       else if (tab) run("tab.rename", { id: tab, name: rest });
@@ -1950,9 +2097,19 @@ export default class Cosmic extends View {
   // A row taken: a chat is shown; a pick runs its function; a command with nothing to ask runs; else its call waits
   // in the line for the rest.
   take(row, cx) {
-    if (row.pick) {
+    if (row.choice && this.form) {
+      return this.answer(row.choice, cx);
+    } else if (row.choice) {
+      // A choice picked as its word is typed (/agent new cl): the line asks for the rest.
+      const named = this.named(row.call, this.views[this.target()] ?? null);
+      if (named) return this.begin(named.fn, this.argsOf(named.fn, named.rest), true, cx);
+    } else if (row.act && row.args) {
+      // A function that takes arguments asks for each in turn.
+      return this.begin(row, [], true, cx);
+    } else if (row.pick) {
       this.setLine("");
-      this.act({ act: row.act }, row.call.slice(row.call.indexOf(" ") + 1), cx);
+      if (row.act === "spaces") this.goSpace(row.label, cx);
+      else this.act({ act: row.act }, row.call.slice(row.call.indexOf(" ") + 1), cx);
     } else if (row.go) {
       this.setLine("");
       this.leave(() => run("agent.focus", { terminal: row.go }), cx);
@@ -2079,6 +2236,14 @@ export default class Cosmic extends View {
           this.showFile(null, cx);
         } else if (e.key === "escape" && this.confirm) {
           this.confirm = null;
+        } else if (e.key === "escape" && this.form) {
+          // Esc puts the form away, whatever it has asked so far.
+          this.form = null;
+          this.setLine("");
+        } else if (e.key === "backspace" && !this.typed && this.form) {
+          // Backspace on an empty line goes back to the argument before (the first: the form goes).
+          if (this.form.at > 0) { this.form.at -= 1; this.setLine(this.form.values[this.form.at] ?? ""); this.form.values.length = this.form.at; }
+          else this.form = null;
         } else if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
         } else if (e.key === "escape" && list) {
@@ -2743,6 +2908,7 @@ export default class Cosmic extends View {
 
   // What the empty line says Enter does: answer an ask, filter a list, or message whoever answers here.
   hint(v) {
+    if (this.form) return this.form.fn.args[this.form.at]?.ask ?? "";
     if (this.mode === "agents") return "Filter agents, or / for functions";
     if (this.mode === "spaces") return "Filter spaces, or / for functions";
     if (this.confirm) return `Enter: ${this.confirm.yes.toLowerCase()} / Esc: keep it`;
@@ -2755,6 +2921,17 @@ export default class Cosmic extends View {
   // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary
   // and its code. Its choices stand where the send ring does ([`choices`]).
   asked(t, v) {
+    if (this.form) {
+      // A form (Will): the function, what is answered so far, and the argument asked now, above the line.
+      const f = this.form;
+      return h_flex().pl(this.hang() - 1).pr(16).pt(10).pb(8).gap(8).items_center().text_size(14).border_b(1)
+        .border_color(t.input)
+        .child(div().flex_none().font_family(MONO).text_color(t.accent).child(f.fn.call))
+        .children(f.values.slice(0, f.at).map((v, i) => div().flex_none().font_family(MONO)
+          .child(!v ? "–" : f.fn.args[i]?.secret ? "•".repeat(8) : v)))
+        .child(div().min_w(0).truncate().text_color(t.muted).child(f.fn.args[f.at]?.name ?? ""))
+        .child(div().ml_auto().flex_none().text_size(12).text_color(t.dim).child(`${f.at + 1} of ${f.fn.args.length} / Esc: cancel`));
+    }
     if (this.confirm) {
       return h_flex().pl(this.hang() - 1).pr(16).pt(10).pb(8).gap(8).items_center().text_size(14).border_b(1)
         .border_color(t.input)

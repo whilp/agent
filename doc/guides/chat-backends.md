@@ -27,8 +27,8 @@ Add one `Kind` record to [`cmd/cosmic/agent/chat_kinds.tl`] and put it in
   (`{ "agent", "bridge" }`).
 - `help`: the command's help and options, as [`Flags.Command`]. The
   command line refuses a command with no help, so a new kind needs it.
-- `starts`: the line's function that starts a chat of the kind, such as
-  `/claude` (optional).
+- `pick`: the word that picks the kind in the line's `/agent new`
+  (`claude` for Claude Code), and what it is, for a person.
 - `routed_models`: whether it takes OpenRouter models (`vendor/name`).
   Where it does not, a default model of that form is left out of its
   command line.

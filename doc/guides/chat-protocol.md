@@ -67,13 +67,25 @@ A view's `functions` are the chat's own. A frontend lists them first
 and may add its own after them, leaving out a call the chat has. A
 function's `act` says what a frontend does when the line runs it:
 
-- `new`: start a chat with the function's `argv`, the rest of the line
-  its first prompt; where the function is `reuse`, type the rest of
-  the line into the chat on screen instead. The bridge writes each new
-  chat's `argv` whole (a chat like the one on screen: its kind, model
-  and effort); a frontend adds nothing to it.
+- `new`: start a chat. Its first argument (`agent`) picks what starts:
+  the chosen choice's `argv`, the prompt argument its first prompt;
+  where the choice is `reuse`, type the prompt into the chat on screen
+  instead. The bridge writes each choice's `argv` whole (the chat's own
+  kind first, a chat like the one on screen: its kind, model and
+  effort); a frontend adds nothing to it. A function with no `args` (an
+  older chat's) starts its own `argv`, the rest of the line its prompt.
 - `send`: type the whole line into the chat, as a prompt.
 - `stop`: stop the turn, however the frontend interrupts its chats.
+
+A call may be two words (`/agent new`): the line takes the longest
+call its words start with. A function's `args` are the words after the
+call, in order; one that is `rest` takes the rest of the line. Where
+the line runs a function with an argument it `required` missing, it
+asks for each argument in turn, by its `ask`, offering its `choices`
+(`value`, and `about` for a person); a choice typed or picked fills it.
+Where an argument has `more`, a frontend may offer choices of its own
+beside them (herdr: the agents its + menu starts, its themes). A
+`secret` argument (an API key) shows as dots once given.
 
 A choice of an `ask` is typed into the chat as its `call`, as if the
 person had typed it.
@@ -121,8 +133,68 @@ what the chat reads of one.
       },
       "minItems": 1
     },
+    "choice": {
+      "description": "One value an argument takes: value what the line types for it, about what it is for a person. A choice of /agent new's agent also carries argv, what it starts, and reuse where the chat on screen is empty and of that kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "about"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "^[^ ]+$"
+        },
+        "about": {
+          "type": "string"
+        },
+        "argv": {
+          "$ref": "#/$defs/argv"
+        },
+        "reuse": {
+          "const": true
+        }
+      }
+    },
+    "arg": {
+      "description": "A word a function takes after its call (see what a frontend does with a function): name, what the line asks for it (ask), whether the function needs it (required), whether it takes the rest of the line (rest), whether it is a secret (secret), its choices, and whether a frontend may add choices of its own (more).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "ask"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ask": {
+          "type": "string"
+        },
+        "required": {
+          "const": true
+        },
+        "rest": {
+          "const": true
+        },
+        "more": {
+          "const": true
+        },
+        "secret": {
+          "description": "A key or a password: once given, a frontend shows it as dots.",
+          "const": true
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/choice"
+          }
+        }
+      }
+    },
     "function": {
-      "description": "One of the chat's own functions. act says what a frontend does: new (start a chat with argv, the rest of the line its first prompt), send (type the line into the chat), stop (stop the turn). A frontend lists its own functions after these.",
+      "description": "One of the chat's own functions. act says what a frontend does: new (start a chat: the agent argument's choice's argv, the prompt argument its first prompt), send (type the line into the chat), stop (stop the turn). A frontend lists its own functions after these.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -133,7 +205,7 @@ what the chat reads of one.
       "properties": {
         "call": {
           "type": "string",
-          "pattern": "^/[a-z]+$"
+          "pattern": "^/[a-z]+( [a-z]+)?$"
         },
         "act": {
           "enum": [
@@ -156,8 +228,14 @@ what the chat reads of one.
           "$ref": "#/$defs/argv"
         },
         "reuse": {
-          "description": "A new chat's function in a view: the chat on screen is empty and of the kind argv starts, so a frontend types the rest of the line into it rather than start another.",
+          "description": "An older chat's new function: the chat on screen is empty and of the kind argv starts, so a frontend types the rest of the line into it rather than start another.",
           "const": true
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/arg"
+          }
         }
       }
     },
@@ -1033,20 +1111,50 @@ A chat's view, its state idle:
   },
   "functions": [
     {
-      "call": "/new",
+      "call": "/agent new",
       "act": "new",
-      "about": "Start a chat; the rest of the line is its first prompt",
-      "word": "may",
-      "argv": [
-        "cosmic",
-        "agent",
-        "new",
-        "--kind",
-        "cosmic",
-        "--model",
-        "claude-sonnet-5-5",
-        "--effort",
-        "medium"
+      "about": "Start an agent: which one, then its first prompt",
+      "word": "must",
+      "args": [
+        {
+          "name": "agent",
+          "ask": "Which agent?",
+          "required": true,
+          "more": true,
+          "choices": [
+            {
+              "value": "cosmic",
+              "about": "cosmic's own agent, which runs Lua",
+              "argv": [
+                "cosmic",
+                "agent",
+                "new",
+                "--kind",
+                "cosmic",
+                "--model",
+                "claude-sonnet-5-5",
+                "--effort",
+                "medium"
+              ]
+            },
+            {
+              "value": "claude",
+              "about": "Claude Code, run by cosmic (bridge mode)",
+              "argv": [
+                "cosmic",
+                "agent",
+                "new",
+                "--kind",
+                "bridge"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "prompt",
+          "ask": "Its first prompt, or Enter for none",
+          "rest": true
+        }
       ]
     }
   ],

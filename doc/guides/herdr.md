@@ -110,42 +110,56 @@ The line takes prompts, cosmic's functions and herdr's commands:
   or answer what waits.
 - Sending a prompt shows the log's end. While you read further up, new
   words do not move the log: a quiet "↓ new" at its foot takes you down.
-- `/` lists the functions: `/new` (a new chat), `/claude` (a new Claude
-  Code chat, in bridge mode), `/go` (another agent of this space), `/space` (another space), `/agents` and
-  `/spaces` (lists, below), `/run` (another agent from herdr's + menu,
-  in a new tab), `/rename` and `/close` (this tab; close asks OK? in the
-  line first, as its terminals end; in `/spaces` or `/agents`, `/rename`
-  names the space), `/folder ~/src/api` (this space's new chats start
-  there), `/space api ~/src/api` (a new space in that folder), `/stop` (stop the turn, listed
-  only while one runs), `/exit` (end the chat), `/login` (keep a key, as
-  `cosmic agent login` does), `/theme` and `/zoom` (the look) and
-  `/settings` (herdr's Settings window), and `/help`: a new chat that
-  has read this guide and answers your questions (`/help how do I resume
-  a chat?`), or shows you around when you ask nothing. Its role
-  (`--role herdr-help`) is herdr's, so a chat outside herdr refuses it.
-  `/new` and
-  `/help` keep the model and effort of the chat on screen. `/new` on an
-  empty chat gives it the prompt, and an empty chat you leave closes, so
-  `/go` lists only chats that began. Enter on a function that takes no
-  words runs it (`/ag` Enter opens `/agents`). A chat is named after its
-  first turn, in a few words; until then it is "New chat". Esc stops a
-  turn and keeps the words already written. Type on and it finds herdr's
-  own commands too (`/layout.switch`), under a "herdr" rule, by a part
-  of their name or by a word of what they do (4 letters or more). Past 8
-  rows, a line says how many more. Up and Down pick, Tab fills the
-  line, Enter runs.
+- `/` lists the functions: `/agent` (this space's agents, below;
+  `/agent login` or `/agent 2` shows one), `/agent new` (a new agent:
+  `cosmic`, `claude` for Claude Code in bridge mode, or another agent
+  herdr's + menu starts, such as `codex`, in a new tab; then its first
+  prompt), `/space` (the spaces, below; `/space docs` shows one),
+  `/space new ~/src/api` (a new space in that folder), `/rename` and
+  `/close` (this tab; close asks OK? in the line first, as its
+  terminals end; in the space list or an agent list, `/rename` names
+  the space), `/folder ~/src/api` (this space's new chats start there),
+  `/stop` (stop the turn, listed only while one runs), `/exit` (end the
+  chat), `/login` (keep a key, as `cosmic agent login` does),
+  `/default` (what new chats start with), `/theme` and `/zoom` (the
+  look) and `/settings` (herdr's Settings window), and `/help`: a new
+  chat that has read this guide and answers your questions (`/help how
+  do I resume a chat?`), or shows you around when you ask nothing. Its
+  role (`--role herdr-help`) is herdr's, so a chat outside herdr
+  refuses it. `/agent new` with the chat's own kind and `/help` keep the
+  model and effort of the chat on screen. `/agent new` of an empty
+  chat's kind gives that chat the prompt, and an empty chat you leave
+  closes, so the lists show only chats that began. Enter on a function
+  that takes no words runs it (`/ag` Enter opens `/agent`). A chat is
+  named after its first turn, in a few words; until then it is "New
+  chat". Esc stops a turn and keeps the words already written. Type on
+  and it finds herdr's own commands too (`/layout.switch`), under a
+  "herdr" rule, by a part of their name or by a word of what they do (4
+  letters or more). Past 8 rows, a line says how many more. Up and Down
+  pick, Tab fills the line, Enter runs.
+- A function that needs words you did not type asks for them in the
+  line, one at a time, like a form: `/agent new` asks which agent (its
+  choices listed above the line), then the first prompt (Enter for
+  none); `/space new` asks for the folder; `/login` the service, then
+  the key (shown as dots once given). A strip at the top of the box
+  says the function, what you answered and what it asks now. Enter
+  answers, Backspace on an empty line goes back one, Esc puts the form
+  away. Typing the words after the call works too: `/agent new claude
+  fix the login test`.
 - Esc steps back one thing at a time: the rows, then what is typed, then
   the turn (it stops it, and the log says "Stopped.").
-- `/go ` lists the agents of this space by title (type part of one:
-  `/go login`; another program's agent is peeked at), `/space ` the
-  spaces by name (Enter shows the space's latest chat), `/theme ` herdr's themes (starting on the
-  one in use; one of the other lightness says when it would show) and
-  `/run ` the agents herdr knows (installed ones first), each filtered as
-  you type.
-- `/agents` lists the agents of the shown space, one row each (herdr's
+- `/agent ` lists the agents of this space by title (type part of one;
+  another program's agent is peeked at), `/space ` the spaces by name
+  (Enter shows the space's latest chat), `/theme ` herdr's themes
+  (starting on the one in use; one of the other lightness says when it
+  would show) and `/agent new ` the agents it can start, each filtered
+  as you type.
+- `/agent` lists the agents of the shown space, one row each (herdr's
   tabs and panes are layout; a tab with no agent, a shell, stays in
-  herdr's tab bar), and `/spaces` the spaces, in place of the chat; the
-  line stays. Each row has how long since its last action finished
+  herdr's tab bar), and `/space` the spaces, in place of the chat; the
+  line stays. First come the New rows: a new agent of each kind, or a
+  new space; Enter on one asks for its first prompt, or its folder.
+  Each row has how long since its last action finished
   ("now", "3m"), its title, and under the title a lighter line on what
   it does now (a cosmic chat's summary by the namer, else its last
   prompt). Rows come in groups by herdr's status, most done first, each
@@ -162,7 +176,8 @@ The line takes prompts, cosmic's functions and herdr's commands:
 - In the cosmic layout no herdr dialog opens from a key. The keys that
   would open one open the line instead: the command palette
   (Ctrl+Shift+P) and Settings (Ctrl+,) at `/`, help at `/help `, the terminal picker
-  (Ctrl+Shift+K) at `/go `, a new tab or space at `/new `, rename (F2)
+  (Ctrl+Shift+K) at `/agent `, a new tab or space asks which agent
+  (`/agent new`), rename (F2)
   at `/rename ` and close tab at `/close`. On macOS the same keys with
   Cmd do the same.
 
@@ -351,7 +366,7 @@ shell there.
 ## Bridge mode: Claude Code in the mod
 
 `cosmic agent bridge` runs Claude Code in a herdr terminal, and the mod
-draws it as it draws a cosmic chat. `/claude` in the line starts one,
+draws it as it draws a cosmic chat. `/agent new claude` in the line starts one,
 and so does herdr's own Claude Code entry in the + menu once the kit is
 installed (unless your `programs.json` already gives that entry a `run`
 of its own). It needs `claude` on PATH, signed in as usual. Outside
