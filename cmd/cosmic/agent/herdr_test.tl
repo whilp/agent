@@ -84,6 +84,13 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
 end
 
+local function test_herdrs_note_about_a_helper_is_a_note()
+  local messages: {Json.Value} = { { role = "user", content = "<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>" } }
+  local entries = Herdr.entries(messages)
+  local note = Json.object_of(entries[1]) or {}
+  assert(note["kind"] == "note" and note["text"] == "t9 fixer exited (exit 0). Read: hc read t9", tostring(note["kind"]))
+end
+
 local function test_runs_side_by_side_fold_into_one_titled_group()
   local function use(id: string): Json.Value
     return { type = "tool_use", id = id, name = "run", input = { code = id } }
@@ -209,6 +216,45 @@ local function test_streaming_words_go_to_the_live_file_and_a_view_empties_it()
   assert(#paths == 4)
   local closed = Json.object_of((Json.decode(Herdr.live("a\n```sh\nls\n```\n", 2, 9)))) or {}
   assert(closed["holding"] == 0 and #(Json.array_of(closed["parts"]) or {}) == 2 and closed["seq"] == 2)
+end
+
+local function test_herdr_calls_run_hc_and_send_only_to_the_chats_own_helpers()
+  local ran: mut {string} = {}
+  local function run(args: {string}): (string, integer)
+    local said = table.concat(args, " ")
+    ran[#ran + 1] = said
+    if args[1] == "ls" then return "{\"terminals\": [{\"address\": \"t2\"}]}", 0 end
+    if args[1] == "run" then return "{\"address\": \"t9\"}", 0 end
+    if args[1] == "get" then
+      local which = args[2] or ""
+      local parent = if which == "t9" then "t7" else "t1" end
+      return "{\"address\": \"" .. which .. "\", \"parent\": \"" .. parent .. "\", \"state\": \"live\", \"status\": {\"app\": \"cosmic\", \"state\": \"idle\"}}", 0
+    end
+    if args[1] == "read" then return "screen", 0 end
+    return "", 0
+  end
+  local serve = Herdr.unheld({ terminal = "t7", program = "/bin/cosmic", model = "haiku", run = run,
+    write = function(_: string, _: string): boolean return true end,
+    answer_path = function(id: string): string return id end })
+  local listed = Json.array_of((serve("terminal.list", {}))) or {}
+  assert(#listed == 1 and (Json.object_of(listed[1]) or {})["address"] == "t2")
+  assert(serve("terminal.start", { task = "fix it", name = "fixer" }) == "t9")
+  assert(ran[2] == "run --bg --json --name fixer -- /bin/cosmic agent chat --new --model haiku fix it", ran[2])
+  assert(serve("terminal.read", { terminal = "t2", lines = 5 }) == "screen" and ran[3] == "read t2 --lines 5")
+  assert(serve("terminal.send", { terminal = "t9", text = "more" }) == true and ran[#ran] == "send t9 more")
+  local refused, why = serve("terminal.send", { terminal = "t2", text = "hi" })
+  assert(refused == nil and tostring(why):find("no helper", 1, true) ~= nil, tostring(why))
+  local bad, bad_why = serve("terminal.read", { terminal = "--all" })
+  assert(bad == nil and tostring(bad_why):find("names no terminal", 1, true) ~= nil)
+  assert(serve("terminal.wait", { terminal = "t9", seconds = 1 }) == "idle")
+  -- Any hc command only where the chat may run any program.
+  local none, none_why = serve("terminal.hc", { args = Json.array({ "ls" }) })
+  assert(none == nil and tostring(none_why):find("--commands", 1, true) ~= nil)
+  local full = Herdr.unheld({ terminal = "t7", program = "/bin/cosmic", run = run, full = true,
+    write = function(_: string, _: string): boolean return true end,
+    answer_path = function(id: string): string return id end })
+  local out = Json.object_of((full("terminal.hc", { args = Json.array({ "kill", "t2" }) }))) or {}
+  assert(out["code"] == 0 and ran[#ran] == "kill t2")
 end
 
 local function test_a_held_chats_lines_become_the_outer_processes_reports()

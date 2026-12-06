@@ -7,6 +7,7 @@ local Audio = require("cosmic.agent.audio")
 local Base = require("cmd.cosmic.agent.base")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
@@ -18,6 +19,7 @@ local Number = require("cosmic.number")
 local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
 local Protocol = require("cosmic.agent.protocol")
+local type Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Sqlite = require("cosmic.sqlite")
@@ -58,6 +60,39 @@ local backend_for = Base.backend_for
 local namer_for = Base.namer_for
 local saved_effort = Base.saved_effort
 local backend = Base.backend
+
+--- What serves the chat's herdr calls (cosmic.agent.tools' `terminals`): nil outside a herdr terminal. Held, each
+--- call goes to the process outside the sandbox ([`Herdr.asking`]), which runs hc; not held, hc runs here. A chat
+--- whose runs may run anything (`--commands`, or no sandbox) may run any hc command too.
+local type Serve = function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+local function terminals_of(r: Run, got: Flags.Parsed, policy: Sandbox.Policy?): Serve?
+  local terminal = r.io.env("HC_TERMINAL_ID")
+  if terminal == nil or terminal == "" then return nil end
+  local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
+  if r.io.env("COSMIC_AGENT_HELD") == "1" then
+    if data == nil then return nil end
+    local calls = Herdr.calls_path(data, terminal)
+    local n = 0
+    return Herdr.asking({
+      append = function(line: string) local _, _ = Fs.append(calls, line, 0x180) end,
+      read = function(path: string): string?
+        local text, _ = Fs.read(path)
+        return text
+      end,
+      remove = function(path: string) local _, _ = Fs.remove(path) end,
+      answer_path = function(id: string): string return Herdr.answer_path(data, terminal, id) end,
+      id = function(): string
+        n = n + 1
+        return tostring(Proc.pid()) .. "-" .. tostring(n)
+      end,
+      sleep = function(ns: integer) local _, _ = sys.nanosleep(ns) end, clock = Clock.monotonic_ns })
+  end
+  local program, _ = Proc.executable()
+  return Herdr.unheld({ terminal = terminal, program = program or "cosmic", model = got.values["--model"],
+    run = Herdr.hc, full = got.set["--commands"] == true or policy == nil,
+    write = function(_: string, _: string): boolean return true end,
+    answer_path = function(id: string): string return id end })
+end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
@@ -224,14 +259,17 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     local found, _ = Sessions.ref(db, root_id)
     root_ref = found
   end
+  local in_herdr = r.io.env("HC_TERMINAL_ID")
+  local herdr_terminal = if in_herdr ~= nil and in_herdr ~= "" then in_herdr else nil end
   local s = Agent.new({ model = model, effort = got.values["--effort"] or saved_effort(r), sign = sign, base_url = base,
     provider = chosen.provider, namer = namer_for(r), cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
+        herdr = herdr_terminal, hc = herdr_terminal ~= nil and (commands or policy == nil),
         children = got.set["--children"] == true or root_arg ~= nil, root = root_id,
         root_ref = root_ref }) .. role_brief,
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end, layout = r.kit.format,
-    mcp = AgentMcp.new(servers, here), github = github, accounts = accounts_for(r), build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here), github = github, accounts = accounts_for(r), terminals = terminals_of(r, got, policy), build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")

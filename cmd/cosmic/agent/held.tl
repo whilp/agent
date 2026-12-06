@@ -238,9 +238,34 @@ local function plumbed(program: string, dir: string): Plumbing?, string
   return plumbing, ""
 end
 
+--- The value of option `name` in `argv`, or nil.
+local function option_of(argv: {string}, name: string): string?
+  for i, word in ipairs(argv) do
+    if word == name then return argv[i + 1] end
+  end
+  return nil
+end
+
+--- A file that grows, read a part at a time: each call gives the bytes added since the last (a stat each call, and a
+--- read only where it grew).
+local function follow(path: string): function(): string
+  local read = 0
+  return function(): string
+    local st, _ = Fs.stat(path)
+    if st == nil or st.size <= read then return "" end
+    local text, _ = Fs.read(path)
+    if text == nil or #text <= read then return "" end
+    local added = text:sub(read + 1)
+    read = #text
+    return added
+  end
+end
+
 --- For a chat in a herdr terminal (HC_TERMINAL_ID), what the relay calls each turn of its loop: the reports the held
 --- session asked for since the last call ([`Herdr.lines`] in the file of [`Herdr.reports_path`]), made here, by the
---- process herdr-core sees in the terminal, signed with its token. Nil outside herdr and for every other command.
+--- process herdr-core sees in the terminal, signed with its token; and the answers to its herdr calls
+--- ([`Herdr.answering`], from the file of [`Herdr.calls_path`]), which only this side's `hc` reaches herdr-core for.
+--- Nil outside herdr and for every other command.
 local function herdr_tick(r: Run, argv: {string}, here: string): (function(): string)?
   local terminal = r.io.env("HC_TERMINAL_ID")
   if argv[2] ~= "chat" or terminal == nil or terminal == "" then return nil end
@@ -248,22 +273,36 @@ local function herdr_tick(r: Run, argv: {string}, here: string): (function(): st
   local program, _ = Proc.executable()
   if data == nil or program == nil then return nil end
   local path = Herdr.reports_path(data, terminal)
+  local calls_path = Herdr.calls_path(data, terminal)
   local made, _ = Fs.mkdirs(Fs.dirname(path), 0x1c0)
-  -- A report of an earlier run in this terminal is not this one's.
+  -- A report or call of an earlier run in this terminal is not this one's.
   local wrote, _ = Fs.write(path, "", 0x180)
-  if not made or not wrote then return nil end
+  local wrote_calls, _ = Fs.write(calls_path, "", 0x180)
+  if not made or not wrote or not wrote_calls then return nil end
   local out: mut {string} = {}
   local relay = Herdr.relay(Herdr.direct({ put = function(text: string) out[#out + 1] = text end,
     token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = program, cwd = here }))
-  local read = 0
+  local answer = Herdr.answering({ terminal = terminal, program = program, model = option_of(argv, "--model"), run = Herdr.hc,
+    -- Held, the chat's runs run programs only with --commands (--sandbox off runs it unheld).
+    full = (function(): boolean
+      for _, word in ipairs(argv) do
+        if word == "--commands" then return true end
+      end
+      return false
+    end)(),
+    write = function(at: string, text: string): boolean
+      local ok, _ = Fs.write(at, text, 0x180)
+      return ok == true
+    end,
+    answer_path = function(id: string): string return Herdr.answer_path(data, terminal, id) end })
+  local reports, calls = follow(path), follow(calls_path)
   return function(): string
-    -- A stat each turn (20 ms), and a read only where the session added a line.
-    local st, _ = Fs.stat(path)
-    if st == nil or st.size <= read then return "" end
-    local text, _ = Fs.read(path)
-    if text == nil or #text <= read then return "" end
-    relay(text:sub(read + 1))
-    read = #text
+    -- A stat of each file each turn (20 ms), and a read only where the session added a line.
+    local asked = calls()
+    if asked ~= "" then answer(asked) end
+    local added = reports()
+    if added == "" then return "" end
+    relay(added)
     local said = table.concat(out)
     for i = #out, 1, -1 do
       table.remove(out, i)

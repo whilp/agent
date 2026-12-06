@@ -190,6 +190,27 @@ mod ──hc send──▶ the chat's terminal (the line's prompts)
   `<data>/agent/herdr-reports/<terminal>.lines` instead, and the process
   outside the sandbox signs them and writes them to the terminal.
 
+## herdr from a chat
+
+A chat in herdr knows it: its prompt names its terminal and the calls its
+runs reach herdr with.
+
+- `Host.terminals()` lists the terminals, and `Host.terminal_read(t, lines)`
+  reads one's screen.
+- `Host.terminal_start(task, name)` starts a helper: a cosmic chat in a
+  terminal of its own, a child of this one. `Host.terminal_send(t, text)`
+  gives a helper its next prompt (only the chat's own helpers take one),
+  and `Host.terminal_wait(t, seconds)` waits until it stops working.
+- herdr types notes about a chat's helpers into it ("t9 fixer exited").
+  The mod shows them as quiet lines, and the chat reads the helper.
+- `Host.hc(args)` runs any `hc` command, but only in a chat started with
+  `--commands` or `--sandbox off`: hc runs programs outside the sandbox,
+  so a chat gets it only where its runs may run anything already.
+
+A held chat cannot reach herdr-core from its sandbox. Its calls go as
+lines to `<data>/agent/herdr-reports/<terminal>.calls`, and the process
+outside the sandbox runs `hc` and writes each answer beside it.
+
 ## measure it
 
 Each turn appends one JSON line to
