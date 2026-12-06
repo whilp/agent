@@ -172,3 +172,10 @@ local function test_an_empty_chat_opens_with_a_sky_that_drifts_away()
   Term.animate(c)
   assert(c.sky == nil and Term.wait_ns(c, 99) == 99)
 end
+
+local function test_a_run_line_is_cut_to_one_line_never_wrapped()
+  assert(Term.fit("read the whole file", 10) == "read the …")
+  assert(Term.fit("short", 10) == "short")
+  assert(Term.fit("two\nlines", 10) == "two…")
+  assert(utf8.len(Term.fit(string.rep("é", 60), 46)) == 46)
+end

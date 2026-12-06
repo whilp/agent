@@ -84,13 +84,6 @@ local function parts(c: ChatTerm.Chat, list: Json.Value?, mark: string): {string
   return out
 end
 
---- `text` on one line, cut to `most` bytes with "…" at the cut.
-local function cut(text: string, most: integer): string
-  if #text <= most then return text end
-  local cut_text = Entries.cut(text, most - 3):gsub("\n…$", "…")
-  return cut_text
-end
-
 --- A run's line: ▸ what it did and how long it took, or ✗ and how it ended, and an ask the person denied; its
 --- words cut to one line of the terminal, which a phone makes narrow. An allowed ask goes unsaid: most are.
 local function run_line(c: ChatTerm.Chat, run: {string: Json.Value}): string
@@ -112,7 +105,7 @@ local function run_line(c: ChatTerm.Chat, run: {string: Json.Value}): string
   if (utf8.len(said .. tail) or 0) > width then
     tail = (if how ~= "" then " · " .. plain(how) else "" end) .. denied
   end
-  local summary = cut(said, math.max(12, width - (utf8.len(tail) or #tail)))
+  local summary = Term.fit(said, math.max(12, width - (utf8.len(tail) or #tail)))
   if run["status"] == "failed" then
     return sgr(c, RED, "✗ ", PLAIN) .. sgr(c, DIM, summary .. tail, NORMAL)
   end
@@ -300,7 +293,7 @@ function ChatTerm.show(c: ChatTerm.Chat, v: ChatView.View)
   if ask ~= nil then
     doing = nil
   elseif run_now ~= nil then
-    doing = "running " .. cut(run_now, 40)
+    doing = "running " .. Term.fit(run_now, 40)
   elseif working then
     doing = if live ~= "" then "writing" else "thinking" end
   end

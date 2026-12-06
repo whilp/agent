@@ -548,16 +548,32 @@ function Term.ended(c: Term.Chat, words: string, trouble?: string, stopped?: boo
   Term.print(c, lines)
 end
 
+--- `text` on one line of at most `most` characters, "…" ending it where it is cut.
+---
+---     assert(Term.fit("read the whole file", 10) == "read the …" and Term.fit("short", 10) == "short")
+function Term.fit(text: string, most: integer): string
+  local line = text:match("^[^\n]*") or ""
+  local n = utf8.len(line) or #line
+  if n <= most and line == text then return text end
+  local cut = utf8.offset(line, math.max(1, most)) or (#line + 1)
+  return line:sub(1, cut - 1) .. "…"
+end
+
 --- A run's line once its result came: ▸ and what it did and how long it took, or ✗ and why it failed, and below it
 --- the files it changed.
 local function ran(c: Term.Chat, r: Term.Run, changes?: {Tools.Change}): {string}
   local took = Entries.took((c.io.now() - r.started) // Clock.seconds(1))
   local lines: mut {string} = {}
+  -- One line of the terminal, which a phone makes narrow (about 46 cells): the words are cut, never wrapped.
+  local columns, _ = c.io.size()
+  local width = (if columns > 0 then columns else 80 end) - 3
   if r.is_error == true then
-    local why = Entries.failure(r.output or "") or "failed"
-    lines[1] = sgr(c.io.color, RED, "✗ ", PLAIN) .. sgr(c.io.color, DIM, plain(r.summary) .. " · ", NORMAL) .. plain(why)
+    local why = plain(Entries.failure(r.output or "") or "failed")
+    local summary = Term.fit(plain(r.summary), math.max(12, width - 3 - (utf8.len(why) or #why)))
+    lines[1] = sgr(c.io.color, RED, "✗ ", PLAIN) .. sgr(c.io.color, DIM, summary .. " · ", NORMAL) .. why
   else
-    lines[1] = sgr(c.io.color, DIM, "▸ " .. plain(r.summary) .. " · " .. took, NORMAL)
+    local summary = Term.fit(plain(r.summary), math.max(12, width - 3 - #took))
+    lines[1] = sgr(c.io.color, DIM, "▸ " .. summary .. " · " .. took, NORMAL)
   end
   for _, ch in ipairs(changes or {}) do
     local more = ch.more
