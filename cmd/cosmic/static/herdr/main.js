@@ -919,13 +919,12 @@ export default class Cosmic extends View {
           .child(this.asked(t, v))
           .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
             .child(div().flex_1().text_size(16).child(Input.new(this.line)))
-            .child(this.ring(t, v))))
+            .child(v?.ask ? this.choices(t, v.ask) : this.ring(t, v))))
         .child(v_flex().px(16).gap(2).child(facts).child(crumbs)));
   }
 
-  // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary,
-  // its code, and a button for each choice, which sends the choice's call to the chat as typing it would; Enter on
-  // an empty line takes the first.
+  // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary
+  // and its code. Its choices stand where the send ring does ([`choices`]).
   asked(t, v) {
     const ask = v?.ask;
     if (!ask) return div();
@@ -939,12 +938,17 @@ export default class Cosmic extends View {
         .child(div().min_w(0).truncate().child(ask.summary ?? ""))
         .when(!!more, (el) => el.child(div().ml_auto().flex_none().text_size(12).text_color(t.dim).child(more))))
       .when(!!shown.trim(), (el) => el.child(div().font_family(MONO).text_size(12).text_color(t.muted)
-        .whitespace_normal().child(shown)))
-      .child(h_flex().gap(8).children((ask.choices ?? []).map((c, i) => div().id(`choice-${i}`).px(12).py(4)
-        .rounded(8).border(1).border_color(i === 0 ? t.accent : t.input).text_size(14).cursor_pointer()
-        .hover((s) => s.bg(t.hover)).tooltip(c.call)
-        .on_click((_e, cx) => cx.spawn(async (cx) => this.send(c.call, cx)))
-        .child(c.label))));
+        .whitespace_normal().child(shown)));
+  }
+
+  // An ask's choices, in place of the send ring: each sends its call to the chat as typing it would; the first is
+  // marked, as Enter on an empty line takes it.
+  choices(t, ask) {
+    return h_flex().flex_none().gap(6).children((ask.choices ?? []).map((c, i) => div().id(`choice-${i}`).px(10)
+      .h(RING).flex().items_center().rounded(8).border(1).border_color(i === 0 ? t.accent : t.input).text_size(14)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(i === 0 ? `${c.call} (Enter)` : c.call)
+      .on_click((_e, cx) => cx.spawn(async (cx) => this.send(c.call, cx)))
+      .child(c.label)));
   }
 
   // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns
