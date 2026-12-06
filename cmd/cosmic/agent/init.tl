@@ -200,6 +200,17 @@ local function herdr_install(r: Run, quiet: boolean): integer
     local wrote, _ = Fs.write(path, text)
     return wrote == true
   end, quiet)
+  -- Files an older kit wrote and this one has not (the variable Plex Sans): gone, unless changed since.
+  for _, path in ipairs(Herdr.GONE) do
+    local at = home .. "/" .. path
+    local text, _ = Fs.read(at)
+    if text ~= nil and Herdr.ours(home, path, text, function(p: string): string?
+      local t, _ = Fs.read(p)
+      return t
+    end) then
+      local _, _ = Fs.remove(at)
+    end
+  end
   if not quiet then
     for _, path in ipairs(done.written) do
       r.io.out("wrote " .. home .. "/" .. path)

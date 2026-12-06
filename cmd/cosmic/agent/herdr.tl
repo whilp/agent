@@ -105,9 +105,10 @@ local record Herdr
   --- cmd-shift-i plays the empty chat's intro again (to look at it).
   KEYS_SECTION: string
   KEYS: {string: string}
+  GONE: {string}
 end
 
-Herdr.KIT_VERSION = 58
+Herdr.KIT_VERSION = 59
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -548,6 +549,17 @@ function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {str
   return done
 end
 
+--- Paths (under herdr-app's home) an older kit wrote that this one no longer carries: removed at install where
+--- unchanged since ([`Herdr.ours`]).
+Herdr.GONE = { "mods/cosmic/fonts/IBMPlexSans-Variable.ttf" }
+
+--- Whether `text`, the file at `path` under `home`, is as the kit last wrote it: its hash is the one the kit stamped
+--- in mods/cosmic/.installed (read with `read`).
+function Herdr.ours(home: string, path: string, text: string, read: function(path: string): string?): boolean
+  local stamp = Json.object_of((Json.decode(read(home .. "/mods/cosmic/.installed") or "{}"))) or {}
+  return stamp[path] == Hash.hex_sha256(text)
+end
+
 --- The kit's files: each file the tool carries under `herdr/` (cmd/cosmic/static/herdr), and its path in herdr-app's home.
 local KIT <const>: {Herdr.File} = {
   { text = "main.js", path = "mods/cosmic/main.js" },
@@ -562,7 +574,9 @@ local KIT <const>: {Herdr.File} = {
   { text = "pierre-dark-colorblind.json", path = "themes/pierre-dark-colorblind.json" },
   { text = "github-dark-colorblind.json", path = "themes/github-dark-colorblind.json" },
   -- The mod's type, IBM Plex (SIL OFL 1.1, as published, with its license): herdr loads a mod's fonts/ at start.
-  { text = "IBMPlexSans-Variable.ttf", path = "mods/cosmic/fonts/IBMPlexSans-Variable.ttf" },
+  -- Static faces, not the variable font: herdr draws a variable font at its default instance only, so 600 showed as 400.
+  { text = "IBMPlexSans-Regular.ttf", path = "mods/cosmic/fonts/IBMPlexSans-Regular.ttf" },
+  { text = "IBMPlexSans-SemiBold.ttf", path = "mods/cosmic/fonts/IBMPlexSans-SemiBold.ttf" },
   { text = "IBMPlexMono-Regular.ttf", path = "mods/cosmic/fonts/IBMPlexMono-Regular.ttf" },
   { text = "IBMPlex-OFL.txt", path = "mods/cosmic/fonts/OFL.txt" },
 }
