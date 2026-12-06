@@ -98,6 +98,7 @@
 --- carries: the formatter ([`build.fix`]) and the checker the worker runs ([`build.check`]).
 
 local Base = require("cmd.cosmic.agent.base")
+local Claude = require("cmd.cosmic.agent.claude")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
 local Assets = require("cosmic.web.assets")
 local Flags = require("cosmic.flags")
@@ -158,7 +159,7 @@ local function herdr_install(r: Run, quiet: boolean): integer
     r.complain("herdr: the kit: " .. why)
     return Base.FAILED
   end
-  local done = Herdr.install(home, files, Herdr.entry(program), function(path: string): string?
+  local done = Herdr.install(home, files, Herdr.programs(program), function(path: string): string?
     local text, _ = Fs.read(path)
     return text
   end, function(path: string, text: string): boolean
@@ -188,7 +189,7 @@ local function herdr(r: Run, got: Flags.Parsed): integer
 end
 
 local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
-  herdr = herdr, ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
+  herdr = herdr, claude = Claude.chat, ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker,
 }
 
@@ -246,7 +247,7 @@ function Cli.run(argv: {string}, io?: Cli.Io): integer
   local sub = argv[2]
   local described = if sub == nil then nil else subcommands[sub] end
   if sub == nil or described == nil then
-    complain((if sub == nil then "name ask, chat, herdr, resume, rpc, serve, sessions, show, prompt, policy or worker" else
+    complain((if sub == nil then "name ask, chat, claude, herdr, resume, rpc, serve, sessions, show, prompt, policy or worker" else
       "no such command: " .. sub end) .. "; " .. Flags.usage(Verb, "cosmic agent"))
     return REFUSED
   end
@@ -265,7 +266,7 @@ function Cli.run(argv: {string}, io?: Cli.Io): integer
   if sub == "serve" then return serve(r, parsed, argv) end
   -- In a herdr terminal the chat configures herdr first, before its sandbox, which cannot reach herdr-app's home.
   local terminal = to.env("HC_TERMINAL_ID")
-  if sub == "chat" and io == nil and terminal ~= nil and terminal ~= "" and to.env("COSMIC_AGENT_HELD") ~= "1" then
+  if (sub == "chat" or sub == "claude") and io == nil and terminal ~= nil and terminal ~= "" and to.env("COSMIC_AGENT_HELD") ~= "1" then
     local _ = herdr_install(r, true)
   end
   if SESSIONS[sub] == true and io == nil then
@@ -283,7 +284,7 @@ Cli.spec = {
   tests = { "cmd.cosmic.agent_test", "build.agent_held_test", "cmd.cosmic.agent.web.serve_test" },
   run = function(argv: {string}): integer return Cli.run(argv) end,
   bare = true,
-  takes = "ask, chat, herdr, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
+  takes = "ask, chat, claude, herdr, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
   exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when an ask or resume turn failed or the sessions database could not be opened, 2 when it refuses its command line or cannot start a session.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }

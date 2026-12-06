@@ -281,7 +281,7 @@ ask_spec["--json"] = { about = "print each event as a line of JSON, not the mode
 
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
-  usage = "<ask|chat|herdr|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
+  usage = "<ask|chat|claude|herdr|policy|prompt|resume|rpc|serve|sessions|show|worker> ...",
   examples = {
     { line = "ask 'what does this repository do?'", about = "ask Claude about this directory" },
     { line = "chat", about = "a conversation, a prompt a line" },
@@ -307,6 +307,11 @@ local command: Flags.Command = {
         ["--commands"] = commands } },
     worker = { about = "the process that runs the snippets; the agent starts it", spec = { ["--modules"] = modules } },
     herdr = { about = "put cosmic's mod, layout and + menu entry in herdr-app's home (chat in a herdr terminal does at its start)" },
+    claude = { about = "Claude Code, run by cosmic and drawn by its herdr mod; words given are the first prompt",
+      usage = "[options] [prompt...]",
+      spec = { ["--resume"] = { value = "id", about = "go on with this Claude Code session" },
+        ["--model"] = { value = "model", about = "the model Claude Code uses (an alias such as sonnet, or a full name)" },
+        ["--effort"] = { value = "level", about = "Claude Code's effort level", choices = { "low", "medium", "high", "xhigh", "max" } } } },
   },
 }
 

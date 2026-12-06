@@ -1,0 +1,585 @@
+--- `cosmic agent claude`: Claude Code in a herdr terminal, drawn by cosmic's mod. Cosmic runs `claude -p` as its child
+--- in stream-json mode and speaks its control protocol: the prompts typed in the terminal (the mod sends them with `hc
+--- send`) go to it as user messages, its messages and streamed words come back as JSON, and each permission it asks
+--- for waits in the view as an ask the person answers with /allow, /always or /deny. Cosmic writes the same view as
+--- `chat` does ([`Herdr.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent claude
+--- --resume <id>` again after a reboot. A resumed chat reads its earlier messages from Claude Code's transcript once.
+---
+--- The steps are kept apart from the process, so a test drives them with lines: [`Claude.take`] takes one line Claude
+--- Code wrote and [`Claude.typed`] one line the person typed; each returns the lines to write to Claude Code.
+---
+---     local s = Claude.new("2f1c0e7a-0000-4000-8000-000000000000")
+---     local out = Claude.typed(s, "hello")
+---     assert(#out == 1 and s.state == "working")
+
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
+local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Herdr = require("cmd.cosmic.agent.herdr")
+local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
+local Rand = require("cosmic.rand")
+local Signal = require("cosmic.signal")
+local Stream = require("cosmic.stream")
+local Base = require("cmd.cosmic.agent.base")
+local Usage = require("cmd.cosmic.agent.web.usage")
+
+local record Claude
+  --- A permission Claude Code asks for, waiting for the person.
+  record Ask
+    --- Its number, as /allow takes it.
+    n: integer
+    --- Claude Code's id of the request, which the answer names.
+    request: string
+    tool: string
+    input: {string: Json.Value}
+    --- The rules Claude Code suggests keeping, which /always keeps.
+    suggestions?: Json.Value
+  end
+
+  --- One Claude Code chat as cosmic holds it.
+  record State
+    --- Claude Code's session id.
+    mut session: string
+    --- The conversation, as the API takes it: the prompts sent, Claude Code's messages and the tool results.
+    mut messages: mut {Json.Value}
+    --- When each message came, in seconds since 1970, by its place.
+    mut ats: mut {integer}
+    --- The words of the message under way.
+    mut live: mut {string}
+    --- The permissions waiting, oldest first.
+    mut asks: mut {Claude.Ask}
+    --- The number the next ask takes.
+    mut next_ask: integer
+    --- The id of the request the next control request of cosmic's own takes.
+    mut next_request: integer
+    --- idle, working, blocked, error or ended.
+    mut state: string
+    --- Why the last turn failed.
+    mut error?: string
+    mut model?: string
+    --- The input tokens of the last request, cache reads and writes too.
+    mut context: integer
+    --- What the chat cost so far, in dollars, as Claude Code counts it.
+    mut cost: number
+    --- A line for the person that is no message (an answer to an ask that is not waiting).
+    mut note?: string
+  end
+
+  --- What [`Claude.argv`] starts Claude Code with.
+  record Start
+    --- The claude program.
+    program: string
+    session: string
+    --- Whether the session goes on (--resume), not starts (--session-id).
+    resume: boolean
+    model?: string
+    effort?: string
+  end
+end
+
+local type State = Claude.State
+local type Ask = Claude.Ask
+
+local OK = Base.OK
+local FAILED = Base.FAILED
+local REFUSED = Base.REFUSED
+local put = Base.put
+local cwd = Base.cwd
+
+--- The longest line Claude Code may write.
+local MAX_LINE <const> = 16 * 1024 * 1024
+
+--- A new chat of Claude Code session `session`, with no messages.
+function Claude.new(session: string): State
+  return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
+    state = "idle", context = 0, cost = 0 }
+end
+
+--- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, and its
+--- permission prompts asked of cosmic on standard input.
+function Claude.argv(s: Claude.Start): {string}
+  local argv: mut {string} = { s.program, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+    "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio" }
+  argv[#argv + 1] = if s.resume then "--resume" else "--session-id" end
+  argv[#argv + 1] = s.session
+  local model, effort = s.model, s.effort
+  if model ~= nil then
+    argv[#argv + 1] = "--model"
+    argv[#argv + 1] = model
+  end
+  if effort ~= nil then
+    argv[#argv + 1] = "--effort"
+    argv[#argv + 1] = effort
+  end
+  return argv
+end
+
+local function encoded(value: {string: Json.Value}): string
+  local text, _ = Json.encode(value)
+  return text or "{}"
+end
+
+local function now_seconds(): integer
+  return Clock.now_ns() // Clock.seconds(1)
+end
+
+--- Adds `message` to the conversation, at `at`. Claude Code writes each block of a reply as a message of its own with
+--- the reply's id: a block of the reply the conversation ends with joins it.
+local function add(s: State, message: {string: Json.Value}, at: integer)
+  local n = #s.messages
+  local last = Json.object_of(s.messages[n])
+  local id = Json.string_of(message["id"])
+  local kept: mut {string: Json.Value} = { role = Json.string_of(message["role"]) or "user" }
+  local content = message["content"]
+  kept["content"] = if content ~= nil then content else "" end
+  if id ~= nil then kept["id"] = id end
+  if n > 0 and last ~= nil and id ~= nil and last["role"] == "assistant" and Json.string_of(last["id"]) == id then
+    local joined: mut {Json.Value} = {}
+    for _, block in ipairs(Json.array_of(last["content"]) or {}) do
+      joined[#joined + 1] = block
+    end
+    for _, block in ipairs(Json.array_of(message["content"]) or {}) do
+      joined[#joined + 1] = block
+    end
+    kept["content"] = Json.array(joined)
+    table.remove(s.messages)
+    s.messages[#s.messages + 1] = kept
+    return
+  end
+  s.messages[#s.messages + 1] = kept
+  s.ats[#s.ats + 1] = at
+end
+
+--- The answer to Claude Code's control request `id`: `response` where given, else an error saying `why`.
+local function control_response(id: string, response?: {string: Json.Value}, why?: string): string
+  if response ~= nil then
+    return encoded({ type = "control_response", response = { subtype = "success", request_id = id, response = response } })
+  end
+  return encoded({ type = "control_response", response = { subtype = "error", request_id = id, error = why or "not done" } })
+end
+
+--- Takes one line Claude Code wrote to its standard output: the lines to write back to it, and what changed for the
+--- view ("live" for streamed words alone, "view" for more, "" for nothing).
+function Claude.take(s: State, line: string, at?: integer): {string}, string
+  local o = Json.object_of((Json.decode(line)))
+  if o == nil then return {}, "" end
+  local kind = Json.string_of(o["type"])
+  local when = at or now_seconds()
+  -- A subagent's messages belong to its Task call, not to the conversation.
+  if o["parent_tool_use_id"] is string then return {}, "" end
+  if kind == "system" then
+    local subtype = Json.string_of(o["subtype"])
+    if subtype == "init" then
+      s.model = Json.string_of(o["model"]) or s.model
+      local id = Json.string_of(o["session_id"])
+      if id ~= nil then s.session = id end
+      return {}, "view"
+    elseif subtype == "status" and o["status"] == "requesting" and s.state ~= "blocked" then
+      if s.state ~= "working" then
+        s.state = "working"
+        return {}, "view"
+      end
+    end
+    return {}, ""
+  elseif kind == "stream_event" then
+    local event = Json.object_of(o["event"]) or {}
+    local etype = Json.string_of(event["type"])
+    if etype == "content_block_delta" then
+      local delta = Json.object_of(event["delta"]) or {}
+      local text = Json.string_of(delta["text"])
+      if delta["type"] == "text_delta" and text ~= nil then
+        s.live[#s.live + 1] = text
+        return {}, "live"
+      end
+    elseif etype == "message_start" then
+      local message = Json.object_of(event["message"]) or {}
+      local usage = Json.object_of(message["usage"]) or {}
+      local used = (Json.integer_of(usage["input_tokens"]) or 0) + (Json.integer_of(usage["cache_read_input_tokens"]) or 0) +
+        (Json.integer_of(usage["cache_creation_input_tokens"]) or 0)
+      if used > 0 then s.context = used end
+      local model = Json.string_of(message["model"])
+      if model ~= nil then s.model = model end
+    end
+    return {}, ""
+  elseif kind == "assistant" or kind == "user" then
+    local message = Json.object_of(o["message"])
+    if message == nil then return {}, "" end
+    if kind == "assistant" then s.live = {} end
+    add(s, message, when)
+    return {}, "view"
+  elseif kind == "control_request" then
+    local id = Json.string_of(o["request_id"]) or ""
+    local request = Json.object_of(o["request"]) or {}
+    if request["subtype"] ~= "can_use_tool" then
+      return { control_response(id, nil, "cosmic does not answer " .. tostring(request["subtype"])) }, ""
+    end
+    local ask: Ask = { n = s.next_ask, request = id, tool = Json.string_of(request["tool_name"]) or "tool",
+      input = Json.object_of(request["input"]) or {}, suggestions = request["permission_suggestions"] }
+    s.next_ask = s.next_ask + 1
+    s.asks[#s.asks + 1] = ask
+    s.state = "blocked"
+    return {}, "view"
+  elseif kind == "control_cancel_request" then
+    local id = Json.string_of(o["request_id"])
+    for i, ask in ipairs(s.asks) do
+      if ask.request == id then
+        table.remove(s.asks, i)
+        break
+      end
+    end
+    if #s.asks == 0 and s.state == "blocked" then s.state = "working" end
+    return {}, "view"
+  elseif kind == "result" then
+    s.live = {}
+    s.asks = {}
+    local cost = Json.number_of(o["total_cost_usd"])
+    if cost ~= nil then s.cost = cost end
+    if o["is_error"] == true then
+      s.state = "error"
+      s.error = Json.string_of(o["result"]) or Json.string_of(o["subtype"]) or "the turn failed"
+    else
+      s.state = "idle"
+      s.error = nil
+    end
+    return {}, "view"
+  end
+  return {}, ""
+end
+
+--- The place of the ask numbered `n` (the oldest where nil); 0 where none waits.
+local function ask_at(s: State, n?: integer): integer
+  for i, ask in ipairs(s.asks) do
+    if n == nil or ask.n == n then return i end
+  end
+  return 0
+end
+
+--- The question of an AskUserQuestion call, and its options' labels.
+local function question_of(ask: Ask): string?, {string}
+  local first = Json.object_of((Json.array_of(ask.input["questions"]) or {})[1])
+  if first == nil then return nil, {} end
+  local labels: mut {string} = {}
+  for _, option in ipairs(Json.array_of(first["options"]) or {}) do
+    local label = Json.string_of((Json.object_of(option) or {})["label"])
+    if label ~= nil then labels[#labels + 1] = label end
+  end
+  return Json.string_of(first["question"]), labels
+end
+
+--- Answers `ask`, which is at place `i`: `response` goes to Claude Code.
+local function answer(s: State, ask: Ask, i: integer, response: {string: Json.Value}): {string}
+  table.remove(s.asks, i)
+  if #s.asks == 0 and s.state == "blocked" then s.state = "working" end
+  s.note = nil
+  return { control_response(ask.request, response) }
+end
+
+--- Takes one line the person typed (the mod sends each with `hc send`): the lines to write to Claude Code. /allow,
+--- /always and /deny answer the ask they number, or the oldest; /answer picks an option of a question; /stop
+--- interrupts the turn; anything else is a prompt.
+function Claude.typed(s: State, line: string, at?: integer): {string}
+  local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
+  if word == "/allow" or word == "/always" or word == "/deny" or word == "/answer" then
+    local number, more = (rest or ""):match("^(%d*)%s*(.-)$")
+    local i = ask_at(s, math.tointeger(tonumber(number or "")))
+    local ask = s.asks[i]
+    if ask == nil then
+      s.note = "nothing waits for " .. word
+      return {}
+    end
+    if word == "/deny" then
+      local why = if more ~= nil and more ~= "" then "The person denied this: " .. more else "The person denied this." end
+      return answer(s, ask, i, { behavior = "deny", message = why })
+    end
+    local input: mut {string: Json.Value} = {}
+    for k, v in pairs(ask.input) do
+      input[k] = v
+    end
+    if word == "/answer" then
+      local question, labels = question_of(ask)
+      local pick = more or ""
+      local n = math.tointeger(tonumber(pick))
+      if n ~= nil and labels[n] ~= nil then pick = labels[n] end
+      if question == nil or pick == "" then
+        s.note = "/answer takes the ask's number and an option"
+        return {}
+      end
+      input["answers"] = { [question] = pick }
+    end
+    local response: mut {string: Json.Value} = { behavior = "allow", updatedInput = input }
+    local suggestions = ask.suggestions
+    if word == "/always" and suggestions ~= nil then
+      response["updatedPermissions"] = suggestions
+    end
+    return answer(s, ask, i, response)
+  elseif word == "/stop" then
+    local id = "cosmic-" .. tostring(s.next_request)
+    s.next_request = s.next_request + 1
+    return { encoded({ type = "control_request", request_id = id, request = { subtype = "interrupt" } }) }
+  end
+  local when = at or now_seconds()
+  s.messages[#s.messages + 1] = { role = "user", content = line }
+  s.ats[#s.ats + 1] = when
+  s.state = "working"
+  s.error = nil
+  s.note = nil
+  return { encoded({ type = "user", session_id = s.session, message = { role = "user", content = line } }) }
+end
+
+--- What the view shows of the oldest ask: {n, tool, summary, code = {lang, text}, choices = {{label, call}}}; nil
+--- where none waits.
+function Claude.ask_view(s: State): Json.Value?
+  local ask = s.asks[1]
+  if ask == nil then return nil end
+  local summary, lang, code = Herdr.tool(ask.tool, ask.input)
+  local n = tostring(ask.n)
+  local choices: mut {Json.Value} = {}
+  local question, labels = question_of(ask)
+  if ask.tool == "AskUserQuestion" and question ~= nil then
+    summary = question
+    for i, label in ipairs(labels) do
+      choices[#choices + 1] = { label = label, call = "/answer " .. n .. " " .. tostring(i) }
+    end
+    choices[#choices + 1] = { label = "Deny", call = "/deny " .. n }
+  else
+    choices[#choices + 1] = { label = "Allow", call = "/allow " .. n }
+    if Json.array_of(ask.suggestions) ~= nil and #(Json.array_of(ask.suggestions) or {}) > 0 then
+      choices[#choices + 1] = { label = "Always", call = "/always " .. n }
+    end
+    choices[#choices + 1] = { label = "Deny", call = "/deny " .. n }
+  end
+  local view: {string: Json.Value} = { n = ask.n, tool = ask.tool, summary = summary, code = { lang = lang, text = code },
+    choices = Json.array(choices), waiting = #s.asks }
+  return view
+end
+
+--- The conversation of a Claude Code transcript (its session JSONL): its prompts and replies in order, a reply's blocks
+--- joined, a subagent's left out, and when each came.
+function Claude.history(text: string): {Json.Value}, {integer}
+  local s = Claude.new("")
+  for line in text:gmatch("[^\n]+") do
+    local o = Json.object_of((Json.decode(line)))
+    local kind = if o ~= nil then o["type"] else nil end
+    if o ~= nil and (kind == "user" or kind == "assistant") and o["isSidechain"] ~= true and o["isMeta"] ~= true then
+      local message = Json.object_of(o["message"])
+      if message ~= nil then add(s, message, 0) end
+    end
+  end
+  return s.messages, s.ats
+end
+
+--- Where Claude Code keeps session `id`'s transcript: under its config directory (CLAUDE_CONFIG_DIR, else
+--- ~/.claude), in projects/ by the working directory, else in whichever project directory holds it.
+function Claude.transcript(env: function(name: string): string?, here: string, id: string): string?
+  local config = env("CLAUDE_CONFIG_DIR")
+  local home = env("HOME")
+  if config == nil or config == "" then
+    if home == nil then return nil end
+    config = home .. "/.claude"
+  end
+  local projects = config .. "/projects"
+  local name = id .. ".jsonl"
+  local direct = projects .. "/" .. here:gsub("[^%w]", "-") .. "/" .. name
+  local found, _ = Fs.stat(direct)
+  if found ~= nil then return direct end
+  local dirs, _ = Fs.list(projects)
+  for _, dir in ipairs(dirs or {}) do
+    local path = projects .. "/" .. dir .. "/" .. name
+    local there, _ = Fs.stat(path)
+    if there ~= nil then return path end
+  end
+  return nil
+end
+
+--- The tool as a new chat's command line names it: bare where PATH finds it, so an update in place is what starts.
+local function tool_program(): string
+  local on_path, _ = Proc.find("cosmic")
+  if on_path ~= nil then return "cosmic" end
+  return (Proc.executable()) or "cosmic"
+end
+
+--- `cosmic agent claude [--resume id] [--model m] [--effort e] [prompt...]`: Claude Code in this terminal, drawn by
+--- cosmic's herdr mod. Words given are the first prompt.
+function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
+  local found, _ = Proc.find("claude")
+  if found == nil then
+    r.complain("claude: no claude program on PATH")
+    return REFUSED
+  end
+  local resuming = got.values["--resume"]
+  local session = resuming
+  if session == nil then
+    local made, why = Rand.uuid()
+    if made == nil then
+      r.complain("claude: " .. tostring(why))
+      return FAILED
+    end
+    session = made
+  end
+  local id: string = session
+  local here = cwd(r)
+  local s = Claude.new(id)
+  if resuming ~= nil then
+    local path = Claude.transcript(r.io.env, here, id)
+    local text = if path ~= nil then (Fs.read(path)) else nil end
+    if text ~= nil then
+      local messages, ats = Claude.history(text)
+      for i, m in ipairs(messages) do
+        s.messages[#s.messages + 1] = m
+        s.ats[#s.ats + 1] = ats[i] or 0
+      end
+    end
+  end
+  local program = tool_program()
+  local terminal = r.io.env("HC_TERMINAL_ID")
+  local token = r.io.env("OSC7577_TOKEN")
+  local here_view: Herdr.Here? = nil
+  local function report(state: Herdr.State, msg?: string)
+    local _, _ = put(Herdr.status({ state = state, app = "cosmic", msg = msg }))
+  end
+  local function resume_me()
+    if token == nil or token == "" then return end
+    local _, _ = put(Herdr.resume(token, Proc.pid(), now_seconds(), { program, "agent", "claude", "--resume", id }, here))
+  end
+  local function forget()
+    if token == nil or token == "" then return end
+    local _, _ = put(Herdr.forget(token, Proc.pid(), now_seconds()))
+  end
+  if terminal ~= nil and terminal ~= "" then
+    local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
+    local dir: string? = nil
+    if data ~= nil then
+      local made, _ = Fs.mkdirs(data .. "/agent/herdr", 0x1c0)
+      if made then dir = data .. "/agent/herdr" end
+    end
+    here_view = Herdr.open({ env = r.io.env, dir = dir, clock = Clock.monotonic_ns,
+      report = { status = report, resume = function(_n: integer) end, forget = forget },
+      write = function(path: string, text: string): boolean
+        local wrote, _ = Fs.write(path, text, 0x180)
+        return wrote == true
+      end })
+  end
+  local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
+  local function show(now: boolean)
+    local v = here_view
+    if v == nil then return end
+    local state = if s.state == "blocked" then "working" else s.state end
+    v.show({ terminal = v.terminal, cwd = here, model = s.model, effort = got.values["--effort"], state = state,
+      error = s.error or s.note, live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages,
+      ats = s.ats, context = s.context, target = target, agent = "claude", ask = Claude.ask_view(s),
+      program = program }, now)
+  end
+  local reported = ""
+  local function status()
+    local state: Herdr.State = if s.state == "ended" then "clear" elseif s.state == "blocked" then "blocked" elseif
+      s.state == "working" then "working" elseif s.state == "error" then "error" else "idle" end
+    if state ~= reported then
+      reported = state
+      if here_view ~= nil then report(state, if state == "error" then s.error else nil end) end
+    end
+  end
+  local started, start_why = Child.start(Claude.argv({ program = found, session = id, resume = resuming ~= nil,
+    model = got.values["--model"], effort = got.values["--effort"] }), { timeout_ns = Child.FOREVER, stdin = "stream",
+      stdout = "stream", cwd = here })
+  if started == nil then
+    r.complain("claude: " .. tostring(start_why))
+    return FAILED
+  end
+  local child = started
+  local function send(lines: {string})
+    for _, line in ipairs(lines) do
+      local _, _ = assert(child.stdin_stream):write(line .. "\n")
+    end
+  end
+  if here_view ~= nil then
+    resume_me()
+    -- Bracketed paste: a prompt of several lines that hc send pastes comes as one.
+    local _, _ = put("\27[?2004h")
+  end
+  status()
+  show(true)
+  local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
+  local ended = false
+  Poll.run(function()
+    -- Ctrl-C (and `hc interrupt`) stops the turn, not cosmic. A caught signal stays on its guard, failing each read
+    -- of the child's streams, so each is taken on a guard of its own, closed once it has one.
+    local guard: Signal.Guard? = (Signal.guard())
+    local signals = Poll.spawn(function()
+      while not ended do
+        local g = guard
+        if g == nil then break end
+        local signal, _ = g:wait(Clock.seconds(1))
+        if signal ~= nil then
+          local _, _ = g:release()
+          guard = (Signal.guard())
+          if signal == 15 then
+            ended = true
+            local stdin = child.stdin_stream
+            if stdin ~= nil then local _, _ = stdin:close() end
+          else
+            send(Claude.typed(s, "/stop"))
+          end
+        end
+      end
+    end)
+    local pump = Poll.spawn(function()
+      local lines = Stream.lines(assert(child.stdout_stream), MAX_LINE)
+      while true do
+        local line, why = lines:read()
+        if line == false then break end
+        if line == nil then
+          if why.kind ~= "cancelled" then break end
+          local _, _ = Clock.sleep(Clock.seconds(1) // 50)
+        else
+          local back, changed = Claude.take(s, line)
+          send(back)
+          status()
+          if changed ~= "" then show(changed ~= "live") end
+        end
+      end
+      ended = true
+    end)
+    if first ~= nil then
+      send(Claude.typed(s, first))
+      status()
+      show(true)
+    end
+    local pasting: mut {string} = {}
+    while not ended do
+      local waits = r.io.wait
+      local ready = if waits ~= nil then waits(Clock.seconds(1) // 4) else true end
+      if ready then
+        local typed = r.io.read_line("")
+        if typed == nil then break end
+        local line = Herdr.joined(pasting, typed)
+        if line == "/exit" then break end
+        if line ~= nil and not line:match("^%s*$") then
+          send(Claude.typed(s, line))
+          status()
+          show(true)
+        end
+      end
+    end
+    ended = true
+    local stdin = child.stdin_stream
+    if stdin ~= nil then local _, _ = stdin:close() end
+    local _, _ = pump:join()
+    local _, _ = signals:join()
+    local g = guard
+    if g ~= nil then local _, _ = g:release() end
+  end)
+  local _, _ = child:wait()
+  if here_view ~= nil then
+    forget()
+    s.state = "ended"
+    status()
+    local _, _ = put("\27[?2004l")
+    show(true)
+  end
+  return OK
+end
+
+return Claude
