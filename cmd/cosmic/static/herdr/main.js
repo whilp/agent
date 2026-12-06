@@ -1293,7 +1293,9 @@ export default class Cosmic extends View {
     const key = `${terminal}:${e.id}`;
     // Words given answering an ask say which ask they answer, above them. Its rule hangs in the margin, so its words
     // start where the replies, the line and the lines under it do.
-    if (e.kind === "you") return div().ml(-16).pl(14).border_l(2).border_color(t.input)
+    // A prompt that steered a turn (sent during it) has an accent rule; one not yet taken, a dashed rule.
+    if (e.kind === "you") return div().ml(-16).pl(14).border_l(2).border_color(e.steered ? t.accent : t.input)
+      .when(!!e.waiting, (el) => el.border_dashed())
       .when(!!e.asked, (el) => el.child(div().pb(4).text_size(12).text_color(t.dim).truncate().child(`OK? ${e.asked}`)))
       .when((e.files ?? []).length > 0, (el) => el.child(this.chips(t, e.files, false, key)
         .when((e.parts ?? []).length > 0, (c) => c.pb(8))))
