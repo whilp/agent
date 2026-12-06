@@ -238,8 +238,8 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
   local role, role_brief = got.values["--role"], ""
   if role ~= nil then
     if role ~= Tutorial.NAME and role ~= Meta.NAME and role ~= Herdr.HELP_ROLE then
-      return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME .. ", " .. Meta.NAME .. ", "
-        .. Herdr.HELP_ROLE)
+      return refused("--role: no role " .. role .. "; the roles: " .. Tutorial.NAME .. ", " .. Meta.NAME .. ", " ..
+          Herdr.HELP_ROLE)
     end
     role_brief = "\n\n" .. (if role == Meta.NAME then Meta.BRIEF elseif role == Herdr.HELP_ROLE then Herdr.HELP_BRIEF
       else Tutorial.BRIEF end)
@@ -629,13 +629,18 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     -- What a person types while the model works: /later waits for the turn to end.
     -- The lines of a bracketed paste not yet ended ([`Herdr.joined`]): herdr's mod sends each prompt as one.
     local pasting: mut {string} = {}
+    -- /stop typed while the model works stops the turn, as Ctrl-C does: herdr's mod sends it for Esc and /stop.
+    -- It holds until the turn ends, as the steering poll may read it before the stopping one asks.
+    local stop_asked = false
     local function poll(): boolean
-      if not r.io.tty() then return false end
+      if not r.io.tty() then return stop_asked end
       while true do
         local typed = r.io.typed()
-        if typed == nil then return false end
+        if typed == nil then return stop_asked end
         local line = Herdr.joined(pasting, typed) or ""
-        if line == "/exit" then
+        if line == "/stop" then
+          stop_asked = true
+        elseif line == "/exit" then
           later[#later + 1] = line
         elseif line:sub(1, 7) == "/later " then
           local rest = line:sub(8)
@@ -658,6 +663,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     local ats: mut {integer} = {}
     local context = 0
     local first_words = 0
+    -- Whether the person stopped the last turn: no failure, the chat waits for the next prompt.
+    local halted = false
     local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
     local db, id = s.db, s.id
     if here ~= nil and db ~= nil and id ~= nil then
@@ -686,7 +693,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       here.show({ terminal = here.terminal, session = s.id, cwd = here_cwd, model = s.model, effort = s.effort,
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
-        messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program() }, now)
+        messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program(),
+        note = if halted then "Stopped." else nil end }, now)
     end
     local on: function(event: Agent.Event) = events
     if here ~= nil then
@@ -722,7 +730,11 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         local _ = here.perf()
         show(true)
       end
+      stop_asked, s.stopped, halted = false, false, false
       local ok, trouble = Session.turn(r, s, on, go, poll, steers)
+      stop_asked = false
+      halted = not ok and s.stopped
+      if halted then ok, trouble = true, "" end
       if here ~= nil then
         -- One perf line a turn: how long it took, until the first words, and what writing its views cost.
         local fields: mut {string: Json.Value} = here.perf()
@@ -771,7 +783,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         end
         return OK
       end
-      if not line:match("^%s*$") then
+      -- A /stop that came after its turn ended has nothing to stop.
+      if line ~= "/stop" and not line:match("^%s*$") then
         -- Files the mod attached are read here, where the chat runs: the mod sends their paths.
         local text, images = Attach.expand(line, Attach.read)
         local ok, trouble = turn(Session.prompting(text, images))
