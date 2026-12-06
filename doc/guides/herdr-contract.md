@@ -694,15 +694,20 @@ local block = assert(Json.object_of(assert(Json.array_of(layout["children"]))[1]
 local content = assert(Json.object_of(block["content"]))
 assert(content["mod"] == "cosmic")
 holds("layout_props", content["props"]!, "the layout's props")
-local main = assert(Fs.read(kit .. "/main.js"))
+-- The mod is main.js and the parts it joins: all its .js files are read as one.
+local main = ""
+for _, name in ipairs({ "main.js", "base.js", "views.js", "chats.js", "line.js", "lists.js", "log.js", "foot.js",
+    "reader.js", "sky.js" }) do
+  main = main .. assert(Fs.read(kit .. "/" .. name))
+end
 for _, below in ipairs({ "/agent/", ".local/share", "hc read" }) do
-  assert(main:find(below, 1, true) == nil, "main.js reaches below the contract: " .. below)
+  assert(main:find(below, 1, true) == nil, "the mod reaches below the contract: " .. below)
 end
 -- Nor does it know a kind of agent: it never makes a chat's command line, compares who answers, or names the
 -- program or app by a word of its own (the layout and the views give them).
 for _, kind in ipairs({ '"--kind"', '"--model"', '"--effort"', 'agent === "', 'agent !== "', 'agent ?? "cosmic"', '"claude',
     'exec("cosmic"', 'a.app === "' }) do
-  assert(main:find(kind, 1, true) == nil, "main.js knows a kind of agent: " .. kind)
+  assert(main:find(kind, 1, true) == nil, "the mod knows a kind of agent: " .. kind)
 end
 print("layout")
 ```

@@ -66,7 +66,8 @@ cosmic agent herdr
 
 This writes cosmic's kit into herdr-app's home:
 
-- `mods/cosmic/`: the mod (`main.js`, `sky.js`, `mod.json`, `icon.svg`),
+- `mods/cosmic/`: the mod (`main.js` and the parts it joins, `base.js`, `views.js`, `chats.js`, `line.js`,
+  `lists.js`, `log.js`, `foot.js`, `reader.js`; `sky.js`, `mod.json`, `icon.svg`),
   and its type in `fonts/`: IBM Plex Sans and Mono, as IBM publishes them,
   with their license (SIL Open Font License 1.1). herdr loads them at
   start, so the look does not depend on the fonts the machine has.
