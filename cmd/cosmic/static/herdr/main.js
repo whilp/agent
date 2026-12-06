@@ -24,6 +24,8 @@ const MONO = "IBM Plex Mono";
 const ASK_LINES = 6;
 // How long a notification shows in place of the line under the input box, unless it says.
 const TOAST_MS = 6000;
+// The height of the line under the input box, which a notification's bar stands in for.
+const FOOT_LINE = 18;
 const SANS = "IBM Plex Sans";
 // The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
 // lines that long want a line height near 1.45.
@@ -1001,7 +1003,7 @@ export default class Cosmic extends View {
       .when(!!v && this.mode === "chat", (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted)))
       .when(chats.length > 1, (el) => el.child(div().pl(6).child(`${at + 1} of ${chats.length}`)));
     const toast = this.toast(t);
-    const facts = toast ?? h_flex().gap(8).text_size(12).text_color(t.muted)
+    const facts = toast ?? h_flex().h(FOOT_LINE).gap(8).items_center().text_size(12).text_color(t.muted)
       .child(div().child(v?.model ?? ""))
       .when(!!v?.effort, (el) => el.child(div().text_color(t.dim).child(v.effort)))
       .when(!!v && v.state !== "idle", (el) => el.child(div().text_color(state).child(v.state)))
@@ -1022,7 +1024,7 @@ export default class Cosmic extends View {
   }
 
   // The newest notification (the layout's toast mod hands each on: toast.js), in place of the line under the input
-  // box while it lasts: its title and body; a click runs its action and lets it go. Null when
+  // box while it lasts: a bar as wide as the box, with a dot of its level, its title and body; a click runs its action and lets it go. Null when
   // none is showing.
   toast(t) {
     const n = shared("cosmic.toast");
@@ -1034,15 +1036,17 @@ export default class Cosmic extends View {
       this.toastTimed = n.at;
       this.later?.(lasts - (Date.now() - n.at) + 20);
     }
-    // It takes the whole line, from the same left edge: its title in its level's color, then its body.
-    const color = { error: t.blocked, warning: t.working, success: t.done, info: t.foreground }[n.level] ?? t.foreground;
-    return h_flex().id("toast").w_full().gap(6).items_center().text_size(12).cursor_pointer().min_w(0)
-      .hover((s) => s.opacity(0.8))
+    // A bar as wide as the input box, hung out as the box is: its dot sits in the margin, so its title starts at the
+    // same left edge as the rest; it takes no more height than the line it stands for, so nothing moves.
+    const dot = { error: t.blocked, warning: t.working, success: t.done, info: t.accent }[n.level] ?? t.accent;
+    return h_flex().id("toast").ml(-17).h(FOOT_LINE + 6).my(-3).pl(6).pr(10).gap(5).rounded(6).bg(t.surface).items_center().text_size(12)
+      .cursor_pointer().min_w(0).hover((s) => s.bg(t.hover))
       .on_click(() => {
         if (n.action?.name) run(n.action.name, n.action.args ?? {});
         this.toastGone = n.at;
       })
-      .child(div().flex_none().text_color(color).child(n.title))
+      .child(div().flex_none().size(6).rounded(3).bg(dot))
+      .child(div().flex_none().text_color(t.foreground).child(n.title))
       .when(!!n.body, (el) => el.child(div().text_color(t.dim).child("/")).child(div().truncate().text_color(t.muted)
         .child(String(n.body).split("\n", 1)[0])));
   }
