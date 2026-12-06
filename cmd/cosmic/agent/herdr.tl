@@ -157,6 +157,8 @@ end
 Herdr.FUNCTIONS = {
   { call = "/new", act = "new", about = "start a chat; the rest of the line is its first prompt" },
   { call = "/go", act = "go", about = "show another chat: /go 2" },
+  { call = "/tabs", act = "tabs", about = "list the tabs of this space" },
+  { call = "/spaces", act = "spaces", about = "list the spaces" },
   { call = "/stop", act = "stop", about = "stop the turn (Esc does too)" },
   { call = "/exit", act = "send", about = "end this chat" },
 }
