@@ -58,6 +58,19 @@ local function test_each_output_is_kept_before_it_is_shown()
   assert(bare.text:find("kept as output", 1, true) == nil, bare.text:sub(-100))
 end
 
+local function test_a_stop_ends_the_reply_as_it_streams()
+  local s, a = kept({ text_reply("a long reply") })
+  -- The turn asks once before its request; the stream asks next, and is told to stop.
+  local asked = 0
+  s.stopping = function(): boolean
+    asked = asked + 1
+    return asked >= 2
+  end
+  local ok, why = s:prompt("go")
+  assert(not ok and why == "stopped by the user" and #a.sent == 1, why)
+  assert(s.stopped)
+end
+
 local function test_the_user_stops_and_steers_a_turn()
   local two: Json.Value = { content = { say_call("t1", "one"), say_call("t2", "two") },
     stop_reason = "tool_use" }

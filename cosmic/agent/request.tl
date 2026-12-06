@@ -16,6 +16,8 @@ local record Request
 end
 
 local MAX_TOKENS <const> = 32000
+--- How often a streaming reply asks whether the user stopped the turn, ns.
+local STOP_EVERY <const> = Clock.ms(100)
 
 --- What an error says, where even its tostring raises.
 function Request.told(err: any): string
@@ -385,7 +387,16 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
   end
   -- What came, kept as it came where it cannot be put back together.
   local raw: mut {string} = {}
+  -- A stop the user asks for (s.stopping: Ctrl-C, or the chat's /stop) ends the stream where it is, not when the
+  -- reply is whole; asked at most every STOP_EVERY, as asking reads the terminal.
+  local asked_at = 0
   local function read(): string?, string
+    local stopping = s.stopping
+    local now = Clock.monotonic_ns()
+    if stopping ~= nil and now - asked_at >= STOP_EVERY then
+      asked_at = now
+      if stopping() then return nil, "stopped by the user" end
+    end
     local chunk, read_why = got.read()
     if chunk == nil then return nil, read_why end
     raw[#raw + 1] = chunk
