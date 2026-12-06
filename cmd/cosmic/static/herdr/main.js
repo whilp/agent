@@ -125,9 +125,8 @@ const SEEN_KEEP_MS = 5000;
 const short = (at) => ago(at).replace(/ ago$/, "");
 // The lists' time column, before the title (Will: time, a tab, the title): wide enough for "59m" at 14 px, its
 // words at its right edge; then the column of the unseen dot (Will), and the title.
-const TIME_COL = 36;
-const DOT_COL = 20;
-const DOT = 6;
+const TIME_COL = 52;
+const DOT_COL = 12;
 // Times shown age once a minute: a draw then, only while one is on screen.
 const AGE_EVERY_MS = 60000;
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -3251,19 +3250,21 @@ export default class Cosmic extends View {
         .when(picked, (el) => el.bg(t.selected)).on_click((_e, cx) => open(cx))
         .child(div().child(row.name)).child(foldMark(t, !!row.less));
     }
-    // Working, the time is "now", in the working color; else how long ago, dim (blank, never run). Too narrow for the hover's full date.
+    // Working, the time is "now", in the working color; else how long ago (blank, never run). Too narrow for the hover's full date.
     const when = row.done ? short(row.done) : row.status === "working" ? "now" : "";
-    // Two lines (Will): time, dot and title on the first, the dot in that line's middle; the line under the title
+    // Two lines (Will): the time chip and the title on the first; the line under the title
     // starts where the title does.
     return v_flex().id(key).mx(-PAD).px(PAD).py(8).gap(2).rounded(RADIUS).cursor_pointer()
       .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => open(cx))
       .child(h_flex().items_center()
-        .child(div().flex_none().w(TIME_COL).text_size(14).flex().justify_end()
-          .text_color(row.done ? t.dim : t[row.status] ?? t.dim).child(when))
-        // The unseen dot (Will): activity newer than when the person last saw the chat.
-        .child(div().flex_none().w(DOT_COL).flex().items_center().justify_center()
-          .children(row.unseen ? [div().size(DOT).rounded(DOT / 2).bg(t.accent)] : []))
+        // The time is a chip (Will), the title's size so the two line up: edged in the accent while the row has
+        // activity the person has not seen (since they last had the chat on screen), else bare and dim.
+        .child(div().flex_none().w(TIME_COL).flex().justify_end()
+          .child(div().px(5).rounded(RADIUS).border(1).text_size(16)
+            .border_color(row.unseen ? t.accent : clear(t.accent))
+            .text_color(row.unseen ? t.foreground : row.done ? t.dim : t[row.status] ?? t.dim).child(when || " ")))
+        .child(div().flex_none().w(DOT_COL))
         .child(div().flex_1().min_w(0).truncate().text_size(16).text_color(t.foreground).child(row.name)))
       .when(!!row.about, (el) => el.child(div().pl(TIME_COL + DOT_COL).truncate().text_size(14).text_color(t.muted)
         .child(row.about)));
