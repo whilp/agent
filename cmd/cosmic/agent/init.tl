@@ -144,6 +144,18 @@ local SESSIONS = Held.SESSIONS
 local held = Held.held
 local serve = ServeCli.serve
 
+--- Links herdr-app's `home` ([`Attach.LINK`]) to the chats' copies under `data` ([`Attach.FOLDER`]): herdr draws a
+--- mod's images only from its own home, and follows links out of it, so the mod can show an image (image(asset)).
+local function link_files(home: string, data: string)
+  local dir = data .. "/agent/" .. Attach.FOLDER
+  local there = Fs.status(home)
+  local link = home .. "/" .. Attach.LINK
+  if there ~= nil and there.exists and Fs.readlink(link) == nil then
+    local _, _ = Fs.mkdirs(dir, 0x1c0)
+    local _, _ = Fs.symlink(dir, link)
+  end
+end
+
 --- Puts cosmic's herdr kit ([`Herdr.kit`]) and its + menu entry in herdr-app's home ([`Herdr.install`]): 0, or 1
 --- where it could not; each file written, or left as the person's, is said unless `quiet` (a chat's own install at
 --- its start, which leaves a newer kit alone).
@@ -164,6 +176,7 @@ local function herdr_install(r: Run, quiet: boolean): integer
     r.complain("herdr: the kit: " .. why)
     return Base.FAILED
   end
+  link_files(home, data)
   local done = Herdr.install(home, files, Herdr.programs(program), function(path: string): string?
     local text, _ = Fs.read(path)
     return text
@@ -229,14 +242,8 @@ local function herdr_attach(r: Run, paths: {string}): integer
   end
   local dir = data .. "/agent/" .. Attach.FOLDER
   local copies = Attach.stage(dir, paths, Clock.now_ns() // 1000000)
-  -- herdr draws a mod's images only from its own home: a link there to the copies lets the mod show them
-  -- (image(asset)); herdr follows links out of its home.
   local home = Herdr.app_home(r.io.env)
-  local there = if home ~= nil then (Fs.status(home)) else nil end
-  local link = if home ~= nil then home .. "/" .. Attach.LINK else nil end
-  if link ~= nil and there ~= nil and there.exists and Fs.readlink(link) == nil then
-    local _, _ = Fs.symlink(dir, link)
-  end
+  if home ~= nil then link_files(home, data) end
   local text, _ = Json.encode(HerdrView.attached(copies, Attach.read))
   r.io.out(text or "{}")
   return Base.OK
@@ -287,7 +294,9 @@ end
 local function herdr(r: Run, got: Flags.Parsed): integer
   if #got.words == 1 and got.words[1] == "wait" then return herdr_wait(r, got) end
   if #got.words == 2 and got.words[1] == "shell" then return herdr_shell(r, got.words[2]) end
-  if #got.words > 1 and got.words[1] == "folder" then return herdr_folder(r, table.concat(got.words, " ", 2)) end
+  if #got.words > 1 and got.words[1] == "folder" then
+    return herdr_folder(r, table.concat(got.words, " ", 2))
+  end
   if #got.words > 1 and got.words[1] == "attach" then
     return herdr_attach(r, { table.unpack(got.words, 2) })
   end

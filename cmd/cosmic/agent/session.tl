@@ -608,7 +608,17 @@ function Session.herdr(r: Run, again?: {string}): Herdr.Here?
     report = Herdr.direct({ put = function(text: string) local _, _ = put(text) end, token = r.io.env("OSC7577_TOKEN"),
       pid = Proc.pid(), program = program or "cosmic", cwd = cwd(r), again = again })
   end
-  return Herdr.open({ env = r.io.env, report = report, dir = dir, clock = Clock.monotonic_ns,
+  -- The chat's images no prompt attached go beside the attached ones, where herdr draws them from.
+  local pictures: Attach.Pictures? = nil
+  if data ~= nil then
+    pictures = Attach.pictures(data .. "/agent/" .. Attach.FOLDER, Attach.read, function(path: string, bytes: string): boolean
+      local made, _ = Fs.mkdirs(Fs.dirname(path), 0x1c0)
+      if made == nil then return false end
+      local wrote, _ = Fs.write(path, bytes, 0x180)
+      return wrote == true
+    end)
+  end
+  return Herdr.open({ env = r.io.env, report = report, dir = dir, clock = Clock.monotonic_ns, pictures = pictures,
     log = function(line: string)
       if perf ~= nil then local _, _ = Fs.append(perf, line, 0x180) end
     end,
@@ -672,8 +682,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       elseif line:sub(1, 7) == "/later " then
         local rest = line:sub(8)
         later[#later + 1] = rest
-      elseif line:sub(1, 8) == "[attach " then
-        -- Steering words go in as text: a prompt that carries files waits for the turn to end.
+      elseif line:sub(1, 8) == "[attach " or line:sub(1, 7) == "[point " then
+        -- Steering words go in as text: a prompt that carries files or comments on images waits for the turn to end.
         later[#later + 1] = line
       elseif not line:match("^%s*$") then
         steers[#steers + 1] = line
@@ -972,7 +982,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       -- A /stop that came after its turn ended has nothing to stop.
       elseif line ~= "/stop" and not line:match("^%s*$") then
         told = nil
-        -- Files the mod attached are read here, where the chat runs: the mod sends their paths.
+        -- Files the mod attached, and images commented on, are read here, where the chat runs: the mod sends paths.
         local text, images = Attach.expand(line, Attach.read)
         local ok, trouble = turn(Session.prompting(text, images))
         if not ok and tty == nil then r.complain("chat: " .. trouble) end

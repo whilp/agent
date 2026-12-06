@@ -70,6 +70,10 @@ local record HerdrView
     word?: string
   end
 
+  --- A file a chip shows, and where a view's images no prompt attached become chips ([`HerdrView.view`]).
+  type File = Attach.File
+  type Pictures = Attach.Pictures
+
   --- The line's functions, in the order the mod lists them.
   FUNCTIONS: {HerdrView.Function}
   --- The model as people say it.
@@ -198,8 +202,9 @@ end
 --- streaming in go to the live file instead: [`HerdrView.live`]); `title` is `v.title`, else the first prompt's first
 --- words (else "New chat": one number names a chat, its place in /go), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
---- entries are left out. `perf` ([`Herdr.open`]) goes in as given. The functions are [`HerdrView.FUNCTIONS`] and /claude.
-function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.Value}): string
+--- entries are left out. `perf` ([`Herdr.open`]) goes in as given. `pictures` makes chips of the images no prompt
+--- attached (a picture in the conversation, an image file a reply or a run names); none show without it. The functions are [`HerdrView.FUNCTIONS`] and /claude.
+function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.Value}, pictures?: Attach.Pictures): string
   local name = v.title or Entries.named(v.messages)
   local session = v.session
   -- A name starts with a capital, as the namer's lower case ones would not.
@@ -233,7 +238,7 @@ function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.V
   -- The mod reads the file whole and at most 1 MiB of it (readTextFile): past MOST_BYTES the oldest entries go,
   -- half of them at a time. Each text is cut at MOST_TEXT, so the newest entries always fit.
   local entries, earlier = Entries.entries(v.messages, v.ats, v.asked, v.dropped,
-    v.state ~= "working" and v.state ~= "blocked")
+    v.state ~= "working" and v.state ~= "blocked", pictures)
   -- What the session is about, for the lists: the person's last prompt, its first line.
   for i = #entries, 1, -1 do
     local entry = Json.object_of(entries[i]) or {}
@@ -376,9 +381,13 @@ end
 function HerdrView.folder(path: string, home: string, is_dir: function(path: string): boolean): {string: Json.Value}
   local p = path:gsub("^%s+", ""):gsub("%s+$", "")
   if p == "" then return { error = "name a folder" } end
-  if p == "~" then p = home
-  elseif p:sub(1, 2) == "~/" then p = home .. p:sub(2)
-  elseif p:sub(1, 1) ~= "/" then p = home .. "/" .. p end
+  if p == "~" then
+    p = home
+  elseif p:sub(1, 2) == "~/" then
+    p = home .. p:sub(2)
+  elseif p:sub(1, 1) ~= "/" then
+    p = home .. "/" .. p
+  end
   p = p:gsub("/+", "/")
   if #p > 1 then p = p:gsub("/$", "") end
   if not is_dir(p) then return { error = "no folder " .. path } end

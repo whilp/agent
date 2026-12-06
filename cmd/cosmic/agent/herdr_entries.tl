@@ -13,11 +13,14 @@ local record Entries
   MOST_OUTPUT: integer
   --- The most bytes of one text a view holds: a prompt, a reply, a run's code, the words streaming in.
   MOST_TEXT: integer
+  --- The most image chips one reply or run shows.
+  MOST_PICTURES: integer
 end
 
 Entries.MOST_MESSAGES = 400
 Entries.MOST_OUTPUT = 4000
 Entries.MOST_TEXT = 64 * 1024
+Entries.MOST_PICTURES = 8
 
 --- `text` cut to `most` bytes at a character's edge, "…" marking the cut.
 function Entries.cut(text: string, most: integer): string
@@ -267,9 +270,15 @@ function Entries.lua_summary(code: string): string?
   end
   -- What a snippet runs and the files it reads and writes say what it does, where it calls no Host function.
   if #calls == 0 then
-    for program in code:gmatch('Child%.run%s*%(?%s*{%s*argv%s*=%s*{%s*"([^"\n]+)"') do add("run " .. program) end
-    for program in code:gmatch('Child%.run%s*%(?%s*{%s*"([^"\n]+)"') do add("run " .. program) end
-    for verb, path in code:gmatch('Fs%.([%a_]+)%s*%(%s*"([^"\n]+)"') do add(verb .. " " .. path) end
+    for program in code:gmatch('Child%.run%s*%(?%s*{%s*argv%s*=%s*{%s*"([^"\n]+)"') do
+      add("run " .. program)
+    end
+    for program in code:gmatch('Child%.run%s*%(?%s*{%s*"([^"\n]+)"') do
+      add("run " .. program)
+    end
+    for verb, path in code:gmatch('Fs%.([%a_]+)%s*%(%s*"([^"\n]+)"') do
+      add(verb .. " " .. path)
+    end
   end
   if #calls == 0 then return nil end
   if #calls <= 3 then return table.concat(calls, ", ") end
@@ -386,8 +395,36 @@ end
 ---     local e = Entries.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
 function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
-                         settled?: boolean): {Json.Value}, boolean
+                         settled?: boolean, pictures?: Attach.Pictures): {Json.Value}, boolean
   local offset = dropped or 0
+  -- The images a picture block, a reply or a run's output holds, as chips ([`Attach.pictures`]); none without it.
+  local function block_file(block: {string: Json.Value}): Json.Value?
+    local source = Json.object_of(block["source"]) or {}
+    local media, data = Json.string_of(source["media_type"]), Json.string_of(source["data"])
+    if pictures == nil or media == nil or data == nil then return nil end
+    local f = pictures.block(media, data)
+    if f == nil then return nil end
+    return Attach.file_json(f)
+  end
+  local function named_files(text: string, into?: mut {Json.Value}): mut {Json.Value}
+    local files: mut {Json.Value} = into or {}
+    if pictures == nil then return files end
+    for _, path in ipairs(Attach.named_images(text, Entries.MOST_PICTURES)) do
+      if #files >= Entries.MOST_PICTURES then break end
+      local f = pictures.path(path)
+      if f ~= nil then
+        local shown = false
+        for _, one in ipairs(files) do
+          if (Json.object_of(one) or {})["path"] == f.path then shown = true end
+        end
+        if not shown then
+          local one = Attach.file_json(f)
+          files[#files + 1] = one
+        end
+      end
+    end
+    return files
+  end
   local out: mut {Json.Value} = {}
   local saids: mut {string: Json.Value} = {}
   local calls: mut {string: mut {string: Json.Value}} = {}
@@ -440,14 +477,15 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
     end
     -- A prompt's files show as chips above its words, never their bytes: the person's words follow them.
     local function prompt(id: string, text: string)
-      local files, words = Attach.shown(text)
+      local files, words, points = Attach.shown(text)
       local mine = said_by_person(words)
-      if #files == 0 then
+      if #files == 0 and #points == 0 then
         if mine ~= nil then you(id, mine) end
         return
       end
-      local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts_of(mine or ""),
-        files = Attach.json(files) }
+      local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts_of(mine or "") }
+      if #files > 0 then entry["files"] = Attach.json(files) end
+      if #points > 0 then entry["points"] = Attach.points_json(points) end
       if mine == nil then entry["parts"] = Json.array({}) end
       if at > 0 then entry["at"] = at end
       flagged(entry)
@@ -468,15 +506,23 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           elseif role == "assistant" then
             replied = nil
             local parts = parts_of(text)
-            out[#out + 1] = { kind = "said", id = id, parts = parts }
+            local said: mut {string: Json.Value} = { kind = "said", id = id, parts = parts }
+            local files = named_files(text)
+            if #files > 0 then said["files"] = Json.array(files) end
+            out[#out + 1] = said
           else
-            if text:match("^%[attached %a+ ") ~= nil then has_files = true end
+            if text:match("^%[attached %a+ ") ~= nil or text:match("^%[comments on image ") ~= nil then
+              has_files = true
+            end
             prompt(id, text)
           end
         elseif kind == "image" then
           -- A file the prompt carries is a chip of its prompt already.
           if not (role == "user" and has_files) then
-            out[#out + 1] = { kind = "picture", id = id }
+            local picture: mut {string: Json.Value} = { kind = "picture", id = id }
+            local file = block_file(block)
+            if file ~= nil then picture["file"] = file end
+            out[#out + 1] = picture
           end
         elseif kind == "tool_use" then
           local input = Json.object_of(block["input"]) or {}
@@ -507,15 +553,30 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           local reply = Json.string_of(input["reply"])
           if reply ~= nil and reply:match("^%s*$") == nil then
             local parts = parts_of(reply)
-            out[#out + 1] = { kind = "said", id = id .. "r", parts = parts }
+            local said: mut {string: Json.Value} = { kind = "said", id = id .. "r", parts = parts }
+            local files = named_files(reply)
+            if #files > 0 then said["files"] = Json.array(files) end
+            out[#out + 1] = said
             replied = reply
           end
         elseif kind == "tool_result" then
           local use = Json.string_of(block["tool_use_id"])
           local call = if use ~= nil then calls[use] else nil end
           if call ~= nil then
-            local output = Entries.cut(result_text(block["content"]), Entries.MOST_OUTPUT)
+            local whole = result_text(block["content"])
+            local output = Entries.cut(whole, Entries.MOST_OUTPUT)
             if output ~= "" then call["output"] = output:gsub("\n+$", "") end
+            -- Pictures the result holds (Claude Code reading a screenshot), then image files its output names.
+            local files: mut {Json.Value} = {}
+            for _, part in ipairs(Json.array_of(block["content"]) or {}) do
+              local inner = Json.object_of(part) or {}
+              if inner["type"] == "image" and #files < Entries.MOST_PICTURES then
+                local file = block_file(inner)
+                if file ~= nil then files[#files + 1] = file end
+              end
+            end
+            named_files(whole, files)
+            if #files > 0 then call["files"] = Json.array(files) end
             call["status"] = if block["is_error"] == true then "failed" else "ran" end
             local reason = if block["is_error"] == true then Entries.failure(output) else nil end
             if reason ~= nil then call["reason"] = reason end

@@ -8,7 +8,9 @@
 ---     local paths, rest = Attach.split("[attach /tmp/a.png]\nwhat is this?")
 ---     assert(paths[1] == "/tmp/a.png" and rest == "what is this?")
 
+local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
@@ -28,8 +30,29 @@ local record Attach
     height: integer
   end
 
+  --- A comment on an image ([`Attach.expand`]): its number in the prompt, the image (and its size, 0 where
+  --- unknown), the pixel it points at, and its words.
+  record Point
+    n: integer
+    path: string
+    width: integer
+    height: integer
+    x: integer
+    y: integer
+    text: string
+  end
+
   --- Reads up to `most` bytes of the file at `path`: its bytes, or nil and why.
   type Read = function(path: string, most: integer): string?, string
+
+  --- The images of a chat that no prompt attached, as chips the view shows ([`Attach.pictures`]): a picture in the
+  --- conversation (a tool's result, Claude Code reading a screenshot) and an image file a reply or a run names.
+  record Pictures
+    --- The image block with `media_type` and base64 `data`, as a file: nil where it is no image.
+    block: function(media_type: string, data: string): Attach.File?
+    --- The image file at the absolute `path`, as a file: nil where there is none the chat can read.
+    path: function(path: string): Attach.File?
+  end
 
   --- The most bytes of a text file a prompt takes in its words; a larger one is named, with its path.
   TEXT_MOST: integer
@@ -53,15 +76,31 @@ local record Attach
 
   --- The paths of the `[attach /path]` lines that start `line`, and the rest of it.
   split: function(line: string): {string}, string
-  --- `line` as the model gets it: the rest of it after its `[attach]` lines, behind one line for each file (and the
-  --- words of each text file), and the images. With no `[attach]` lines, `line` as it is and no images.
+  --- The comments on images of the `[point /path x y] words` lines that start `line` (after its `[attach]` lines,
+  --- which [`split`] took), and the rest of it.
+  split_points: function(line: string): {Attach.Point}, string
+  --- `line` as the model gets it: the rest of it after its `[attach]` and `[point]` lines, behind one line for each
+  --- file (and the words of each text file), then the comments, image by image (where each points, in pixels and as
+  --- a share across and down, and its words), and the images: each file's, and each image a comment is on. With no
+  --- such lines, `line` as it is and no images.
   expand: function(line: string, read: Attach.Read): string, {Image.Picture}
-  --- The files `text` (a prompt [`expand`] made) starts with, and the rest of it: the person's own words.
-  shown: function(text: string): {Attach.File}, string
+  --- The files `text` (a prompt [`expand`] made) starts with, the rest of it (the person's own words), and its
+  --- comments on images.
+  shown: function(text: string): {Attach.File}, string, {Attach.Point}
+  --- The comments of [`shown`] as the view's JSON.
+  points_json: function(points: {Attach.Point}): Json.Value
   --- An image's pixels across and down, read from its header (PNG, GIF, WebP, JPEG); nil where it says none.
   dimensions: function(data: string): integer?, integer?
   --- The files of [`shown`] as the view's JSON.
   json: function(files: {Attach.File}): Json.Value
+  --- One file of [`json`].
+  file_json: function(f: Attach.File): Json.Value
+  --- The [`Pictures`] that copy each image once into `dir`/seen (under the [`FOLDER`], so herdr draws it), in a
+  --- folder named by its bytes' hash, through `write` (which makes the folders); `read` reads a named file. Each answer is kept, so a
+  --- view drawn again reads and writes nothing.
+  pictures: function(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean): Attach.Pictures
+  --- The absolute paths of image files (.png, .jpg, .jpeg, .gif, .webp) `text` names, each once, at most `most`.
+  named_images: function(text: string, most: integer): {string}
 end
 
 Attach.TEXT_MOST = 256 * 1024
@@ -129,9 +168,30 @@ end
 local OPEN <const> = "<attached path=\""
 local CLOSE <const> = "</attached>"
 
+function Attach.split_points(line: string): {Attach.Point}, string
+  local points: mut {Attach.Point} = {}
+  local rest = line
+  while true do
+    local path, x, y, text, after = rest:match("^%[point (/[^\n]-) (%d+) (%d+)%] ?([^\n]*)\n?(.*)$")
+    if path == nil or after == nil then break end
+    local pt: Attach.Point = { n = #points + 1, path = path, width = 0, height = 0,
+      x = math.tointeger(tonumber(x)) or 0, y = math.tointeger(tonumber(y)) or 0, text = text or "" }
+    points[#points + 1] = pt
+    rest = after
+  end
+  return points, rest
+end
+
+-- A share of `whole` in percent, for the model: "44%".
+local function share(at: integer, whole: integer): string
+  if whole <= 0 then return "?" end
+  return tostring(math.floor(at * 100 / whole + 0.5)) .. "%"
+end
+
 function Attach.expand(line: string, read: Attach.Read): string, {Image.Picture}
-  local paths, rest = Attach.split(line)
-  if #paths == 0 then return line, {} end
+  local paths, after_files = Attach.split(line)
+  local points, rest = Attach.split_points(after_files)
+  if #paths == 0 and #points == 0 then return line, {} end
   local out: mut {string} = {}
   local images: mut {Image.Picture} = {}
   for i, path in ipairs(paths) do
@@ -170,6 +230,47 @@ function Attach.expand(line: string, read: Attach.Read): string, {Image.Picture}
         local block = OPEN .. path .. "\">\n" .. data .. (if data:sub(-1) == "\n" then "" else "\n" end) .. CLOSE
         out[#out + 1] = block
       end
+    end
+  end
+  -- The comments, image by image in the order first named; each image goes once, after the files'.
+  local order: mut {string} = {}
+  local by: mut {string: mut {Attach.Point}} = {}
+  for _, pt in ipairs(points) do
+    if by[pt.path] == nil then
+      by[pt.path] = {}
+      order[#order + 1] = pt.path
+    end
+    local list = by[pt.path]!
+    list[#list + 1] = pt
+  end
+  local attached: mut {string: boolean} = {}
+  for _, path in ipairs(paths) do
+    attached[path] = true
+  end
+  for _, path in ipairs(order) do
+    local data, why = read(path, Image.MAX_BYTES + 1)
+    local w, h: integer?, integer? = nil, nil
+    local picture: Image.Picture? = nil
+    local refused = why
+    if data ~= nil then
+      w, h = Attach.dimensions(data)
+      picture, refused = Image.new(data)
+    end
+    local size = if w ~= nil and h ~= nil then tostring(w) .. "x" .. tostring(h) else "size unknown" end
+    local note = ""
+    -- Without brackets, so [`shown`] reads the line back.
+    if picture == nil then note = ", not included: " .. refused:gsub("[()%[%]]", "") end
+    out[#out + 1] = "[comments on image " .. path .. " (" .. size .. note .. ")]"
+    for _, pt in ipairs(by[path]!) do
+      local at = "x=" .. tostring(pt.x) .. ", y=" .. tostring(pt.y)
+      if w ~= nil and h ~= nil then
+        at = at .. " (" .. share(pt.x, w) .. " across, " .. share(pt.y, h) .. " down)"
+      end
+      local said = tostring(pt.n) .. ". at " .. at .. ": " .. pt.text
+      out[#out + 1] = said
+    end
+    if picture ~= nil and attached[path] == nil and #images < Image.MAX_COUNT then
+      images[#images + 1] = picture
     end
   end
   if rest:match("^%s*$") == nil then out[#out + 1] = rest end
@@ -219,8 +320,9 @@ function Attach.dimensions(data: string): integer?, integer?
   return nil, nil
 end
 
-function Attach.shown(text: string): {Attach.File}, string
+function Attach.shown(text: string): {Attach.File}, string, {Attach.Point}
   local files: mut {Attach.File} = {}
+  local points: mut {Attach.Point} = {}
   local rest = text
   while true do
     local kind, head, after = rest:match("^%[attached (%a+) ([^\n]-)%]\n?(.*)$")
@@ -245,7 +347,35 @@ function Attach.shown(text: string): {Attach.File}, string
       rest = rest:sub(close + #CLOSE + 1):gsub("^\n", "")
     end
   end
-  return files, rest
+  while true do
+    local path, size, after = rest:match("^%[comments on image (/[^\n]-) %(([^()\n]*)%)%]\n?(.*)$")
+    if path == nil or size == nil or after == nil then break end
+    local w, h = size:match("^(%d+)x(%d+)")
+    rest = after
+    while true do
+      local n, x, y, words, later = rest:match("^(%d+)%. at x=(%d+), y=(%d+)[^:\n]*: ([^\n]*)\n?(.*)$")
+      if n == nil or later == nil then break end
+      local pt: Attach.Point = { n = math.tointeger(tonumber(n)) or 0, path = path,
+        width = math.tointeger(tonumber(w or "")) or 0, height = math.tointeger(tonumber(h or "")) or 0,
+        x = math.tointeger(tonumber(x)) or 0, y = math.tointeger(tonumber(y)) or 0, text = words or "" }
+      points[#points + 1] = pt
+      rest = later
+    end
+  end
+  return files, rest, points
+end
+
+function Attach.points_json(points: {Attach.Point}): Json.Value
+  local out: mut {Json.Value} = {}
+  for _, pt in ipairs(points) do
+    local one: mut {string: Json.Value} = { n = pt.n, path = pt.path, name = name_of(pt.path), x = pt.x, y = pt.y,
+      text = pt.text }
+    if pt.width > 0 and pt.height > 0 then one["width"], one["height"] = pt.width, pt.height end
+    local asset = Attach.asset(pt.path)
+    if asset ~= nil then one["asset"] = asset end
+    out[#out + 1] = one
+  end
+  return Json.array(out)
 end
 
 --- Where herdr's image() finds the copy at `path`: its path under herdr-app's home, through the [`LINK`] to the
@@ -256,17 +386,98 @@ function Attach.asset(path: string): string?
   return if ends ~= nil and ends < #path then Attach.LINK .. "/" .. path:sub(ends + 1) else nil end
 end
 
+function Attach.file_json(f: Attach.File): Json.Value
+  local one: mut {string: Json.Value} = { name = f.name, path = f.path, kind = f.kind, size = f.size }
+  if f.why ~= "" then one["why"] = f.why end
+  if f.width > 0 and f.height > 0 then one["width"], one["height"] = f.width, f.height end
+  local asset = Attach.asset(f.path)
+  if f.kind == "image" and asset ~= nil then one["asset"] = asset end
+  return one
+end
+
 function Attach.json(files: {Attach.File}): Json.Value
   local out: mut {Json.Value} = {}
   for _, f in ipairs(files) do
-    local one: mut {string: Json.Value} = { name = f.name, path = f.path, kind = f.kind, size = f.size }
-    if f.why ~= "" then one["why"] = f.why end
-    if f.width > 0 and f.height > 0 then one["width"], one["height"] = f.width, f.height end
-    local asset = Attach.asset(f.path)
-    if f.kind == "image" and asset ~= nil then one["asset"] = asset end
+    local one = Attach.file_json(f)
     out[#out + 1] = one
   end
   return Json.array(out)
+end
+
+-- An image's file ending, by its first bytes; nil for none Attach.dimensions reads.
+local function ending_of(data: string): string?
+  if data:sub(1, 8) == "\137PNG\r\n\26\n" then return "png" end
+  if data:sub(1, 3) == "GIF" then return "gif" end
+  if data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WEBP" then return "webp" end
+  if data:sub(1, 2) == "\255\216" then return "jpg" end
+  return nil
+end
+
+function Attach.pictures(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean): Attach.Pictures
+  -- What each block (by its base64) and each path came to: a file, or false for none.
+  local seen: mut {string: Attach.File | boolean} = {}
+  local function keep(data: string, name: string): Attach.File | boolean
+    local ending = ending_of(data)
+    local w, h = Attach.dimensions(data)
+    if ending == nil or w == nil or h == nil or w <= 0 or h <= 0 then return false end
+    -- In a folder named by its bytes, under its own name, so a chip (and a comment on it) shows that name.
+    local named = if name ~= "" and name:match("^[^/]+$") ~= nil then name else "picture." .. ending end
+    local to = dir .. "/seen/" .. Hash.hex_sha256(data):sub(1, 24) .. "/" .. named
+    if not write(to, data) then return false end
+    return { name = named, path = to, kind = "image", size = size_of(#data), why = "", width = w, height = h }
+  end
+  local function answer(got: Attach.File | boolean): Attach.File?
+    if got is Attach.File then return got end
+    return nil
+  end
+  return {
+    block = function(media_type: string, data: string): Attach.File?
+      local known = seen[data]
+      if known ~= nil then return answer(known) end
+      local bytes = if media_type:match("^image/") ~= nil then Codec.unbase64(data) else nil end
+      local got: Attach.File | boolean = false
+      if bytes ~= nil then got = keep(bytes, "") end
+      seen[data] = got
+      return answer(got)
+    end,
+    path = function(path: string): Attach.File?
+      local known = seen[path]
+      if known ~= nil then return answer(known) end
+      local got: Attach.File | boolean = false
+      local data, _ = read(path, Attach.STAGE_MOST + 1)
+      if data ~= nil and #data <= Attach.STAGE_MOST then
+        if Attach.asset(path) ~= nil then
+          -- A copy already: drawn where it is.
+          local w, h = Attach.dimensions(data)
+          if ending_of(data) ~= nil and w ~= nil and h ~= nil and w > 0 and h > 0 then
+            got = { name = name_of(path), path = path, kind = "image", size = size_of(#data), why = "", width = w, height = h }
+          end
+        else
+          got = keep(data, name_of(path))
+        end
+      end
+      seen[path] = got
+      return answer(got)
+    end,
+  }
+end
+
+local IMAGE_ENDINGS <const>: {string: boolean} = { png = true, jpg = true, jpeg = true, gif = true, webp = true }
+
+function Attach.named_images(text: string, most: integer): {string}
+  local out: mut {string} = {}
+  local had: mut {string: boolean} = {}
+  -- A path starts a word (after a space, a quote, a bracket, a backtick or the text's start), and ends at one.
+  for path in ("\n" .. text):gmatch("[%s`'\"(%[<=]+(/[^%s`'\"()<>%[%]{}|,;]+)") do
+    local p = path:gsub("[.:]+$", "")
+    local ending = (p:match("%.(%a+)$") or ""):lower()
+    if IMAGE_ENDINGS[ending] == true and had[p] == nil and p:sub(1, 2) ~= "//" and p:find("/../", 1, true) == nil then
+      had[p] = true
+      out[#out + 1] = p
+      if #out >= most then break end
+    end
+  end
+  return out
 end
 
 return Attach

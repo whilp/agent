@@ -2,6 +2,7 @@
 --- install that keeps the person's own edits.
 
 local Assets = require("cosmic.web.assets")
+local Attach = require("cmd.cosmic.agent.attach")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local Entries = require("cmd.cosmic.agent.herdr_entries")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
@@ -533,4 +534,40 @@ local function test_a_chat_that_renames_itself_takes_rename_as_its_line()
   assert(rename_of(HerdrView.functions("cosmic"))["act"] == "rename", "the mod names the tab alone")
   local own = rename_of(HerdrView.functions("cosmic", false, true))
   assert(own["act"] == "send" and tostring(own["about"]):find("chat", 1, true) ~= nil)
+end
+
+local function test_images_a_reply_names_or_a_result_holds_are_chips()
+  local png = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\0\32\0\0\0\16" .. string.rep("x", 84)
+  local pictures = Attach.pictures("/d/agent/herdr-files", function(path: string, most: integer): string?, string
+    if path == "/w/shot.png" then return png:sub(1, most), "" end
+    return nil, "gone"
+  end, function(_p: string, _d: string): boolean return true end)
+  local data = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAQ"
+  local e = Entries.entries({
+    { role = "user", content = "look" },
+    { role = "assistant", content = { { type = "tool_use", id = "u1", name = "Read", input = { file_path = "/w/shot.png" } } } },
+    { role = "user", content = { { type = "tool_result", tool_use_id = "u1",
+      content = { { type = "image", source = { type = "base64", media_type = "image/png", data = data } } } } } },
+    { role = "assistant", content = { { type = "text", text = "I saved /w/shot.png and /w/gone.png." },
+      { type = "image", source = { type = "base64", media_type = "image/png", data = data } } } },
+  }, nil, nil, nil, true, pictures)
+  local by: mut {string: {string: Json.Value}} = {}
+  for _, one in ipairs(e) do
+    local entry = assert(Json.object_of(one))
+    by[tostring(entry["kind"])] = entry
+  end
+  local run = by["run"] or assert(Json.object_of(assert(Json.array_of(by["runs"]!["runs"]))[1]))
+  local run_files = assert(Json.array_of(run["files"]))
+  assert(#run_files == 1, "the picture it read")
+  local said_files = assert(Json.array_of(by["said"]!["files"]))
+  assert(#said_files == 1 and assert(Json.object_of(said_files[1]))["name"] == "shot.png")
+  local file = assert(Json.object_of(by["picture"]!["file"]))
+  assert(tostring(file["asset"]):match("^cosmic%-files/seen/") ~= nil and file["width"] == 32)
+  -- A run's reply names one too.
+  local replied = Entries.entries({ { role = "assistant", content = { { type = "tool_use", id = "u2", name = "run",
+    input = { reply = "Saved /w/shot.png" } } } } }, nil, nil, nil, true, pictures)
+  assert(#assert(Json.array_of(assert(Json.object_of(replied[1]))["files"])) == 1)
+  -- Without pictures, as before: no chips.
+  local plain = Entries.entries({ { role = "assistant", content = { { type = "text", text = "see /w/shot.png" } } } })
+  assert(assert(Json.object_of(plain[1]))["files"] == nil)
 end

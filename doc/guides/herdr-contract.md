@@ -467,7 +467,7 @@ person had typed it.
       }
     },
     "file": {
-      "description": "A file a prompt attaches, shown as a chip: never its bytes.",
+      "description": "A file a prompt attaches, or an image the chat shows (a reply names it, a run holds it), shown as a chip: never its bytes.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -499,6 +499,48 @@ person had typed it.
         "why": {
           "type": "string",
           "description": "Why the chat could not read it."
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "asset": {
+          "$ref": "#/$defs/asset"
+        }
+      }
+    },
+    "point": {
+      "description": "A comment on an image: n its number in the prompt, x and y the pixel it points at in the image's own pixels, text its words.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n",
+        "path",
+        "name",
+        "x",
+        "y",
+        "text"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
         },
         "width": {
           "type": "integer"
@@ -565,6 +607,13 @@ person had typed it.
         "asked": {
           "type": "string",
           "description": "How the person answered its permission ask: \"you allowed\"."
+        },
+        "files": {
+          "type": "array",
+          "description": "Image files it names or holds, which cosmic copied: chips that pop out.",
+          "items": {
+            "$ref": "#/$defs/file"
+          }
         }
       }
     },
@@ -605,6 +654,13 @@ person had typed it.
                 "$ref": "#/$defs/file"
               }
             },
+            "points": {
+              "type": "array",
+              "description": "The prompt's comments on images, in order: chips that pop their image out with its pins.",
+              "items": {
+                "$ref": "#/$defs/point"
+              }
+            },
             "asked": {
               "type": "string"
             }
@@ -628,6 +684,13 @@ person had typed it.
             },
             "parts": {
               "$ref": "#/$defs/parts"
+            },
+            "files": {
+              "type": "array",
+              "description": "Image files it names or holds, which cosmic copied: chips that pop out.",
+              "items": {
+                "$ref": "#/$defs/file"
+              }
             }
           }
         },
@@ -662,13 +725,16 @@ person had typed it.
             "kind",
             "id"
           ],
-          "description": "A picture in the conversation, not shown.",
+          "description": "A picture in the conversation that no prompt attached (a tool's result, a screenshot Claude Code read): file is its copy, a chip that pops out; without one (cosmic could not copy it) only the word.",
           "properties": {
             "kind": {
               "const": "picture"
             },
             "id": {
               "type": "string"
+            },
+            "file": {
+              "$ref": "#/$defs/file"
             }
           }
         },
@@ -1316,6 +1382,19 @@ for _, state in ipairs({ "working", "idle", "error", "ended" }) do
     target = 250000 }, 1796528000, perf), state)
 end
 holds("view", HerdrView.view({ terminal = "t1", cwd = "/", state = "idle", messages = {} }, 1), "a new chat")
+-- With pictures: a picture's copy, the image files a reply names and a run's output names, as chips.
+local seen = "/home/me/.local/share/cosmic/agent/herdr-files/seen/ab12/shot.png"
+local function kept(name: string): HerdrView.File
+  return { name = name, path = seen, kind = "image", size = "20 KB", why = "", width = 1280, height = 800 }
+end
+holds("view", HerdrView.view({ terminal = "t2", cwd = "/src", state = "idle", messages = {
+  { role = "user", content = "[comments on image " .. seen .. " (1280x800)]\n1. at x=640, y=200 (50% across, 25% down): " ..
+    "bluer here\ndraw it" },
+  { role = "assistant", content = Json.array({ use("e", "run", { code = "draw()" }) }) },
+  { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "e", content = "wrote /tmp/a.png" } }) },
+  { role = "assistant", content = Json.array({ { type = "text", text = "It is at /tmp/a.png." }, image() }) },
+} }, 1, nil, { block = function(_m: string, _d: string): HerdrView.File return kept("") end,
+  path = function(_p: string): HerdrView.File return kept("a.png") end }), "a view with pictures")
 holds("live", HerdrView.live("Here:\n```sh\nls", 3, 1796528000300), "a live file")
 print("chat views")
 ```

@@ -201,6 +201,37 @@ machine's files, so the mod says "files attach only to chats on this
 machine" and keeps the chips. Copy the file there and name its path in
 the prompt instead.
 
+## images in the chat, and comments on them
+
+Images the chat did not get from you show as chips too: a picture in
+the conversation (a tool's result, a screenshot Claude Code read), and
+an image file a reply or a run's output names by its absolute path
+(.png, .jpg, .gif or .webp) where the chat can read it. cosmic copies
+each once into `<data>/agent/herdr-files/seen/`, named by its bytes, so
+herdr can draw it.
+
+A popped-out image zooms: pinch, or hold cmd or ctrl and scroll, zooms
+about the pointer, up to 8 times its own pixels. Zoomed in, scroll or
+drag to pan. A double click goes between the whole image and twice
+its fitted size.
+
+Click the image to comment there: a numbered pin drops and a small box
+opens beside it. Enter keeps the comment for the next prompt, as a chip
+in the line (a click on the chip opens it again; its × or Backspace on
+an empty line takes it back). cmd-Enter sends it now, alone. Esc closes
+the box. Each comment goes as a `[point /path x y] words` line, before
+the prompt's words, and the chat turns them into what the model reads,
+image by image, with the image itself:
+
+```text
+[comments on image /…/herdr-files/seen/ab12/shot.png (1440x900)]
+1. at x=640, y=212 (44% across, 24% down): make this button blue
+```
+
+x and y are in the image's own pixels. Your sent prompt shows its
+comments as chips; a click pops the image out with those pins on it.
+Comments, like files, go only to chats on this machine.
+
 ## read a chat
 
 - Your prompts have a rule on their left. Hover over a prompt for its

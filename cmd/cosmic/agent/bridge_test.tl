@@ -315,6 +315,20 @@ local function test_a_prompts_attached_image_goes_as_an_image_block()
   assert(assert(Json.object_of(content[2]))["type"] == "image")
 end
 
+local function test_comments_on_an_image_go_with_the_image_to_claude_code()
+  local s = Bridge.new("abc")
+  local png = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\0\32\0\0\0\16" .. string.rep("x", 84)
+  local out = Bridge.typed(s, "[point /a/shot.png 16 4] bluer\nfix it", 1, function(path: string, _most: integer): string?, string
+    if path == "/a/shot.png" then return png, "" end
+    return nil, "no such file"
+  end)
+  local sent = assert(Json.object_of((Json.decode(out[1]!))))
+  local content = assert(Json.array_of(assert(Json.object_of(sent["message"]))["content"]))
+  assert(#content == 2 and assert(Json.object_of(content[2]))["type"] == "image")
+  local text = tostring(assert(Json.object_of(content[1]))["text"])
+  assert(text == "[comments on image /a/shot.png (32x16)]\n1. at x=16, y=4 (50% across, 25% down): bluer\nfix it", text)
+end
+
 local function test_the_first_turn_that_ends_well_asks_for_a_name_once()
   local s = Bridge.new(ID)
   local _ = Bridge.typed(s, "List the files here, then tell me which is the server", 1)
@@ -380,7 +394,9 @@ end
 
 --- With no effort named, the chat shows Claude Code's own: its settings' effortLevel, else medium.
 local function test_the_effort_comes_from_claude_codes_settings(tmp: string)
-  local env = function(name: string): string? return if name == "CLAUDE_CONFIG_DIR" then tmp else nil end end
+  local env = function(name: string): string?
+    return if name == "CLAUDE_CONFIG_DIR" then tmp else nil end
+  end
   assert(Bridge.effort(env) == "medium")
   assert(Bridge.effort(function(_: string): string? return nil end) == "medium")
   assert(Fs.write(tmp .. "/settings.json", '{"effortLevel": "high"}'))

@@ -88,3 +88,59 @@ local function test_dimensions_read_image_headers()
   assert(w == 640 and h == 480, tostring(w) .. "x" .. tostring(h))
   assert(Attach.dimensions("plain text") == nil)
 end
+
+local function test_named_images_finds_absolute_image_paths()
+  local text = "Saved it to /tmp/out/shot.png. See `/a/b c.png`, (/x/y.JPG) and /tmp/notes.md; /tmp/out/shot.png again;" ..
+    " not rel/a.png or http://h/z.gif or /a/../etc.png"
+  local paths = Attach.named_images(text, 8)
+  assert(#paths == 2 and paths[1] == "/tmp/out/shot.png" and paths[2] == "/x/y.JPG", table.concat(paths, " "))
+  assert(#Attach.named_images("/a.png /b.png /c.png", 2) == 2)
+end
+
+local function test_pictures_copy_each_image_once_where_herdr_draws_it()
+  local wrote: mut {string: string} = {}
+  local writes = 0
+  local read = reader({ ["/tmp/shot.png"] = PNG, ["/tmp/notes.png"] = "not an image" })
+  local pictures = Attach.pictures("/d/agent/herdr-files", read, function(path: string, data: string): boolean
+    wrote[path] = data
+    writes = writes + 1
+    return true
+  end)
+  local f = assert(pictures.path("/tmp/shot.png"))
+  assert(f.name == "shot.png" and f.kind == "image" and f.width == 32 and f.height == 16)
+  assert(f.path:match("^/d/agent/herdr%-files/seen/%x+/shot%.png$") ~= nil and wrote[f.path] == PNG, f.path)
+  assert(Attach.asset(f.path) ~= nil)
+  assert(pictures.path("/tmp/shot.png") == f and writes == 1)
+  assert(pictures.path("/tmp/notes.png") == nil and pictures.path("/tmp/gone.png") == nil)
+  local b = assert(pictures.block("image/png", "iVBORw0KGgoAAAANSUhEUgAAACAAAAAQ"))
+  assert(b.width == 32 and b.height == 16 and b.name == "picture.png")
+  assert(pictures.block("image/png", "AAAA") == nil)
+  -- A copy already under the folder is drawn where it is.
+  local staged = "/d/agent/herdr-files/1-1/a.png"
+  local kept = Attach.pictures("/d/agent/herdr-files", reader({ [staged] = PNG }), function(_p: string, _d: string): boolean
+    error("no copy")
+  end)
+  assert(assert(kept.path(staged)).path == staged)
+end
+
+local function test_comments_tell_the_model_where_and_bring_the_image()
+  local read = reader({ ["/d/shot.png"] = PNG, ["/d/other.png"] = PNG })
+  local line = "[attach /d/other.png]\n[point /d/shot.png 8 4] make this blue\n[point /d/other.png 16 8] and this\n" ..
+    "[point /d/shot.png 31 15] remove it\nplease"
+  local text, images = Attach.expand(line, read)
+  assert(#images == 2, "the attached image once, then the commented one: " .. tostring(#images))
+  local want = "[attached image /d/other.png (PNG, 32x16, 108 B)]\n" ..
+    "[comments on image /d/shot.png (32x16)]\n1. at x=8, y=4 (25% across, 25% down): make this blue\n" ..
+    "3. at x=31, y=15 (97% across, 94% down): remove it\n" ..
+    "[comments on image /d/other.png (32x16)]\n2. at x=16, y=8 (50% across, 50% down): and this\nplease"
+  assert(text == want, text)
+  local files, words, points = Attach.shown(text)
+  assert(#files == 1 and words == "please" and #points == 3)
+  assert(points[1].n == 1 and points[1].path == "/d/shot.png" and points[1].x == 8 and points[1].width == 32)
+  assert(points[3].text == "and this" and points[3].path == "/d/other.png")
+  -- Comments alone, on an image the chat cannot read.
+  local alone, none = Attach.expand("[point /d/gone.png 1 2] here", read)
+  assert(#none == 0 and alone:find("[comments on image /d/gone.png (size unknown, not included: ", 1, true) == 1, alone)
+  local _, _, back = Attach.shown(alone)
+  assert(#back == 1 and back[1].x == 1 and back[1].y == 2 and back[1].text == "here")
+end
