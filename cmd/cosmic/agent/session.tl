@@ -11,6 +11,7 @@ local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local ChatView = require("cmd.cosmic.agent.chat_view")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
@@ -804,7 +805,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = messages, ats = shown_ats, context = context, target = target, program = Base.tool_program(),
-        title = chat_name, kind = HerdrView.COSMIC,
+        title = chat_name, kind = ChatView.COSMIC,
         note = told or (if halted then "Stopped." else nil end) }, now)
     end
     show_now = show

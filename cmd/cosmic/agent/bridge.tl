@@ -2,7 +2,7 @@
 --- in stream-json mode and speaks its control protocol: the prompts typed in the terminal (the mod sends them with `hc
 --- send`) go to it as user messages, its messages and streamed words come back as JSON, and each permission it asks
 --- for waits in the view as an ask the person answers ([`Bridge.typed`]). Cosmic writes the same view as
---- `chat` does ([`HerdrView.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent bridge
+--- `chat` does ([`ChatView.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent bridge
 --- --resume <id>` again after a reboot; it forgets that only when the person ends the chat. A resumed chat reads its
 --- earlier messages from Claude Code's transcript once, and the answers to its asks from cosmic's own record of them.
 --- Outside herdr it refuses: nothing would draw it.
@@ -20,9 +20,9 @@ local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
-local Entries = require("cmd.cosmic.agent.herdr_entries")
-local Kinds = require("cmd.cosmic.agent.herdr_kinds")
-local HerdrView = require("cmd.cosmic.agent.herdr_view")
+local Entries = require("cmd.cosmic.agent.chat_entries")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
+local ChatView = require("cmd.cosmic.agent.chat_view")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -802,7 +802,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),
-      program = program, kind = HerdrView.BRIDGE }, now)
+      program = program, kind = ChatView.BRIDGE }, now)
   end
   local reported = ""
   local function status()

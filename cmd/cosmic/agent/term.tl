@@ -2,7 +2,7 @@
 --- is done (the person's prompts, the model's words, a line for each run, a line for each turn) scrolls up as text;
 --- below it a live area is drawn again as it changes: the words of the line streaming in, what the turn is doing,
 --- and the line being typed ([`cmd.cosmic.agent.line_edit`]). The words for runs and errors are those the herdr mod
---- shows ([`cmd.cosmic.agent.herdr_entries`]). Only text, SGR, CR, cursor moves and erase are written: the sandbox's
+--- shows ([`cmd.cosmic.agent.chat_entries`]). Only text, SGR, CR, cursor moves and erase are written: the sandbox's
 --- terminal filter passes them all, and the herdr reports (OSC) go their own way.
 ---
 ---     local styled, fence = Term.style("**bold** and `code`", false, true)
@@ -12,10 +12,10 @@ local Agent = require("cosmic.agent")
 local Assets = require("cosmic.web.assets")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Entries = require("cmd.cosmic.agent.herdr_entries")
-local Kinds = require("cmd.cosmic.agent.herdr_kinds")
+local Entries = require("cmd.cosmic.agent.chat_entries")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Fs = require("cosmic.fs")
-local HerdrView = require("cmd.cosmic.agent.herdr_view")
+local ChatView = require("cmd.cosmic.agent.chat_view")
 local Json = require("cosmic.json")
 local LineEdit = require("cmd.cosmic.agent.line_edit")
 local Poll = require("cosmic.poll")
@@ -119,7 +119,7 @@ end
 
 do
   local own: mut {Term.Function} = {}
-  for _, f in ipairs(HerdrView.FUNCTIONS) do
+  for _, f in ipairs(ChatView.FUNCTIONS) do
     if f.act == "stop" or f.act == "send" then
       own[#own + 1] = { call = f.call, about = f.about }
     end

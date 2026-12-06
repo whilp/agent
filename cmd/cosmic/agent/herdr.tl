@@ -5,7 +5,7 @@
 --- herdr-core runs each program in a terminal of its own, whose address it gives in HC_TERMINAL_ID. A program says
 --- what it is doing by OSC 7501, the Program Status Protocol ([`Herdr.status`]), and how to start it again after a
 --- reboot or a crash by OSC 7577, program resume ([`Herdr.resume`]), signed with the terminal's OSC7577_TOKEN. The
---- chat writes its session, as the mod draws it ([`HerdrView.view`]), to `<data>/agent/herdr/<terminal>.json`, which
+--- chat writes its session, as the mod draws it ([`ChatView.view`]), to `<data>/agent/herdr/<terminal>.json`, which
 --- the mod watches.
 ---
 ---     local line = Herdr.status({ state = "working", app = "cosmic" })
@@ -18,6 +18,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
+local ChatView = require("cmd.cosmic.agent.chat_view")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
@@ -73,7 +74,7 @@ local record Herdr
     report: Herdr.Reporter
     --- Writes `view` to the view file now, or else (as words stream in) only its `live` words to the live file, at
     --- most once each [`Herdr.EVERY_NS`]. A view written empties the live file.
-    show: function(view: HerdrView.View, now?: boolean)
+    show: function(view: ChatView.View, now?: boolean)
     --- Whether a show that is not `now` would write at this moment: a caller checks it before it builds the words
     --- streaming in. No counts as a view skipped.
     due: function(): boolean
@@ -99,7 +100,7 @@ local record Herdr
     clock?: function(): integer
     --- Appends a line to the perf log ([`Herdr.perf_path`]); nil keeps none.
     log?: function(line: string)
-    --- Where the chat's images become chips ([`HerdrView.view`]), for each view [`Here.show`] writes.
+    --- Where the chat's images become chips ([`ChatView.view`]), for each view [`Here.show`] writes.
     pictures?: Attach.Pictures
   end
 
@@ -169,7 +170,7 @@ local record Herdr
   EVERY_NS: integer
 end
 
-Herdr.KIT_VERSION = 46
+Herdr.KIT_VERSION = 47
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -383,8 +384,8 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
   if terminal == nil or terminal == "" then return nil end
   local time = o.time or seconds
   local dir = o.dir
-  local path = if dir ~= nil then dir .. "/" .. HerdrView.file_name(terminal) else nil end
-  local live_path = if dir ~= nil then dir .. "/" .. HerdrView.live_name(terminal) else nil end
+  local path = if dir ~= nil then dir .. "/" .. ChatView.file_name(terminal) else nil end
+  local live_path = if dir ~= nil then dir .. "/" .. ChatView.live_name(terminal) else nil end
   -- Whether the live file holds words, so the next view empties it once.
   local streaming = false
   local clock = o.clock
@@ -393,11 +394,11 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
   -- was written (ms since 1970), so the mod can tell how long a view took to reach it.
   local seq, wrote, skipped, bytes, most_bytes, ns, most_ns = 0, 0, 0, 0, 0, 0, 0
   local before_bytes, before_ns = 0, 0
-  -- Pages: the whole turns written once beside the view, so a view holds only the turns since ([`HerdrView.next_page`]).
+  -- Pages: the whole turns written once beside the view, so a view holds only the turns since ([`ChatView.next_page`]).
   -- `paged` counts the messages in them from the chat's first (let go ones too); a new session starts them again.
   local pages: mut {Json.Value} = {}
   local paged, paged_session = 0, -1
-  local function page(view: HerdrView.View, write_to: function(path: string, data: string): boolean): integer
+  local function page(view: ChatView.View, write_to: function(path: string, data: string): boolean): integer
     local dropped = view.dropped or 0
     local session = view.session or 0
     if session ~= paged_session or dropped + #view.messages < paged then
@@ -405,11 +406,11 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
     end
     local sealed = math.max(0, paged - dropped)
     -- Only a view past a page's bytes has whole turns enough for one; the first view makes all a resumed chat has.
-    if before_bytes ~= 0 and before_bytes <= HerdrView.PAGE_BYTES then return sealed end
+    if before_bytes ~= 0 and before_bytes <= ChatView.PAGE_BYTES then return sealed end
     while dir ~= nil do
-      local made = HerdrView.next_page(view, sealed, o.pictures)
+      local made = ChatView.next_page(view, sealed, o.pictures)
       if made == nil then break end
-      local name = HerdrView.page_name(terminal, #pages + 1)
+      local name = ChatView.page_name(terminal, #pages + 1)
       if not write_to(dir .. "/" .. name, made.text) then break end
       local ref: Json.Value = { file = name, entries = made.entries, bytes = #made.text }
       pages[#pages + 1] = ref
@@ -417,17 +418,17 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
     end
     return sealed
   end
-  local function write(given: HerdrView.View)
+  local function write(given: ChatView.View)
     local write_to = o.write
     if path == nil or write_to == nil then return end
     local started = Clock.now_ns()
     seq = seq + 1
-    local view: HerdrView.View = { terminal = given.terminal, session = given.session, cwd = given.cwd,
+    local view: ChatView.View = { terminal = given.terminal, session = given.session, cwd = given.cwd,
       model = given.model, effort = given.effort, state = given.state, error = given.error, live = given.live,
       messages = given.messages, ats = given.ats, dropped = given.dropped, title = given.title, asked = given.asked,
       context = given.context, target = given.target, note = given.note, ask = given.ask, program = given.program,
       kind = given.kind, sealed = page(given, write_to), pages = pages }
-    local text = HerdrView.view(view, time(), { seq = seq, at_ms = started // 1000000, before_bytes = before_bytes,
+    local text = ChatView.view(view, time(), { seq = seq, at_ms = started // 1000000, before_bytes = before_bytes,
       before_ms = before_ns / 1e6 }, o.pictures)
     local took = Clock.now_ns() - started
     local _ = write_to(path, text)
@@ -445,7 +446,7 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
     if live_path == nil or write_to == nil then return end
     local started = Clock.now_ns()
     seq = seq + 1
-    local text = HerdrView.live(words, seq, started // 1000000)
+    local text = ChatView.live(words, seq, started // 1000000)
     local _ = write_to(live_path, text)
     streaming = true
     local took = Clock.now_ns() - started
@@ -456,7 +457,7 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
     terminal = terminal,
     path = path,
     report = o.report,
-    show = function(view: HerdrView.View, now?: boolean)
+    show = function(view: ChatView.View, now?: boolean)
       if clock == nil or now == true then
         write(view)
         if clock ~= nil then last = clock() end
@@ -507,24 +508,24 @@ end
 --- Where the chat in terminal `terminal` appends its perf lines (JSON, one a turn), under `data`: beside the views and
 --- out of the folder the mod watches. The mod writes what it measures beside it, as `<name>.ui.json`.
 function Herdr.perf_path(data: string, terminal: string): string
-  return data .. "/agent/herdr-perf/" .. HerdrView.base_name(terminal) .. ".jsonl"
+  return data .. "/agent/herdr-perf/" .. ChatView.base_name(terminal) .. ".jsonl"
 end
 
 --- Where a held chat in terminal `terminal` appends its report lines, under `data` (the cosmic data directory): beside
 --- sessions.db, which the session may write, and out of the directory the mod watches.
 function Herdr.reports_path(data: string, terminal: string): string
-  return data .. "/agent/herdr-reports/" .. HerdrView.base_name(terminal) .. ".lines"
+  return data .. "/agent/herdr-reports/" .. ChatView.base_name(terminal) .. ".lines"
 end
 
 --- Where a held chat in terminal `terminal` asks its herdr calls, a JSON line each ([`Herdr.asking`]), beside its
 --- reports.
 function Herdr.calls_path(data: string, terminal: string): string
-  return data .. "/agent/herdr-reports/" .. HerdrView.base_name(terminal) .. ".calls"
+  return data .. "/agent/herdr-reports/" .. ChatView.base_name(terminal) .. ".calls"
 end
 
 --- Where the answer to that chat's call `id` lands.
 function Herdr.answer_path(data: string, terminal: string, id: string): string
-  return data .. "/agent/herdr-reports/" .. HerdrView.base_name(terminal) .. "." .. id .. ".answer"
+  return data .. "/agent/herdr-reports/" .. ChatView.base_name(terminal) .. "." .. id .. ".answer"
 end
 
 --- `hc` with `args`, run here (outside a sandbox, where it reaches herdr-core): what it printed (stdout, then

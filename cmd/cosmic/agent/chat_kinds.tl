@@ -1,14 +1,14 @@
 --- What sets each kind of agent apart in its herdr views, one record a kind: cosmic's own chat ([`Kinds.COSMIC`]) and
 --- Claude Code in bridge mode ([`Kinds.BRIDGE`]). A kind says who answers, how a call of each of its tools shows, how
 --- it asks the person and what the line offers to answer. The rest of a view is the same for every kind
---- ([`cmd.cosmic.agent.herdr_view`]), and the mod knows no kind at all: another agent is one more record here and the
+--- ([`cmd.cosmic.agent.chat_view`]), and the mod knows no kind at all: another agent is one more record here and the
 --- process that writes its view.
 ---
 ---     local c = Kinds.BRIDGE.call("Bash", { command = "make test", description = "Run the tests" })
 ---     assert(c.summary == "Run the tests" and c.lang == "sh" and c.code == "make test")
 ---     assert(Kinds.COSMIC.call("run", { reply = "Done." }).quiet == true)
 
-local Entries = require("cmd.cosmic.agent.herdr_entries")
+local Entries = require("cmd.cosmic.agent.chat_entries")
 local Json = require("cosmic.json")
 
 local record Kinds
@@ -28,10 +28,6 @@ local record Kinds
     agent: string
     --- What starts a chat of this kind, after the program: `agent chat --new`.
     start: {string}
-    --- Whether its model names are cosmic's own, so a /help chat started from one of its chats keeps the model.
-    cosmic_models: boolean
-    --- Whether a chat of this kind names itself on /rename (it takes the line), rather than the mod naming the tab.
-    renames: boolean
     --- How a call of its tool `name` with `input` shows.
     call: Entries.Describe
     --- What the view shows of an ask waiting (`tool` asked with `input`, its number `n`, whether a rule can be kept,
@@ -138,11 +134,11 @@ local function claude_ask(tool: string, input: {string: Json.Value}, n: integer,
 end
 
 Kinds.COSMIC = {
-  name = "cosmic", agent = "cosmic", start = { "agent", "chat", "--new" }, cosmic_models = true, renames = true,
+  name = "cosmic", agent = "cosmic", start = { "agent", "chat", "--new" },
   call = cosmic_call, answers = {},
 }
 Kinds.BRIDGE = {
-  name = "bridge", agent = "Claude Code", start = { "agent", "bridge" }, cosmic_models = false, renames = true,
+  name = "bridge", agent = "Claude Code", start = { "agent", "bridge" },
   call = claude_call, ask = claude_ask,
   answers = {
     { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },

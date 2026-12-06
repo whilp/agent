@@ -4,7 +4,8 @@
 local Assets = require("cosmic.web.assets")
 local Attach = require("cmd.cosmic.agent.attach")
 local Herdr = require("cmd.cosmic.agent.herdr")
-local Entries = require("cmd.cosmic.agent.herdr_entries")
+local Entries = require("cmd.cosmic.agent.chat_entries")
+local ChatView = require("cmd.cosmic.agent.chat_view")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 
@@ -13,8 +14,8 @@ local Json = require("cosmic.json")
 local function entries_of(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
                           settled?: boolean, pictures?: Attach.Pictures): {Json.Value}, boolean
   return Entries.entries(messages, ats, asked, dropped, settled, pictures, function(name: string, input: {string: Json.Value}): Entries.Call
-    if name:match("^%u") ~= nil then return HerdrView.BRIDGE.call(name, input) end
-    return HerdrView.COSMIC.call(name, input)
+    if name:match("^%u") ~= nil then return ChatView.BRIDGE.call(name, input) end
+    return ChatView.COSMIC.call(name, input)
   end)
 end
 
@@ -33,12 +34,12 @@ end
 
 local function test_a_turn_waiting_on_the_model_says_so_and_prompts_typed_meanwhile_wait()
   local function viewed(state: string, messages: {Json.Value}, ats: {integer}): {string: Json.Value}
-    return assert(Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", cwd = "/src", state = state,
+    return assert(Json.object_of((Json.decode(ChatView.view({ terminal = "t7", cwd = "/src", state = state,
       messages = messages, ats = ats }, 50)))))
   end
   local asked: Json.Value = { role = "user", content = "hi" }
   local doing = Json.object_of(viewed("working", { asked }, { 40 })["doing"])
-  assert(doing ~= nil and doing["word"] == HerdrView.THINKING and doing["at"] == 40)
+  assert(doing ~= nil and doing["word"] == ChatView.THINKING and doing["at"] == 40)
   -- A prompt typed during the turn shows waiting, and does not count as what the turn waits on.
   local said: Json.Value = { role = "assistant", content = { { type = "text", text = "Hello" } } }
   local typed: Json.Value = { role = "user", content = "also this", waiting = true }
@@ -77,7 +78,7 @@ local function test_the_app_home_is_herdr_apps()
   assert(Herdr.app_home(env_of({ HOME = "/h", XDG_CONFIG_HOME = "/x" })) == "/x/herdr-app")
   assert(Herdr.app_home(env_of({ HOME = "/h", HERDR_APP_HOME = "/a" })) == "/a")
   assert(Herdr.app_home(env_of({})) == nil)
-  assert(HerdrView.file_name("vps/t7") == "vps_t7.json")
+  assert(ChatView.file_name("vps/t7") == "vps_t7.json")
 end
 
 local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
@@ -110,12 +111,12 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(run ~= nil and run["kind"] == "run" and run["summary"] == "print(1)" and run["status"] == "ran" and
       run["id"] == "2.2" and code ~= nil and code["lang"] == "lua" and code["text"] == "print(1)" and run["output"] == "1")
   assert(reply ~= nil and reply["kind"] == "said" and prose(reply) == "Done: **1**.")
-  local view = Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
+  local view = Json.object_of((Json.decode(ChatView.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
     messages = messages }, 9))))
   assert(view ~= nil and view["title"] == "List the files" and view["session"] == 3 and view["updated"] == 9)
   assert(view["error"] == nil and view["live"] == nil and view["context"] == nil)
   -- A "you" entry carries its message's time, and the view the context and its target.
-  local timed = Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", cwd = "/src", state = "idle",
+  local timed = Json.object_of((Json.decode(ChatView.view({ terminal = "t7", cwd = "/src", state = "idle",
     messages = messages, ats = { 100, 0, 0, 0 }, context = 1200, target = 250000 }, 9))))
   local entries = if timed ~= nil then Json.array_of(timed["entries"]) else nil end
   local first = if entries ~= nil then Json.object_of(entries[1]) else nil end
@@ -123,13 +124,13 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local context = if timed ~= nil then Json.object_of(timed["context"]) else nil end
   assert(context ~= nil and context["label"] == "context 1% of 250k" and context["target"] == 250000 and
       context["share"] == 0.005, tostring(context and context["label"]))
-  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #HerdrView.FUNCTIONS + 2)
+  assert(timed ~= nil and timed["place"] == "src" and #(Json.array_of(timed["functions"]) or {}) == #ChatView.FUNCTIONS + 2)
   -- What the session is about, for the lists: the person's last prompt.
   assert(timed["about"] == "list the files", tostring(timed["about"]))
   assert(first ~= nil and first["at"] == 100 and second ~= nil and second["at"] == nil)
   -- The lists' time: when the last turn ended (its last known message), none while a turn runs.
   assert(timed["done"] == 100 and view["done"] == nil, tostring(timed["done"]))
-  local working = Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", cwd = "/src", state = "working",
+  local working = Json.object_of((Json.decode(ChatView.view({ terminal = "t7", cwd = "/src", state = "working",
     messages = messages, ats = { 100, 0, 0, 120 } }, 9)))) or {}
   assert(working["done"] == nil)
 end
@@ -184,14 +185,14 @@ local function test_a_long_text_is_cut_and_a_view_names_its_chat()
   local you = Json.object_of(e[1]) or {}
   local part = Json.object_of((Json.array_of(you["parts"]) or {})[1]) or {}
   assert(#(Json.string_of(part["text"]) or "") < Entries.MOST_TEXT + 8 and you["id"] == "1")
-  local view = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
+  local view = Json.object_of((Json.decode(ChatView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
     messages = { { role = "user", content = Json.array({ { type = "text", text = "fix the build" } }) } } }, 1)))) or {}
   assert(view["title"] == "Fix the build", tostring(view["title"]))
-  local unnamed = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
+  local unnamed = Json.object_of((Json.decode(ChatView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
     messages = {} }, 1)))) or {}
   assert(unnamed["title"] == "New chat" and unnamed["earlier"] == false)
   -- Words cut from a sentence lose its marks, and an ellipsis says the prompt goes on.
-  local cut = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle",
+  local cut = Json.object_of((Json.decode(ChatView.view({ terminal = "t", cwd = "/", state = "idle",
     messages = { { role = "user", content = "List the files here, then write a function" } } }, 1)))) or {}
   assert(cut["title"] == "List the files here…", tostring(cut["title"]))
 end
@@ -252,7 +253,7 @@ local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view
   env = { HC_TERMINAL_ID = "t7" }
   local here = assert(Herdr.open(options()))
   assert(here.path == "/v/t7.json")
-  local view: HerdrView.View = { terminal = "t7", cwd = "/", state = "working", messages = {} }
+  local view: ChatView.View = { terminal = "t7", cwd = "/", state = "working", messages = {} }
   here.show(view)
   here.show(view)
   now = Herdr.EVERY_NS
@@ -288,7 +289,7 @@ local function test_streaming_words_go_to_the_live_file_and_a_view_empties_it()
   -- Once empty, later views leave it alone.
   here.show({ terminal = "t7", cwd = "/", state = "idle", messages = {} }, true)
   assert(#paths == 4)
-  local closed = Json.object_of((Json.decode(HerdrView.live("a\n```sh\nls\n```\n", 2, 9)))) or {}
+  local closed = Json.object_of((Json.decode(ChatView.live("a\n```sh\nls\n```\n", 2, 9)))) or {}
   assert(closed["holding"] == 0 and #(Json.array_of(closed["parts"]) or {}) == 2 and closed["seq"] == 2)
 end
 
@@ -457,8 +458,8 @@ local function test_a_view_past_its_bytes_drops_the_oldest_entries()
   for i = 1, 30 do
     messages[i] = { role = "user", content = tostring(i) .. big }
   end
-  local text = HerdrView.view({ terminal = "t", cwd = "/", state = "idle", messages = messages }, 1)
-  assert(#text <= HerdrView.MOST_BYTES, tostring(#text))
+  local text = ChatView.view({ terminal = "t", cwd = "/", state = "idle", messages = messages }, 1)
+  assert(#text <= ChatView.MOST_BYTES, tostring(#text))
   local view = Json.object_of((Json.decode(text))) or {}
   local entries = Json.array_of(view["entries"]) or {}
   assert(view["earlier"] == true and #entries > 0 and #entries < 30)
@@ -483,10 +484,12 @@ local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   assert(decoded["dir"] == "/home/a \"b\"/v", text)
   local argv = Json.array_of(decoded["argv"]) or {}
   assert(argv[1] == "cosmic")
-  -- The line's functions before any chat are cosmic's, /help (a chat of the help role) and /claude among them.
+  -- The line's functions before any chat are the chat's own (/claude among them), then herdr's, /help (a chat of the
+  -- help role) last.
   local functions = Json.array_of(decoded["functions"]) or {}
-  assert(#functions == #HerdrView.FUNCTIONS + 2 and (Json.object_of(functions[#functions]) or {})["call"] == "/claude")
-  local help = Json.object_of(functions[#functions - 1]) or {}
+  assert(#functions == #ChatView.FUNCTIONS + 1 + #HerdrView.FUNCTIONS + 1)
+  assert((Json.object_of(functions[2]) or {})["call"] == "/claude")
+  local help = Json.object_of(functions[#functions]) or {}
   local help_argv = Json.array_of(help["argv"]) or {}
   assert(help["call"] == "/help" and help_argv[#help_argv] == HerdrView.HELP_ROLE and help["first"] == HerdrView.HELP_FIRST)
   local missing, why = Herdr.kit(Assets.memory({}), "/v", "cosmic")
@@ -519,7 +522,7 @@ local function test_a_run_line_says_what_it_does_and_why_it_failed()
       "read: nope.txt: No such file or directory")
   -- A run's title: the model's description, else what it runs or reads, else the line that says what it does.
   local function titled(input: {string: Json.Value}): string
-    return HerdrView.COSMIC.call("run", input).summary
+    return ChatView.COSMIC.call("run", input).summary
   end
   assert(titled({ description = "Run the tests", code = "print(1)" }) == "Run the tests")
   assert(titled({ code = 'local r = Child.run({ argv = { "lua", "x.lua" } })' }) == "run lua")
@@ -582,8 +585,9 @@ local function test_a_chat_that_renames_itself_takes_rename_as_its_line()
     end
     return {}
   end
+  assert(rename_of(ChatView.functions("cosmic"))["call"] == nil, "before any chat, /rename is the frontend's")
   assert(rename_of(HerdrView.functions("cosmic"))["act"] == "rename", "the mod names the tab alone")
-  local own = rename_of(HerdrView.functions("cosmic", HerdrView.COSMIC))
+  local own = rename_of(ChatView.functions("cosmic", ChatView.COSMIC))
   assert(own["act"] == "send" and tostring(own["about"]):find("chat", 1, true) ~= nil)
 end
 
@@ -603,17 +607,16 @@ local function test_a_new_chat_is_like_the_chat_on_screen()
     end
     return table.concat(out, " ")
   end
-  local bridge = HerdrView.view({ terminal = "t4", cwd = "/", state = "idle", messages = {}, program = "/c",
-    model = "claude-opus-5-5", effort = "high", kind = HerdrView.BRIDGE }, 1)
+  local bridge = ChatView.view({ terminal = "t4", cwd = "/", state = "idle", messages = {}, program = "/c",
+    model = "claude-opus-5-5", effort = "high", kind = ChatView.BRIDGE }, 1)
   assert(Json.decode_object(bridge)!["empty"] == true and Json.decode_object(bridge)!["agent"] == "Claude Code")
   assert(words(fn(bridge, "/new")["argv"]!) == "/c agent new --kind bridge --model claude-opus-5-5 --effort high")
   assert(fn(bridge, "/new")["reuse"] == true and fn(bridge, "/claude")["reuse"] == true)
-  assert(words(fn(bridge, "/help")["argv"]!) == "/c agent chat --new --role herdr-help", "Claude Code's model is not cosmic's")
-  local cosmic = HerdrView.view({ terminal = "t5", cwd = "/", state = "working", program = "/c", model = "m",
+  assert(fn(bridge, "/help")["call"] == nil, "/help is herdr's, not the chat's")
+  local cosmic = ChatView.view({ terminal = "t5", cwd = "/", state = "working", program = "/c", model = "m",
     messages = { { role = "user", content = "hi" } } }, 1)
   assert(Json.decode_object(cosmic)!["empty"] == nil and fn(cosmic, "/new")["reuse"] == nil)
   assert(words(fn(cosmic, "/new")["argv"]!) == "/c agent new --kind cosmic --model m")
-  assert(words(fn(cosmic, "/help")["argv"]!) == "/c agent chat --new --role herdr-help --model m")
   assert(fn(cosmic, "/claude")["reuse"] == nil)
 end
 

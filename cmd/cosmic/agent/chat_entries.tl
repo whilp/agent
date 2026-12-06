@@ -1,4 +1,4 @@
---- How a conversation becomes the entries of a herdr view ([`cmd.cosmic.agent.herdr_view`]): a message's text as
+--- How a conversation becomes the entries of a herdr view ([`cmd.cosmic.agent.chat_view`]): a message's text as
 --- prose and code parts, tool calls joined to their results and folded into groups, what each run does and why it
 --- failed, and a chat's title. Private to cmd/cosmic/agent; the view module is the contract's public face.
 
@@ -8,7 +8,7 @@ local Name = require("cmd.cosmic.agent.name")
 
 local record Entries
   --- How the mod shows one tool call: its one line, its code's language and its code. An agent kind says it of its
-  --- own tools ([`cmd.cosmic.agent.herdr_kinds`]); [`Entries.call`] says it of any tool.
+  --- own tools ([`cmd.cosmic.agent.chat_kinds`]); [`Entries.call`] says it of any tool.
   record Call
     summary: string
     lang: string
@@ -18,7 +18,7 @@ local record Entries
     --- Whether the call did nothing to show but its reply: then only the reply shows.
     quiet?: boolean
   end
-  --- What says how a tool call shows: an agent kind's ([`cmd.cosmic.agent.herdr_kinds`]).
+  --- What says how a tool call shows: an agent kind's ([`cmd.cosmic.agent.chat_kinds`]).
   type Describe = function(name: string, input: {string: Json.Value}): Entries.Call
 
   --- The most messages a view holds: the newest.
