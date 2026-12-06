@@ -1,0 +1,166 @@
+# cosmic agent in herdr
+
+[Herdr](https://github.com/herdrdev/herdr-app) is a desktop app for
+terminals and coding agents. Its core, herdr-core (`hc`), keeps the
+terminals running when the window closes and starts them again after a
+reboot. `cosmic agent chat` knows when it runs in a herdr terminal. It
+tells herdr what it is doing, asks to be started again after a reboot,
+and writes the chat to a file that cosmic's own herdr mod draws. The mod
+is the whole window: the chat, an input line, the model and where you
+are. There is no terminal pane to look at.
+
+This guide installs herdr, installs cosmic's kit in it, starts a chat,
+and then explains what each part does.
+
+## install herdr
+
+On Linux or macOS (Apple silicon):
+
+```text
+curl -fsSL https://releases.herdr.dev/app/install.sh | sh
+```
+
+The installer puts `herdr-app` in `~/.local/bin`, and installs herdr-core
+(`hc`) beside it when it is missing. Linux needs a desktop session and a
+working Vulkan driver. On macOS, `brew install --cask herdr-app` also
+works. Start the app once, so that it makes its home folder
+(`~/.config/herdr-app` on every system, or `$HERDR_APP_HOME`).
+
+## give the agent a key
+
+A herdr terminal gets the environment herdr-core started with, so the
+key must be there. Set `ANTHROPIC_API_KEY` (or another credential; see
+`cosmic docs cosmic.agent.auth`) where your login shell sets it, or
+restart the core with it set:
+
+```text
+ANTHROPIC_API_KEY=... hc server restart --fresh
+```
+
+Pass the key in the environment, never as an argument: arguments show in
+the process list.
+
+## install cosmic's kit
+
+```text
+cosmic agent herdr
+```
+
+This writes cosmic's kit into herdr-app's home:
+
+- `mods/cosmic/`: the mod (`main.js`, `sky.js`, `mod.json`, `icon.svg`).
+- `layouts/cosmic.json`: the `cosmic` layout, one block that holds the mod.
+- `themes/pierre-dark-colorblind.json` (the layout's theme) and
+  `themes/github-dark-colorblind.json`.
+- `programs.json`: a Cosmic entry in herdr's + menu, which starts a new chat.
+- `keys.json`: a `layout:cosmic` section, so that herdr's palette keys
+  open cosmic's line. It is added only to a `keys.json` the app already
+  made, and only when the section is not there.
+
+A chat in a herdr terminal does the same at its start, so a new cosmic
+updates the kit by itself. Each install rewrites only the files it wrote
+before. A file you edit stays yours, and cosmic stops updating it; delete
+it to get cosmic's copy back.
+
+## start a chat
+
+Switch to the cosmic layout (Ctrl+Shift+L cycles the layouts), or pick
+Cosmic in the + menu. Type a prompt in the line at the bottom and press
+Enter. With no chat yet, the line starts one in a new tab of the
+focused space (a new space when there is none). From a shell in a herdr terminal,
+`cosmic agent chat` works too.
+
+## use the line
+
+The line takes prompts, cosmic's functions and herdr's commands:
+
+- A prompt goes to the chat. A prompt sent while the model works steers it.
+- `/` lists the functions: `/new` (a new chat), `/go` (switch chats),
+  `/stop` (stop the turn) and `/exit` (end the chat), then herdr's own
+  commands. Up and Down pick, Tab fills the line, Enter runs, Esc clears.
+- `/go ` lists the open chats and terminals.
+- Ctrl+Shift+P (Cmd+Shift+P) puts `/` in the line: it is herdr's command
+  palette. Ctrl+Shift+K (Cmd+Shift+K) puts `/go `: it is herdr's
+  terminal picker.
+
+## read a chat
+
+- Your prompts have a rule on their left. A turn's time shows when you
+  hover over the turn.
+- Runs that follow one another fold into one line, "Ran 3 actions". Click
+  it to list the runs, and click a run to see its code and output. Each
+  line shows how long it took, and its start time on hover.
+- Code is highlighted by herdr's editor. Teal is shown as Lua.
+- Copy shows on hover: in the right margin of a message (its Markdown),
+  at the corner of a code block (its code), and on a run line (its code).
+  The clipboard gets plain text.
+- The ring around the send mark fills as the chat uses its context, up
+  to `CONTEXT_TARGET`. Stars come in from the edges as it fills, and a
+  shooting star passes at each tenth of the target. A chat's stars are
+  its own.
+- Below the line: the model and effort, then cosmic / folder / chat.
+
+## change the look
+
+The layout's `theme` names a file in `themes/`. Pick another theme in
+herdr's settings, or set `theme` in `layouts/cosmic.json` (an edited
+layout is yours from then on). The mod takes every color from the
+theme's names, and the code colors from its ANSI colors, so a theme
+changes all of it.
+
+## how it works
+
+```text
+cosmic agent chat ──OSC 7501──▶ herdr-core: working, idle, error
+                  ──OSC 7577──▶ herdr-core: how to start this chat again
+                  ──writes────▶ <data>/agent/herdr/<terminal>.json
+mod ──watches, reads──▶ that file, draws it
+mod ──hc send──▶ the chat's terminal (the line's prompts)
+```
+
+- **Status.** The chat writes OSC 7501 to its terminal: working while a
+  turn runs, idle when it ends (herdr shows the chat as done until you
+  look at it), error when a turn fails.
+- **Resume.** herdr-core gives each terminal a token
+  (`OSC7577_TOKEN`). The chat signs an OSC 7577 report with it that says
+  `cosmic agent chat --session <id>` in its folder. After a reboot or a
+  crash, the core starts that command again and the chat goes on. The
+  core turns resume off when it runs as root.
+- **The view.** The chat writes one JSON file for each terminal under
+  `<data>/agent/herdr/` (`<data>` is cosmic's data folder,
+  `~/.local/share/cosmic` on Linux). The file holds all the mod draws:
+  the entries (prompts, replies split into prose and code, run groups),
+  the model, the state, the context and the functions. It stays under
+  900 KB, dropping the oldest entries. While the model streams, it is
+  written at most every 150 ms.
+- **The mod** only draws. It watches the folder, rereads the files that
+  changed, and sends what you type with `hc send`. The logic stays in
+  cosmic.
+- **A held chat.** On Linux a chat runs in a sandbox that drops every
+  OSC its program writes. Its reports go as lines to
+  `<data>/agent/herdr-reports/<terminal>.lines` instead, and the process
+  outside the sandbox signs them and writes them to the terminal.
+
+## measure it
+
+Each turn appends one JSON line to
+`<data>/agent/herdr-perf/<terminal>.jsonl`: the turn's time, the time to
+the first words, and how many views it wrote, their bytes and their time.
+Every view carries `perf.at_ms`, the time it was written. The mod writes
+what reading and drawing cost to `<data>/agent/herdr-perf/<terminal>.ui.json`
+every 10 seconds, so the lag from write to screen can be read.
+
+## when something is wrong
+
+- **No chat appears.** Check that the chat runs in a herdr terminal:
+  `hc ls` lists it, with `agent` cosmic. Outside herdr, chat writes no
+  view.
+- **The chat fails at once.** The terminal has no key: see "give the
+  agent a key".
+- **The palette keys open herdr's palette.** `keys.json` has no
+  `layout:cosmic` section: run `cosmic agent herdr` once the app has
+  made `keys.json`.
+- **The mod does not change after an update.** You edited a kit file, so
+  it is yours. Delete it and run `cosmic agent herdr`.
+- **The mod shows an error.** `herdr-app check ~/.config/herdr-app/mods/cosmic`
+  checks it, and the mod's `console.log` goes to herdr-app's log.

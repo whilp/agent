@@ -616,6 +616,9 @@ written before it is shown.
   and cookie are new each run, so open the printed URL again after a
   restart. To keep it up in a container on a Mac, reached from your
   other devices, see [the container guide](agent-container.md).
+- In a [herdr](https://github.com/herdrdev/herdr-app) terminal, `chat`
+  reports its state to herdr, is started again after a reboot, and is
+  drawn by cosmic's herdr mod: see [the herdr guide](herdr.md).
 - [`cosmic.agent`] runs the loop in a program of your own, with tools
   of its own and its own `before` and `after` hooks.
   [`cosmic.agent.show`] shows its events as the verb does, with a
