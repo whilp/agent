@@ -17,11 +17,12 @@ local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 
 local record Settings
-  --- The names a setting may have, and what each is, for a person.
-  NAMES: {string: string}
+  --- The names a setting may have, and what each is, for a person. A program adds its own with [`Settings.name`].
+  NAMES: mut {string: string}
   --- The most bytes a value holds.
   MAX_VALUE: integer
 
+  name: function(name: string, about: string)
   open: function(path: string): Sqlite.Handle?, string
   get: function(db: Sqlite.Handle, name: string): string?, string
   set: function(db: Sqlite.Handle, name: string, value?: string): boolean, string
@@ -45,6 +46,11 @@ Settings.NAMES = {
   CONTEXT_TARGET = "the session length to aim for, in tokens (250000 where unset): the page shows the context as a share of it",
 }
 Settings.MAX_VALUE = 4096
+
+--- Takes `name` as a setting too, with what it is for a person: a program's own (an agent's service token, say).
+function Settings.name(name: string, about: string)
+  Settings.NAMES[name] = about
+end
 
 --- The schema, one step a version ([`Sqlite.Handle.migrate`]). The secrets are the program's own
 --- (a server's session id, say), not a person's: no page lists or sets them.
