@@ -167,3 +167,20 @@ local function test_a_taken_ask_must_be_a_short_file_with_a_session_number(tmp: 
   assert(Fs.write(tmp .. "/9.due", "", 0x180))
   assert(Upgrade.taken(h) == 5)
 end
+
+local function test_a_go_older_than_the_file_now_there_is_checked_anew(tmp: string)
+  local path = tmp .. "/cosmic"
+  assert(Fs.write(path, "#!/bin/sh\nexit 0\n", 0x1ed))
+  local w = assert(Upgrade.watch(path, 0))
+  local h = Upgrade.handoff(tmp .. "/9")
+  local code, _ = Upgrade.ask(h, 3)
+  assert(code == nil)
+  settle(h, w, path, Clock.seconds(1))
+  assert(Fs.read(tmp .. "/9.due") == Upgrade.mark(path))
+  -- While the chat finishes its turn, a broken cosmic lands: the go is dropped, and the check says why.
+  assert(Fs.write(tmp .. "/cosmic.new", "#!/bin/sh\nexit 4\n#\n", 0x1ed))
+  assert(Fs.rename(tmp .. "/cosmic.new", path))
+  settle(h, w, path, Clock.seconds(100))
+  local go, why = Upgrade.ask(h, 3)
+  assert(go == nil and why:find("exited 4", 1, true) ~= nil, why)
+end

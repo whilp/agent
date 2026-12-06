@@ -915,6 +915,8 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   -- A newer cosmic, or /upgrade: between turns, this Claude Code ends and the chat starts again on it ([`Upgrade`]).
   local watch = Upgrade.watch(program)
   local upgrading = false
+  -- The new cosmic as checked: the file run is the file checked.
+  local upgrade_path = program
   -- The helpers (namer, summarize) at work: an upgrade waits for them, so what they say is kept.
   local helping = 0
   while true do
@@ -1083,7 +1085,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
               -- The new cosmic is checked before Claude Code ends for it: one that does not start costs nothing.
               local ready, why = Upgrade.ready(program)
               if ready ~= nil then
-                upgrading = true
+                upgrading, upgrade_path = true, ready
               else
                 Upgrade.seen(w)
                 s.note = "could not upgrade: " .. why
@@ -1146,7 +1148,11 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       show(true)
       stty("icanon")
       local _, _ = put("\27[?2004l")
-      local why_not = Upgrade.restart(again_argv, watch)
+      local run: mut {string} = { upgrade_path }
+      for i = 2, #again_argv do
+        run[#run + 1] = again_argv[i]
+      end
+      local why_not = Upgrade.restart(run, watch)
       local _, _ = put("\27[?2004h")
       stty("-icanon")
       s.note = "could not upgrade: " .. why_not

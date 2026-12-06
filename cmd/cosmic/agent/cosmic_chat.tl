@@ -74,7 +74,10 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
     r.complain("chat: " .. front_why)
     return REFUSED
   end
-  return Session.with_session(r, "chat", got, function(s: Agent.Session): integer
+  -- What the chat runs once its session is closed, where it upgrades unheld, and the session's number.
+  local restart_with: {string}? = nil
+  local restart_id: integer? = nil
+  local code = Session.with_session(r, "chat", got, function(s: Agent.Session): integer
     local later: mut {string} = {}
     if first ~= nil then later[1] = first end
     local steers: mut {string} = {}
@@ -488,16 +491,15 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
           Upgrade.seen(w)
           why = not_ready
         else
-          -- The terminal as the person had it, as /exit leaves it: the new process sets it up again.
-          local saved = keys_saved
-          if tty ~= nil then
-            Term.close(tty)
-            if saved ~= nil then Term.restore(Fs.stdin, saved) end
+          -- The chat ends first, as /exit ends it, so the session closes (its worker and servers end with it);
+          -- this process becomes the new cosmic after.
+          local again = Upgrade.again(program, assert(id), carried)
+          local run: mut {string} = { ready }
+          for i = 2, #again do
+            run[#run + 1] = again[i]
           end
-          local _, _ = put("\27[?2004l")
-          why = Upgrade.restart(Upgrade.again(program, assert(id), carried), w)
-          local _, _ = put("\27[?2004h")
-          if tty ~= nil then local _ = Term.keys_at_once(Fs.stdin) end
+          restart_with, restart_id = run, id
+          return Upgrade.CODE
         end
       end
       told = "could not upgrade: " .. why
@@ -546,7 +548,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       elseif line == Upgrade.LINE then
         local code = upgrade()
         if code ~= nil then
-          -- The process outside starts the chat again: the terminal as /exit leaves it, in case it cannot.
+          -- Started again, by the process outside or after the session closes: the terminal as /exit leaves it.
           if tty ~= nil then
             Term.close(tty)
             if keys_saved ~= nil then Term.restore(Fs.stdin, keys_saved) end
@@ -569,6 +571,14 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
     terminals = function(model: string?, full: boolean): Session.Terminals?
       return Fronts.terminals(r, model, full)
     end })
+  local run, again_id = restart_with, restart_id
+  if run == nil or again_id == nil then return code end
+  r.complain("upgrade: " .. Upgrade.restart(run))
+  -- It could not become the new cosmic: the chat goes on, in this process, on its session.
+  got.set["--new"], got.values["--continue"], got.values["--fork"] = nil, nil, nil
+  got.values["--session"] = tostring(again_id)
+  while #got.words > 0 do table.remove(got.words) end
+  return CosmicChat.run(r, got)
 end
 
 return CosmicChat

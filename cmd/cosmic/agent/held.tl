@@ -383,9 +383,31 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
       return code
     end
     local again = Upgrade.again(program_again, id, Upgrade.carried(got))
-    r.complain("upgrade: " .. Upgrade.restart(again))
+    -- Checked again: the go may be older than the file now there, or written by the sandbox itself.
+    local path, not_ready = Upgrade.ready(program_again)
+    if path ~= nil then
+      local run: mut {string} = { path }
+      for i = 2, #again do
+        run[#run + 1] = again[i]
+      end
+      not_ready = Upgrade.restart(run)
+    end
+    r.complain("upgrade: " .. not_ready)
     -- The new cosmic does not start after all: the chat goes on here, held again, rather than end.
-    return Held.held(r, got, { table.unpack(again, 2) }) or code
+    local rerun = Held.held(r, got, { table.unpack(again, 2) })
+    if rerun == nil then
+      r.complain("upgrade: the chat cannot be held again here; start it again: " .. table.concat(again, " "))
+    end
+    return rerun or code
+  end
+  -- An early end: the handoff goes with it.
+  local function refused(): integer
+    local h = handoff
+    if h ~= nil then
+      Upgrade.clear(h)
+      local _, _ = Env.set(Upgrade.ENV, nil)
+    end
+    return REFUSED
   end
   local holding = session_policy(r, got, here, argv[2])
   local held_to = holding.policy
@@ -405,18 +427,18 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local program, missing = Proc.executable()
   if program == nil then
     r.complain("the session's sandbox: this program: " .. tostring(missing))
-    return REFUSED
+    return refused()
   end
   local dir, dir_why = Fs.mkdtemp("agent-held-")
   if dir == nil then
     r.complain("the session's sandbox: " .. tostring(dir_why))
-    return REFUSED
+    return refused()
   end
   local plumbing, plumb_why = plumbed(program, dir)
   local _, _ = Fs.remove_tree(dir)
   if plumbing == nil then
     r.complain("the session's sandbox: " .. plumb_why)
-    return REFUSED
+    return refused()
   end
   local command: {string} = { program, table.unpack(argv) }
   local options: Child.Options = { policy = held_to, cwd = here, timeout_ns = Child.FOREVER,
@@ -434,7 +456,7 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     unplumb(plumbing)
     if result == nil then
       r.complain("the session's sandbox: " .. trouble)
-      return REFUSED
+      return refused()
     end
     return ended(result.code or (128 + (result.signal or 0)))
   end
@@ -444,7 +466,7 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     if guard ~= nil then local _, _ = guard:close() end
     unplumb(plumbing)
     r.complain("the session's sandbox: " .. tostring(trouble))
-    return REFUSED
+    return refused()
   end
   while true do
     local state, wait_trouble = handle:try_wait()

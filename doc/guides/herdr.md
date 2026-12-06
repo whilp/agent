@@ -434,8 +434,8 @@ put in place, each chat moves onto it by itself between turns: it ends
 its agent, starts again on the new cosmic in the same terminal (the
 same process), and resumes its conversation. Claude Code goes on with
 `--resume`, and cosmic's own agent with `--session`. A turn under way,
-an ask, or a prompt waiting is finished first. `/upgrade` does it at
-once, or when the turn ends.
+an ask, or a prompt waiting is finished first. `/upgrade` does it as
+soon as the new cosmic is checked, or when the turn ends.
 
 Install a new cosmic by renaming it over the old file
 (`cp cosmic /opt/cosmic/cosmic.new && mv /opt/cosmic/cosmic.new
