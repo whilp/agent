@@ -67,6 +67,18 @@ local function test_a_child_names_its_parent_and_is_never_the_latest()
   assert(db:close())
 end
 
+--- What a session does now, the namer's line, is kept and replaced, one per session.
+local function test_what_a_session_does_is_kept_and_replaced()
+  local db = assert(Sessions.open(":memory:"))
+  local a = assert(Sessions.start(db, "/a", "m", 0))
+  local b = assert(Sessions.start(db, "/a", "m", 0))
+  assert(Sessions.doing(db, a) == nil)
+  assert(Sessions.keep_doing(db, a, "fixing the build"))
+  assert(Sessions.keep_doing(db, a, "fixed the build; tests pass"))
+  assert(Sessions.doing(db, a) == "fixed the build; tests pass" and Sessions.doing(db, b) == nil)
+  assert(db:close())
+end
+
 --- A session's name is trimmed, held to its most, and let go when blank.
 local function test_a_session_is_named_and_its_name_let_go()
   local db = assert(Sessions.open(":memory:"))

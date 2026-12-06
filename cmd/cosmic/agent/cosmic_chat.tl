@@ -187,6 +187,8 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       local named, _ = db:rows("SELECT name FROM sessions WHERE id = ?1", { { integer = id } })
       local named_row = if named ~= nil then named[1] else nil end
       if named_row ~= nil and not named_row:is_null(1) then chat_name = named_row:text(1) end
+      -- What it did last, as the namer summed it up: the lists' line, kept across a restart.
+      summary = Sessions.doing(db, id)
     end
     -- Messages kept with no time (older sessions) have none: 0.
     while #ats < #s.messages do ats[#ats + 1] = 0 end
@@ -346,6 +348,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
             ms = (Clock.monotonic_ns() - asked) / 1e6 })
           if line ~= nil and line ~= "" and state ~= "working" then
             summary = line
+            if db ~= nil and id ~= nil then local _, _ = Sessions.keep_doing(db, id, line) end
             show(true)
           end
         end

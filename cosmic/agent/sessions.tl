@@ -81,7 +81,8 @@
 ---                   diagnostics naming the id of the reply before
 ---                   (null for none)
 ---     kept          session, key, value (JSON): what a snippet kept with
----                   the former Host.store; nothing writes it now
+---                   the former Host.store; now only "doing", the namer's
+---                   line on what the session does ([`Sessions.keep_doing`])
 ---
 --- A database of an older version is made version 10 as it opens. There is no
 --- way back: an older cosmic refuses a newer one's database.
@@ -833,6 +834,26 @@ function Sessions.rename(db: Sqlite.Handle, id: integer, name?: string): boolean
   if not ok then return false, tostring(why) end
   if db:changes() == 0 then return false, "no session " .. tostring(id) end
   return true, ""
+end
+
+--- Keeps what session `id` does now, the namer's one line after its last turn, in `kept` (key "doing"; no new
+--- version of the database): true, or false and why.
+function Sessions.keep_doing(db: Sqlite.Handle, id: integer, line: string): boolean, string
+  local value, bad = Json.encode(line)
+  if value == nil then return false, tostring(bad) end
+  local ok, why = db:run("INSERT OR REPLACE INTO kept (session, key, value) VALUES (?1, 'doing', ?2)",
+    { { integer = id }, { text = value } })
+  if not ok then return false, tostring(why) end
+  return true, ""
+end
+
+--- What session `id` does now, as [`Sessions.keep_doing`] kept it; nil for none.
+function Sessions.doing(db: Sqlite.Handle, id: integer): string?
+  local rows, _ = db:rows("SELECT value FROM kept WHERE session = ?1 AND key = 'doing'", { { integer = id } })
+  local row = if rows ~= nil then rows[1] else nil end
+  if row == nil then return nil end
+  local value, _ = Json.decode(row:text(1))
+  return if value is string then value else nil end
 end
 
 --- What a summary reads of a session `s`, from its first column ([`summary_of`]).

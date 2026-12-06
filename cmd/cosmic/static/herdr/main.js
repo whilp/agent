@@ -1534,7 +1534,9 @@ export default class Cosmic extends View {
       const most = words ? these.length : this.paged[key] ?? LIST_PAGE;
       out.push(...these.slice(0, most));
       const left = these.length - most;
+      // Then the page's toggle (Will): "Show N more ▸", and once more than a page shows and none is left, "Show less ▾".
       if (left > 0) out.push({ key: `more:${key}`, more: key, name: `Show ${Math.min(left, LIST_PAGE)} more`, agents: [] });
+      else if (most > LIST_PAGE) out.push({ key: `more:${key}`, more: key, less: true, name: "Show less", agents: [] });
     };
     for (const g of GROUPS) group(`group:${g.status}`, g.name, ordered(rows.filter((r) => r.status === g.status && match(r))), true);
     group(`settled:${space?.id}`, "Settled", ordered(settled.filter(match)), false);
@@ -1640,7 +1642,7 @@ export default class Cosmic extends View {
     if (row.heading) return this.toggle(row, cx);
     // "Show N more": the group's next page; the pick stays on the row that took this one's place.
     if (row.more) {
-      this.paged[row.more] = (this.paged[row.more] ?? LIST_PAGE) + LIST_PAGE;
+      this.paged[row.more] = row.less ? LIST_PAGE : (this.paged[row.more] ?? LIST_PAGE) + LIST_PAGE;
       return cx.notify();
     }
     this.setLine("");
@@ -3148,9 +3150,10 @@ export default class Cosmic extends View {
         .child(foldMark(t, row.unfolded));
     }
     if (row.more) {
-      return div().id(key).mx(-PAD).px(PAD).py(4).pl(PAD + TIME_COL + DOT_COL).rounded(RADIUS).cursor_pointer()
-        .text_size(14).text_color(t.dim).hover((s) => s.text_color(t.foreground).bg(t.hover))
-        .when(picked, (el) => el.bg(t.selected)).on_click((_e, cx) => open(cx)).child(row.name);
+      return h_flex().id(key).mx(-PAD).px(PAD).py(4).pl(PAD + TIME_COL + DOT_COL).gap(6).items_center().rounded(RADIUS)
+        .cursor_pointer().text_size(14).text_color(t.dim).hover((s) => s.text_color(t.foreground).bg(t.hover))
+        .when(picked, (el) => el.bg(t.selected)).on_click((_e, cx) => open(cx))
+        .child(div().child(row.name)).child(foldMark(t, !!row.less));
     }
     // Working, the time is "now", in the working color; else how long ago, dim (blank, never run). Too narrow for the hover's full date.
     const when = row.done ? short(row.done) : row.status === "working" ? "now" : "";
