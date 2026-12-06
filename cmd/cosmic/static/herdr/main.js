@@ -47,8 +47,9 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
-// The share of the window left empty under the log's end, so new words come in above the box.
-const END_ROOM = 0.3;
+// The room left empty under the log's end: the bottom shade, and a line more, so the newest words come in clear of
+// the shade, just above the box (30% of the window was too much: Will).
+const END_ROOM = SHADE + 24;
 // Code: 14 px Plex Mono in a readonly editor sized to its lines, up to CODE_LINES (then it scrolls).
 const CODE_SIZE = 14;
 const CODE_LINE = 23; // the editor's line height at CODE_SIZE (measured)
@@ -642,8 +643,20 @@ export default class Cosmic extends View {
     const empty = this.emptyTab();
     go();
     if (empty && this.target() !== null) run("tab.close", { id: empty, confirmed: true });
-    // herdr focuses the chat's terminal; the keys come back to the line once it has, so typing goes on.
-    cx?.spawn(async (cx) => { await cx.sleep(400); this.line.focus(); cx.notify(); });
+    this.refocus(cx);
+  }
+
+  // herdr focuses the terminal of a chat it shows (agent.focus, tab.new, space.select); the keys come back to the
+  // line once it has, and again a moment later where herdr was slow, so typing goes on in the line (Will).
+  refocus(cx) {
+    cx?.spawn(async (cx) => {
+      await cx.sleep(400);
+      this.line.focus();
+      cx.notify();
+      await cx.sleep(600);
+      this.line.focus();
+      cx.notify();
+    });
   }
 
   start(task, cx, argv, closing) {
@@ -660,8 +673,7 @@ export default class Cosmic extends View {
     if (closing) cx.spawn(async (cx) => { await cx.sleep(600); run("tab.close", { id: closing, confirmed: true }); });
     this.note = "";
     this.toEnd();
-    // herdr focuses the new tab's terminal; the keys come back to the line once it has, so typing goes on.
-    cx.spawn(async (cx) => { await cx.sleep(400); this.line.focus(); cx.notify(); });
+    this.refocus(cx);
     cx.notify();
   }
 
@@ -738,7 +750,13 @@ export default class Cosmic extends View {
     const v = this.views[this.target()];
     const model = v && (v.agent ?? "cosmic") === "cosmic" && v.model
       ? ["--kind", "cosmic", "--model", v.model, ...(v.effort ? ["--effort", v.effort] : [])] : [];
-    if (fn?.act === "new" && !fn.argv && this.emptyTab()) {
+    if (fn?.call === "/rename" && this.mode !== "chat") {
+      // In a list, /rename names a space (Will): the one picked in /spaces, else the space whose agents show.
+      const row = this.mode === "spaces" ? this.listRows()[this.at] : null;
+      const id = row?.open?.space ?? spaces().find((sp) => sp.active)?.id;
+      if (!rest) this.note = "name it: /rename and the name";
+      else if (id) run("space.rename", { id, name: rest });
+    } else if (fn?.act === "new" && !fn.argv && this.emptyTab()) {
       // The chat on screen is empty: it takes the prompt, so empty chats do not pile up.
       if (rest) cx.spawn(async (cx) => this.send(rest, cx));
       this.toEnd();
@@ -1020,8 +1038,9 @@ export default class Cosmic extends View {
     if (row.open.space) {
       run("space.select", { id: row.open.space });
       this.show("agents", cx);
+      this.refocus(cx);
     } else if (row.open.agent) {
-      run("agent.focus", { terminal: row.open.agent });
+      this.leave(() => run("agent.focus", { terminal: row.open.agent }), cx);
       this.show("chat", cx);
     } else if (row.open.terminal) {
       run("terminal.peek", { terminal: row.open.terminal });
@@ -1132,11 +1151,13 @@ export default class Cosmic extends View {
           this.show("chat", cx);
         } else this.show("agents", cx);
         this.goKept = null;
-        cx.spawn(async (cx) => { await cx.sleep(400); this.line.focus(); cx.notify(); });
+        this.refocus(cx);
       } else this.note = rest ? `no space ${rest}` : "pick one: /space and a name";
     } else if (fn.act === "run") {
       const chosen = this.picks("run").find((r) => r.call === `/run ${rest}` || r.call === `/run ${slug(rest)}`);
-      if (chosen) run(focused()?.space ? "tab.new" : "space.new", { argv: chosen.value });
+      // A new tab runs it, as /new does: the chat shows it, and the keys come back to the line (Will: it seemed to
+      // do nothing, the new tab starting behind the chat or list on screen).
+      if (chosen) { this.mode = "chat"; this.start("", cx, chosen.value); }
       else this.note = rest ? `no agent ${rest}` : "pick one: /run and a name";
     } else if (fn.act === "rename") {
       if (!rest) this.note = "name it: /rename and the name";
@@ -1357,7 +1378,7 @@ export default class Cosmic extends View {
         if (over && this.hovered !== n) { this.hovered = n; cx.notify(); }
       }));
     // Room under the end (Will): following, the newest words, sent or received, sit well above the box, not at its edge.
-    children.push(div().flex_none().h(Math.round(Math.max(0, this.size.h) * END_ROOM)));
+    children.push(div().flex_none().h(END_ROOM));
     children.push(div().h(0));
     if (this.end) {
       // Again a moment later, twice: a markdown row, or the line's box under an ask, can take its height frames later.
@@ -1401,16 +1422,18 @@ export default class Cosmic extends View {
     const shown = this.hovered === block || this.copied === key;
     // Close under the reply, so its line does not stack the log's gaps into a hole.
     return h_flex().h(16).mt(-10).gap(6).text_size(12).text_color(t.dim)
-      .when(shown, (el) => el.children(slashed([...(e.at ? [this.time(t, e.at, key)] : []),
-        this.copy(t, key, () => this.copied_text(e), "Copy reply")])));
+      // The time last (Will): hovered, it widens to the whole date, so nothing after it moves.
+      .when(shown, (el) => el.children(slashed([this.copy(t, key, () => this.copied_text(e), "Copy reply"),
+        ...(e.at ? [this.time(t, e.at, key)] : [])])));
   }
 
   // A prompt's line, its time and Copy: always its height, drawn only while the prompt is hovered.
   stamp(t, e, block, key) {
     const shown = this.hovered === block || this.copied === key;
     const items = [];
-    if (shown && e.at) items.push(this.time(t, e.at, key));
+    // The time last: hovered, it widens to the whole date, so nothing after it moves.
     if (shown) items.push(this.copy(t, key, () => this.copied_text(e)));
+    if (shown && e.at) items.push(this.time(t, e.at, key));
     return h_flex().h(16).mb(-10).gap(6).text_size(12).text_color(t.dim).children(slashed(items));
   }
 
@@ -1514,7 +1537,10 @@ export default class Cosmic extends View {
         cx.notify();
         cx.spawn(async (cx) => { await cx.sleep(1500); if (this.copied === key) { this.copied = null; cx.notify(); } });
       })
-      .child(copied ? "Copied" : label);
+      // As wide as its longer word, so "Copied" moves nothing after it (the time, last on the line).
+      .relative()
+      .child(div().opacity(0).child(label.length >= "Copied".length ? label : "Copied"))
+      .child(div().absolute().left(0).top(0).child(copied ? "Copied" : label));
   }
 
   // Runs side by side: one line ("Ran 3 actions"), shut; a click lists them, and each run opens the same way.
@@ -1903,7 +1929,7 @@ export default class Cosmic extends View {
     return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(this.side()).pt(SHADE).pb(SHADE)
       .child(this.measure()
         .child(h_flex().pb(12).gap(6).text_size(12).text_color(t.dim).children(slashed([div().child(heading),
-          div().child(rows.length === 0 ? "none" : "type to filter / Enter opens / Esc goes back")])))
+          div().child(rows.length === 0 ? "none" : "type to filter / Enter opens / /rename names the space / Esc goes back")])))
         .children(rows.map((row, i) => this.listRow(t, row, i === this.at))));
   }
 

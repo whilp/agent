@@ -90,7 +90,7 @@ HerdrView.FUNCTIONS = {
   { call = "/spaces", act = "spaces", about = "List the spaces" },
   { call = "/space", act = "space", about = "Show another space, by its name: /space docs", word = "must" },
   { call = "/run", act = "run", about = "Start another agent in a new tab: /run codex", word = "must" },
-  { call = "/rename", act = "rename", about = "Name this tab: /rename fix login", word = "must" },
+  { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must" },
   { call = "/close", act = "close", about = "Close this tab and end its terminals" },
   { call = "/stop", act = "stop", about = "Stop the turn (Esc does too)" },
   { call = "/exit", act = "send", about = "End this chat" },
