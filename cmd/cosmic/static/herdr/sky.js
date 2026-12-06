@@ -19,7 +19,7 @@ export const TWINKLE = Array.from({ length: GROUPS }, (_, g) => ({
   from: [0.35, 0.7, 0.5, 0.8, 0.42, 0.62, 0.3, 0.75, 0.55][g], period: Math.round(5200 + 1370 * g + 400 * Math.sin(g * 2.3)),
 }));
 const CLUSTERS = 9; // knots of stars in each sky
-const CLUSTERED = 0.45; // the share of stars that lie in a knot
+const CLUSTERED = 0.32; // the share of stars that lie in a knot
 // Waves of light that pass across the sky: a soft band (BANDS nested strips, each `width` px) sweeps along `axis`
 // and back every `period` ms, lighting the stars under it; its strength swells between `from` and `to` every
 // `swell` ms, so no two passes look alike.
@@ -50,7 +50,7 @@ function stars(seed) {
   const gauss = () => (r() + r() + r() - 1.5) / 1.5;
   const knots = Array.from({ length: CLUSTERS }, () => ({
     side: Math.floor(r() * 4), along: 0.05 + 0.9 * r(), depth: Math.pow(r(), 1.6) * 0.9,
-    spread: 0.025 + 0.04 * r(), group: Math.floor(r() * GROUPS),
+    spread: 0.035 + 0.05 * r(), group: Math.floor(r() * GROUPS),
   }));
   const made = Array.from({ length: STARS }, () => {
     const size = r() < 0.88 ? 0.5 + r() * 0.5 : 1 + r() * 0.9, light = 0.35 + 0.65 * r();
@@ -187,7 +187,7 @@ export function spelled() {
 // The stars of the full sky the word comes out of: `n` of them over the whole window, each [x, y, size], from `seed`.
 export function scattered(n, w, h, seed = 7) {
   const r = seeded(seed * 7 + 3);
-  const knots = Array.from({ length: CLUSTERS }, () => [r() * w, r() * h, 12 + r() * 40]);
+  const knots = Array.from({ length: CLUSTERS }, () => [r() * w, r() * h, 18 + r() * 50]);
   const size = () => r() < 0.85 ? 1 + r() : 2 + r();
   return Array.from({ length: n }, () => {
     if (r() >= CLUSTERED) return [r() * w, r() * h, size()];
