@@ -416,9 +416,10 @@ local function test_install_writes_its_own_files_and_leaves_the_persons()
     assert(path ~= "programs.json")
   end
   -- keys.json gets the cosmic layout's section where it is there and lacks one; an absent file stays absent.
-  assert(disk["/h/keys.json"] == nil)
+  assert(disk["/h/keys.json"] == nil and third.keys_absent)
   disk["/h/keys.json"] = "{\"global\":{\"alt-1\":\"space.select:1\"}}"
   local fourth = Herdr.install("/h", files, entry, read, write)
+  assert(not fourth.keys_absent)
   local keys = Json.object_of((Json.decode(disk["/h/keys.json"]!))) or {}
   local section = Json.object_of(keys[Herdr.KEYS_SECTION]) or {}
   assert(keys["global"] ~= nil and section["ctrl-shift-p"] == "cosmic.palette", disk["/h/keys.json"])

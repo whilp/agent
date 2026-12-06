@@ -207,6 +207,10 @@ local function herdr_install(r: Run, quiet: boolean): integer
     for _, path in ipairs(done.left) do
       r.io.out("left " .. home .. "/" .. path .. " (changed since cosmic wrote it)")
     end
+    if done.keys_absent then
+      r.io.out("skipped " .. home .. "/keys.json (herdr has not written it yet): start herdr, then run " ..
+          "`cosmic agent herdr` again for the cosmic layout's keys")
+    end
     if #done.written == 0 and #done.left == 0 then r.io.out("cosmic's herdr kit is in " .. home) end
   end
   return Base.OK

@@ -58,10 +58,12 @@ local record Herdr
     time?: function(): integer
   end
 
-  --- What [`Herdr.install`] did: the files it wrote, and those it left as the person's own.
+  --- What [`Herdr.install`] did: the files it wrote, those it left as the person's own, and whether keys.json
+  --- was not there, so the cosmic layout's keys wait for herdr to write it.
   record Installed
     written: mut {string}
     left: mut {string}
+    mut keys_absent: boolean
   end
 
   --- One file [`Herdr.install`] keeps in herdr-app's home: its path there and what it holds.
@@ -451,7 +453,7 @@ end
 function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {string: Json.Value}},
                        read: function(path: string): string?, write: function(path: string, data: string): boolean,
                        newer_only?: boolean): Herdr.Installed
-  local done: Herdr.Installed = { written = {}, left = {} }
+  local done: Herdr.Installed = { written = {}, left = {}, keys_absent = false }
   local stamp_path = home .. "/mods/cosmic/.installed"
   local stamp = Json.object_of((Json.decode(read(stamp_path) or "{}"))) or {}
   local had = stamp["@version"]
@@ -514,6 +516,7 @@ function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {str
   -- commands stays the person's.
   local keys_path = home .. "/keys.json"
   local keys_text = read(keys_path)
+  done.keys_absent = keys_text == nil
   local keys = if keys_text ~= nil then Json.object_of((Json.decode(keys_text))) else nil end
   if keys ~= nil then
     local section: mut {string: Json.Value} = {}
