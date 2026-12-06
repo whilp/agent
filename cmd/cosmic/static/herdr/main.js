@@ -255,7 +255,10 @@ export default class Cosmic extends View {
         // Tab completes the row picked (the input's own Tab indents).
         { keystroke: "tab", action: "cosmic-line.complete", context: LINE_CONTEXT },
         { keystroke: "cmd-[", action: "cosmic-line.back", context: LINE_CONTEXT },
-        { keystroke: "cmd-]", action: "cosmic-line.forward", context: LINE_CONTEXT }]);
+        { keystroke: "cmd-]", action: "cosmic-line.forward", context: LINE_CONTEXT },
+        // Up and Down move through the rows "/" lists, else from line to line in the box (the box keeps them).
+        { keystroke: "up", action: "cosmic-line.up", context: LINE_CONTEXT },
+        { keystroke: "down", action: "cosmic-line.down", context: LINE_CONTEXT }]);
     } catch (e) {
       console.log(`cosmic: the line's keys: ${e}`);
     }
@@ -1054,8 +1057,35 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
+  // Up or Down in the box: through the rows "/" lists or the list shown, else to the line above or below, at the
+  // same column where it is long enough.
+  upDown(key, cx) {
+    const rows = this.rows(this.views[this.target()] ?? null);
+    const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
+    if (rows.length > 0 || list) { this.step(key, rows, list); cx.notify(); return; }
+    const text = this.line.value();
+    const at = Math.min(this.line.selected_range().end, text.length);
+    const start = text.lastIndexOf("\n", at - 1) + 1;
+    const col = at - start;
+    let to = at;
+    if (key === "up" && start > 0) {
+      const prev = text.lastIndexOf("\n", start - 2) + 1;
+      to = Math.min(prev + col, start - 1);
+    } else if (key === "down") {
+      const nl = text.indexOf("\n", at);
+      if (nl >= 0) {
+        const next = text.indexOf("\n", nl + 1);
+        to = Math.min(nl + 1 + col, next < 0 ? text.length : next);
+      }
+    }
+    this.line.set_selected_range({ start: to, end: to });
+    cx.notify();
+  }
+
   setLine(text) {
     this.line.set_value(text);
+    // The box leaves its cursor where it was; what is set is typed on from its end.
+    this.line.set_selected_range({ start: text.length, end: text.length });
     this.typed = text;
     this.pick = 0;
     this.at = 0;
@@ -1918,13 +1948,7 @@ export default class Cosmic extends View {
       .when(!!v && this.mode === "chat" && (v.state !== "idle" || !!v.ask), (el) => el.child(div().flex_none()
         .text_color(v.ask ? t.blocked : state).child(v.ask ? "waiting for you" : v.state === "error" ? "failed" : v.state)))
       .when(chats.length > 1 && this.mode === "chat", (el) => el.child(div().flex_none().child(`${at + 1} of ${chats.length}`)))
-      // Hovering the ring says what it does, and how much of the context the chat uses: in place, not in a tooltip.
-      // One row at the far end, never wrapping (a plain div stacked its words into a column: Will); while the ring
-      // is hovered it takes the place of a note.
-      .when(!!this.overSend, (el) => el.child(h_flex().ml_auto().flex_none().gap(6).whitespace_nowrap().children(slashed([
-        div().child(this.plusing(v) ? "attach files" : "send"),
-        ...(v?.context?.label ? [div().child(v.context.label)] : [])]))))
-      .when(!!this.note && !this.overSend, (el) => el.child(div().ml_auto().min_w(0)
+      .when(!!this.note, (el) => el.child(div().ml_auto().min_w(0)
         .text_color(this.note === this.okNote ? t.muted : t.blocked).truncate().child(this.note)));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
     return v_flex().items_center().px(this.side()).pb(14)
@@ -1946,12 +1970,15 @@ export default class Cosmic extends View {
             .child(this.lineEdits.reduce((el, name) => el.on_action(`cosmic-line.${name}`, (_e, cx) => this.edit(name, cx)),
               div().relative().flex_1().text_size(16).key_context(LINE_BOX)
                 .on_action("cosmic-line.complete", (_e, cx) => this.complete(cx))
+                .on_action("cosmic-line.up", (_e, cx) => this.upDown("up", cx))
+                .on_action("cosmic-line.down", (_e, cx) => this.upDown("down", cx))
                 .on_action("cosmic-line.back", (_e, cx) => this.travel(-1, cx))
                 .on_action("cosmic-line.forward", (_e, cx) => this.travel(1, cx)))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               // Under the line, so a click on it is the line's.
               .when(!this.typed, (el) => el.child(div().absolute().top(0).left(0).size_full().flex().items_center()
-                .text_color(t.muted).truncate().child(this.hint(v))))
+                // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
+                .text_color(t.muted).truncate().child(this.overSend && this.plusing(v) ? "Attach files" : this.hint(v))))
               .child(Textarea.new(this.line)))
             .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusing(v)))))

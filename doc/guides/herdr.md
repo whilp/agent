@@ -232,8 +232,8 @@ the prompt instead.
   wrap. Enter sends; shift-Enter starts a new line. Line breaks show in
   the chat as written.
 - The ring around the send mark fills as the chat uses its context, up
-  to `CONTEXT_TARGET`. Hover over it, and the line under the box says
-  what it does and how much context the chat uses. Stars come in from the edges as it fills, and a
+  to `CONTEXT_TARGET`. While the line is empty the ring holds a +
+  (attach files; hovered, the box says so). Stars come in from the edges as it fills, and a
   shooting star passes at each tenth of the target. A chat's stars are
   its own.
 - Below the line: the model and effort, how the chat stands (working,
