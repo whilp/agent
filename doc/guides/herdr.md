@@ -107,6 +107,25 @@ The line takes prompts, cosmic's functions and herdr's commands:
   its own.
 - Below the line: the model and effort, then cosmic / folder / chat.
 
+## Claude Code in the mod
+
+`cosmic agent claude` runs Claude Code in a herdr terminal, and the mod
+draws it as it draws a cosmic chat. herdr's own Claude Code entry in the
++ menu starts it this way once the kit is installed, and `/claude` in the
+line starts one too. It needs `claude` on PATH, signed in as usual.
+
+Cosmic starts `claude -p` in stream-json mode as its child. Your prompts
+go to it as messages, and its replies, runs and streamed words come back
+to the view. Each permission Claude Code asks for shows as an OK? box
+above the line: Allow, Always (keeps the rule Claude Code suggests) or
+Deny. Typing `/allow`, `/always` or `/deny` with the number does the
+same, and `/answer 2 1` picks option 1 of question 2. Esc stops the turn.
+
+The chat asks herdr to start `cosmic agent claude --resume <id>` again
+after a reboot, and a resumed chat reads its earlier messages from Claude
+Code's own transcript. `claude --resume <id>` in a plain terminal opens
+the same session in Claude Code's own screen.
+
 ## change the look
 
 The layout's `theme` names a file in `themes/`. Pick another theme in
