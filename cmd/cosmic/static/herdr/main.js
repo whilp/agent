@@ -671,7 +671,9 @@ export default class Cosmic extends View {
       (e.runs ?? []).forEach((r) => {
         const key = `${terminal}:${r.id}`;
         if (!this.open[key]) return;
-        keep(`${key}:code`, r.code?.lang ?? "lua", r.code?.text ?? "");
+        // A run with parts (a command laid out, its heredocs) shows each in its own box; else its code.
+        if (r.parts?.length) r.parts.forEach((p, j) => keep(`${key}:part${j}`, p.lang, p.text));
+        else keep(`${key}:code`, r.code?.lang ?? "lua", r.code?.text ?? "");
       });
     }
     for (const [key, kept] of this.editors) {
@@ -2804,7 +2806,7 @@ export default class Cosmic extends View {
 
   // A code view on the surface color, as tall as its lines (up to CODE_LINES).
   // Copy floats at its top right while the pointer is over it, so nothing moves.
-  code(t, key, state, text) {
+  code(t, key, state, text, label = null) {
     // Long lines wrap (Will: nothing cut at the box's edge), so the box is as tall as the lines the editor shows.
     const cols = Math.max(20, Math.floor(this.codeWidth() / CODE_ADVANCE) - 1);
     const total = text.split("\n").reduce((n, line) => n + wrapped(line, cols), 0);
@@ -2824,6 +2826,7 @@ export default class Cosmic extends View {
       // the pointer, and draws its own scrollbars. It is made twice as tall as its lines, under a box as tall as
       // them: with room to spare it has nothing to scroll, and the log takes the wheel. A cover over the code
       // keeps the pointer's clicks for selecting; a click lifts it until the pointer leaves.
+      .when(!!label, (el) => el.child(h_flex().h(16).pl(EDITOR_INSET).text_size(12).text_color(t.dim).truncate().child(label)))
       .child(div().relative().h(lines * CODE_LINE + 4).overflow_hidden()
         .child(div().h(2 * total * CODE_LINE + 8 * CODE_LINE).child(Editor.new(state)))
         .when(!selecting, (el) => el.child(div().id(`cover${key}`).absolute().top(0).left(0).size_full().cursor_text()
@@ -2889,18 +2892,29 @@ export default class Cosmic extends View {
   run(t, r, terminal, row) {
     const key = `${terminal}:${r.id}`;
     const open = this.open[key] === true;
-    // What it did, as cosmic words it (prose: Plex Sans, not mono); then, only where it did not simply run, how it
-    // went (why it failed).
-    const status = r.status && r.status !== "ran" ? (r.status === "failed" && r.reason ? `failed: ${r.reason}` : r.status) : "";
-    const cells = [div().truncate().min_w(0).child(r.summary ?? "")];
-    if (status) cells.push(div().truncate().min_w(0).child(status));
+    // What it did, in words (Sans: the model's prose), then the command it ran in mono, cut to fit (Will: "words,
+    // then the command"); then how it ended, as cosmic words it ("exit 1: …", "in background"), else, only where it
+    // did not simply run, how it went. How the person answered its ask is on the group's line, not each run's.
+    const status = r.ending ?? (r.status && r.status !== "ran" ? (r.status === "failed" && r.reason ? `failed: ${r.reason}` : r.status) : "");
+    const what = h_flex().min_w(0).gap(8).child(div().flex_none().max_w(MEASURE * 0.6).truncate().child(r.summary ?? ""))
+      .when(!!r.command, (el) => el.child(div().font_family(MONO).truncate().min_w(0).child(r.command)));
+    const cells = [what];
+    // A failed run's ending is one step brighter than the line: no dot, no colour (Will).
+    if (status) cells.push(div().truncate().min_w(0).when(r.status === "failed", (el) => el.text_color(t.muted)).child(status));
     if (r.note) cells.push(div().flex_none().child(r.note));
-    if (r.asked) cells.push(div().flex_none().child(r.asked));
     const line = this.fold(t, terminal, key, open, cells, r, row);
-    const code = this.editors.get(`${key}:code`)?.state;
-    if (!open || !code) return line;
-    return v_flex().gap(6).child(line).child(this.code(t, `${key}:code`, code, r.code?.text ?? ""))
-      .when(!!r.output, (el) => el.child(this.output(t, `${key}:out`, r.output)));
+    if (!open) return line;
+    const boxes = r.parts?.length
+      ? r.parts.map((p, j) => {
+        const state = this.editors.get(`${key}:part${j}`)?.state;
+        // The one box of a plain command needs no label; "in DIR" and the heredocs' names say something.
+        const label = r.parts.length > 1 || p.label !== "command" ? p.label : null;
+        return state ? this.code(t, `${key}:part${j}`, state, p.text, label) : null;
+      }).filter((b) => b)
+      : [this.editors.get(`${key}:code`)?.state].filter((s) => s).map((s) => this.code(t, `${key}:code`, s, r.code?.text ?? ""));
+    if (!boxes.length) return line;
+    return v_flex().gap(6).child(line).children(boxes)
+      .when(!!r.output, (el) => el.child(this.output(t, `${key}:out`, r.output, "output", r.output_from === "end")));
   }
 
   // A turn that failed: cosmic's one sentence, and where it has more (an API's answer), a "Details" line that opens it.
@@ -2922,10 +2936,11 @@ export default class Cosmic extends View {
 
   // What a run gave: plain mono that wraps, under a quiet "output" with Copy on hover (why it failed is on its line); past CODE_LINES
   // lines, a line under it shows the rest, as under code.
-  output(t, key, text, label = "output") {
+  output(t, key, text, label = "output", fromEnd = false) {
     const lines = text.split("\n");
     const all = this.open[`${key}:all`] === true;
-    const shown = all ? lines : lines.slice(0, CODE_LINES);
+    // A failed run's output shows its end, where the error is; "Show all" then sits above it.
+    const shown = all ? lines : fromEnd ? lines.slice(-CODE_LINES) : lines.slice(0, CODE_LINES);
     const box = v_flex().id(`out${key}`).mx(-PAD).px(PAD).py(8).gap(4).rounded(RADIUS).bg(t.surface)
       .on_hover((over, cx) => {
         if (over && this.overCode !== key) { this.overCode = key; cx.notify(); }
@@ -2933,12 +2948,13 @@ export default class Cosmic extends View {
       })
       .child(h_flex().h(16).text_size(12).text_color(t.dim).child(label)
         .when(this.overCode === key || this.copied === key, (el) => el.child(div().ml_auto().child(this.copy(t, key, () => text)))))
-      .child(div().font_family(MONO).text_size(CODE_SIZE).line_height(`${CODE_LINE}px`).text_color(t.muted).child(shown.join("\n")));
+      .child(div().font_family(MONO).text_size(CODE_SIZE).line_height(`${CODE_LINE}px`).text_color(t.muted)
+        .child(shown.join("\n")));
     if (lines.length <= CODE_LINES) return box;
-    return v_flex().gap(6).child(box)
-      .child(h_flex().id(`all${key}`).text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.muted))
-        .on_click((_e, cx) => { this.open[`${key}:all`] = !all; cx.notify(); })
-        .child(all ? "Show fewer lines" : `Show all ${lines.length} lines`));
+    const more = h_flex().id(`all${key}`).text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.muted))
+      .on_click((_e, cx) => { this.open[`${key}:all`] = !all; cx.notify(); })
+      .child(all ? "Show fewer lines" : `Show all ${lines.length} lines`);
+    return fromEnd ? v_flex().gap(6).child(more).child(box) : v_flex().gap(6).child(box).child(more);
   }
 
   // A line that opens and shuts what is under it: `cells` and how long `e` took, then ▸/▾; when it began and Copy
