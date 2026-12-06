@@ -120,3 +120,32 @@ export function streak(m) {
   const head = m.dir > 0 ? [TAIL, TAIL] : [0, TAIL];
   return PathBuilder.stroke(1).move_to(head[0] - m.dir * dx, head[1] - dy).line_to(head[0], head[1]).build();
 }
+
+// "cosmic" in stars, for an empty chat: each lit cell of a small dot font, as [col, row]; `cols` wide, 5 rows tall.
+const LETTERS = {
+  c: [" ###", "#   ", "#   ", "#   ", " ###"],
+  o: [" ## ", "#  #", "#  #", "#  #", " ## "],
+  s: [" ###", "#   ", " ## ", "   #", "### "],
+  m: ["## # ", "# # #", "# # #", "# # #", "# # #"],
+  i: ["#", " ", "#", "#", "#"],
+};
+export function spelled(text = "cosmic") {
+  const dots = [];
+  let at = 0;
+  for (const ch of text) {
+    const rows = LETTERS[ch];
+    if (!rows) continue;
+    rows.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") dots.push([at + x, y]); }));
+    at += rows[0].length + 2;
+  }
+  return { dots, cols: at - 2 };
+}
+
+// Where star `i` of the word goes when the chat begins: out in the sky beside the column, left or right.
+export function drift(i, w, h, column, seed = 7) {
+  const r = seeded(seed * 131 + i * 7919);
+  const [left, right] = column ?? [w / 2, w / 2];
+  const leftSide = r() < 0.5;
+  const band = leftSide ? [8, Math.max(8, left - FADE)] : [Math.min(w - 8, right + FADE), w - 8];
+  return [band[0] + r() * (band[1] - band[0]), 8 + r() * (h - 16)];
+}

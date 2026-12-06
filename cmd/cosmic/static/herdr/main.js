@@ -18,7 +18,7 @@ import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { shared, window as shown_window, agents, spaces, panes, focused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles } from "herdr";
-import { sky, seedOf, TWINKLE, meteor, streak, TAIL } from "./sky.js";
+import { sky, seedOf, TWINKLE, meteor, streak, TAIL, spelled, drift } from "./sky.js";
 
 const MONO = "IBM Plex Mono";
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
@@ -87,6 +87,9 @@ const asked_words = (summary) => {
   return m ? [[m[1], false], [m[2], true]].filter(([w]) => w) : [[summary, false]];
 };
 const SKY_FLOOR = 0.05;
+const WORD_PITCH = 7; // px between the stars that spell cosmic in an empty chat
+const WORD_DRIFT = 2400; // ms the word's stars take to drift out when the chat begins
+const FOOT_RESERVE = 110; // px the line and what is under it take at the window's foot
 // A chat that has nothing to show yet: no entries, no turn running, nothing failed or waiting.
 const fresh = (v) => (v.entries ?? []).length === 0 && v.state === "idle" && !v.error && !v.ask && !v.note;
 // The first MOST_ROWS of `rows`, the rest counted in `more`.
@@ -1020,9 +1023,10 @@ export default class Cosmic extends View {
         .map(([path, color, group]) => div().absolute().top(0).left(0).size_full()
           .loop("opacity", { ...TWINKLE[group], to: 1 }).child(layer(path, color))))
       .when(!!this.meteor, (el) => el.child(this.shooting(t)))
+      .children(this.word(t, view, terminal))
       .child(v_flex().absolute().top(0).left(0).size_full()
         .child(v_flex().relative().flex_1().min_h(0)
-          .child(this.mode !== "chat" ? this.list(t, cx) : view && !fresh(view) ? this.log(t, view, terminal, cx) : this.empty(t, view))
+          .child(this.mode !== "chat" ? this.list(t, cx) : view && !fresh(view) ? this.log(t, view, terminal, cx) : this.empty(t, view, cx))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar.
           .child(this.edge(t, "top"))
           .child(this.edge(t, "bottom"))
@@ -1278,7 +1282,10 @@ export default class Cosmic extends View {
   failed(t, v, terminal) {
     const key = `${terminal}:error`;
     const open = this.open[key] === true;
-    const said = div().text_size(16).line_height(LEADING).text_color(t.blocked).child(v.error);
+    // Quiet, as Will asked: 14 px muted words, a small dot in the warning color hung in the margin, as a toast's is.
+    const said = div().relative().text_size(14).line_height(LEADING).text_color(t.muted)
+      .child(div().absolute().left(-MARK + 2).top(7).size(6).rounded(3).bg(t.blocked))
+      .child(v.error);
     if (!v.error_detail) return said;
     const line = h_flex().id(`fold${key}`).relative().text_size(12).text_color(t.dim).cursor_pointer()
       .hover((s) => s.text_color(t.muted))
@@ -1422,6 +1429,8 @@ export default class Cosmic extends View {
     if (this.mode === "spaces") return "Filter spaces, or / for functions";
     if (this.confirm) return `Enter: ${this.confirm.yes.toLowerCase()} / Esc: keep it`;
     if (v?.ask) return v.ask.typing ?? "Or type what to do instead";
+    // An empty window says how to begin, where you type (Will: not in the middle).
+    if (!v) return "Type a prompt to start a chat, or / for functions";
     return `Message ${v?.agent ?? "cosmic"}, or / for functions`;
   }
 
@@ -1555,6 +1564,9 @@ export default class Cosmic extends View {
   // The rows above the line, the one Enter and Tab take marked.
   picker(t, rows) {
     if (rows.length === 0) return div();
+    // One column for the calls, as wide as the longest shown, so what they do lines up (mono: 0.6 em a letter).
+    const longest = Math.max(...rows.map((r) => String(r.label ?? r.call).length));
+    const callWidth = Math.max(88, Math.ceil(longest * 0.6 * 14) + 4);
     return v_flex().gap(2).children(rows.flatMap((row, i) => [
       // herdr's own commands follow cosmic's under a rule that names them.
       ...(row.divider ? [h_flex().gap(8).items_center().pt(4).text_size(12).text_color(t.dim)
@@ -1563,7 +1575,7 @@ export default class Cosmic extends View {
       .items_center().text_size(14).when(i === this.pick, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.take(row, cx))
       // A pick shows its name alone: the line above says what it picks for.
-      .child(div().min_w(88).font_family(MONO).child(row.label ?? row.call))
+      .child(div().flex_none().w(callWidth).font_family(MONO).child(row.label ?? row.call))
       .child(div().flex_1().text_color(t.muted).truncate().child(row.about ?? ""))
       .when(!!row.status, (el) => el.child(div().text_size(12).text_color(t[row.status] ?? t.dim).child(row.status)))]))
       .when(rows.more > 0, (el) => el.child(div().pt(2).text_size(12).text_color(t.dim)
@@ -1615,10 +1627,38 @@ export default class Cosmic extends View {
   }
 
   // No chat here, or a new one that has nothing yet: what the line below does, in the middle of the sky.
-  empty(t, view) {
-    const who = view?.agent ?? "cosmic";
-    return v_flex().flex_1().items_center().justify_center().gap(6)
-      .child(div().text_size(16).text_color(t.muted).child(view ? `A new chat with ${who}.` : "No cosmic chat yet."))
-      .child(this.small(t, view ? "Type a prompt to start, or / for functions." : "Type a prompt to start one, or /new."));
+  // No chat here, or a new one with nothing yet: the log is empty sky ([`word`] spells cosmic in it); the line says
+  // how to begin ([`hint`]).
+  empty(_t, _view, _cx) {
+    return div().flex_1();
+  }
+
+  // An empty chat's sky spells "cosmic" in stars, a little above the middle. When the chat begins, each star drifts
+  // out to a place in the sky beside the column and fades, natively (transition), and the word is gone.
+  word(t, view, terminal) {
+    const empty = this.mode === "chat" && (!view || fresh(view));
+    const key = terminal ?? "none";
+    if (empty) this.spell = { key, leaving: 0 };
+    else if (this.spell?.key === key && !this.spell.leaving) {
+      this.spell.leaving = Date.now();
+      this.later?.(WORD_DRIFT + 100);
+    } else if (this.spell && (this.spell.key !== key || Date.now() - this.spell.leaving > WORD_DRIFT)) {
+      this.spell = null;
+    }
+    if (!this.spell || this.size.w <= 0) return [];
+    const { dots, cols } = spelled();
+    const pitch = WORD_PITCH;
+    const x0 = (this.size.w - (cols - 1) * pitch) / 2;
+    const y0 = (this.size.h - FOOT_RESERVE) * 0.42 - 2 * pitch;
+    const seed = seedOf(view?.session ?? terminal ?? "cosmic");
+    const leaving = !!this.spell.leaving;
+    return dots.map(([c, r], i) => {
+      const [x, y] = leaving ? drift(i, this.size.w, this.size.h, this.column(), seed) : [x0 + c * pitch, y0 + r * pitch];
+      return div().id(`word${key}-${i}`).absolute().left(x - 1.5).top(y - 1.5).size(3).opacity(leaving ? 0 : 0.85)
+        .transition("left", { duration: WORD_DRIFT, easing: "ease-out" })
+        .transition("top", { duration: WORD_DRIFT, easing: "ease-out" })
+        .transition("opacity", { duration: WORD_DRIFT - 400, delay: 400, easing: "ease-in" })
+        .child(div().size_full().rounded(1.5).bg(t.foreground).loop("opacity", { ...TWINKLE[i % TWINKLE.length], to: 1 }));
+    });
   }
 }
