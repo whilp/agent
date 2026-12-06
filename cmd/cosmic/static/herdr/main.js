@@ -3111,7 +3111,9 @@ export default class Cosmic extends View {
         .rounded(RADIUS).cursor_pointer().hover((s) => s.text_color(t.foreground)).when(picked, (e) => e.bg(t.selected))
         .on_click((_e, cx) => this.toggle(row, cx))
         .children(slashed([div().font_weight(600).child(row.name), div().child(String(row.count))]))
-        .child(div().text_color(t.dim).child(row.unfolded ? "▾" : "▸"));
+        // The glyph sits low in its line: a box of its own, centred on the words, lifts it to their middle.
+        .child(div().h(12).flex().items_center().text_size(10).line_height(12).text_color(t.dim).relative().top(1)
+          .child(row.unfolded ? "▾" : "▸"));
     }
     if (row.more) {
       return div().id(key).mx(-PAD).px(PAD).py(4).pl(PAD + TIME_COL + DOT_COL).rounded(RADIUS).cursor_pointer()
@@ -3125,8 +3127,8 @@ export default class Cosmic extends View {
       .on_click((_e, cx) => open(cx))
       .child(div().flex_none().w(TIME_COL).pt(2).text_size(14).flex().justify_end()
         .text_color(row.done ? t.dim : t[row.status] ?? t.dim).child(when))
-      // The unseen dot (Will): activity newer than when the person last saw the chat.
-      .child(div().flex_none().w(DOT_COL).h(22).flex().items_center().justify_center()
+      // The unseen dot (Will): activity newer than when the person last saw the chat, in the middle of the row's lines.
+      .child(div().flex_none().w(DOT_COL).self_center().flex().items_center().justify_center()
         .children(row.unseen ? [div().size(DOT).rounded(DOT / 2).bg(t.accent)] : []))
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(div().truncate().text_size(16).text_color(t.foreground).child(row.name))
