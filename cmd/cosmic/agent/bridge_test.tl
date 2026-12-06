@@ -1,7 +1,7 @@
 --- cmd.cosmic.agent.claude: the stream-json lines Claude Code writes, as cosmic takes them, and what the person types,
 --- as cosmic answers Claude Code. The lines are the shapes Claude Code 2.1.337 wrote in print mode.
 
-local Claude = require("cmd.cosmic.agent.claude")
+local Bridge = require("cmd.cosmic.agent.bridge")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local Json = require("cosmic.json")
 
@@ -16,8 +16,8 @@ local function decoded(text?: string): {string: Json.Value}
 end
 
 local function test_a_prompt_goes_to_claude_code_as_a_user_message()
-  local s = Claude.new(ID)
-  local out = Claude.typed(s, "fix the build", 7)
+  local s = Bridge.new(ID)
+  local out = Bridge.typed(s, "fix the build", 7)
   assert(#out == 1 and s.state == "working")
   local sent = decoded(out[1])
   assert(sent["type"] == "user" and sent["session_id"] == ID)
@@ -26,109 +26,109 @@ local function test_a_prompt_goes_to_claude_code_as_a_user_message()
 end
 
 local function test_a_reply_written_a_block_at_a_time_is_one_message()
-  local s = Claude.new(ID)
-  local _ = Claude.typed(s, "hi", 1)
-  local _, live = Claude.take(s, line({ type = "stream_event", event = { type = "content_block_delta",
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "hi", 1)
+  local _, live = Bridge.take(s, line({ type = "stream_event", event = { type = "content_block_delta",
     delta = { type = "text_delta", text = "I'll" } } }))
   assert(live == "live" and s.live[1] == "I'll")
-  local _, changed = Claude.take(s, line({ type = "assistant", message = { id = "msg_1", role = "assistant",
+  local _, changed = Bridge.take(s, line({ type = "assistant", message = { id = "msg_1", role = "assistant",
     content = { { type = "text", text = "I'll run it." } } } }), 2)
   assert(changed == "view" and #s.live == 0)
-  local _, _ = Claude.take(s, line({ type = "assistant", message = { id = "msg_1", role = "assistant",
+  local _, _ = Bridge.take(s, line({ type = "assistant", message = { id = "msg_1", role = "assistant",
     content = { { type = "tool_use", id = "toolu_1", name = "Bash", input = { command = "ls" } } } } }), 2)
   assert(#s.messages == 2, "the second block joins the first")
   assert(#(Json.array_of((Json.object_of(s.messages[2]) or {})["content"]) or {}) == 2)
   -- A subagent's message is its Task call's, not the conversation's.
-  local _, _ = Claude.take(s, line({ type = "assistant", parent_tool_use_id = "toolu_9", message = { id = "msg_2",
+  local _, _ = Bridge.take(s, line({ type = "assistant", parent_tool_use_id = "toolu_9", message = { id = "msg_2",
     role = "assistant", content = { { type = "text", text = "inner" } } } }))
   assert(#s.messages == 2)
 end
 
 local function test_usage_fills_the_context_and_a_result_ends_the_turn()
-  local s = Claude.new(ID)
-  local _ = Claude.typed(s, "hi")
-  local _, _ = Claude.take(s, line({ type = "stream_event", event = { type = "message_start", message = {
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "hi")
+  local _, _ = Bridge.take(s, line({ type = "stream_event", event = { type = "message_start", message = {
     model = "claude-haiku-5-5", usage = { input_tokens = 1200, cache_read_input_tokens = 3000,
       cache_creation_input_tokens = 0 } } } }))
   assert(s.context == 4200 and s.model == "claude-haiku-5-5")
-  local _, _ = Claude.take(s, line({ type = "result", subtype = "success", is_error = false, total_cost_usd = 0.5 }))
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false, total_cost_usd = 0.5 }))
   assert(s.state == "idle" and s.cost == 0.5)
-  local _, _ = Claude.take(s, line({ type = "result", subtype = "error_during_execution", is_error = true }))
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "error_during_execution", is_error = true }))
   assert(s.state == "error" and s.error == "error_during_execution")
 end
 
 local function test_a_permission_waits_and_the_person_answers_it()
-  local s = Claude.new(ID)
-  local _ = Claude.typed(s, "write it")
-  local back, _ = Claude.take(s, line({ type = "control_request", request_id = "req-1", request = {
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "write it")
+  local back, _ = Bridge.take(s, line({ type = "control_request", request_id = "req-1", request = {
     subtype = "can_use_tool", tool_name = "Bash", input = { command = "echo hi > f.txt", description = "Write f.txt" },
     permission_suggestions = { { type = "addRules", behavior = "allow", destination = "localSettings" } } } }))
   assert(#back == 0 and s.state == "blocked")
-  local ask = Json.object_of(Claude.ask_view(s)) or {}
+  local ask = Json.object_of(Bridge.ask_view(s)) or {}
   assert(ask["summary"] == "Write f.txt" and ask["n"] == 1)
   local choices = Json.array_of(ask["choices"]) or {}
   assert(#choices == 3 and (Json.object_of(choices[2]) or {})["call"] == "/always 1")
-  local out = Claude.typed(s, "/always")
+  local out = Bridge.typed(s, "/always")
   assert(#out == 1 and #s.asks == 0 and s.state == "working")
   local response = decoded(out[1])
   local inner = Json.object_of((Json.object_of(response["response"]) or {})["response"]) or {}
   assert(inner["behavior"] == "allow" and inner["updatedPermissions"] ~= nil)
   assert((Json.object_of(inner["updatedInput"]) or {})["command"] == "echo hi > f.txt")
   -- An answer with nothing waiting sends nothing, and says so.
-  assert(#Claude.typed(s, "/allow 4") == 0 and s.note ~= nil)
+  assert(#Bridge.typed(s, "/allow 4") == 0 and s.note ~= nil)
 end
 
 local function test_a_denial_says_why_and_a_question_takes_its_option()
-  local s = Claude.new(ID)
-  local _, _ = Claude.take(s, line({ type = "control_request", request_id = "a", request = { subtype = "can_use_tool",
+  local s = Bridge.new(ID)
+  local _, _ = Bridge.take(s, line({ type = "control_request", request_id = "a", request = { subtype = "can_use_tool",
     tool_name = "Bash", input = { command = "rm -rf /" } } }))
-  local denied = Json.object_of((Json.object_of(decoded(Claude.typed(s, "/deny 1 too much")[1])["response"]) or {})["response"]) or {}
+  local denied = Json.object_of((Json.object_of(decoded(Bridge.typed(s, "/deny 1 too much")[1])["response"]) or {})["response"]) or {}
   assert(denied["behavior"] == "deny" and denied["message"] == "The person denied this: too much")
-  local _, _ = Claude.take(s, line({ type = "control_request", request_id = "b", request = { subtype = "can_use_tool",
+  local _, _ = Bridge.take(s, line({ type = "control_request", request_id = "b", request = { subtype = "can_use_tool",
     tool_name = "AskUserQuestion", input = { questions = { { question = "Which?", options = { { label = "Red" },
       { label = "Blue" } } } } } } }))
-  local ask = Json.object_of(Claude.ask_view(s)) or {}
+  local ask = Json.object_of(Bridge.ask_view(s)) or {}
   assert(ask["summary"] == "Which?" and #(Json.array_of(ask["choices"]) or {}) == 3 and ask["typing"] == "Or type an answer")
-  local answered = Json.object_of((Json.object_of(decoded(Claude.typed(s, "/answer 2 2")[1])["response"]) or {})["response"]) or {}
+  local answered = Json.object_of((Json.object_of(decoded(Bridge.typed(s, "/answer 2 2")[1])["response"]) or {})["response"]) or {}
   local input = Json.object_of(answered["updatedInput"]) or {}
   assert((Json.object_of(input["answers"]) or {})["Which?"] == "Blue")
 end
 
 local function test_a_line_typed_while_an_ask_waits_answers_it()
-  local s = Claude.new(ID)
-  local _, _ = Claude.take(s, line({ type = "control_request", request_id = "a", request = { subtype = "can_use_tool",
+  local s = Bridge.new(ID)
+  local _, _ = Bridge.take(s, line({ type = "control_request", request_id = "a", request = { subtype = "can_use_tool",
     tool_name = "Bash", input = { command = "rm -rf build" }, tool_use_id = "toolu_1" } }))
-  local out = Claude.typed(s, "use make clean", 50)
+  local out = Bridge.typed(s, "use make clean", 50)
   -- The answer is kept, by the tool call's id, and waits to be saved; a resumed chat takes it back.
   local kept = Json.object_of(s.asked["toolu_1"]) or {}
   assert(kept["answer"] == "denied" and kept["said"] == "use make clean" and kept["at"] == 50)
   assert(#s.unsaved == 1)
-  local back = Claude.new(ID)
-  Claude.load_asked(back, table.concat(s.unsaved, "\n"))
+  local back = Bridge.new(ID)
+  Bridge.load_asked(back, table.concat(s.unsaved, "\n"))
   assert((Json.object_of(back.asked["toolu_1"]) or {})["said"] == "use make clean")
   local denied = Json.object_of((Json.object_of(decoded(out[1])["response"]) or {})["response"]) or {}
   assert(#out == 1 and #s.asks == 0 and #s.messages == 0)
   assert(denied["behavior"] == "deny" and denied["message"] == "The person denied this: use make clean")
   assert(denied["interrupt"] == nil)
   -- A question takes the line as its answer.
-  local _, _ = Claude.take(s, line({ type = "control_request", request_id = "b", request = { subtype = "can_use_tool",
+  local _, _ = Bridge.take(s, line({ type = "control_request", request_id = "b", request = { subtype = "can_use_tool",
     tool_name = "AskUserQuestion", input = { questions = { { question = "Which?", options = { { label = "Red" } } } } } } }))
-  local answered = Json.object_of((Json.object_of(decoded(Claude.typed(s, "green")[1])["response"]) or {})["response"]) or {}
+  local answered = Json.object_of((Json.object_of(decoded(Bridge.typed(s, "green")[1])["response"]) or {})["response"]) or {}
   assert((Json.object_of((Json.object_of(answered["updatedInput"]) or {})["answers"]) or {})["Which?"] == "green")
   -- With nothing waiting, a line is a prompt again.
-  assert(decoded(Claude.typed(s, "hello")[1])["type"] == "user")
+  assert(decoded(Bridge.typed(s, "hello")[1])["type"] == "user")
 end
 
 local function test_stop_interrupts_and_other_requests_are_refused()
-  local s = Claude.new(ID)
-  local stop = decoded(Claude.typed(s, "/stop")[1])
+  local s = Bridge.new(ID)
+  local stop = decoded(Bridge.typed(s, "/stop")[1])
   assert(stop["type"] == "control_request" and (Json.object_of(stop["request"]) or {})["subtype"] == "interrupt")
   -- A permission waiting is denied first, so Claude Code stops waiting for it.
-  local _, _ = Claude.take(s, line({ type = "control_request", request_id = "p", request = { subtype = "can_use_tool",
+  local _, _ = Bridge.take(s, line({ type = "control_request", request_id = "p", request = { subtype = "can_use_tool",
     tool_name = "Bash", input = { command = "ls" } } }))
-  local both = Claude.typed(s, "/stop")
+  local both = Bridge.typed(s, "/stop")
   assert(#both == 2 and #s.asks == 0 and decoded(both[1])["type"] == "control_response")
-  local back, _ = Claude.take(s, line({ type = "control_request", request_id = "h", request = { subtype = "hook_callback" } }))
+  local back, _ = Bridge.take(s, line({ type = "control_request", request_id = "h", request = { subtype = "hook_callback" } }))
   local refused = Json.object_of(decoded(back[1])["response"]) or {}
   assert(refused["subtype"] == "error" and refused["request_id"] == "h")
 end
@@ -144,19 +144,19 @@ local function test_the_transcript_gives_the_conversation_back()
     line({ type = "assistant", isSidechain = true, message = { id = "m9", role = "assistant", content = "inner" } }),
     line({ type = "user", message = { role = "user", content = { { type = "tool_result", tool_use_id = "t1", content = "a" } } } }),
   }, "\n")
-  local messages, ats = Claude.history(text)
+  local messages, ats = Bridge.history(text)
   assert(#messages == 3 and #ats == 3, tostring(#messages))
 end
 
 local function test_a_long_chat_holds_only_the_newest_messages()
-  local s = Claude.new(ID)
+  local s = Bridge.new(ID)
   local keep = Herdr.MOST_MESSAGES
-  local _ = Claude.typed(s, "fix the build", 1)
-  local _, _ = Claude.take(s, line({ type = "assistant", message = { id = "m1", role = "assistant", content = {
+  local _ = Bridge.typed(s, "fix the build", 1)
+  local _, _ = Bridge.take(s, line({ type = "assistant", message = { id = "m1", role = "assistant", content = {
     { type = "tool_use", id = "toolu_old", name = "Bash", input = { command = "ls" } } } } }))
   s.asked["toolu_old"] = { answer = "allowed", at = 1 }
   for i = 3, 2 * keep + 1 do
-    local _ = Claude.typed(s, "more " .. tostring(i), i)
+    local _ = Bridge.typed(s, "more " .. tostring(i), i)
   end
   assert(#s.messages == keep, tostring(#s.messages))
   assert(s.dropped == keep + 1 and s.title == "fix the build" and s.asked["toolu_old"] == nil)
@@ -167,10 +167,10 @@ local function test_a_long_chat_holds_only_the_newest_messages()
 end
 
 local function test_claude_code_starts_in_print_mode_asking_cosmic()
-  local argv = Claude.argv({ program = "/bin/claude", session = ID, resume = true, model = "sonnet" })
+  local argv = Bridge.argv({ program = "/bin/claude", session = ID, resume = true, model = "sonnet" })
   local text = table.concat(argv, " ")
   assert(text:find("--permission-prompt-tool stdio", 1, true) ~= nil)
   assert(text:find("--resume " .. ID, 1, true) ~= nil and text:find("--model sonnet", 1, true) ~= nil)
-  local fresh = table.concat(Claude.argv({ program = "claude", session = ID, resume = false }), " ")
+  local fresh = table.concat(Bridge.argv({ program = "claude", session = ID, resume = false }), " ")
   assert(fresh:find("--session-id " .. ID, 1, true) ~= nil)
 end

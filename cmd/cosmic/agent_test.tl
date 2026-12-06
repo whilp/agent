@@ -499,7 +499,7 @@ end
 local function test_the_command_line_is_refused_where_it_should_be()
   home = scratch()
   local none = cli({}, KEYED, {})
-  assert(none.code == Flags.REFUSED and none.err:find("name ask, chat", 1, true) ~= nil, none.err)
+  assert(none.code == Flags.REFUSED and none.err:find("name ask, bridge, chat", 1, true) ~= nil, none.err)
   assert(cli({ "nope" }, KEYED, {}).err:find("no such command: nope", 1, true) ~= nil)
   assert(cli({ "sessions", "--json" }, KEYED, {}).err:find("sessions: no such option: --json", 1, true) ~= nil)
   assert(cli({ "chat", "--json" }, KEYED, {}).code == Flags.REFUSED)

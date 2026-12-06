@@ -61,7 +61,7 @@ local record Herdr
     context?: integer
     --- The session length to aim for, in tokens (the CONTEXT_TARGET setting).
     target?: integer
-    --- What runs the chat where it is not cosmic's own model loop: "claude" for Claude Code ([`cmd.cosmic.agent.claude`]).
+    --- What runs the chat where it is not cosmic's own model loop: "claude" for Claude Code ([`cmd.cosmic.agent.bridge`]).
     agent?: string
     --- What waits for the person: a permission request, as {n, tool, summary, code = {lang, text}, choices = {{label,
     --- call}}}; the mod sends a choice's call to the chat.
@@ -655,7 +655,7 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   if program ~= nil then
     functions[#functions + 1] = { call = "/claude", act = "new",
       about = "start a Claude Code chat; the rest of the line is its first prompt",
-      argv = Json.array({ program, "agent", "claude" }) }
+      argv = Json.array({ program, "agent", "bridge" }) }
   end
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
@@ -1015,9 +1015,9 @@ function Herdr.entry(program: string): {string: Json.Value}
 end
 
 --- The + menu's entries cosmic adds to programs.json, by key: Cosmic ([`Herdr.entry`]), and herdr's own Claude Code
---- entry (key "claude") started through cosmic, so the mod draws it ([`cmd.cosmic.agent.claude`]).
+--- entry (key "claude") started through cosmic, so the mod draws it ([`cmd.cosmic.agent.bridge`]).
 function Herdr.programs(program: string): {string: {string: Json.Value}}
-  return { cosmic = Herdr.entry(program), claude = { run = Json.array({ program, "agent", "claude" }) } }
+  return { cosmic = Herdr.entry(program), claude = { run = Json.array({ program, "agent", "bridge" }) } }
 end
 
 return Herdr

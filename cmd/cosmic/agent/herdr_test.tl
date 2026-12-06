@@ -249,7 +249,7 @@ local function test_install_writes_its_own_files_and_leaves_the_persons()
   assert(listed["pi"] ~= nil and listed["cosmic"] ~= nil)
   -- herdr's own Claude Code entry starts it through cosmic.
   local claude = Json.object_of(listed["claude"]) or {}
-  assert(Json.string_of((Json.array_of(claude["run"]) or {})[3]) == "claude")
+  assert(Json.string_of((Json.array_of(claude["run"]) or {})[3]) == "bridge")
   -- A new version replaces what cosmic wrote; a file the person edited is theirs.
   disk["/h/layouts/cosmic.json"] = "{\"mine\":true}"
   local again = Herdr.install("/h", { { path = "mods/cosmic/main.js", text = "two" },

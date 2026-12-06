@@ -113,9 +113,9 @@ The line takes prompts, cosmic's functions and herdr's commands:
   its own.
 - Below the line: the model and effort, then cosmic / folder / chat.
 
-## Claude Code in the mod
+## Bridge mode: Claude Code in the mod
 
-`cosmic agent claude` runs Claude Code in a herdr terminal, and the mod
+`cosmic agent bridge` runs Claude Code in a herdr terminal, and the mod
 draws it as it draws a cosmic chat. herdr's own Claude Code entry in the
 + menu starts it this way once the kit is installed, and `/claude` in the
 line starts one too. It needs `claude` on PATH, signed in as usual.
@@ -137,7 +137,7 @@ the ask they answer. Cosmic keeps these records beside its own data
 (agent/claude/<session>.asked.jsonl), as Claude Code's transcript has
 none, so a resumed chat shows them again.
 
-The chat asks herdr to start `cosmic agent claude --resume <id>` again
+The chat asks herdr to start `cosmic agent bridge --resume <id>` again
 after a reboot, and a resumed chat reads its earlier messages from Claude
 Code's own transcript. `claude --resume <id>` in a plain terminal opens
 the same session in Claude Code's own screen.

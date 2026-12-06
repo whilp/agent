@@ -1,15 +1,15 @@
---- `cosmic agent claude`: Claude Code in a herdr terminal, drawn by cosmic's mod. Cosmic runs `claude -p` as its child
+--- `cosmic agent bridge` (bridge mode): Claude Code in a herdr terminal, drawn by cosmic's mod. Cosmic runs `claude -p` as its child
 --- in stream-json mode and speaks its control protocol: the prompts typed in the terminal (the mod sends them with `hc
 --- send`) go to it as user messages, its messages and streamed words come back as JSON, and each permission it asks
 --- for waits in the view as an ask the person answers with /allow, /always or /deny. Cosmic writes the same view as
---- `chat` does ([`Herdr.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent claude
+--- `chat` does ([`Herdr.view`]), reports OSC 7501, and asks herdr-core by OSC 7577 to start `cosmic agent bridge
 --- --resume <id>` again after a reboot. A resumed chat reads its earlier messages from Claude Code's transcript once.
 ---
---- The steps are kept apart from the process, so a test drives them with lines: [`Claude.take`] takes one line Claude
---- Code wrote and [`Claude.typed`] one line the person typed; each returns the lines to write to Claude Code.
+--- The steps are kept apart from the process, so a test drives them with lines: [`Bridge.take`] takes one line Claude
+--- Code wrote and [`Bridge.typed`] one line the person typed; each returns the lines to write to Claude Code.
 ---
----     local s = Claude.new("2f1c0e7a-0000-4000-8000-000000000000")
----     local out = Claude.typed(s, "hello")
+---     local s = Bridge.new("2f1c0e7a-0000-4000-8000-000000000000")
+---     local out = Bridge.typed(s, "hello")
 ---     assert(#out == 1 and s.state == "working")
 
 local Child = require("cosmic.child")
@@ -26,7 +26,7 @@ local Stream = require("cosmic.stream")
 local Base = require("cmd.cosmic.agent.base")
 local Usage = require("cmd.cosmic.agent.web.usage")
 
-local record Claude
+local record Bridge
   --- A permission Claude Code asks for, waiting for the person.
   record Ask
     --- Its number, as /allow takes it.
@@ -52,7 +52,7 @@ local record Claude
     --- The words of the message under way.
     mut live: mut {string}
     --- The permissions waiting, oldest first.
-    mut asks: mut {Claude.Ask}
+    mut asks: mut {Bridge.Ask}
     --- The number the next ask takes.
     mut next_ask: integer
     --- The id of the request the next control request of cosmic's own takes.
@@ -82,7 +82,7 @@ local record Claude
     mut title?: string
   end
 
-  --- What [`Claude.argv`] starts Claude Code with.
+  --- What [`Bridge.argv`] starts Claude Code with.
   record Start
     --- The claude program.
     program: string
@@ -94,8 +94,8 @@ local record Claude
   end
 end
 
-local type State = Claude.State
-local type Ask = Claude.Ask
+local type State = Bridge.State
+local type Ask = Bridge.Ask
 
 local OK = Base.OK
 local FAILED = Base.FAILED
@@ -107,7 +107,7 @@ local cwd = Base.cwd
 local MAX_LINE <const> = 16 * 1024 * 1024
 
 --- A new chat of Claude Code session `session`, with no messages.
-function Claude.new(session: string): State
+function Bridge.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
     state = "idle", context = 0, cost = 0, stopping = false, asked = {}, unsaved = {},
     dropped = 0 }
@@ -115,7 +115,7 @@ end
 
 --- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, and its
 --- permission prompts asked of cosmic on standard input.
-function Claude.argv(s: Claude.Start): {string}
+function Bridge.argv(s: Bridge.Start): {string}
   local argv: mut {string} = { s.program, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
     "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio" }
   argv[#argv + 1] = if s.resume then "--resume" else "--session-id" end
@@ -143,7 +143,7 @@ end
 
 --- Lets the oldest messages go once `s` holds twice what the view draws (Herdr.MOST_MESSAGES), down to that many;
 --- the title and the count of messages let go stay, and so do the answers to asks of the messages kept.
-function Claude.trim(s: State)
+function Bridge.trim(s: State)
   local keep = Herdr.MOST_MESSAGES
   if #s.messages <= 2 * keep then return end
   if s.title == nil then s.title = Herdr.named(s.messages) end
@@ -196,7 +196,7 @@ local function add(s: State, message: {string: Json.Value}, at: integer)
   end
   s.messages[#s.messages + 1] = kept
   s.ats[#s.ats + 1] = at
-  Claude.trim(s)
+  Bridge.trim(s)
 end
 
 --- The answer to Claude Code's control request `id`: `response` where given, else an error saying `why`.
@@ -209,7 +209,7 @@ end
 
 --- Takes one line Claude Code wrote to its standard output: the lines to write back to it, and what changed for the
 --- view ("live" for streamed words alone, "view" for more, "" for nothing).
-function Claude.take(s: State, line: string, at?: integer): {string}, string
+function Bridge.take(s: State, line: string, at?: integer): {string}, string
   local o = Json.object_of((Json.decode(line)))
   if o == nil then return {}, "" end
   local kind = Json.string_of(o["type"])
@@ -340,7 +340,7 @@ local function record(s: State, ask: Ask, word: string, said?: string, at?: inte
 end
 
 --- Takes the records saved of earlier answers (JSON lines {use, answer, said, at}) into `s`.
-function Claude.load_asked(s: State, text: string)
+function Bridge.load_asked(s: State, text: string)
   for line in text:gmatch("[^\n]+") do
     local o = Json.object_of((Json.decode(line)))
     local use = if o ~= nil then Json.string_of(o["use"]) else nil end
@@ -367,7 +367,7 @@ end
 --- /always and /deny answer the ask they number, or the oldest; /answer picks an option of a question; /stop
 --- interrupts the turn; any other line denies the oldest waiting ask with the line as the reason (or answers its
 --- question), else is a prompt.
-function Claude.typed(s: State, line: string, at?: integer): {string}
+function Bridge.typed(s: State, line: string, at?: integer): {string}
   local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
   if word == "/allow" or word == "/always" or word == "/deny" or word == "/answer" then
     local number, more = (rest or ""):match("^(%d*)%s*(.-)$")
@@ -437,7 +437,7 @@ function Claude.typed(s: State, line: string, at?: integer): {string}
   local when = at or now_seconds()
   s.messages[#s.messages + 1] = { role = "user", content = line }
   s.ats[#s.ats + 1] = when
-  Claude.trim(s)
+  Bridge.trim(s)
   s.state = "working"
   s.error = nil
   s.note = nil
@@ -447,7 +447,7 @@ end
 --- What the view shows of the oldest ask: {n, tool, summary, code = {lang, text}, choices = {{label, call}}, typing =
 --- what a typed line does}; nil
 --- where none waits.
-function Claude.ask_view(s: State): Json.Value?
+function Bridge.ask_view(s: State): Json.Value?
   local ask = s.asks[1]
   if ask == nil then return nil end
   local summary, lang, code = Herdr.tool(ask.tool, ask.input)
@@ -474,10 +474,10 @@ function Claude.ask_view(s: State): Json.Value?
 end
 
 --- The conversation of a Claude Code transcript (its session JSONL): its prompts and replies in order, a reply's blocks
---- joined, a subagent's left out, and when each came; the newest only ([`Claude.trim`]), with how many older ones were
+--- joined, a subagent's left out, and when each came; the newest only ([`Bridge.trim`]), with how many older ones were
 --- let go and the chat's title.
-function Claude.history(text: string): {Json.Value}, {integer}, integer, string?
-  local s = Claude.new("")
+function Bridge.history(text: string): {Json.Value}, {integer}, integer, string?
+  local s = Bridge.new("")
   for line in text:gmatch("[^\n]+") do
     local o = Json.object_of((Json.decode(line)))
     local kind = if o ~= nil then o["type"] else nil end
@@ -491,7 +491,7 @@ end
 
 --- Where Claude Code keeps session `id`'s transcript: under its config directory (CLAUDE_CONFIG_DIR, else
 --- ~/.claude), in projects/ by the working directory, else in whichever project directory holds it.
-function Claude.transcript(env: function(name: string): string?, here: string, id: string): string?
+function Bridge.transcript(env: function(name: string): string?, here: string, id: string): string?
   local config = env("CLAUDE_CONFIG_DIR")
   local home = env("HOME")
   if config == nil or config == "" then
@@ -519,9 +519,9 @@ local function tool_program(): string
   return (Proc.executable()) or "cosmic"
 end
 
---- `cosmic agent claude [--resume id] [--model m] [--effort e] [prompt...]`: Claude Code in this terminal, drawn by
+--- `cosmic agent bridge [--resume id] [--model m] [--effort e] [prompt...]`: Claude Code in this terminal, drawn by
 --- cosmic's herdr mod. Words given are the first prompt.
-function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
+function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local found, _ = Proc.find("claude")
   if found == nil then
     r.complain("claude: no claude program on PATH")
@@ -539,7 +539,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   local id: string = session
   local here = cwd(r)
-  local s = Claude.new(id)
+  local s = Bridge.new(id)
   -- How the person answered each ask is kept beside cosmic's other data, as Claude Code's transcript has no record
   -- of it, so a resumed chat shows it again.
   local asked_path: string? = nil
@@ -550,13 +550,13 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   if resuming ~= nil and asked_path ~= nil then
     local text = Fs.read(asked_path)
-    if text ~= nil then Claude.load_asked(s, text) end
+    if text ~= nil then Bridge.load_asked(s, text) end
   end
   if resuming ~= nil then
-    local path = Claude.transcript(r.io.env, here, id)
+    local path = Bridge.transcript(r.io.env, here, id)
     local text = if path ~= nil then (Fs.read(path)) else nil end
     if text ~= nil then
-      local messages, ats, dropped, title = Claude.history(text)
+      local messages, ats, dropped, title = Bridge.history(text)
       for i, m in ipairs(messages) do
         s.messages[#s.messages + 1] = m
         s.ats[#s.ats + 1] = ats[i] or 0
@@ -573,7 +573,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   local function resume_me()
     if token == nil or token == "" then return end
-    local _, _ = put(Herdr.resume(token, Proc.pid(), now_seconds(), { program, "agent", "claude", "--resume", id }, here))
+    local _, _ = put(Herdr.resume(token, Proc.pid(), now_seconds(), { program, "agent", "bridge", "--resume", id }, here))
   end
   local function forget()
     if token == nil or token == "" then return end
@@ -600,7 +600,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
     local state = if s.state == "blocked" then "working" else s.state end
     v.show({ terminal = v.terminal, cwd = here, model = s.model, effort = got.values["--effort"], state = state,
       error = s.error or s.note, live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages,
-      ats = s.ats, asked = s.asked, dropped = s.dropped, title = s.title, context = s.context, target = target, agent = "claude", ask = Claude.ask_view(s),
+      ats = s.ats, asked = s.asked, dropped = s.dropped, title = s.title, context = s.context, target = target, agent = "claude", ask = Bridge.ask_view(s),
       program = program }, now)
   end
   local reported = ""
@@ -612,7 +612,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
       if here_view ~= nil then report(state, if state == "error" then s.error else nil end) end
     end
   end
-  local started, start_why = Child.start(Claude.argv({ program = found, session = id, resume = resuming ~= nil,
+  local started, start_why = Child.start(Bridge.argv({ program = found, session = id, resume = resuming ~= nil,
     model = got.values["--model"], effort = got.values["--effort"] }), { timeout_ns = Child.FOREVER, stdin = "stream",
       stdout = "stream", cwd = here })
   if started == nil then
@@ -664,7 +664,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
             local stdin = child.stdin_stream
             if stdin ~= nil then local _, _ = stdin:close() end
           else
-            send(Claude.typed(s, "/stop"))
+            send(Bridge.typed(s, "/stop"))
           end
         end
       end
@@ -678,7 +678,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
           if why.kind ~= "cancelled" then break end
           local _, _ = Clock.sleep(Clock.seconds(1) // 50)
         else
-          local back, changed = Claude.take(s, line)
+          local back, changed = Bridge.take(s, line)
           send(back)
           status()
           if changed ~= "" then show(changed ~= "live") end
@@ -687,7 +687,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
       ended = true
     end)
     if first ~= nil then
-      send(Claude.typed(s, first))
+      send(Bridge.typed(s, first))
       status()
       show(true)
     end
@@ -699,7 +699,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
       local line = Herdr.joined(pasting, typed)
       if line == "/exit" then return false end
       if line ~= nil and not line:match("^%s*$") then
-        send(Claude.typed(s, line))
+        send(Bridge.typed(s, line))
         status()
         show(true)
       end
@@ -715,7 +715,7 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
         while going and held ~= "" do
           if held:sub(1, 1) == "\27" and held:sub(2, 2) ~= "[" then
             held = held:sub(2)
-            send(Claude.typed(s, "/stop"))
+            send(Bridge.typed(s, "/stop"))
           else
             local nl = held:find("\n", 1, true)
             if nl == nil then break end
@@ -747,4 +747,4 @@ function Claude.chat(r: Base.Run, got: Flags.Parsed): integer
   return OK
 end
 
-return Claude
+return Bridge
