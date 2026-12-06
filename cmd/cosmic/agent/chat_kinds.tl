@@ -8,7 +8,7 @@
 --- process's function (doc/guides/chat-backends.md).
 ---
 ---     local c = Kinds.BRIDGE.call("Bash", { command = "make test", description = "Run the tests" })
----     assert(c.summary == "Run the tests" and c.lang == "sh" and c.code == "make test" and c.command == "make test")
+---     assert(c.summary == "Run the tests" and c.lang == "sh" and c.code == "make test")
 ---     local e = c.ended("Exit code 127\n/bin/bash: line 1: frobnicate: command not found", true)
 ---     assert(e.ending == "not found: frobnicate" and e.output == "/bin/bash: line 1: frobnicate: command not found")
 ---     assert(Kinds.COSMIC.call("run", { reply = "Done." }).quiet == true)
@@ -182,7 +182,7 @@ local function claude_call(name: string, input: {string: Json.Value}): Entries.C
       parts[#parts + 1] = { label = part.label, lang = part.lang, text = part.text }
     end
     return { summary = if about ~= "" then about else laid.first end, lang = "sh", code = command,
-      command = if about ~= "" then laid.first else nil end, parts = parts, ended = bash_ending }
+      parts = parts, ended = bash_ending }
   elseif name == "Read" then
     return { summary = "Read " .. path, lang = "text", code = path }
   elseif name == "Edit" then

@@ -17,9 +17,6 @@ local record Entries
     reply?: string
     --- Whether the call did nothing to show but its reply: then only the reply shows.
     quiet?: boolean
-    --- The code's first line, shown after the summary on the run's line (a shell command); nil where the summary
-    --- says it all.
-    command?: string
     --- The code as it shows when the run is open: the command laid out, then heredoc bodies and programs, each
     --- with its label. `code` stays the whole text, for Copy.
     parts?: {Part}
@@ -619,8 +616,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           local shown = Entries.cut(described.code, Entries.MOST_TEXT):gsub("\n+$", "")
           local call: mut {string: Json.Value} = { kind = "run", id = id, status = "running",
             summary = summary, code = { lang = described.lang, text = shown } }
-          local command, boxes_of = described.command, described.parts
-          if command ~= nil and command ~= "" then call["command"] = command end
+          local boxes_of = described.parts
           if boxes_of ~= nil and #boxes_of > 0 then
             local boxes: mut {Json.Value} = {}
             for _, part in ipairs(boxes_of) do

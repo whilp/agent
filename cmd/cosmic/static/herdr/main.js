@@ -2891,13 +2891,11 @@ export default class Cosmic extends View {
   run(t, r, terminal, row) {
     const key = `${terminal}:${r.id}`;
     const open = this.open[key] === true;
-    // What it did, in words (Sans: the model's prose), then the command it ran in mono, cut to fit (Will: "words,
-    // then the command"); then how it ended, as cosmic words it ("exit 1: …", "in background"), else, only where it
+    // What it did, in words (Sans: the model's prose; the command shows when it opens: Will, "too much on the
+    // line"); then how it ended, as cosmic words it ("exit 1: …", "in background"), else, only where it
     // did not simply run, how it went. How the person answered its ask is on the group's line, not each run's.
     const status = r.ending ?? (r.status && r.status !== "ran" ? (r.status === "failed" && r.reason ? `failed: ${r.reason}` : r.status) : "");
-    const what = h_flex().min_w(0).gap(8).child(div().flex_none().max_w(MEASURE * 0.6).truncate().child(r.summary ?? ""))
-      .when(!!r.command, (el) => el.child(div().font_family(MONO).truncate().min_w(0).child(r.command)));
-    const cells = [what];
+    const cells = [div().truncate().min_w(0).child(r.summary ?? "")];
     // A failed run's ending is one step brighter than the line: no dot, no colour (Will).
     if (status) cells.push(div().truncate().min_w(0).when(r.status === "failed", (el) => el.text_color(t.muted)).child(status));
     if (r.note) cells.push(div().flex_none().child(r.note));
@@ -2933,7 +2931,7 @@ export default class Cosmic extends View {
       .when(open, (el) => el.child(this.output(t, `${key}:out`, v.error_detail, "raw")));
   }
 
-  // What a run gave: plain mono that wraps, under a quiet "output" with Copy on hover (why it failed is on its line); past CODE_LINES
+  // What a run gave: plain mono that scrolls right, under a quiet "output" with Copy on hover (why it failed is on its line); past CODE_LINES
   // lines, a line under it shows the rest, as under code.
   output(t, key, text, label = "output", fromEnd = false) {
     const lines = text.split("\n");
@@ -2947,8 +2945,9 @@ export default class Cosmic extends View {
       })
       .child(h_flex().h(16).text_size(12).text_color(t.dim).child(label)
         .when(this.overCode === key || this.copied === key, (el) => el.child(div().ml_auto().child(this.copy(t, key, () => text)))))
-      .child(div().font_family(MONO).text_size(CODE_SIZE).line_height(`${CODE_LINE}px`).text_color(t.muted)
-        .child(shown.join("\n")));
+      // Lines keep their shape (a test runner's ==== rules, tables): no wrap, nothing cut, the box scrolls right (Will).
+      .child(h_flex().id(`outx${key}`).overflow_x_scroll().child(div().flex_none().font_family(MONO).text_size(CODE_SIZE)
+        .line_height(`${CODE_LINE}px`).text_color(t.muted).whitespace_nowrap().child(shown.join("\n"))));
     if (lines.length <= CODE_LINES) return box;
     const more = h_flex().id(`all${key}`).text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.muted))
       .on_click((_e, cx) => { this.open[`${key}:all`] = !all; cx.notify(); })

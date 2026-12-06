@@ -857,10 +857,6 @@ what the chat reads of one.
           "type": "string",
           "description": "What it does: the model's words for it, else what its code acts on. Prose: a frontend sets it as text, not code."
         },
-        "command": {
-          "type": "string",
-          "description": "The code's first line, shown after the summary on the run's line (a shell command laid out, without what continues it); none where the summary is the code."
-        },
         "code": {
           "$ref": "#/$defs/code"
         },
