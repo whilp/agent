@@ -224,6 +224,14 @@ end
 
 --- Adds `message` to the conversation, at `at`. Claude Code writes each block of a reply as a message of its own with
 --- the reply's id: a block of the reply the conversation ends with joins it.
+--- The tokens a reply `message` was asked with (its `usage`: the input, read from the cache and written to it); 0
+--- where it says none.
+local function context_of(message: {string: Json.Value}): integer
+  local usage = Json.object_of(message["usage"]) or {}
+  return (Json.integer_of(usage["input_tokens"]) or 0) + (Json.integer_of(usage["cache_read_input_tokens"]) or 0) +
+    (Json.integer_of(usage["cache_creation_input_tokens"]) or 0)
+end
+
 local function add(s: State, message: {string: Json.Value}, at: integer)
   local n = #s.messages
   local last = Json.object_of(s.messages[n])
@@ -293,9 +301,7 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
       end
     elseif etype == "message_start" then
       local message = Json.object_of(event["message"]) or {}
-      local usage = Json.object_of(message["usage"]) or {}
-      local used = (Json.integer_of(usage["input_tokens"]) or 0) + (Json.integer_of(usage["cache_read_input_tokens"]) or 0) +
-        (Json.integer_of(usage["cache_creation_input_tokens"]) or 0)
+      local used = context_of(message)
       if used > 0 then s.context = used end
       local model = Json.string_of(message["model"])
       if model ~= nil then s.model = model end
@@ -695,6 +701,9 @@ function Bridge.load_history(s: State, text: string)
       local ns = if stamp ~= nil then (Time.parse_rfc3339(stamp)) else nil end
       if message ~= nil then
         add(s, message, if ns ~= nil then ns // Clock.seconds(1) else 0 end)
+        -- The context a reply was asked with: a chat started again (an upgrade, a restart) shows it before it replies.
+        local used = if kind == "assistant" then context_of(message) else 0 end
+        if used > 0 then s.context = used end
         -- The model line shows the last model that answered, until Claude Code's start says which it runs.
         local model = Json.string_of(message["model"])
         if kind == "assistant" and model ~= nil and model:sub(1, 1) ~= "<" then s.model = model end

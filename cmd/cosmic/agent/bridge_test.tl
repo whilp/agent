@@ -422,6 +422,19 @@ local function test_claude_codes_own_rename_in_the_transcript_is_the_title()
   assert(s.title == "server entry point" and s.named)
 end
 
+local function test_a_chat_started_again_shows_the_context_its_transcript_ends_with()
+  local s = Bridge.new(ID)
+  local function reply(read: integer): string
+    return line({ type = "assistant", message = { role = "assistant", content = { { type = "text", text = "ok" } },
+      usage = { input_tokens = 2, cache_read_input_tokens = read, cache_creation_input_tokens = 8 } } })
+  end
+  Bridge.load_history(s, table.concat({
+    line({ type = "user", message = { role = "user", content = "List the files here," } }), reply(100),
+    line({ type = "user", message = { role = "user", content = "and the tests" } }), reply(5000),
+  }, "\n"))
+  assert(s.context == 5010, tostring(s.context))
+end
+
 local function test_the_namer_is_claude_code_in_print_mode_with_no_tools()
   local argv = assert(Bridge.helper_argv(Kinds.BRIDGE, "/bin/claude", "name"))
   local text = table.concat(argv, " ")
