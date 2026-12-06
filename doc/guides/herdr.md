@@ -172,7 +172,10 @@ The line takes prompts, cosmic's functions and herdr's commands:
   prompt). Rows come in groups by herdr's status, most done first, each
   named in one word: Ready (finished while you were away), Idle (waits
   for the next prompt), Asking (needs an answer), Working, New; in a
-  group, newest activity first. Agents of settled tabs fold at the end. A space goes in the group of its most done tab. Type
+  group, newest activity first. Pinned agents (`/pin`, herdr's own
+  pin, which every herdr client shows) come first, under Pinned. Under
+  Not open come the sessions a service keeps that no tab holds (the
+  cloud kind's): Enter opens one in a new tab. Agents of settled tabs fold at the end. A space goes in the group of its most done tab. Type
   to filter, Up and Down pick, Enter opens (a space lists its agents, a
   cosmic chat shows, another agent is peeked at), Esc goes back. One
   line under the box says where this is (cosmic / space / chat, each

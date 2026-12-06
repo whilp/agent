@@ -90,6 +90,27 @@ function Cloud.serve_fake(r: Base.Run, port_text: string): integer
   return Base.OK
 end
 
+--- The service's sessions (AGENTCLOUD_URL), newest first, or nil and why: what `--list` prints and `--resume`
+--- takes, and the kind's sessions hook (`cosmic agent herdr sessions` lists them where no pane holds them).
+function Cloud.sessions(r: Base.Run): {CloudWire.Session}?, string
+  local env = Base.env_of(r)
+  local base = env("AGENTCLOUD_URL")
+  if base == nil or base == "" then return nil, "AGENTCLOUD_URL names no service" end
+  local client = CloudClient.new(base, env("AGENTCLOUD_TOKEN"))
+  local reply, status = CloudClient.call(client, "ListSessions", CloudWire.request("ListSessions", { page_size = 50 }))
+  if reply == nil then return nil, status.message end
+  local list, bad = CloudWire.read_sessions(reply)
+  if list == nil then return nil, bad end
+  local sorted: mut {CloudWire.Session} = {}
+  for _, one in ipairs(list) do
+    sorted[#sorted + 1] = one
+  end
+  table.sort(sorted, function(a: CloudWire.Session, b: CloudWire.Session): boolean
+    return a.updated_at_ms > b.updated_at_ms
+  end)
+  return sorted, ""
+end
+
 --- `cosmic agent cloud [--resume id | --key key] [--model m] [prompt...]`.
 function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
   local env = Base.env_of(r)
@@ -104,23 +125,11 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
   if got.set["--list"] == true then
     -- The service's sessions, newest first, a line each: what `--resume` takes, its state and its title. No
     -- frontend: this reads the service alone.
-    local reply, status = CloudClient.call(client, "ListSessions", CloudWire.request("ListSessions", { page_size = 50 }))
-    if reply == nil then
-      r.complain("cloud: listing the sessions: " .. status.message)
+    local sorted, why = Cloud.sessions(r)
+    if sorted == nil then
+      r.complain("cloud: listing the sessions: " .. why)
       return FAILED
     end
-    local list, bad = CloudWire.read_sessions(reply)
-    if list == nil then
-      r.complain("cloud: listing the sessions: " .. bad)
-      return FAILED
-    end
-    local sorted: mut {CloudWire.Session} = {}
-    for _, one in ipairs(list) do
-      sorted[#sorted + 1] = one
-    end
-    table.sort(sorted, function(a: CloudWire.Session, b: CloudWire.Session): boolean
-      return a.updated_at_ms > b.updated_at_ms
-    end)
     for _, one in ipairs(sorted) do
       r.io.out(one.id .. "  " .. one.state .. "  " .. (if one.title ~= "" then one.title else "(untitled)" end))
     end

@@ -56,6 +56,8 @@ const VIEW_STACK = "main";
 const VIEW_CHAT = "chat";
 const VIEW_TERMINAL = "term";
 const VIEW_BACK = "cosmic.view.back";
+// How often /agent asks cosmic again for the sessions services keep (cosmic agent herdr sessions).
+const KEPT_EVERY_MS = 15000;
 // The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
 // lines that long want a line height near 1.45.
 const MEASURE = 600;
@@ -1945,8 +1947,33 @@ export default class Cosmic extends View {
     // Pinned rows first (herdr's pin, terminal.pin: every client shows it), then the rest by status.
     group("group:pinned", "Pinned", ordered(rows.filter((r) => r.pinned && match(r))), true);
     for (const g of GROUPS) group(`group:${g.status}`, g.name, ordered(rows.filter((r) => !r.pinned && r.status === g.status && match(r))), true);
+    // Sessions a kind's service keeps that no pane holds (cosmic agent herdr sessions): herdr knows only its panes.
+    if (this.mode === "agents") group("group:kept", "Not open", this.keptRows().filter(match), true);
     group(`settled:${space?.id}`, "Settled", ordered(settled.filter(match)), false);
     return out;
+  }
+
+  // The rows of the sessions services keep that no terminal holds: a terminal holds one where its label names it
+  // (cosmic.session, which the chat sets once its agent names the session) or its command line resumes it. Read
+  // with `cosmic agent herdr sessions` now and then, never in a draw.
+  keptRows() {
+    const now = Date.now();
+    if (!this.keptAt || now - this.keptAt > KEPT_EVERY_MS) {
+      this.keptAt = now;
+      if (this.argv && !checking()) exec(this.program(null), ["agent", "herdr", "sessions"], { timeout: 20000 })
+        .then((r) => { this.kept = JSON.parse(r.stdout || "{}").sessions ?? []; })
+        .catch((e) => { console.log(`cosmic: sessions: ${e}`); });
+    }
+    const held = new Set();
+    for (const x of terminals()) {
+      if (x.labels?.["cosmic.session"]) held.add(x.labels["cosmic.session"]);
+      const argv = x.argv ?? [];
+      const at = argv.indexOf("--resume");
+      if (at >= 0 && argv[at + 1]) held.add(argv[at + 1]);
+    }
+    return (this.kept ?? []).filter((k) => !held.has(k.id)).map((k) => ({ key: `kept:${k.kind}:${k.id}`,
+      name: k.title || "Untitled", about: `${k.kind} · ${k.state}`, status: null, since: k.at, done: k.at,
+      unseen: false, agents: [], active: false, open: { argv: k.argv } }));
   }
 
   // A tab's one row: its name (else its agents' names), how long it has been in its status, and what its latest
@@ -2057,6 +2084,11 @@ export default class Cosmic extends View {
       run("space.select", { id: row.open.space });
       this.show("agents", cx);
       this.refocus(cx);
+    } else if (row.open.argv) {
+      // A session no pane holds: a new tab resumes it, and the chat shows it.
+      this.keptAt = 0;
+      this.start("", cx, row.open.argv, null);
+      this.show("chat", cx);
     } else if (row.open.agent) {
       this.leave(() => run("agent.focus", { terminal: row.open.agent }), cx);
       this.show("chat", cx);

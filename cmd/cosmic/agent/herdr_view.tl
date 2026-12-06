@@ -22,6 +22,21 @@ local record HerdrView
   APP: string
   --- The role of a chat /help starts (`--role herdr-help`), and its first prompt where /help is given none.
   HELP_ROLE: string
+  --- One session a kind keeps where no herdr pane may hold it (a service's): its id, title, state and when it last
+  --- changed (ms).
+  record Session
+    id: string
+    title: string
+    state: string
+    at: integer
+  end
+  --- A kind's sessions, as its hook gave them, or why it could not.
+  record Kept
+    kind: string
+    command: string
+    sessions: {Session}
+    error?: string
+  end
   HELP_FIRST: string
 end
 
@@ -131,6 +146,30 @@ function HerdrView.folder(path: string, home: string, is_dir: function(path: str
   if #p > 1 then p = p:gsub("/$", "") end
   if not is_dir(p) then return { error = "no folder " .. path } end
   return { folder = p }
+end
+
+--- What `cosmic agent herdr sessions` prints (doc/guides/herdr-contract.md, `sessions`): each kind's sessions that
+--- a service keeps, newest first, each with the argv that opens it in a new terminal (`program agent <command>
+--- --resume <id>`), and the kinds that could not say, with why. /agent lists those no pane holds.
+---
+---     local out = HerdrView.sessions({ { kind = "cloud", command = "cloud", sessions = {
+---       { id = "s1", title = "Fix login", state = "idle", at = 5 } } } }, "cosmic")
+---     local one = Json.object_of(Json.array_of(out["sessions"])![1])!
+---     assert(one["id"] == "s1" and Json.array_of(one["argv"])![4] == "--resume")
+function HerdrView.sessions(kept: {HerdrView.Kept}, program: string): {string: Json.Value}
+  local rows: mut {Json.Value} = {}
+  local trouble: mut {Json.Value} = {}
+  for _, k in ipairs(kept) do
+    if k.error ~= nil then trouble[#trouble + 1] = { kind = k.kind, error = k.error } end
+    for _, one in ipairs(k.sessions) do
+      rows[#rows + 1] = { kind = k.kind, id = one.id, title = one.title, state = one.state, at = one.at,
+        argv = Json.array({ program, "agent", k.command, "--resume", one.id }) }
+    end
+  end
+  table.sort(rows, function(a: Json.Value, b: Json.Value): boolean
+    return (math.tointeger((Json.object_of(a) or {})["at"]) or 0) > (math.tointeger((Json.object_of(b) or {})["at"]) or 0)
+  end)
+  return { sessions = Json.array(rows), errors = Json.array(trouble) }
 end
 
 --- The label herdr-core keeps on the shell of the chat in terminal `chat`: `cosmic.shell=<chat>`.

@@ -52,6 +52,11 @@ to the schema first, or the doctest fails.
   a text file the reader opens. Each prints one JSON object. The mod
   runs `wait`, `folder`, `shell` and `doc` on the chat's machine, by the
   program's last name there, and `attach` and `fetch` here.
+- **Sessions no pane holds** (`sessions`): `cosmic agent herdr
+  sessions` lists the sessions a service keeps for a kind that has a
+  sessions hook (the cloud kind), with the argv that opens each. herdr
+  knows only the agents its panes hold, so /agent adds these, under
+  "Not open", and opens one in a new tab.
 - **The toast** (`toast`): what the toast mod passes the cosmic mod
   through `shared("cosmic.toast")`.
 - **The kit's version**: [`Herdr.KIT_VERSION`], kept in
@@ -259,6 +264,18 @@ What `cosmic agent herdr doc /src/plan.md` prints:
 }
 ```
 
+What `cosmic agent herdr sessions` prints:
+
+```teal file=contract/09-sessions.json
+{
+  "sessions": [
+    { "kind": "cloud", "id": "s-7f2a", "title": "Fix login", "state": "idle", "at": 1796528000123,
+      "argv": ["cosmic", "agent", "cloud", "--resume", "s-7f2a"] }
+  ],
+  "errors": []
+}
+```
+
 ## checking it
 
 Each example above is a file named after its part. This compiles the
@@ -395,6 +412,9 @@ local listed = '{"terminals":[{"address":"t9","state":"finished"},{"address":"t1
 assert(HerdrView.shell_label("t7") == "cosmic.shell=t7" and HerdrView.live_address(listed) == "t12")
 holds("shell", HerdrView.shell(HerdrView.live_address(listed), false), "shell")
 holds("shell", HerdrView.shell(nil, true, "core did not start"), "shell")
+holds("sessions", HerdrView.sessions({ { kind = "cloud", command = "cloud", sessions = {
+  { id = "s1", title = "Fix login", state = "idle", at = 5 } } },
+  { kind = "other", command = "other", sessions = {}, error = "unreachable" } }, "cosmic"), "sessions")
 print("commands")
 ```
 
@@ -407,6 +427,7 @@ print("commands")
 06-folder.json
 07-shell.json
 08-doc.json
+09-sessions.json
 layout
 commands
 ```

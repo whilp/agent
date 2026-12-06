@@ -432,7 +432,40 @@ local function herdr_seen(r: Run, terminal: string): integer
   return Base.OK
 end
 
+--- The kinds whose sessions a service keeps, where no herdr pane may hold them, by kind name: each one's hook, the
+--- sessions newest first or nil and why. `cosmic agent herdr sessions` lists them for /agent.
+local KEPT <const>: {string: function(Run): ({HerdrView.Session}?, string)} = {
+  cloud = function(r: Run): ({HerdrView.Session}?, string)
+    -- No service set up: none to list, and nothing wrong.
+    if (Base.env_of(r)("AGENTCLOUD_URL") or "") == "" then return {}, "" end
+    local list, why = Cloud.sessions(r)
+    if list == nil then return nil, why end
+    local out: mut {HerdrView.Session} = {}
+    for _, one in ipairs(list) do
+      out[#out + 1] = { id = one.id, title = one.title, state = one.state, at = one.updated_at_ms }
+    end
+    return out, ""
+  end,
+}
+
+--- `cosmic agent herdr sessions`: each kind's sessions a service keeps, with how to open each
+--- ([`HerdrView.sessions`]); a kind whose service is not set up (no AGENTCLOUD_URL) has none.
+local function herdr_sessions(r: Run): integer
+  local kept: mut {HerdrView.Kept} = {}
+  for _, k in ipairs(Kinds.ALL) do
+    local hook = KEPT[k.name]
+    if hook ~= nil then
+      local list, why = hook(r)
+      kept[#kept + 1] = { kind = k.name, command = k.command, sessions = list or {}, error = if list == nil then why else nil end }
+    end
+  end
+  local text, _ = Json.encode(HerdrView.sessions(kept, Base.tool_program()))
+  r.io.out(text or "{}")
+  return Base.OK
+end
+
 local function herdr(r: Run, got: Flags.Parsed): integer
+  if #got.words == 1 and got.words[1] == "sessions" then return herdr_sessions(r) end
   if #got.words == 2 and got.words[1] == "seen" then return herdr_seen(r, got.words[2]) end
   if #got.words == 1 and got.words[1] == "wait" then return herdr_wait(r, got) end
   if #got.words == 2 and got.words[1] == "shell" then return herdr_shell(r, got.words[2]) end
@@ -450,7 +483,7 @@ local function herdr(r: Run, got: Flags.Parsed): integer
     return herdr_fetch(r, on, got.words[2])
   end
   if #got.words > 0 then
-    r.complain("herdr: takes no words but wait, attach, fetch, folder, doc, shell and seen; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
+    r.complain("herdr: takes no words but wait, attach, fetch, folder, doc, shell, seen and sessions; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
     return REFUSED
   end
   return herdr_install(r, false)

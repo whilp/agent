@@ -210,7 +210,8 @@ local function herdr_tick(r: Run, got: Flags.Parsed, argv: {string}, here: strin
   -- herdr starts the chat again as an upgrade does: the tool by name where PATH finds it, with the options kept.
   local relay = Front.relay(Herdr.direct({ put = function(text: string) table.insert(out, text) end,
     token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = Base.tool_program(), cwd = here,
-    carried = Upgrade.carried(got) }))
+    carried = Upgrade.carried(got),
+    label = function(key: string, value: string) local _, _ = Herdr.hc({ "label", terminal, key .. "=" .. value }) end }))
   local answer = HostCalls.answering(Herdr.serving({ terminal = terminal, program = program, model = got.values["--model"],
     run = Herdr.hc, full = got.set["--commands"] == true }), function(id: string, text: string)
       local _, _ = Fs.write(HostCalls.answer_path(data, terminal, id), text, 0x180)

@@ -58,7 +58,10 @@ local function herdr(r: Run, terminal: string, again?: {string}, carried?: {stri
     -- The tool by name where PATH finds it, as an upgrade starts the chat again (cmd.cosmic.agent.upgrade).
     front = Herdr.direct({ put = function(text: string) local _, _ = Base.put(text) end,
       token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = Base.tool_program(), cwd = Base.cwd(r),
-      again = again, carried = carried })
+      again = again, carried = carried,
+      label = function(key: string, value: string)
+        if terminal ~= "" then local _, _ = Herdr.hc({ "label", terminal, key .. "=" .. value }) end
+      end })
   end
   return ChatFiles.open({ name = terminal, front = front, dir = dir, clock = Clock.monotonic_ns,
     pictures = pictures_of(data), briefs = { [HerdrView.HELP_ROLE] = Herdr.HELP_BRIEF }, write = write,

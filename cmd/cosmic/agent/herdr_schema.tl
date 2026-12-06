@@ -118,6 +118,22 @@ HerdrSchema.SCHEMA = S.schema("cosmic-herdr/12", "What cosmic gives the herdr mo
         S.may("error", S.text()),
       }, "`cosmic agent herdr shell CHAT`: the address of the chat's shell, and whether " ..
           "it was started now; or why there is none.")),
+      S.part("sessions", S.object({
+        S.must("sessions", S.list(S.object({
+          S.must("kind", S.text()),
+          S.must("id", S.text()),
+          S.must("title", S.text()),
+          S.must("state", S.text()),
+          S.must("at", S.count()),
+          S.must("argv", S.ref("argv")),
+        }, "One session a kind's service keeps: its kind, id, title, state, when it last changed (ms) and " ..
+            "the argv that opens it in a new terminal."))),
+        S.must("errors", S.list(S.object({
+          S.must("kind", S.text()),
+          S.must("error", S.text()),
+        }, "A kind whose service could not say, and why."))),
+      }, "`cosmic agent herdr sessions`: the sessions services keep for the kinds that have them (a kind's " ..
+          "sessions hook), newest first. /agent lists those no pane holds, and opens one with its argv.")),
       S.part("toast", S.object({
         S.must("title", S.text()),
         S.must("body", S.text()),

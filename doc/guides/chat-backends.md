@@ -106,6 +106,15 @@ there stops `cosmic agent` at its start. `layers_test.tl` finds the new
 module by its require of [`cmd.cosmic.agent.fronts`], and holds it to the
 bridge's rules (no herdr module, no `HC_TERMINAL_ID`).
 
+A kind whose sessions a service keeps (the cloud kind) can list them
+for herdr's /agent, which knows only the agents its panes hold: add a
+hook to `KEPT` in the same file, which gives the sessions newest first
+(`cosmic agent herdr sessions` prints them, with `<command> --resume
+<id>` to open each). Once the agent names its session, the chat calls
+its frontend's `again` with a command line holding `--resume <id>`;
+herdr's frontend then labels the terminal `cosmic.session=<id>`, so
+/agent leaves an open session out.
+
 A + menu entry in herdr is herdr's, not the kind's: add one to
 [`Herdr.programs`] in [`cmd/cosmic/agent/herdr.tl`], with its own name and
 icon, if herdr should offer the kind there.

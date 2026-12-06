@@ -61,6 +61,9 @@ local record Herdr
     carried?: {string}
     --- The time in seconds since 1970; nil for the system's clock.
     time?: function(): integer
+    --- Sets label `key` to `value` on the chat's terminal, where herdr-core keeps it for every client (`hc label`);
+    --- nil sets none.
+    label?: function(key: string, value: string)
   end
 
   --- What [`Herdr.install`] did: the files it wrote, those it left as the person's own, and whether keys.json
@@ -110,11 +113,15 @@ local record Herdr
   GONE: {string}
   --- The most characters of a chat's terminal title ([`Herdr.title`]): a phone's list row shows fewer.
   TITLE_MOST: integer
+  --- The label on a chat's terminal that names the session it resumes (`cosmic.session=<id>`), set when the
+  --- chat's agent names it: herdr-core keeps it for every client, and /agent knows the session is open.
+  SESSION_LABEL: string
 end
 
 Herdr.TITLE_MOST = 60
+Herdr.SESSION_LABEL = "cosmic.session"
 
-Herdr.KIT_VERSION = 74
+Herdr.KIT_VERSION = 75
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -217,6 +224,17 @@ local function seconds(): integer
   return Clock.now_ns() // Clock.seconds(1)
 end
 
+--- The session id a chat's command line resumes (the word after `--resume`), or nil.
+---
+---     assert(Herdr.resumed({ "cosmic", "agent", "cloud", "--resume", "ses_1" }) == "ses_1")
+---     assert(Herdr.resumed({ "cosmic", "agent", "cloud" }) == nil)
+function Herdr.resumed(argv: {string}): string?
+  for i, w in ipairs(argv) do
+    if w == "--resume" then return argv[i + 1] end
+  end
+  return nil
+end
+
 --- The reports themselves, written to the terminal by `d.put`: for a chat that runs in the terminal's own process
 --- (unheld, or on macOS), or for the process outside a held one. Resume starts `d.again`, else `d.program agent chat
 --- --session <id>`, in `d.cwd`, and is reported only with a token.
@@ -233,6 +251,10 @@ function Herdr.direct(d: Herdr.Direct): Front
     end,
     again = function(argv: {string})
       d.again = argv
+      -- The session the chat now resumes, kept on its terminal: /agent leaves it out of the sessions no pane holds.
+      local id = Herdr.resumed(argv)
+      local label = d.label
+      if id ~= nil and label ~= nil then label(Herdr.SESSION_LABEL, id) end
       if token == nil or token == "" then return end
       d.put(Herdr.resume(token, d.pid, time(), argv, d.cwd))
     end,
