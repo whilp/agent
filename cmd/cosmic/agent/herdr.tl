@@ -272,13 +272,61 @@ local function first_line(text: string): string?
   return nil
 end
 
---- `text` as a Markdown code block in `lang`, its fence longer than any run of backticks in it.
-local function fenced(text: string, lang: string): string
-  local fence = "```"
-  for run in text:gmatch("`+") do
-    if #run >= #fence then fence = string.rep("`", #run + 1) end
+--- The language the mod's code view knows `lang` by: Teal as Lua, which its highlighter has and Teal reads like.
+local function code_language(lang: string): string
+  local l = lang:lower()
+  if l == "teal" or l == "tl" then return "lua" end
+  return l
+end
+
+--- `text` (Markdown) as the parts the mod draws: {kind = "text", text} for prose and {kind = "code", lang, text} for
+--- each fenced code block (``` or ~~~), its language as [`code_language`] names it. A fence left open runs to the end.
+---
+---     local p = Herdr.parts("Look:\n```lua\nprint(1)\n```\nDone.")
+---     assert(#p == 3 and Json.object_of(p[2])["lang"] == "lua" and Json.object_of(p[2])["text"] == "print(1)")
+function Herdr.parts(text: string): {Json.Value}
+  local out: mut {Json.Value} = {}
+  local prose: mut {string} = {}
+  local code: mut {string} = {}
+  local fence: string? = nil
+  local lang = ""
+  local function flush_prose()
+    local joined = table.concat(prose, "\n")
+    if joined:match("%S") ~= nil then out[#out + 1] = { kind = "text", text = joined } end
+    for i = #prose, 1, -1 do
+      table.remove(prose, i)
+    end
   end
-  return fence .. lang .. "\n" .. text:gsub("\n$", "") .. "\n" .. fence
+  local function flush_code()
+    local block: {string: Json.Value} = { kind = "code", lang = code_language(lang), text = table.concat(code, "\n") }
+    out[#out + 1] = block
+    for i = #code, 1, -1 do
+      table.remove(code, i)
+    end
+  end
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    local open = fence
+    if open == nil then
+      local marks, info = line:match("^ ? ? ?(```+)%s*([^`%s]*)")
+      if marks == nil then marks, info = line:match("^ ? ? ?(~~~+)%s*(%S*)") end
+      if marks ~= nil then
+        flush_prose()
+        fence, lang = marks, info or ""
+      else
+        prose[#prose + 1] = line
+      end
+    else
+      local closing = line:match("^ ? ? ?([`~]+)%s*$")
+      if closing ~= nil and closing:sub(1, 1) == open:sub(1, 1) and #closing >= #open then
+        flush_code()
+        fence = nil
+      else
+        code[#code + 1] = line
+      end
+    end
+  end
+  if fence ~= nil then flush_code() else flush_prose() end
+  return Json.array(out)
 end
 
 --- The text of a tool result's content: a string, or the text of its blocks.
@@ -311,9 +359,9 @@ local function said_by_person(text: string): string?
   return left
 end
 
---- The entries the mod draws of `messages`, in order: {kind = "you", text, at}, {kind = "said", text} (Markdown),
---- {kind = "run", summary, failed, body} (a tool call: its first line, and its code and what it gave as Markdown),
---- {kind = "picture"}. A tool result joins its
+--- The entries the mod draws of `messages`, in order: {kind = "you", parts, at}, {kind = "said", parts} (parts as
+--- [`Herdr.parts`] makes them), {kind = "run", summary, failed, code = {lang, text}, output} (a tool call: its first
+--- line, its code and what it gave), {kind = "picture"}. A tool result joins its
 --- call; a run's reply is said after it.
 ---
 ---     local e = Herdr.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
@@ -328,7 +376,8 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
     local content = if message ~= nil then message["content"] else nil end
     local at = if ats ~= nil then ats[i] or 0 else 0 end
     local function you(text: string)
-      local entry: mut {string: Json.Value} = { kind = "you", text = text }
+      local parts = Herdr.parts(text)
+      local entry: mut {string: Json.Value} = { kind = "you", parts = parts }
       if at > 0 then entry["at"] = at end
       out[#out + 1] = entry
     end
@@ -342,7 +391,8 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
         local text = Json.string_of(block["text"])
         if kind == "text" and text ~= nil then
           if role == "assistant" then
-            out[#out + 1] = { kind = "said", text = text }
+            local parts = Herdr.parts(text)
+            out[#out + 1] = { kind = "said", parts = parts }
           else
             local mine = said_by_person(text)
             if mine ~= nil then you(mine) end
@@ -354,22 +404,21 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}
           local code = Json.string_of(input["code"]) or Json.string_of(input["command"]) or ""
           local name = Json.string_of(block["name"]) or "run"
           local call: mut {string: Json.Value} = { kind = "run", summary = first_line(code) or name, failed = false,
-            body = fenced(code, "lua") }
+            code = { lang = "lua", text = code:gsub("\n+$", "") } }
           out[#out + 1] = call
           local id = Json.string_of(block["id"])
           if id ~= nil then calls[id] = call end
           local reply = Json.string_of(input["reply"])
           if reply ~= nil and reply:match("^%s*$") == nil then
-            out[#out + 1] = { kind = "said", text = reply }
+            local parts = Herdr.parts(reply)
+            out[#out + 1] = { kind = "said", parts = parts }
           end
         elseif kind == "tool_result" then
           local id = Json.string_of(block["tool_use_id"])
           local call = if id ~= nil then calls[id] else nil end
           if call ~= nil then
             local output = cut(result_text(block["content"]), Herdr.MOST_OUTPUT)
-            if output ~= "" then
-              call["body"] = tostring(call["body"]) .. "\n\n" .. fenced(output, "")
-            end
+            if output ~= "" then call["output"] = output:gsub("\n+$", "") end
             call["failed"] = block["is_error"] == true
           end
         end

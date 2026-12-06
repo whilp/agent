@@ -52,11 +52,17 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   local e = Herdr.entries(messages)
   assert(#e == 4, tostring(#e))
   local you, said, run, reply = Json.object_of(e[1]), Json.object_of(e[2]), Json.object_of(e[3]), Json.object_of(e[4])
-  assert(you ~= nil and you["kind"] == "you" and you["text"] == "list the files")
-  assert(said ~= nil and said["kind"] == "said" and said["text"] == "Looking.")
+  local function prose(entry?: {string: Json.Value}): string?
+    local parts = if entry ~= nil then Json.array_of(entry["parts"]) else nil end
+    local first = if parts ~= nil then Json.object_of(parts[1]) else nil end
+    return if first ~= nil then Json.string_of(first["text"]) else nil end
+  end
+  assert(you ~= nil and you["kind"] == "you" and prose(you) == "list the files")
+  assert(said ~= nil and said["kind"] == "said" and prose(said) == "Looking.")
+  local code = if run ~= nil then Json.object_of(run["code"]) else nil end
   assert(run ~= nil and run["kind"] == "run" and run["summary"] == "print(1)" and run["failed"] == false and
-      run["body"] == "```lua\nprint(1)\n```\n\n```\n1\n```", tostring(run and run["body"]))
-  assert(reply ~= nil and reply["kind"] == "said" and reply["text"] == "Done: **1**.")
+      code ~= nil and code["lang"] == "lua" and code["text"] == "print(1)" and run["output"] == "1")
+  assert(reply ~= nil and reply["kind"] == "said" and prose(reply) == "Done: **1**.")
   local view = Json.object_of((Json.decode(Herdr.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
     messages = messages }, 9))))
   assert(view ~= nil and view["name"] == "list the files" and view["session"] == 3 and view["updated"] == 9)
@@ -80,8 +86,8 @@ local function test_a_long_output_is_cut()
     { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "a", content = long } }) },
   })
   local run = Json.object_of(e[1]) or {}
-  local body = Json.string_of(run["body"]) or ""
-  assert(#body < #long and body:sub(-8) == "\n…\n```" and utf8.len(body) ~= nil)
+  local output = Json.string_of(run["output"]) or ""
+  assert(#output < #long and output:sub(-4) == "\n…" and utf8.len(output) ~= nil)
 end
 
 local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view()
@@ -178,6 +184,21 @@ local function test_install_writes_its_own_files_and_leaves_the_persons()
   end
 end
 
+local function test_markdown_parts_split_prose_from_fenced_code()
+  local function at(parts: {Json.Value}, i: integer): {string: Json.Value}
+    return Json.object_of(parts[i]) or {}
+  end
+  local p = Herdr.parts("Look:\n```teal\nlocal x: integer = 1\n```\nThen ~~~\n~~~~\nraw ```\n~~~~\nend")
+  assert(#p == 5, tostring(#p))
+  assert(at(p, 1)["kind"] == "text" and at(p, 1)["text"] == "Look:")
+  assert(at(p, 2)["kind"] == "code" and at(p, 2)["lang"] == "lua" and at(p, 2)["text"] == "local x: integer = 1")
+  assert(at(p, 3)["text"] == "Then ~~~" and at(p, 4)["lang"] == "" and at(p, 4)["text"] == "raw ```" and at(p, 5)["text"] == "end")
+  -- A fence left open runs to the end; prose alone is one part.
+  local open = Herdr.parts("a\n```sh\nls")
+  assert(#open == 2 and at(open, 2)["lang"] == "sh" and at(open, 2)["text"] == "ls")
+  assert(#Herdr.parts("just **words**") == 1)
+end
+
 local function test_a_bracketed_paste_is_one_prompt()
   local held: mut {string} = {}
   assert(Herdr.joined(held, "plain") == "plain")
@@ -200,7 +221,8 @@ local function test_a_view_past_its_bytes_drops_the_oldest_entries()
   local dropped = Json.integer_of(view["dropped"]) or 0
   assert(dropped > 0 and dropped + #entries == 30)
   local last = Json.object_of(entries[#entries]) or {}
-  assert((Json.string_of(last["text"]) or ""):sub(1, 2) == "30")
+  local part = Json.object_of((Json.array_of(last["parts"]) or {})[1]) or {}
+  assert((Json.string_of(part["text"]) or ""):sub(1, 2) == "30")
 end
 
 local function test_the_kit_points_the_layout_at_the_views_and_the_program()
