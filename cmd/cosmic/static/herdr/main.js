@@ -47,6 +47,11 @@ const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// How long ago ms-since-1970 `at` was: "now", "4m", "2h", "3d".
+const ago = (at) => {
+  const s = Math.max(0, (Date.now() - at) / 1000);
+  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+};
 const clock = (d) => `${DAYS[d.getDay()]} ${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 
 // `items` with a "/" between each two, as in the breadcrumb.
@@ -414,7 +419,7 @@ export default class Cosmic extends View {
   // Shows `mode`: "chat", "tabs" (of the shown space) or "spaces". The line stays, and in a list filters it.
   show(mode, cx) {
     this.mode = mode;
-    this.at = 0;
+    this.at = Math.max(0, mode === "chat" ? 0 : this.listRows().findIndex((r) => r.active));
     this.line.focus();
     cx.notify();
   }
@@ -422,30 +427,32 @@ export default class Cosmic extends View {
   // The list shown, filtered by what is typed (not a function): for "spaces", each space; for "tabs", herdr's
   // order under a space: each tab (a piece of work), its agents under it when it has more than one, and each
   // agent's helpers (terminals it started, without a pane) folded under it; settled tabs fold at the end.
-  // A row says what opening it does; `toggle` names what it folds.
+  // A row: {key, depth, name, branch, about: [facts], since (ms), status, active, open: what Enter does, fold: the key it folds,
+  // folds: what it folds ("2 helpers"), section: a heading row}.
   listRows() {
     const words = this.typed.startsWith("/") ? "" : this.typed.trim().toLowerCase();
     let rows = [];
     if (this.mode === "spaces") {
       rows = spaces().map((sp) => ({ key: sp.id, depth: 0, name: sp.name, status: sp.status, active: sp.active,
-        about: [sp.branch, `${sp.tabs.length} ${sp.tabs.length === 1 ? "tab" : "tabs"}`].filter(Boolean).join(" / "),
+        since: Math.max(0, ...sp.tabs.map((tab) => tab.changed_at ?? 0)) || null,
+        branch: sp.branch, about: [`${sp.tabs.length} ${sp.tabs.length === 1 ? "tab" : "tabs"}`],
         open: { space: sp.id } }));
     } else if (this.mode === "tabs") {
       const space = spaces().find((sp) => sp.active) ?? spaces()[0];
       const tabs = space?.tabs ?? [];
       const settled = tabs.filter((tab) => tab.settled);
-      for (const tab of tabs.filter((tab) => !tab.settled)) rows.push(...this.tabRows(tab));
+      for (const tab of tabs.filter((tab) => !tab.settled)) rows.push(...this.tabRows(tab, words));
       if (settled.length > 0) {
         const key = `settled:${space.id}`;
-        rows.push({ key, depth: 0, name: `${settled.length} settled`, about: "", status: null, toggle: key });
-        if (this.open[key] || words) for (const tab of settled) rows.push(...this.tabRows(tab));
+        rows.push({ key, depth: 0, name: `${this.open[key] ? "▾" : "▸"} ${settled.length} settled`, about: [], fold: key, section: true });
+        if (this.open[key] || words) for (const tab of settled) rows.push(...this.tabRows(tab, words));
       }
     }
-    return words ? rows.filter((r) => !r.toggle && (r.name.toLowerCase().includes(words) || r.about.toLowerCase().includes(words))) : rows;
+    return words ? rows.filter((r) => !r.section && [r.name, r.branch, ...r.about].join(" ").toLowerCase().includes(words)) : rows;
   }
 
   // A tab's rows: the tab, then its agents when there are two or more, then the helpers of each open agent.
-  tabRows(tab) {
+  tabRows(tab, words) {
     const all = terminals();
     const helped = new Set(all.filter((x) => x.parent).map((x) => x.address));
     const mine = agents().filter((a) => a.tab === tab.id && !helped.has(a.address));
@@ -453,30 +460,40 @@ export default class Cosmic extends View {
     const named = (a) => a.app === "cosmic" ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
     const opens = (a) => a.app === "cosmic" ? { tab: tab.id, agent: a.address } : { tab: tab.id, terminal: a.address };
     const helpers = (a) => all.filter((x) => x.parent === a.address || x.parent === a.address.split("/").pop());
-    const lead = mine.length === 1 ? mine[0] : null; // a tab with one agent is that agent's row
-    const rows = [{ key: tab.id, depth: 0, status: tab.status,
-      name: tab.named ? tab.name : lead ? named(lead) : mine.length > 1 ? `Tab ${tab.index}` : pane?.title ?? tab.name,
-      active: !!lead && lead.address === this.target(),
-      about: [lead ? (lead.app === "cosmic" ? "cosmic" : lead.program?.name) : mine.length > 1 ? `${mine.length} agents` : pane?.program?.name,
-        tab.panes > 1 ? `${tab.panes} panes` : ""].filter(Boolean).join(" / "),
-      open: lead ? opens(lead) : { tab: tab.id, terminal: pane?.terminal ?? null } }];
-    const under = (a, depth) => {
+    const folder = (cwd) => (cwd ?? "").replace(/\/+$/, "").split("/").pop() || "~";
+    // An agent's own fields, and its helpers' fold.
+    const agent = (a) => {
       const hs = helpers(a);
-      if (hs.length === 0) return;
       const key = `helpers:${a.address}`;
-      rows.push({ key, depth, name: `${hs.length} ${hs.length === 1 ? "helper" : "helpers"}`, about: "", status: null, toggle: key });
-      if (!this.open[key]) return;
-      for (const h of hs) {
-        rows.push({ key: `h:${h.address}`, depth: depth + 1, name: h.name || h.program?.name || h.address,
-          about: h.program?.name ?? "", status: h.status && h.status !== "none" ? h.status : null,
+      return { name: named(a), status: a.status, since: a.since, active: a.address === this.target(), open: opens(a),
+        about: [a.app === "cosmic" ? "" : a.program?.name].filter(Boolean),
+        ...(hs.length > 0 ? { fold: key, folds: `${hs.length} ${hs.length === 1 ? "helper" : "helpers"}` } : {}) };
+    };
+    const lead = mine.length === 1 ? mine[0] : null; // a tab with one agent is that agent's row
+    const rows = [];
+    if (lead) rows.push({ key: tab.id, depth: 0, ...agent(lead), name: tab.named ? tab.name : named(lead) });
+    else if (mine.length > 1) {
+      rows.push({ key: tab.id, depth: 0, status: tab.status, since: tab.changed_at, open: { tab: tab.id },
+        name: tab.named ? tab.name : mine.map(named).join(" / "), about: [`${mine.length} agents`] });
+    } else {
+      rows.push({ key: tab.id, depth: 0, status: null, since: tab.changed_at, open: { tab: tab.id, terminal: pane?.terminal ?? null },
+        name: tab.named ? tab.name : pane?.program?.name ?? tab.name,
+        about: [tab.named ? pane?.program?.name : "", folder(pane?.cwd), tab.panes > 1 ? `${tab.panes} panes` : ""]
+          .filter(Boolean) });
+    }
+    const under = (a, depth) => {
+      const key = `helpers:${a.address}`;
+      if (!this.open[key] && !words) return;
+      for (const h of helpers(a)) {
+        const name = h.name || h.program?.name || h.address;
+        rows.push({ key: `h:${h.address}`, depth, name, about: [h.program?.name && h.program.name !== name ? h.program.name : ""].filter(Boolean), status: h.status && h.status !== "none" ? h.status : null,
           open: { terminal: h.address } });
       }
     };
     if (lead) under(lead, 1);
     else {
       for (const a of mine) {
-        rows.push({ key: `a:${a.address}`, depth: 1, name: named(a), status: a.status, active: a.address === this.target(),
-          about: a.app === "cosmic" ? "cosmic" : a.program?.name ?? "", open: opens(a) });
+        rows.push({ key: `a:${a.address}`, depth: 1, ...agent(a) });
         under(a, 2);
       }
     }
@@ -503,14 +520,20 @@ export default class Cosmic extends View {
     }
   }
 
+  // Folds or unfolds what `row` folds (an agent's helpers, the settled tabs).
+  toggle(row, cx) {
+    if (!row?.fold) return;
+    this.open[row.fold] = !this.open[row.fold];
+    // The picked row stays the one it was, as rows come and go above or below it.
+    const at = this.listRows().findIndex((r) => r.key === this.pickedKey);
+    if (at >= 0) this.at = at;
+    cx.notify();
+  }
+
   // A list row opened: a space shows its tabs; a tab with a cosmic chat shows the chat; another tab is peeked at.
   openRow(row, cx) {
     if (!row) return;
-    if (row.toggle) {
-      this.open[row.toggle] = !this.open[row.toggle];
-      cx.notify();
-      return;
-    }
+    if (row.section) return this.toggle(row, cx);
     this.setLine("");
     if (row.open.space) {
       run("space.select", { id: row.open.space });
@@ -606,6 +629,9 @@ export default class Cosmic extends View {
         } else if (e.key === "escape" && list) {
           if (this.typed) this.setLine("");
           else this.mode = this.mode === "tabs" ? "chat" : "tabs";
+        } else if ((e.key === "right" || e.key === "left") && list && list[this.at]?.fold && !this.typed
+          && !!this.open[list[this.at].fold] === (e.key === "left")) {
+          this.toggle(list[this.at], cx);
         } else if ((e.key === "down" || e.key === "up") && list && list.length > 0) {
           this.at = (this.at + (e.key === "down" ? 1 : list.length - 1)) % list.length;
         } else if (e.key === "escape" && view?.state === "working") {
@@ -957,25 +983,43 @@ export default class Cosmic extends View {
     }
     const rows = this.listRows();
     this.at = Math.min(this.at, Math.max(0, rows.length - 1));
+    this.pickedKey = rows[this.at]?.key;
     // agent.next and agent.prev follow the list, as herdr asks of a mod that lists agents.
     if (this.mode === "tabs") setAgentOrder(rows.map((r) => r.open?.agent ?? r.open?.terminal).filter(Boolean));
     const space = spaces().find((sp) => sp.active);
     const heading = this.mode === "spaces" ? "Spaces" : `Tabs of ${space?.name ?? "this space"}`;
-    const color = (status) => ({ working: t.working, blocked: t.blocked, done: t.accent }[status] ?? t.dim);
+    const color = (status) => t[status] ?? t.dim;
     return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(24).pt(SHADE).pb(SHADE)
-      .child(this.measure().gap(2)
-        .child(h_flex().pb(10).gap(6).text_size(12).text_color(t.dim).children(slashed([div().child(heading),
-          div().child(rows.length === 0 ? "none" : "type to filter, Enter opens, Esc goes back")])))
-        .children(rows.map((row, i) => h_flex().id(`list-${row.key}`).pl(12 + 20 * (row.depth ?? 0)).pr(12).py(8).gap(12)
-          .rounded(8).items_center()
-          .when(i === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => this.openRow(row, cx))
-          .child(row.toggle
-            ? div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(`${this.open[row.toggle] ? "▾" : "▸"} ${row.name}`)
-            : div().flex_1().min_w(0).truncate().text_size(row.depth ? 14 : 16).text_color(row.active ? t.foreground : t.muted)
-              .child(row.name))
-          .child(div().text_size(12).text_color(t.dim).truncate().child(row.about))
-          .when(!!row.status, (el) => el.child(div().w(56).text_size(12).text_color(color(row.status)).child(row.status))))));
+      .child(this.measure()
+        .child(h_flex().pb(12).gap(6).text_size(12).text_color(t.dim).children(slashed([div().child(heading),
+          div().child(rows.length === 0 ? "none" : "type to filter / Enter opens / Esc goes back")])))
+        .children(rows.map((row, i) => this.listRow(t, row, i === this.at, color))));
+  }
+
+  // One list row, the same height at each level: its name, then (dim, at the right) what it folds, what it is and
+  // how long ago it changed, then its status in a fixed column. Rows under another sit on a left rule.
+  listRow(t, row, picked, color) {
+    const depth = row.depth ?? 0;
+    const open = !!this.open[row.fold];
+    const chip = row.folds ? div().id(`fold-${row.key}`).flex_none().cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => this.toggle(row, cx)).child(`${open ? "▾" : "▸"} ${row.folds}`) : null;
+    const facts = [chip, row.branch ? div().truncate().font_family(MONO).child(row.branch) : null,
+      ...(row.about ?? []).map((text) => div().flex_none().child(text)),
+      row.since ? div().flex_none().child(ago(row.since)) : null].filter(Boolean);
+    const line = h_flex().id(`list-${row.key}`).h(row.section ? 32 : 36).px(12).gap(12).rounded(6).items_center()
+      .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).cursor_pointer()
+      .on_click((_e, cx) => this.openRow(row, cx))
+      .child(div().flex_1().min_w(0).truncate()
+        .text_size(row.section ? 12 : depth > 0 ? 14 : 16)
+        .text_color(row.section ? t.dim : row.active ? t.foreground : depth > 0 ? t.muted : t.foreground)
+        .child(row.name))
+      .child(h_flex().flex_none().max_w(220).gap(6).text_size(12).text_color(t.dim).children(slashed(facts)))
+      .child(div().flex_none().w(56).text_size(12).text_color(color(row.status))
+        .child(row.status && row.status !== "idle" ? row.status : ""));
+    let indented = line;
+    for (let d = 0; d < depth; d++) indented = div().ml(12).pl(4).border_l(1).border_color(t.border).child(indented);
+    return row.section ? div().pt(12).child(indented) : indented;
   }
 
   empty(t) {
