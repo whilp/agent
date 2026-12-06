@@ -115,12 +115,8 @@ const WORD_APART = 3250; // ms from the start: its stars drift apart and the box
 const BOX_CENTER_FROM_FOOT = 80; // px from the window's foot to the middle of the line's box
 // A chat that has nothing to show yet: no entries, no turn running, nothing failed or waiting.
 const fresh = (v) => (v.entries ?? []).length === 0 && v.state === "idle" && !v.error && !v.ask && !v.note;
-// The first MOST_ROWS of `rows`, the rest counted in `more`.
-const capped = (rows) => {
-  const shown = rows.slice(0, MOST_ROWS);
-  shown.more = rows.length - shown.length;
-  return shown;
-};
+// All of `rows`: the picker shows MOST_ROWS of them at a time, around the one picked ([`picker`]).
+const capped = (rows) => rows;
 // What a command does, in its first clause, cut near 50 characters at a word.
 const clause = (about) => {
   const first = String(about ?? "").split(/(?<=[.;:])\s|\s[(—-]\s?/)[0].replace(/[.;:]$/, "");
@@ -224,6 +220,8 @@ export default class Cosmic extends View {
     if (checking()) return;
     try {
       cx.bind_keys([...Object.entries(keys).map(([keystroke, edit]) => ({ keystroke, action: `cosmic-line.${edit}`, context: LINE_CONTEXT })),
+        // Tab completes the row picked (the input's own Tab indents).
+        { keystroke: "tab", action: "cosmic-line.complete", context: LINE_CONTEXT },
         { keystroke: "cmd-[", action: "cosmic-line.back", context: LINE_CONTEXT },
         { keystroke: "cmd-]", action: "cosmic-line.forward", context: LINE_CONTEXT }]);
     } catch (e) {
@@ -831,6 +829,16 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
+  // Tab: the row picked goes into the line, with a space after where its function takes words.
+  complete(cx) {
+    const row = this.rows(this.views[this.target()] ?? null)[this.pick];
+    if (!row) return;
+    if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
+    else this.setLine(`${row.call} `);
+    this.line.focus();
+    cx.notify();
+  }
+
   // Up or down ("up", "down") through the rows "/" lists, else through the list shown.
   step(key, rows, list) {
     if (rows.length > 0) {
@@ -1294,6 +1302,7 @@ export default class Cosmic extends View {
     // New rows start on the first, or on the one in use (the theme now).
     if (this.typed !== this.pickedFor) {
       this.pickedFor = this.typed;
+      this.rowTop = 0;
       this.pick = Math.max(0, rows.findIndex((r) => r.current));
     }
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));
@@ -1357,9 +1366,7 @@ export default class Cosmic extends View {
         } else if ((e.key === "down" || e.key === "up") && rows.length > 0) {
           this.step(e.key, rows, list);
         } else if (e.key === "tab" && rows[this.pick]) {
-          const row = rows[this.pick];
-          if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
-          else this.setLine(`${row.call} `);
+          this.complete(cx);
         } else {
           return;
         }
@@ -1775,6 +1782,7 @@ export default class Cosmic extends View {
             // A click on the line is the line's: the root's own click handler would take the keys back.
             .child(this.lineEdits.reduce((el, name) => el.on_action(`cosmic-line.${name}`, (_e, cx) => this.edit(name, cx)),
               div().relative().flex_1().text_size(16).key_context(LINE_BOX)
+                .on_action("cosmic-line.complete", (_e, cx) => this.complete(cx))
                 .on_action("cosmic-line.back", (_e, cx) => this.travel(-1, cx))
                 .on_action("cosmic-line.forward", (_e, cx) => this.travel(1, cx)))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -1961,8 +1969,14 @@ export default class Cosmic extends View {
   }
 
   // The rows above the line, the one Enter and Tab take marked.
-  picker(t, rows) {
-    if (rows.length === 0) return div();
+  picker(t, all) {
+    if (all.length === 0) return div();
+    // MOST_ROWS at a time: the window moves only as far as it must to show the row picked, so Up and Down (Ctrl-P,
+    // Ctrl-N) go through every row and wrap at the ends.
+    const top = Math.min(Math.max(0, this.rowTop ?? 0, this.pick - MOST_ROWS + 1), this.pick, Math.max(0, all.length - MOST_ROWS));
+    this.rowTop = top;
+    const rows = all.slice(top, top + MOST_ROWS);
+    const hidden = all.length - rows.length;
     // One column for the calls, as wide as the longest shown, so what they do lines up (mono: 0.6 em a letter).
     const longest = Math.max(...rows.map((r) => String(r.label ?? r.call).length));
     const callWidth = Math.max(88, Math.ceil(longest * 0.6 * 14) + 4);
@@ -1971,7 +1985,7 @@ export default class Cosmic extends View {
       ...(row.divider ? [h_flex().gap(8).items_center().pt(4).text_size(12).text_color(t.dim)
         .child(div().child("herdr")).child(div().flex_1().h(1).bg(t.input))] : []),
       h_flex().id(`row-${row.call}`).mx(-PAD).px(PAD).py(4).gap(12).rounded(RADIUS)
-      .items_center().text_size(14).when(i === this.pick, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+      .items_center().text_size(14).when(top + i === this.pick, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.take(row, cx))
       // A pick shows its name alone: the line above says what it picks for.
       .child(div().flex_none().w(callWidth).font_family(MONO).child(row.label ?? row.call))
@@ -1979,8 +1993,8 @@ export default class Cosmic extends View {
       // In the lists' words, so a chat's status reads the same everywhere.
       .when(!!row.status, (el) => el.child(div().text_size(12).text_color(t[row.status] ?? t.dim)
         .child(GROUPS.find((g) => g.status === row.status)?.name ?? row.status)))]))
-      .when(rows.more > 0, (el) => el.child(div().pt(2).text_size(12).text_color(t.dim)
-        .child(`${rows.more} more: keep typing`)));
+      .when(hidden > 0, (el) => el.child(div().pt(2).text_size(12).text_color(t.dim)
+        .child(`${top + 1}–${top + rows.length} of ${all.length}: ↑↓ or keep typing`)));
   }
 
   // The spaces, or the agents of the shown space, in the column: one row each, its status at the right.

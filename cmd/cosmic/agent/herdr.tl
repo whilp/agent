@@ -166,7 +166,7 @@ local record Herdr
   EVERY_NS: integer
 end
 
-Herdr.KIT_VERSION = 29
+Herdr.KIT_VERSION = 30
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
