@@ -1,7 +1,7 @@
 --- What the cosmic bridge writes for any frontend, all of it: the view of a chat ([`ChatView.view`]), the words
 --- streaming in ([`ChatView.live`]), a long chat's pages ([`ChatView.next_page`]), the chat's own functions
 --- ([`ChatView.functions`]), an ask waiting (an agent kind's `ask`, [`ChatView.Kind`]), and what the chat reads of a
---- prompt a frontend types ([`ChatView.input`]). doc/guides/chat-protocol.md is its schema, and its doctest builds each
+--- prompt a frontend types ([`ChatView.input`]). [`cmd.cosmic.agent.chat_schema`] is its schema, and doc/guides/chat-protocol.md's doctest builds each
 --- of these here and holds it to that schema. It names no frontend: the herdr kit's own parts are
 --- [`cmd.cosmic.agent.herdr_view`]'s. Pure: it reads and writes nothing.
 ---

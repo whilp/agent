@@ -7,7 +7,8 @@ local Test = require("cosmic.test")
 Test.policy{ grants = { { path = "cmd/cosmic/agent", letters = "r" }, { path = "cosmic/agent", letters = "r" } } }
 
 -- The modules each layer may not require, and the words its code may not hold.
-local HERDR_MODULES <const> = { "cmd.cosmic.agent.herdr", "cmd.cosmic.agent.herdr_view", "cmd.cosmic.agent.fronts" }
+local HERDR_MODULES <const> = { "cmd.cosmic.agent.herdr", "cmd.cosmic.agent.herdr_view", "cmd.cosmic.agent.herdr_schema",
+  "cmd.cosmic.agent.fronts" }
 
 local function source(path: string): string
   local text, why = Fs.read(path)
@@ -44,7 +45,7 @@ local function test_the_bridge_knows_no_herdr()
   local paths: mut {string} = {}
   local listed: mut {string: boolean} = {}
   for _, name in ipairs({ "bridge", "bridge_state", "term_input", "cosmic_chat", "chat_view", "chat_entries", "chat_kinds", "chat_files", "front",
-      "host_calls", "paste" }) do
+      "host_calls", "paste", "chat_schema", "schema" }) do
     local path = "cmd/cosmic/agent/" .. name .. ".tl"
     paths[#paths + 1] = path
     listed[path] = true

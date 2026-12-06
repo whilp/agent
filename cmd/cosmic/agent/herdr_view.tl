@@ -1,8 +1,8 @@
 --- The herdr kit's own parts of what cosmic gives it, beside the chat protocol ([`cmd.cosmic.agent.chat_view`]): the
 --- line's herdr functions ([`HerdrView.functions`]), the layout's props ([`HerdrView.layout`]), and what the kit's
---- commands print (`cosmic agent herdr wait`, `attach`, `fetch`, `folder`, `shell`, `doc`). doc/guides/herdr-contract.md
---- is its schema, and its doctest builds each of these here and holds it to that schema. Pure: it reads and writes
---- nothing. [`cmd.cosmic.agent.herdr`] writes the views' frontend glue, reports to herdr-core and installs the kit.
+--- commands print (`cosmic agent herdr wait`, `attach`, `fetch`, `folder`, `shell`, `doc`). [`cmd.cosmic.agent.herdr_schema`]
+--- is its schema, and doc/guides/herdr-contract.md's doctest builds each of these here and holds it to that schema. Pure: it reads and writes
+--- nothing. `cmd.cosmic.agent.herdr` writes the views' frontend glue, reports to herdr-core and installs the kit.
 ---
 ---     local fs = Json.array_of(HerdrView.functions("cosmic"))!
 ---     assert(Json.object_of(fs[1])!["call"] == "/agent")

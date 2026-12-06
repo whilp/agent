@@ -1,6 +1,6 @@
 # the herdr contract
 
-<!-- policy: grants = { { path = "cmd/cosmic/static/herdr", letters = "r" }, { path = "doc/guides/chat-protocol.md", letters = "r" } } -->
+<!-- policy: grants = { { path = "cmd/cosmic/static/herdr", letters = "r" } } -->
 
 What cosmic gives the herdr kit: the cosmic mod (`mods/cosmic`), the
 toast mod (`mods/cosmic-toast`) and the cosmic layout
@@ -8,8 +8,8 @@ toast mod (`mods/cosmic-toast`) and the cosmic layout
 it draws the chats the bridge writes as [the chat
 protocol](chat-protocol.md) says, and types prompts into them as that
 page says. This page is the rest: the kit's own parts, which only herdr
-needs. The schema below defines each, and the examples show one of
-each.
+needs. Its schema, [`cmd.cosmic.agent.herdr_schema`], defines each,
+and the examples below show one of each.
 
 The kit depends on these two pages and nothing below them. The mod
 reads no file of cosmic's but the views, pages and live files the chat
@@ -19,15 +19,15 @@ own about a conversation. The mod also uses herdr's own API
 (`agents()`, `spaces()`, `hc send`, and the rest), which is herdr's
 contract, not cosmic's.
 
-This page enforces itself. Its schema and examples are files of one
-doctest, whose schema takes the chat protocol's parts in too (a `$ref`
-to a part not defined here is the chat protocol's). The code at the end
+This page enforces itself. Its schema is Teal, and its examples are
+files of one doctest; the schema takes the chat protocol's parts in too
+(a `$ref` to a part not defined here is the chat protocol's). The code at the end
 holds each example to its part, then builds with
 [`cmd.cosmic.agent.herdr_view`] the layout's props and what the
 commands print, and holds each of those to the schema too. It also
 fails where the mod's source names a path of cosmic's (`/agent/`) or a
 kind of agent. Each object is closed: a field cosmic adds must be added
-here first, or the doctest fails.
+to the schema first, or the doctest fails.
 
 ## the parts
 
@@ -95,380 +95,11 @@ PATH]` lines name what `cosmic agent herdr attach` printed (its
 
 ## schema
 
-```teal file=contract/schema.json
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "cosmic-herdr/12",
-  "title": "What cosmic gives the herdr mod and layout, beside the chat protocol",
-  "description": "The herdr kit's own parts: see doc/guides/herdr-contract.md. A $ref to a part it does not define is the chat protocol's (doc/guides/chat-protocol.md).",
-  "$defs": {
-    "layout_props": {
-      "description": "The props of the cosmic mod's block in layouts/cosmic.json, as `cosmic agent herdr` writes them.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "dir",
-        "app",
-        "argv",
-        "functions"
-      ],
-      "properties": {
-        "dir": {
-          "type": "string",
-          "description": "The folder of the views (this machine)."
-        },
-        "app": {
-          "type": "string",
-          "description": "The app name every chat cosmic writes a view of reports to herdr (OSC 7501), whatever agent answers in it (bridge mode too): the mod knows its chats by it."
-        },
-        "perf": {
-          "type": "string",
-          "description": "The folder the mod writes what it measures to."
-        },
-        "argv": {
-          "$ref": "#/$defs/argv",
-          "description": "What starts a new chat, its first word the program that answers the contract's commands (on another machine the mod runs its last name, as that machine's PATH finds it): cosmic, by name where PATH finds it (`cosmic agent new`, which starts the kind, model and effort `cosmic agent default` sets)."
-        },
-        "functions": {
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/function"
-              },
-              {
-                "$ref": "#/$defs/herdr_function"
-              }
-            ]
-          },
-          "description": "The line's functions before any chat's view says, and those an older chat's view lacks: the chat's own (chat protocol), then herdr's."
-        },
-        "line_keys": {
-          "type": "object",
-          "description": "The keys that edit the line, as readline has them (cmd.cosmic.agent.line_keys): a chord (ctrl-f, alt-backspace) and its edit's readline name. The terminal chat reads the same table.",
-          "additionalProperties": {
-            "enum": [
-              "forward-char",
-              "backward-char",
-              "beginning-of-line",
-              "end-of-line",
-              "forward-word",
-              "backward-word",
-              "delete-char",
-              "backward-delete-char",
-              "kill-line",
-              "unix-line-discard",
-              "unix-word-rubout",
-              "kill-word",
-              "backward-kill-word",
-              "yank",
-              "transpose-chars",
-              "previous-history",
-              "next-history"
-            ]
-          }
-        },
-        "sky": {
-          "type": "number",
-          "description": "For looking only: a context share the stars show, whatever the chat's."
-        }
-      }
-    },
-    "herdr_function": {
-      "description": "One of herdr's functions on the line, which the mod lists after the chat's own (chat protocol, function). act says what the mod does: help (start a chat with argv, first its prompt where the line has no more), agents, spaces, new_space, folder, rename, close, theme, zoom, settings, shell (the mod's own, with herdr's commands).",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "call",
-        "act",
-        "about"
-      ],
-      "properties": {
-        "call": {
-          "type": "string",
-          "pattern": "^/[a-z]+( [a-z]+)?$"
-        },
-        "act": {
-          "enum": [
-            "help",
-            "agents",
-            "spaces",
-            "new_space",
-            "folder",
-            "rename",
-            "close",
-            "theme",
-            "zoom",
-            "settings",
-            "shell"
-          ]
-        },
-        "about": {
-          "type": "string"
-        },
-        "word": {
-          "description": "Whether words follow the call: must (Enter on the bare call waits for them), may, or none where absent (Enter on its row runs it).",
-          "enum": [
-            "may",
-            "must"
-          ]
-        },
-        "argv": {
-          "$ref": "#/$defs/argv"
-        },
-        "first": {
-          "type": "string"
-        },
-        "args": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/arg"
-          }
-        }
-      }
-    },
-    "doc": {
-      "description": "`cosmic agent herdr doc [--since MTIME] PATH`: the text file the reader opens, as it is now (mtime in ms, to tell a change). kind markdown is drawn as Markdown; code is highlighted as lang; text is plain. A file that cannot be opened gives error instead. Where the file still has the mtime --since names, only path, mtime and same (true) come: the reader keeps what it shows.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "path"
-      ],
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "kind": {
-          "enum": [
-            "markdown",
-            "code",
-            "text"
-          ]
-        },
-        "lang": {
-          "type": "string"
-        },
-        "text": {
-          "type": "string"
-        },
-        "lines": {
-          "type": "integer"
-        },
-        "mtime": {
-          "type": "integer"
-        },
-        "same": {
-          "const": true
-        },
-        "error": {
-          "type": "string"
-        }
-      }
-    },
-    "wait": {
-      "description": "`cosmic agent herdr wait [--since ms] [--timeout s]`, run on a chat's machine: once a view or live file there changed at or after since, or the timeout passed.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "dir",
-        "now",
-        "changed"
-      ],
-      "properties": {
-        "dir": {
-          "type": "string"
-        },
-        "now": {
-          "type": "integer",
-          "description": "The since of the next wait."
-        },
-        "changed": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "File names in dir."
-        }
-      }
-    },
-    "attach": {
-      "description": "`cosmic agent herdr attach [--to CHAT] PATH...`: each file copied where the chat can read it, in order. paths are what the mod sends as the prompt's [attach] lines: the copies, or where CHAT is on another machine the copies cosmic made there; files are this machine's copies as the line's chips take them.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "paths",
-        "files"
-      ],
-      "properties": {
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "files": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/staged"
-          }
-        }
-      }
-    },
-    "staged": {
-      "description": "One file `attach` copied: its copy's path, and an image's kind and pixels so the mod can show it in shape.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "path"
-      ],
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "kind": {
-          "const": "image"
-        },
-        "width": {
-          "type": "integer"
-        },
-        "height": {
-          "type": "integer"
-        },
-        "asset": {
-          "$ref": "#/$defs/asset"
-        }
-      }
-    },
-    "fetch": {
-      "description": "`cosmic agent herdr fetch --on MACHINE PATH`: a copy here of the image at PATH on that machine, where herdr draws it (asset), and its pixels; or why there is none. The mod draws a chip of a chat on another machine from it, in place of the view's asset.",
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "path",
-            "asset",
-            "width",
-            "height"
-          ],
-          "properties": {
-            "path": {
-              "type": "string"
-            },
-            "asset": {
-              "$ref": "#/$defs/asset"
-            },
-            "width": {
-              "type": "integer"
-            },
-            "height": {
-              "type": "integer"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "path",
-            "error"
-          ],
-          "properties": {
-            "path": {
-              "type": "string"
-            },
-            "error": {
-              "type": "string"
-            }
-          }
-        }
-      ]
-    },
-    "folder": {
-      "description": "`cosmic agent herdr folder PATH`: the folder a space's new chats start in, as an absolute path (~ is home, a relative path is under home), or why it is none.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "folder": {
-          "type": "string",
-          "pattern": "^/"
-        },
-        "error": {
-          "type": "string"
-        }
-      }
-    },
-    "shell": {
-      "description": "`cosmic agent herdr shell CHAT`: the address of the chat's shell, and whether it was started now; or why there is none.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "shell": {
-          "type": "string",
-          "pattern": "^t[0-9]+$"
-        },
-        "started": {
-          "type": "boolean"
-        },
-        "error": {
-          "type": "string"
-        }
-      }
-    },
-    "toast": {
-      "description": "shared(\"cosmic.toast\"), which the cosmic-toast mod sets from herdr's notification and the cosmic mod shows in the line under the input box.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "title",
-        "body",
-        "level",
-        "at"
-      ],
-      "properties": {
-        "title": {
-          "type": "string"
-        },
-        "body": {
-          "type": "string"
-        },
-        "level": {
-          "enum": [
-            "info",
-            "success",
-            "warning",
-            "error"
-          ]
-        },
-        "icon": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "action": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "timeout": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "at": {
-          "type": "integer"
-        }
-      }
-    }
-  }
-}
-```
+The schema is [`cmd.cosmic.agent.herdr_schema`]: JSON Schema (draft
+2020-12, `$id` `cosmic-herdr/N`) written in Teal with the builders of
+[`cmd.cosmic.agent.schema`], a part to each `$defs` entry, each object
+closed. Its words say what each field holds. [`HerdrSchema.DEFS`] holds
+its parts and the chat protocol's.
 
 ## examples
 
@@ -624,31 +255,18 @@ What `cosmic agent herdr doc /src/plan.md` prints:
 ## checking it
 
 Each example above is a file named after its part. This compiles the
-schema, with the chat protocol's parts taken in from its page, and
-holds each example to its part:
+schema, with the chat protocol's parts taken in, and holds each example
+to its part:
 
 ```teal
+local HerdrSchema = require("cmd.cosmic.agent.herdr_schema")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local JsonSchema = require("cosmic.jsonschema")
 
-local schema = Json.decode_object(assert(Fs.read(tmp .. "/contract/schema.json")))!
--- The chat protocol's schema: the first `teal file=contract/schema.json` block of its page.
-local page = assert(Fs.read("doc/guides/chat-protocol.md"))
-local fence = "```teal file=contract/schema.json\n"
-local from = assert(page:find(fence, 1, true)) + #fence
-local to = assert(page:find("\n```", from, true))
-local chat = Json.decode_object(page:sub(from, to))!
-local defs: mut {string: Json.Value} = {}
-for name, part in pairs(assert(Json.object_of(chat["$defs"]))) do
-  defs[name] = part
-end
-for name, part in pairs(assert(Json.object_of(schema["$defs"]))) do
-  assert(defs[name] == nil, "the chat protocol defines " .. name .. " already")
-  defs[name] = part
-end
+local defs = HerdrSchema.DEFS
 local whole: mut {string: Json.Value} = {}
-for key, value in pairs(schema) do
+for key, value in pairs(HerdrSchema.SCHEMA) do
   whole[key] = value
 end
 whole["$defs"] = defs
@@ -764,5 +382,8 @@ layout
 commands
 ```
 
+[`cmd.cosmic.agent.herdr_schema`]: ../../cmd/cosmic/agent/herdr_schema.tl
 [`cmd.cosmic.agent.herdr_view`]: ../../cmd/cosmic/agent/herdr_view.tl
+[`cmd.cosmic.agent.schema`]: ../../cmd/cosmic/agent/schema.tl
 [`Herdr.KIT_VERSION`]: ../../cmd/cosmic/agent/herdr.tl
+[`HerdrSchema.DEFS`]: ../../cmd/cosmic/agent/herdr_schema.tl
