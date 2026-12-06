@@ -64,6 +64,7 @@ const LINE_ROWS = 10;
 // A list's sky, as a share of a chat's context (a chat's grows with it), and how long a new screen's sky fades in.
 const LIST_SKY = 0.35;
 const SKY_IN = 700;
+const SKY_BURST = 450; // ms a dropped sky's stars take to flare before it fades to its new level
 const SKY_FADE = 2400; // ms a sky takes to fade to its new level after a jump (a compacted chat)
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
 // frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
@@ -2264,14 +2265,17 @@ export default class Cosmic extends View {
     // A jump in the same sky (a compacted chat's share drops at once) crossfades from the old level to the new one
     // over SKY_FADE, instead of the stars blinking out; the share's small steps as a chat grows draw in place.
     const level = Math.round(Math.min(1.2, share) / 0.02);
+    // A drop first flares: the old stars burst bright for SKY_BURST, then fade.
     if (this.skyLevel?.id === skyId && Math.abs(level - this.skyLevel.level) > 2) {
-      this.skyFade = { share: this.skyLevel.share, at: Date.now() };
-      this.later?.(40);
-      this.later?.(SKY_FADE + 50);
+      const burst = level < this.skyLevel.level ? SKY_BURST : 0;
+      this.skyFade = { share: this.skyLevel.share, at: Date.now(), burst };
+      for (const ms of [40, burst, burst + 40, burst + SKY_FADE + 50]) if (ms > 0) this.later?.(ms);
     }
     this.skyLevel = { id: skyId, level, share };
-    const fade = this.skyFade && Date.now() - this.skyFade.at < SKY_FADE ? this.skyFade : null;
-    const faded = !!fade && Date.now() - fade.at >= 30;
+    const since = this.skyFade ? Date.now() - this.skyFade.at : Infinity;
+    const fade = this.skyFade && since < this.skyFade.burst + SKY_FADE ? this.skyFade : null;
+    const flaring = !!fade && since >= 30 && since < fade.burst;
+    const faded = !!fade && since >= fade.burst + 30;
     const tree = div().id("root").relative().size_full().bg(t.canvas).font_family(SANS).text_color(t.foreground)
       .on_size_change((size, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
@@ -2371,9 +2375,17 @@ export default class Cosmic extends View {
       })
       .child(div().id(`sky${skyId}`).absolute().top(0).left(0).size_full().opacity(skyIn ? 1 : 0)
         .transition("opacity", { duration: SKY_IN, easing: "ease-out" })
-        .when(!!fade, (el) => el.child(div().id(`skyold${fade.at}`).absolute().top(0).left(0).size_full()
-          .opacity(faded ? 0 : 1).transition("opacity", { duration: SKY_FADE, easing: "ease-in-out" })
-          .children(this.stars(sky(this.size.w, this.size.h, fade.share, t, this.column(), seedOf(skyId))))))
+        .when(!!fade, (el) => {
+          const old = sky(this.size.w, this.size.h, fade.share, t, this.column(), seedOf(skyId));
+          return el.child(div().id(`skyold${fade.at}`).absolute().top(0).left(0).size_full()
+            .opacity(faded ? 0 : 1).transition("opacity", { duration: SKY_FADE, easing: "ease-in-out" })
+            .children(this.stars(old))
+            // The burst: every star lit at once, in fast, then out with the rest.
+            .when(fade.burst > 0, (el) => el.child(div().id(`skyburst${fade.at}`).absolute().top(0).left(0).size_full()
+              .opacity(flaring ? 1 : 0).transition("opacity", flaring ? { duration: fade.burst, easing: "ease-out" }
+                : { duration: SKY_FADE / 2, easing: "ease-in" })
+              .children([...old.glow, ...old.glow].map(([path, color]) => layer(path, color))))));
+        })
         .child(div().id(`skynew${this.skyFade?.at ?? 0}`).absolute().top(0).left(0).size_full()
           .opacity(fade && !faded ? 0 : 1).transition("opacity", { duration: SKY_FADE, easing: "ease-in-out" })
           .children(this.stars(sky(this.size.w, this.size.h, share, t, this.column(), seedOf(skyId))))))
