@@ -564,8 +564,8 @@ function Bridge.prompt_line(s: State, content: Json.Value): string
   return encoded({ type = "user", session_id = s.session, message = { role = "user", content = content } })
 end
 
---- The conversation as the view draws it: the messages, then the prompts Claude Code has not taken yet, and when
---- each came.
+--- The conversation as the view draws it: the messages, then the prompts Claude Code has not taken yet (marked
+--- `waiting`), and when each came.
 function Bridge.shown(s: State): {Json.Value}, {integer}
   if #s.waiting == 0 then return s.messages, s.ats end
   local messages: mut {Json.Value} = {}
@@ -575,7 +575,7 @@ function Bridge.shown(s: State): {Json.Value}, {integer}
     ats[i] = s.ats[i] or 0
   end
   for _, sent in ipairs(s.waiting) do
-    messages[#messages + 1] = { role = "user", content = sent.content }
+    messages[#messages + 1] = { role = "user", content = sent.content, waiting = true }
     ats[#ats + 1] = sent.at
   end
   return messages, ats

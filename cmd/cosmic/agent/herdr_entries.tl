@@ -402,6 +402,20 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
     local role = if message ~= nil then message["role"] else nil end
     local content = if message ~= nil then message["content"] else nil end
     local at = if ats ~= nil then ats[i] or 0 else 0 end
+    -- A prompt right after a tool result came within the turn, steering it (Claude Code adds a prompt sent mid-turn
+    -- beside the next tool result); one marked waiting is sent, not yet taken.
+    local before = if i > 1 then Json.object_of(messages[i - 1]) else nil end
+    local steered = false
+    if role == "user" and before ~= nil and before["role"] == "user" then
+      for _, one in ipairs(Json.array_of(before["content"]) or {}) do
+        if (Json.object_of(one) or {})["type"] == "tool_result" then steered = true end
+      end
+    end
+    local waiting = message ~= nil and message["waiting"] == true
+    local function flagged(entry: mut {string: Json.Value})
+      if steered then entry["steered"] = true end
+      if waiting then entry["waiting"] = true end
+    end
     local function you(id: string, text: string)
       -- herdr types notes about a chat's helpers into it, as `<hc>t9 fixer exited (exit 0). Read: hc read t9</hc>`:
       -- herdr's words, not the person's, so they show as a note, without the command meant for the model.
@@ -416,6 +430,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
       local parts = parts_of(text)
       local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts }
       if at > 0 then entry["at"] = at end
+      flagged(entry)
       out[#out + 1] = entry
     end
     -- A prompt's files show as chips above its words, never their bytes: the person's words follow them.
@@ -430,6 +445,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
         files = Attach.json(files) }
       if mine == nil then entry["parts"] = Json.array({}) end
       if at > 0 then entry["at"] = at end
+      flagged(entry)
       out[#out + 1] = entry
     end
     local has_files = false

@@ -561,10 +561,16 @@ person had typed it.
             "id",
             "parts"
           ],
-          "description": "The person's prompt; asked: the run whose ask these words answer.",
+          "description": "The person's prompt; asked: the run whose ask these words answer; steered: sent during a turn, it came beside a tool result and steered the turn; waiting: sent, not yet taken (bridge mode).",
           "properties": {
             "kind": {
               "const": "you"
+            },
+            "steered": {
+              "const": true
+            },
+            "waiting": {
+              "const": true
             },
             "id": {
               "type": "string"

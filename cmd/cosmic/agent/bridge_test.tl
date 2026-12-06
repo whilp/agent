@@ -87,6 +87,11 @@ local function test_a_prompt_sent_during_a_turn_steers_it()
   local _, _ = Bridge.take(s, line({ type = "assistant", message = { id = "m1", role = "assistant", content = {
     { type = "tool_use", id = "toolu_1", name = "Bash", input = { command = "sleep 8" } } } } }))
   local _ = Bridge.typed(s, "also say banana", 3)
+  -- Until Claude Code takes it, the view shows it last, waiting.
+  local shown, shown_ats = Bridge.shown(s)
+  local e = Entries.entries(shown, shown_ats)
+  local last = Json.object_of(e[#e]) or {}
+  assert(last["kind"] == "you" and last["waiting"] == true and last["steered"] == nil)
   -- Claude Code takes it beside the tool result, within the turn: it follows the result, and the turn's one result
   -- ends the chat's work.
   local _, _ = Bridge.take(s, line({ type = "user", message = { role = "user", content = {
@@ -94,6 +99,9 @@ local function test_a_prompt_sent_during_a_turn_steers_it()
   replay(s, "also say banana")
   assert(#s.waiting == 0 and #s.messages == 4 and s.ats[4] == 3)
   assert((Json.object_of(s.messages[4]) or {})["content"] == "also say banana")
+  local after = Entries.entries(s.messages, s.ats)
+  local steered = Json.object_of(after[#after]) or {}
+  assert(steered["kind"] == "you" and steered["steered"] == true and steered["waiting"] == nil)
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false }))
   assert(s.state == "idle")
 end
