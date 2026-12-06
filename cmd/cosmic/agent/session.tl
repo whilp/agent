@@ -14,6 +14,7 @@ local Herdr = require("cmd.cosmic.agent.herdr")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Image = require("cosmic.agent.image")
 local Json = require("cosmic.json")
+local LineEdit = require("cmd.cosmic.agent.line_edit")
 local Meta = require("cmd.cosmic.agent.meta")
 local Name = require("cmd.cosmic.agent.name")
 local Number = require("cosmic.number")
@@ -25,6 +26,7 @@ local Show = require("cosmic.agent.show")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
+local Term = require("cmd.cosmic.agent.term")
 local Tutorial = require("cosmic.agent.tutorial")
 local Usage = require("cmd.cosmic.agent.web.usage")
 local Verb = require("cmd.cosmic.help.agent")
@@ -633,25 +635,50 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     -- /stop typed while the model works stops the turn, as Ctrl-C does: herdr's mod sends it for Esc and /stop.
     -- It holds until the turn ends, as the steering poll may read it before the stopping one asks.
     local stop_asked = false
+    -- At a terminal the chat draws its own line and the words as they stream in ([`Term`]); else it reads lines and
+    -- prints as it always did, for a pipe, a dumb terminal or COSMIC_AGENT_PLAIN.
+    local tty: Term.Chat? = nil
+    local keys_saved: string? = nil
+    if r.io.tty() and Term.wanted(r.io.env) then
+      keys_saved = Term.keys_at_once(Fs.stdin)
+      if keys_saved ~= nil then
+        tty = Term.new(Term.standard(r.io.env), Term.prompts(s.messages))
+      end
+    end
+    local function complain(why: string)
+      if tty ~= nil then Term.note(tty, "chat: " .. why) else r.complain("chat: " .. why) end
+    end
+    -- A line typed while the model works.
+    local function steer(line: string)
+      if line == "/stop" then
+        stop_asked = true
+      elseif line == "/exit" then
+        later[#later + 1] = line
+      elseif line:sub(1, 7) == "/later " then
+        local rest = line:sub(8)
+        later[#later + 1] = rest
+      elseif line:sub(1, 8) == "[attach " then
+        -- Steering words go in as text: a prompt that carries files waits for the turn to end.
+        later[#later + 1] = line
+      elseif not line:match("^%s*$") then
+        steers[#steers + 1] = line
+      end
+    end
     local function poll(): boolean
+      if tty ~= nil then
+        local typed = Term.read(tty, 0)
+        for _, line in ipairs(typed or { "/exit" }) do
+          if line == "\27" then stop_asked = true else steer(line) end
+        end
+        Term.tick(tty)
+        return stop_asked
+      end
       if not r.io.tty() then return stop_asked end
       while true do
         local typed = r.io.typed()
         if typed == nil then return stop_asked end
-        local line = Herdr.joined(pasting, typed) or ""
-        if line == "/stop" then
-          stop_asked = true
-        elseif line == "/exit" then
-          later[#later + 1] = line
-        elseif line:sub(1, 7) == "/later " then
-          local rest = line:sub(8)
-          later[#later + 1] = rest
-        elseif line:sub(1, 8) == "[attach " then
-          -- Steering words go in as text: a prompt that carries files waits for the turn to end.
-          later[#later + 1] = line
-        elseif not line:match("^%s*$") then
-          steers[#steers + 1] = line
-        end
+        local line = Herdr.joined(pasting, typed)
+        if line ~= nil then steer(line) end
       end
     end
     local here = Session.herdr(r)
@@ -668,7 +695,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     local halted = false
     local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
     local db, id = s.db, s.id
-    if here ~= nil and db ~= nil and id ~= nil then
+    if (here ~= nil or tty ~= nil) and db ~= nil and id ~= nil then
       local loaded, _ = Sessions.load(db, id)
       if loaded ~= nil then
         for _, at in ipairs(loaded.ats or {}) do
@@ -697,10 +724,12 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program(),
         note = if halted then "Stopped." else nil end }, now)
     end
-    local on: function(event: Agent.Event) = events
-    if here ~= nil then
+    local shown: function(event: Agent.Event) = if tty ~= nil then Term.on(tty) else events end
+    local on: function(event: Agent.Event) = shown
+    -- The terminal's line after a turn says the context too.
+    if here ~= nil or tty ~= nil then
       on = function(e: Agent.Event)
-        events(e)
+        shown(e)
         if e.kind == "delta" then
           if first_words == 0 then first_words = Clock.monotonic_ns() end
           live[#live + 1] = e.text
@@ -714,12 +743,14 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
           if used > 0 then context = used end
         end
       end
+    end
+    if here ~= nil then
       if id ~= nil then here.report.resume(id) end
       here.report.status("idle")
       show(true)
-      -- Bracketed paste: a prompt of several lines that hc send pastes comes as one.
-      local _, _ = put("\27[?2004h")
     end
+    -- Bracketed paste: a prompt of several lines that hc send (or a person) pastes comes as one.
+    if here ~= nil or tty ~= nil then local _, _ = put("\27[?2004h") end
     -- A turn, told to herdr: working, then idle, or error and why.
     local function turn(go: Go): boolean, string
       local started = Clock.monotonic_ns()
@@ -732,10 +763,15 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         show(true)
       end
       stop_asked, s.stopped, halted = false, false, false
+      if tty ~= nil then Term.doing(tty, "working") end
       local ok, trouble = Session.turn(r, s, on, go, poll, steers)
       stop_asked = false
       halted = not ok and s.stopped
       if halted then ok, trouble = true, "" end
+      if tty ~= nil then
+        local seconds = (Clock.monotonic_ns() - started) // Clock.seconds(1)
+        Term.ended(tty, Term.after(s.model, s.effort, context, target, seconds), if ok then nil else trouble end, halted)
+      end
       if here ~= nil then
         -- One perf line a turn: how long it took, until the first words, and what writing its views cost.
         local fields: mut {string: Json.Value} = here.perf()
@@ -755,11 +791,68 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     end
     if s:unfinished() then
       local ok, trouble = turn(Session.resuming)
-      if not ok then r.complain("chat: the unfinished turn: " .. trouble) end
+      if not ok and tty == nil then r.complain("chat: the unfinished turn: " .. trouble) end
+    end
+    -- The next line typed at the terminal, keeping the cache warm while it waits as [`Session.next_line`] does: nil
+    -- at the input's end, or Ctrl-C on an empty line. Ctrl-C on a line with words empties it.
+    local function typed_line(c: Term.Chat): string?
+      local idle = Clock.now_ns()
+      local sent = s.sent_ns
+      local due: integer? = if sent ~= nil and keep > 0 then idle + WARM_EVERY - (idle - sent) else nil end
+      Term.draw(c)
+      local held_signals = r.io.hold()
+      local function done(line?: string): string?
+        local caught = held_signals.caught()
+        -- A signal but Ctrl-C ends the run as the hold ends: the terminal is given back first.
+        if caught ~= 0 and caught ~= 2 and keys_saved ~= nil then
+          Term.close(c)
+          Term.restore(Fs.stdin, keys_saved)
+        end
+        held_signals.release()
+        return line
+      end
+      while true do
+        local caught = held_signals.caught()
+        if caught == 2 then
+          if c.line.text == "" then return done(nil) end
+          held_signals.release()
+          held_signals = r.io.hold()
+          LineEdit.set(c.line, "")
+          Term.draw(c)
+        elseif caught ~= 0 then
+          return done(nil)
+        end
+        local now = Clock.now_ns()
+        if due ~= nil and now >= due then
+          if now - idle >= keep then
+            due = nil
+          else
+            local before = s.on
+            s.on = nil
+            local ok, why = s:warm()
+            s.on = before
+            if ok then
+              due = Clock.now_ns() + WARM_EVERY
+            else
+              due = nil
+              complain("keeping the cache warm: " .. why)
+            end
+          end
+        end
+        local lines = Term.read(c, Clock.ms(250))
+        if lines == nil then return done(nil) end
+        local next_one: string? = nil
+        for _, l in ipairs(lines) do
+          if l ~= "\27" then
+            if next_one == nil then next_one = l else later[#later + 1] = l end
+          end
+        end
+        if next_one ~= nil then return done(next_one) end
+      end
     end
     while true do
       local queued = table.remove(steers, 1) or table.remove(later, 1)
-      local line = queued or Session.next_line(r, s, "chat", "> ", keep)
+      local line = queued or (if tty ~= nil then typed_line(tty) else Session.next_line(r, s, "chat", "> ", keep) end)
       local pasted = queued == nil and line ~= nil and line:sub(1, 6) == "\27[200~"
       local read = 1
       if line ~= nil then line = Herdr.joined(pasting, line) end
@@ -774,11 +867,15 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         local _, _ = put(Herdr.reecho(read, "> ", line))
       end
       if line == nil or line == "/exit" then
+        if tty ~= nil then
+          Term.close(tty)
+          if keys_saved ~= nil then Term.restore(Fs.stdin, keys_saved) end
+        end
+        if here ~= nil or tty ~= nil then local _, _ = put("\27[?2004l") end
         -- Ended by the person: herdr is not to start it again, and the mod shows it ended.
         if here ~= nil then
           here.report.forget()
           here.report.status("clear")
-          local _, _ = put("\27[?2004l")
           state = "ended"
           show(true)
         end
@@ -789,7 +886,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         -- Files the mod attached are read here, where the chat runs: the mod sends their paths.
         local text, images = Attach.expand(line, Attach.read)
         local ok, trouble = turn(Session.prompting(text, images))
-        if not ok then r.complain("chat: " .. trouble) end
+        if not ok and tty == nil then r.complain("chat: " .. trouble) end
       end
     end
   end)

@@ -13,6 +13,7 @@ local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
 local Sandbox = require("cosmic.sandbox")
 local Signal = require("cosmic.signal")
+local Term = require("cmd.cosmic.agent.term")
 local TermRelay = require("cosmic.sandbox.term_relay")
 local sys = require("cosmic.sys")
 local Url = require("cosmic.url")
@@ -355,8 +356,10 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     stdin = plumbing.streams[0], stdout = plumbing.streams[1], stderr = plumbing.streams[2] }
   local code = 1
   if sys.isatty(0) or sys.isatty(1) or sys.isatty(2) then
+    -- A chat that draws its own line ([`Term`]) may not set its terminal held: its pty starts with keys at once.
+    local cooked = not (argv[2] == "chat" and Term.wanted(r.io.env))
     local result, trouble = TermRelay.run(command, options, { input = 0, output = 1, error = 2,
-      tick = herdr_tick(r, got, argv, here) })
+      tick = herdr_tick(r, got, argv, here), cooked = cooked })
     unplumb(plumbing)
     if result == nil then
       r.complain("the session's sandbox: " .. trouble)

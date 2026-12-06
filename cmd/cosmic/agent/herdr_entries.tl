@@ -130,7 +130,8 @@ local function said_by_person(text: string): string?
 end
 
 --- `seconds` in words: "<1s", "4s", "1m 5s", "2h 3m".
-local function took_text(seconds: integer): string
+--- How long a run took, in a few characters: "<1s", "12s", "3m 4s", "1h 2m".
+function Entries.took(seconds: integer): string
   if seconds < 1 then return "<1s" end
   if seconds < 60 then return tostring(seconds) .. "s" end
   if seconds < 3600 then return string.format("%dm %ds", seconds // 60, seconds % 60) end
@@ -184,7 +185,9 @@ local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids
     end
     if #answers > 0 then entry["asked"] = table.concat(answers, ", ") end
     if first > 0 then entry["at"] = first end
-    if first > 0 and last >= first and not running then entry["took"] = took_text(last - first) end
+    if first > 0 and last >= first and not running then
+      entry["took"] = Entries.took(last - first)
+    end
     out[#out + 1] = entry
     -- The words the person gave answering a run's ask follow its runs, as their own message.
     for _, r in ipairs(group) do
@@ -464,7 +467,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
             local started = Json.integer_of(call["at"]) or 0
             if at > 0 and started > 0 and at >= started then
               ended[id_of(call)] = at
-              call["took"] = took_text(at - started)
+              call["took"] = Entries.took(at - started)
             end
           end
         end
