@@ -43,12 +43,10 @@ local record Prompt
     --- The branch prefix of the agent's GitHub forge (cosmic.agent.github), where a credential is set:
     --- the prompt then says how a snippet pushes and opens a pull request. Nil for no GitHub credential.
     github?: string
-    --- The herdr terminal the chat runs in (HC_TERMINAL_ID, `t7`): the prompt then says how a snippet reaches its
-    --- terminals and starts helpers (Host.terminals, Host.terminal_start, ...). Nil outside herdr.
-    herdr?: string
-    --- Whether a snippet may run any hc command (Host.hc), with `herdr`: only where it may run any program. False
-    --- where nil.
-    hc?: boolean
+    --- How a snippet reaches the terminals around the chat and starts helpers (Host.terminals, Host.terminal_start,
+    --- ...), in the words of the frontend that gives them: one or more lines of the prompt's list, each but the first
+    --- after "- ". Nil where no frontend answers terminal calls.
+    terminals?: string
     --- Whether this is the root of a tree of sessions, whose snippets start and message child sessions
     --- ([`Host.session_start`]): the prompt then says how. False where nil.
     children?: boolean
@@ -161,8 +159,7 @@ function Prompt.build(cwd: string, contexts: {Prompt.Context}, options?: Prompt.
     instructions = if #instructions > 0 then instructions else nil end,
     modules = modules,
     github = if run and options ~= nil then options.github else nil end,
-    herdr = if run and options ~= nil then options.herdr else nil end,
-    hc = run and options ~= nil and options.herdr ~= nil and options.hc == true,
+    terminals = if run and options ~= nil then options.terminals else nil end,
     children = run and options ~= nil and options.children == true,
     root = if run and options ~= nil and options.root ~= nil then options.root_ref or tostring(options.root) else nil end,
   })

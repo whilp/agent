@@ -125,8 +125,8 @@ local record Types
     --- What serves a snippet's budget and provider.get ([`Host.budget`], [`Host.provider_get`]), as
     --- [`Tools.Context`] `accounts`; nil for none.
     accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-    --- What serves a snippet's terminal.* calls ([`Host.terminals`] and the rest: the herdr terminals around a chat
-    --- in one), as [`Tools.Context`] `terminals`; nil for none.
+    --- What serves a snippet's terminal.* calls ([`cosmic.agent.host.terminals`] and the rest: the terminals around a chat
+    --- whose frontend gives them), as [`Tools.Context`] `terminals`; nil for none.
     terminals?: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
     --- The build of cosmic, kept with each request.
     build?: string

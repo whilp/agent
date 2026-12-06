@@ -4,6 +4,7 @@
 local Assets = require("cosmic.web.assets")
 local Attach = require("cmd.cosmic.agent.attach")
 local Herdr = require("cmd.cosmic.agent.herdr")
+local HostCalls = require("cmd.cosmic.agent.host_calls")
 local Paste = require("cmd.cosmic.agent.paste")
 local ChatFiles = require("cmd.cosmic.agent.chat_files")
 local Front = require("cmd.cosmic.agent.front")
@@ -330,7 +331,7 @@ local function test_herdr_calls_run_hc_and_send_only_to_the_chats_own_helpers()
   assert(out["code"] == 0 and ran[#ran] == "kill t2")
   -- Held, the same calls go as lines, and answers come back by id; a line split anywhere is served once whole.
   local answers: mut {string: string} = {}
-  local answer = Herdr.answering(Herdr.serving({ terminal = "t7", program = "/bin/cosmic", run = run }),
+  local answer = HostCalls.answering(Herdr.serving({ terminal = "t7", program = "/bin/cosmic", run = run }),
     function(id: string, text: string) answers[id] = text end)
   answer("{\"id\":\"1-1\",\"name\":\"terminal.read\",\"args\":{\"terminal\":\"t2\"}}\n{\"id\":\"1-2\",")
   assert(answers["1-1"] == "{\"ok\":\"screen\"}" and answers["1-2"] == nil, tostring(answers["1-1"]))

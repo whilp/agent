@@ -11,11 +11,19 @@ local Front = require("cmd.cosmic.agent.front")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
+local HostCalls = require("cmd.cosmic.agent.host_calls")
 local Proc = require("cosmic.proc")
+local sys = require("cosmic.sys")
 
 local type Run = Base.Run
 
 local record Fronts
+  --- The terminals a frontend gives a chat ([`Fronts.terminals`]): what serves its calls, and how the prompt tells the
+  --- model of them ([`Prompt.Options`] `terminals`).
+  record Terminals
+    serve: HostCalls.Serve
+    brief: string
+  end
 end
 
 local function write(path: string, text: string): boolean
@@ -77,6 +85,45 @@ function Fronts.open(r: Run, again?: {string}): ChatFiles.Chat?
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   return ChatFiles.open({ name = name, front = Front.none(), dir = dir, clock = Clock.monotonic_ns,
     pictures = pictures_of(data), write = write })
+end
+
+--- The terminals around the chat, where its frontend gives them (herdr: HC_TERMINAL_ID), with the model `model` a
+--- helper takes; nil elsewhere, and for a held chat that nothing outside answers. Held, each call goes to the process
+--- outside the sandbox ([`HostCalls.asking`]), which makes the calls file only where it answers it
+--- (cmd.cosmic.agent.held). `full`: whether the chat may run any of the frontend's commands, as its runs may run
+--- anything.
+function Fronts.terminals(r: Run, model: string?, full: boolean): Fronts.Terminals?
+  local terminal = r.io.env("HC_TERMINAL_ID")
+  if terminal == nil or terminal == "" then return nil end
+  local brief = Herdr.terminals_brief(terminal, full)
+  if r.io.env("COSMIC_AGENT_HELD") == "1" then
+    local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
+    if data == nil then return nil end
+    local calls = HostCalls.calls_path(data, terminal)
+    local there, _ = Fs.status(calls)
+    if there == nil or not there.exists then return nil end
+    local n = 0
+    local ask = HostCalls.asking({
+      append = function(line: string) local _, _ = Fs.append(calls, line, 0x180) end,
+      read = function(path: string): string?
+        local text, _ = Fs.read(path)
+        return text
+      end,
+      remove = function(path: string) local _, _ = Fs.remove(path) end,
+      answer_path = function(id: string): string
+        return HostCalls.answer_path(data, terminal, id)
+      end,
+      id = function(): string
+        n = n + 1
+        return tostring(Proc.pid()) .. "-" .. tostring(n)
+      end,
+      sleep = function(ns: integer) local _, _ = sys.nanosleep(ns) end, clock = Clock.monotonic_ns })
+    return { serve = Herdr.waiting(ask, function(ns: integer) local _, _ = sys.nanosleep(ns) end, Clock.monotonic_ns),
+      brief = brief }
+  end
+  local program, _ = Proc.executable()
+  return { serve = Herdr.unheld({ terminal = terminal, program = program or "cosmic", model = model, run = Herdr.hc,
+    full = full }), brief = brief }
 end
 
 return Fronts

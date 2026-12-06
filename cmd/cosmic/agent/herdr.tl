@@ -68,22 +68,6 @@ local record Herdr
     text: string
   end
 
-  --- What a held chat asks herdr through ([`Herdr.asking`]): the process outside its sandbox answers ([`Herdr.answering`]).
-  record Asking
-    --- Adds a line to the calls file ([`Herdr.calls_path`]).
-    append: function(line: string)
-    --- The file at `path`, or nil where it is not there yet.
-    read: function(path: string): string?
-    remove: function(path: string)
-    --- Where the answer to call `id` lands ([`Herdr.answer_path`]).
-    answer_path: function(id: string): string
-    --- A call's id, unique among this chat's.
-    id: function(): string
-    sleep: function(ns: integer)
-    --- Nanoseconds on a clock that only goes forward.
-    clock: function(): integer
-  end
-
   --- What serves a chat's herdr calls (cosmic.agent.tools' `terminals`): the answer to call `name` with `args`, or
   --- nil and why; a wait ends where `stopped` says the person stopped the turn.
   type Serve = function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
@@ -244,17 +228,6 @@ function Herdr.reports_path(data: string, terminal: string): string
   return data .. "/agent/herdr-reports/" .. ChatView.base_name(terminal) .. ".lines"
 end
 
---- Where a held chat in terminal `terminal` asks its herdr calls, a JSON line each ([`Herdr.asking`]), beside its
---- reports.
-function Herdr.calls_path(data: string, terminal: string): string
-  return data .. "/agent/herdr-reports/" .. ChatView.base_name(terminal) .. ".calls"
-end
-
---- Where the answer to that chat's call `id` lands.
-function Herdr.answer_path(data: string, terminal: string, id: string): string
-  return data .. "/agent/herdr-reports/" .. ChatView.base_name(terminal) .. "." .. id .. ".answer"
-end
-
 --- `hc` with `args`, run here (outside a sandbox, where it reaches herdr-core): what it printed (stdout, then
 --- stderr), and its exit code.
 --- What `hc` with `args` writes to standard output, whole (bytes: `hc exec` passes a program's output through),
@@ -282,9 +255,7 @@ function Herdr.hc(args: {string}): (string, integer)
 end
 
 --- The longest a held chat waits for one answer.
-local ANSWER_NS <const> = 30 * 1000000000
 --- How often a held chat looks for an answer, and a wait for a status.
-local LOOK_NS <const> = 20 * 1000000
 local WAIT_LOOK_NS <const> = 500 * 1000000
 
 --- A terminal's address as a call gives it (`t7`, a name, `machine/t7`), or nil where it is none: never an option.
@@ -435,49 +406,26 @@ function Herdr.unheld(o: Herdr.Serving): Herdr.Serve
   end, o.sleep or nap, o.clock or Clock.monotonic_ns)
 end
 
---- What serves a held chat's herdr calls ([`Host.terminals`] and the rest, as cosmic.agent.tools' `terminals`): each
---- goes as a line to the calls file, and the answer comes back as a file of its own ([`Herdr.answering`]).
-function Herdr.asking(o: Herdr.Asking): Herdr.Serve
-  local function ask(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-    local id = o.id()
-    local call: {string: Json.Value} = { id = id, name = name, args = args }
-    local line, _ = Json.encode(call)
-    if line == nil then return nil, Failure.new(name .. ": the call is no JSON") end
-    o.append(line .. "\n")
-    local path = o.answer_path(id)
-    local deadline = o.clock() + ANSWER_NS
-    while o.clock() < deadline do
-      local text = o.read(path)
-      if text ~= nil and text ~= "" then
-        o.remove(path)
-        local answer = Json.object_of((Json.decode(text))) or {}
-        local trouble = answer["error"]
-        if trouble is string then return nil, Failure.new(name .. ": " .. trouble) end
-        local ok = answer["ok"]
-        if ok == nil then return nil, Failure.new(name .. ": herdr answered nothing") end
-        return ok
-      end
-      o.sleep(LOOK_NS)
-    end
-    return nil, Failure.new(name .. ": herdr gave no answer in 30 s")
+--- The lines of the prompt that tell the model how its snippets reach the herdr terminals around chat `terminal` and
+--- start helpers ([`Prompt.Options`] `terminals`), and, where `hc` (its runs may run any program), Host.hc.
+---
+---     assert(Herdr.terminals_brief("t7", false):find("herdr terminal t7", 1, true) ~= nil)
+function Herdr.terminals_brief(terminal: string, hc: boolean): string
+  local text = "You run in herdr, a desktop app for terminals and coding agents: this chat is herdr terminal " ..
+    terminal .. ". Host.terminals() lists its terminals (address, name, state, parent, where it shows), and " ..
+    "Host.terminal_read(\"t7\", lines) reads one's screen and that many lines of history. " ..
+    "Host.terminal_start(\"task\", \"name\") -> address starts a helper: a cosmic chat in a terminal of its own, a " ..
+    "child of this one, which sees none of this conversation, so give it all it needs; " ..
+    "Host.terminal_send(address, \"text\") gives your helper its next prompt, and Host.terminal_wait(address, seconds) " ..
+    "-> status waits until it stops working. herdr types notes about your helpers into this chat, as \"t7 name " ..
+    "exited (exit 0). Read: hc read t7\": they are herdr's, not the person's: read the helper with " ..
+    "Host.terminal_read where it matters and go on with the work, and where a note changes nothing, say so in a few " ..
+    "words rather than repeat yourself"
+  if hc then
+    text = text .. "\n- Host.hc({\"ls\"}) -> {output, code, ok} runs any hc command (herdr-core's command line; " ..
+      "Host.hc({\"--help\"}) lists them) for what the calls above do not do: it runs outside your sandbox"
   end
-  return Herdr.waiting(ask, o.sleep, o.clock)
-end
-
---- What answers a held chat's herdr calls, outside its sandbox: each call takes the bytes the chat added to its calls
---- file since the last, serves each whole line among them with `serve` ([`Herdr.serving`]), and gives `write` the
---- call's id and its answer, `{"ok": ...}` or `{"error": why}`.
-function Herdr.answering(serve: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, string),
-                         write: function(id: string, answer: string)): function(data: string)
-  return Front.each_line(function(line: string)
-    local call = Json.object_of((Json.decode(line))) or {}
-    local id, name = call["id"], call["name"]
-    if not (id is string) or id:match("^[%w-]+$") == nil or not (name is string) then return end
-    local got, why = serve(name, Json.object_of(call["args"]) or {})
-    local reply: {string: Json.Value} = if got ~= nil then { ok = got } else { error = why } end
-    local encoded, _ = Json.encode(reply)
-    write(id, encoded or "{\"error\":\"no JSON\"}")
-  end)
+  return text
 end
 
 --- Installs `files` (paths under `home`) as cosmic's own: a file is written where it is not there, or where it holds

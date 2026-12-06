@@ -1479,9 +1479,10 @@ local function failed(why: Failure?, what: string): string
   return if why ~= nil then tostring(why) else what end
 end
 
---- The herdr terminals of this machine, as `hc ls --json` lists them: each with its address (`t7`), name, state
---- ("live" or "finished"), its parent's address where another terminal started it, and where it shows ("space / tab").
---- Only a chat that runs in herdr has them: it raises elsewhere.
+--- The terminals around this chat, as its frontend gives them (herdr: those of this machine, as `hc ls --json` lists
+--- them): each with its address (`t7`), name, state ("live" or "finished"), its parent's address where another
+--- terminal started it, and where it shows ("space / tab"). Only a chat whose frontend gives terminals has them: it
+--- raises elsewhere.
 function Host.terminals(): Json.Value
   local none: {string: Json.Value} = {}
   local got, why = Host.call("terminal.list", none)
@@ -1489,8 +1490,8 @@ function Host.terminals(): Json.Value
   return got
 end
 
---- What herdr terminal `address` (`t7`, or its name) shows: its screen, and `lines` lines of history above it (none
---- where nil). Raises outside herdr.
+--- What terminal `address` (`t7`, or its name) shows: its screen, and `lines` lines of history above it (none where
+--- nil). Raises where no frontend gives terminals.
 function Host.terminal_read(address: string, lines?: integer): string
   local args: mut {string: Json.Value} = { terminal = address }
   if lines ~= nil then args["lines"] = lines end
@@ -1501,10 +1502,10 @@ function Host.terminal_read(address: string, lines?: integer): string
   return got
 end
 
---- Starts a helper: a cosmic chat in a herdr terminal of its own, a child of this one, whose first prompt is `task`
+--- Starts a helper: a cosmic chat in a terminal of its own, a child of this one, whose first prompt is `task`
 --- (it sees none of this conversation, so give it all it needs); `name` names its terminal (1-32 of a-z 0-9 - _).
---- Its address, which [`Host.terminal_send`], [`Host.terminal_read`] and [`Host.terminal_wait`] take. herdr types a
---- note into this chat when a helper ends its turn or exits. Raises outside herdr.
+--- Its address, which [`Host.terminal_send`], [`Host.terminal_read`] and [`Host.terminal_wait`] take. The frontend
+--- types a note into this chat when a helper ends its turn or exits. Raises where no frontend gives terminals.
 function Host.terminal_start(task: string, name?: string): string
   local args: mut {string: Json.Value} = { task = task }
   if name ~= nil then args["name"] = name end
@@ -1516,7 +1517,7 @@ function Host.terminal_start(task: string, name?: string): string
 end
 
 --- Types `text` into helper `address` as one prompt (a bracketed paste, then Enter). Only this chat's own helpers
---- ([`Host.terminal_start`]) take one. Raises outside herdr.
+--- ([`Host.terminal_start`]) take one. Raises where no frontend gives terminals.
 function Host.terminal_send(address: string, text: string)
   local _, why = Host.call("terminal.send", { terminal = address, text = text })
   if why ~= nil then error("host: terminal_send: " .. tostring(why), 2) end
@@ -1524,7 +1525,7 @@ end
 
 --- Waits, at most `seconds` (60 where nil, 600 at most), until terminal `address` stops working: its status then
 --- ("idle", "done", "blocked", "error"), "finished" where it exited, or "working" where the time ran out. Raises
---- outside herdr.
+--- where no frontend gives terminals.
 function Host.terminal_wait(address: string, seconds?: number): string
   local args: mut {string: Json.Value} = { terminal = address }
   if seconds ~= nil then args["seconds"] = seconds end
@@ -1538,7 +1539,7 @@ end
 --- Runs `hc` (herdr-core's command line) with `args` (`{"ls"}`, `{"run", "--bg", "--", "make", "test"}`): what it
 --- printed (`output`) and its exit status (`code`, `ok`), as [`Host.bash`]'s. Only a chat whose runs may run any
 --- program (started with --commands, or --sandbox off) has it, since hc runs programs outside the sandbox; it raises
---- elsewhere, and outside herdr.
+--- elsewhere, and where the frontend is not herdr.
 function Host.hc(args: {string}): Host.Ran
   local words: mut {Json.Value} = {}
   for i, word in ipairs(args) do

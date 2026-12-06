@@ -120,8 +120,8 @@ local record Tools
     --- the credentials the agent holds; nil for none, and a snippet's call fails.
     accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
     --- What serves terminal.list, terminal.read, terminal.start, terminal.send, terminal.wait (which ends where
-    --- `stopped` says so) and terminal.hc: the herdr terminals around a chat that runs in one
-    --- (cmd.cosmic.agent.herdr); nil outside herdr, and a snippet's call fails.
+    --- `stopped` says so) and terminal.hc: the terminals around a chat, which its host asks its frontend
+    --- for; nil where no frontend gives them, and a snippet's call fails.
     terminals?: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
     --- Whether the user stopped the turn: a tool that waits asks it, and
     --- ends its wait when it says so.
@@ -604,7 +604,7 @@ end
 
 --- Each call a snippet may make of the agent ([`Host.call`]), in the order a refusal names them, with the part of the
 --- agent that serves it: "history", "cosmic", "git", "github", "sessions" (serve's tree of sessions), "accounts"
---- (the providers' accounts), "terminals" (herdr's, around a chat in one) or "mcp". `use` and `answer` are served apart, before these.
+--- (the providers' accounts), "terminals" (the frontend's, around a chat) or "mcp". `use` and `answer` are served apart, before these.
 local CALLS <const>: {{string}} = {
   { "history", "history" }, { "cosmic", "cosmic" },
   { "git.add", "git" }, { "git.commit", "git" }, { "git.branch", "git" }, { "git.merge", "git" }, { "git.rebase", "git" },
@@ -680,7 +680,7 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
     if part == "terminals" then
       local terminals = context.terminals
       if terminals == nil then
-        return nil, Failure.new(name .. ": this chat runs in no herdr terminal")
+        return nil, Failure.new(name .. ": no frontend gives this chat terminals")
       end
       return terminals(name, given, context.stopped)
     end

@@ -10,7 +10,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Herdr = require("cmd.cosmic.agent.herdr")
+local Failure = require("cosmic.failure")
 local Paste = require("cmd.cosmic.agent.paste")
 local Fronts = require("cmd.cosmic.agent.fronts")
 local ChatView = require("cmd.cosmic.agent.chat_view")
@@ -22,7 +22,6 @@ local LineEdit = require("cmd.cosmic.agent.line_edit")
 local Meta = require("cmd.cosmic.agent.meta")
 local Name = require("cmd.cosmic.agent.name")
 local Number = require("cosmic.number")
-local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
 local Protocol = require("cosmic.agent.protocol")
 local Sessions = require("cosmic.agent.sessions")
@@ -40,6 +39,21 @@ local record Session
 
   --- What a turn does: an agent's `prompt` or `resume`.
   type Go = function(Agent.Session): (boolean, string)
+
+  --- The terminals a session's host gives it: what serves its terminal calls, and how the prompt tells of them.
+  record Terminals
+    serve: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
+    brief: string
+  end
+
+  --- What the program that hosts a session gives it beyond its options: the roles it knows besides cosmic's own,
+  --- each with the brief that follows the system prompt (a frontend's help chat), and the terminals around the chat,
+  --- given the model a helper takes and whether the chat may run any of the frontend's commands. The session knows
+  --- no frontend: its host (the chat, [`Fronts`]) asks.
+  record Host
+    briefs?: {string: string}
+    terminals?: function(model: string?, full: boolean): Terminals?
+  end
 end
 
 local type Go = Session.Go
@@ -67,45 +81,13 @@ local namer_for = Base.namer_for
 local saved_effort = Base.saved_effort
 local backend = Base.backend
 
---- What serves the chat's herdr calls (cosmic.agent.tools' `terminals`): nil outside a herdr terminal, and for a
---- held chat that nothing outside answers. Held, each call goes to the process outside the sandbox
---- ([`Herdr.asking`]), which runs hc; that process makes the calls file only where it answers it (cmd.cosmic.agent.held).
---- Not held, hc runs here. `full`: whether the chat may run any hc command, as its runs may run anything.
-local function terminals_of(r: Run, got: Flags.Parsed, full: boolean): Herdr.Serve?
-  local terminal = r.io.env("HC_TERMINAL_ID")
-  if terminal == nil or terminal == "" then return nil end
-  if r.io.env("COSMIC_AGENT_HELD") == "1" then
-    local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
-    if data == nil then return nil end
-    local calls = Herdr.calls_path(data, terminal)
-    local there, _ = Fs.status(calls)
-    if there == nil or not there.exists then return nil end
-    local n = 0
-    return Herdr.asking({
-      append = function(line: string) local _, _ = Fs.append(calls, line, 0x180) end,
-      read = function(path: string): string?
-        local text, _ = Fs.read(path)
-        return text
-      end,
-      remove = function(path: string) local _, _ = Fs.remove(path) end,
-      answer_path = function(id: string): string return Herdr.answer_path(data, terminal, id) end,
-      id = function(): string
-        n = n + 1
-        return tostring(Proc.pid()) .. "-" .. tostring(n)
-      end,
-      sleep = function(ns: integer) local _, _ = sys.nanosleep(ns) end, clock = Clock.monotonic_ns })
-  end
-  local program, _ = Proc.executable()
-  return Herdr.unheld({ terminal = terminal, program = program or "cosmic", model = got.values["--model"],
-    run = Herdr.hc, full = full })
-end
-
 --- The session the options of `got` name, kept in `db`, or nil and why.
 --- Where `newest`, no session named is the newest in the directory; where `by_default`, the newest is gone on with
---- unless --new, and a fresh one starts where there is none, or another run holds it. `briefs` are the roles the
---- chat's host knows besides cosmic's own (a frontend's help chat), each with the brief that follows the system prompt.
+--- unless --new, and a fresh one starts where there is none, or another run holds it. `host` is what the program
+--- that hosts the session gives it ([`Session.Host`]).
 local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boolean,
-                       by_default: boolean, briefs?: {string: string}): Opened?, string
+                       by_default: boolean, host?: Session.Host): Opened?, string
+  local briefs = if host ~= nil then host.briefs else nil end
   local budget: Agent.Budget? = nil
   local limits = got.values["--budget"]
   if limits ~= nil then
@@ -272,15 +254,15 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     local found, _ = Sessions.ref(db, root_id)
     root_ref = found
   end
-  -- A chat whose runs may run anything (--commands, or no sandbox) may run any hc command too.
-  local full_hc = commands or policy == nil
-  local terminals = terminals_of(r, got, full_hc)
-  -- The prompt tells of herdr only where the calls are answered.
-  local herdr_terminal = if terminals ~= nil then r.io.env("HC_TERMINAL_ID") else nil end
+  -- The terminals around the chat, where its host gives them: a chat whose runs may run anything (--commands, or no
+  -- sandbox) may run any of the frontend's commands too. The prompt tells of them only where the calls are answered.
+  local hosted = if host ~= nil and host.terminals ~= nil then host.terminals(got.values["--model"], commands or policy == nil)
+    else nil end
+  local terminals = if hosted ~= nil then hosted.serve else nil end
   local s = Agent.new({ model = model, effort = got.values["--effort"] or saved_effort(r), sign = sign, base_url = base,
     provider = chosen.provider, namer = namer_for(r), cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
-        herdr = herdr_terminal, hc = herdr_terminal ~= nil and full_hc,
+        terminals = if hosted ~= nil then hosted.brief else nil end,
         children = got.set["--children"] == true or root_arg ~= nil, root = root_id,
         root_ref = root_ref }) .. role_brief,
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
@@ -357,14 +339,14 @@ function Session.next_line(r: Run, s: Agent.Session, name: string, prompt: strin
 end
 
 function Session.with_session(r: Run, name: string, got: Flags.Parsed, go: function(s: Agent.Session): integer,
-                              newest?: boolean, briefs?: {string: string}): integer
+                              newest?: boolean, host?: Session.Host): integer
   local db, why = store(r)
   if db == nil then
     r.complain(name .. ": " .. why)
     return FAILED
   end
   -- ask and chat go on with the newest session here unless told not to.
-  local opened, session_why = session(r, got, db, newest == true, name == "ask" or name == "chat", briefs)
+  local opened, session_why = session(r, got, db, newest == true, name == "ask" or name == "chat", host)
   local code = REFUSED
   if opened == nil then
     r.complain(name .. ": " .. session_why)
@@ -988,7 +970,12 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         if not ok and tty == nil then r.complain("chat: " .. trouble) end
       end
     end
-  end, nil, if here ~= nil then here.briefs else nil end)
+  end, nil, { briefs = if here ~= nil then here.briefs else nil end,
+    terminals = function(model: string?, full: boolean): Session.Terminals?
+      local given = Fronts.terminals(r, model, full)
+      if given == nil then return nil end
+      return { serve = given.serve, brief = given.brief }
+    end })
 end
 
 function Session.resume(r: Run, got: Flags.Parsed): integer
