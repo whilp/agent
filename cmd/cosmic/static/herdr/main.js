@@ -45,7 +45,7 @@ const CODE_LINES = 30;
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
 const MOST_ROWS = 8;
-// Before any chat, when no view says what the line offers: starting one is all it can do (Herdr.FUNCTIONS[1]).
+// Before any chat, when no view says what the line offers: start one, or list what there is.
 const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" },
   { call: "/tabs", act: "tabs", about: "list the tabs of this space" }, { call: "/spaces", act: "spaces", about: "list the spaces" },
   { call: "/claude", act: "new", argv: ["cosmic", "agent", "bridge"], about: "start a Claude Code chat (bridge mode); the rest of the line is its first prompt" }];
@@ -102,6 +102,7 @@ export default class Cosmic extends View {
     this.seqs = {}; // terminal -> the perf.seq of the view last read
     this.lives = {}; // terminal -> the words streaming in (its .live.json), null when none
     this.liveTexts = {}; // terminal -> the live text last parsed
+    this.renamed = {}; // tab id -> the name last asked for (nameTabs)
     this.open = {}; // terminal:entry id -> a run group or run shown open; also folds in the lists
     this.hovered = null; // the turn under the pointer, whose time shows
     this.overCode = null; // the code view under the pointer, whose Copy shows
@@ -236,6 +237,7 @@ export default class Cosmic extends View {
       }
       this.watch = watch;
       if (all) {
+        this.prune();
         await this.reload(Object.keys(this.views));
         cx.notify();
       }
@@ -265,6 +267,16 @@ export default class Cosmic extends View {
           }
         }
       }
+    }
+  }
+
+  // Lets go of what it holds for chats herdr no longer has (it reads a chat's view again when one shows up).
+  prune() {
+    const live = new Set(agents().map((a) => a.address));
+    const target = this.target();
+    for (const t of Object.keys(this.views)) {
+      if (live.has(t) || t === target) continue;
+      for (const map of [this.views, this.texts, this.seqs, this.lives, this.liveTexts, this.steps]) delete map[t];
     }
   }
 
@@ -438,10 +450,9 @@ export default class Cosmic extends View {
     if (terminal) cx.spawn(async () => hc(["interrupt", terminal]));
   }
 
-  // The line's functions: the chat's, and those it does not list yet (a chat on an older cosmic) from START.
+  // The line's functions: the chat's, else START.
   functions(view) {
-    const own = view?.functions ?? [];
-    return [...own, ...START.filter((f) => !own.some((o) => o.call === f.call))];
+    return view?.functions ?? START;
   }
 
   // What the line does with what was typed: a function's act where it names one, else it is the chat's.
@@ -597,8 +608,11 @@ export default class Cosmic extends View {
       const ours = !tab.named || titles.includes(tab.name);
       if (!ours) continue;
       const want = mine.length === 1 ? titles[0] ?? null : null;
-      if (want && tab.name !== want) run("tab.rename", { id: tab.id, name: want });
-      else if (!want && tab.named && mine.length > 1) run("tab.rename", { id: tab.id, name: "" });
+      const name = want && tab.name !== want ? want : !want && tab.named && mine.length > 1 ? "" : null;
+      // Asked once: herdr's state catches up a render or two later.
+      if (name === null || this.renamed[tab.id] === name) continue;
+      this.renamed[tab.id] = name;
+      run("tab.rename", { id: tab.id, name });
     }
   }
 

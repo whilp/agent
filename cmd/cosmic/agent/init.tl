@@ -151,7 +151,7 @@ local function herdr_install(r: Run, quiet: boolean): integer
   local carried = Assets.under(Assets.embedded(), "herdr/")
   local found, _ = carried:get("main.js")
   local source = if found ~= nil then carried else Assets.directory("cmd/cosmic/static/herdr") end
-  local views = data .. "/agent/herdr"
+  local views = Herdr.views_dir(data)
   local program = Base.tool_program()
   local files, why = Herdr.kit(source, views, program)
   if files == nil then
@@ -188,7 +188,7 @@ local function herdr_wait(r: Run, got: Flags.Parsed): integer
     r.complain("herdr wait: " .. tostring(why))
     return Base.FAILED
   end
-  local dir = data .. "/agent/herdr"
+  local dir = Herdr.views_dir(data)
   local since = math.tointeger(tonumber(got.values["--since"] or ""))
   local seconds = math.tointeger(tonumber(got.values["--timeout"] or "")) or 50
   local deadline = Clock.monotonic_ns() + Clock.seconds(math.max(0, math.min(seconds, 500)))

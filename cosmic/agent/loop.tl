@@ -482,7 +482,7 @@ local class AgentSession is Types.Session
   mut github?: AgentGithub.Forge
   mut sessions?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
   mut accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-  mut terminals?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+  mut terminals?: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
   mut build?: string
   mut on?: function(event: Types.Event)
   mut before?: Types.Before

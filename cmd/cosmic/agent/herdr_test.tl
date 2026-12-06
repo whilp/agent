@@ -243,12 +243,15 @@ local function test_herdr_calls_run_hc_and_send_only_to_the_chats_own_helpers()
     return "", 0
   end
   local serve = Herdr.unheld({ terminal = "t7", program = "/bin/cosmic", model = "haiku", run = run,
-    write = function(_: string, _: string): boolean return true end,
-    answer_path = function(id: string): string return id end })
+    sleep = function(_: integer) end, clock = function(): integer return 0 end })
   local listed = Json.array_of((serve("terminal.list", {}))) or {}
   assert(#listed == 1 and (Json.object_of(listed[1]) or {})["address"] == "t2")
   assert(serve("terminal.start", { task = "fix it", name = "fixer" }) == "t9")
-  assert(ran[2] == "run --bg --json --name fixer -- /bin/cosmic agent chat --new --model haiku fix it", ran[2])
+  assert(ran[2] == "run --bg --json --name fixer -- /bin/cosmic agent chat --new --model haiku -- fix it", ran[2])
+  -- A task is words for the helper, never its flags.
+  assert(serve("terminal.start", { task = "--sandbox=off" }) == "t9")
+  assert(ran[3] == "run --bg --json -- /bin/cosmic agent chat --new --model haiku -- --sandbox=off", ran[3])
+  table.remove(ran, 3)
   assert(serve("terminal.read", { terminal = "t2", lines = 5 }) == "screen" and ran[3] == "read t2 --lines 5")
   assert(serve("terminal.send", { terminal = "t9", text = "more" }) == true and ran[#ran] == "send t9 more")
   local refused, why = serve("terminal.send", { terminal = "t2", text = "hi" })
@@ -259,11 +262,23 @@ local function test_herdr_calls_run_hc_and_send_only_to_the_chats_own_helpers()
   -- Any hc command only where the chat may run any program.
   local none, none_why = serve("terminal.hc", { args = Json.array({ "ls" }) })
   assert(none == nil and tostring(none_why):find("--commands", 1, true) ~= nil)
-  local full = Herdr.unheld({ terminal = "t7", program = "/bin/cosmic", run = run, full = true,
-    write = function(_: string, _: string): boolean return true end,
-    answer_path = function(id: string): string return id end })
+  local full = Herdr.unheld({ terminal = "t7", program = "/bin/cosmic", run = run, full = true })
   local out = Json.object_of((full("terminal.hc", { args = Json.array({ "kill", "t2" }) }))) or {}
   assert(out["code"] == 0 and ran[#ran] == "kill t2")
+  -- Held, the same calls go as lines, and answers come back by id; a line split anywhere is served once whole.
+  local answers: mut {string: string} = {}
+  local answer = Herdr.answering(Herdr.serving({ terminal = "t7", program = "/bin/cosmic", run = run }),
+    function(id: string, text: string) answers[id] = text end)
+  answer("{\"id\":\"1-1\",\"name\":\"terminal.read\",\"args\":{\"terminal\":\"t2\"}}\n{\"id\":\"1-2\",")
+  assert(answers["1-1"] == "{\"ok\":\"screen\"}" and answers["1-2"] == nil, tostring(answers["1-1"]))
+  answer("\"name\":\"nope\"}\n{\"id\":\"../x\",\"name\":\"terminal.list\"}\n")
+  assert(tostring(answers["1-2"]):find("error", 1, true) ~= nil and answers["../x"] == nil)
+  -- A wait ends where the person stopped the turn.
+  local working = Herdr.unheld({ terminal = "t7", program = "/bin/cosmic", sleep = function(_: integer) end,
+    clock = function(): integer return 0 end, run = function(_: {string}): (string, integer)
+      return "{\"state\": \"live\", \"status\": {\"state\": \"working\"}}", 0
+    end })
+  assert(working("terminal.wait", { terminal = "t9" }, function(): boolean return true end) == "working")
 end
 
 local function test_a_held_chats_lines_become_the_outer_processes_reports()

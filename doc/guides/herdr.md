@@ -49,6 +49,8 @@ cosmic agent herdr
 This writes cosmic's kit into herdr-app's home:
 
 - `mods/cosmic/`: the mod (`main.js`, `sky.js`, `mod.json`, `icon.svg`).
+- `mods/cosmic-toast/`: a small mod that sends the layout's notifications
+  to the line under the input box.
 - `layouts/cosmic.json`: the `cosmic` layout, one block that holds the mod.
 - `themes/pierre-dark-colorblind.json` (the layout's theme) and
   `themes/github-dark-colorblind.json`.
@@ -225,9 +227,12 @@ runs reach herdr with.
 - `Host.terminals()` lists the terminals, and `Host.terminal_read(t, lines)`
   reads one's screen.
 - `Host.terminal_start(task, name)` starts a helper: a cosmic chat in a
-  terminal of its own, a child of this one. `Host.terminal_send(t, text)`
+  terminal of its own, a child of this one, with the parent's model. The
+  task is the helper's first prompt, never its options: a helper gets no
+  flags from the chat. `Host.terminal_send(t, text)`
   gives a helper its next prompt (only the chat's own helpers take one),
-  and `Host.terminal_wait(t, seconds)` waits until it stops working.
+  and `Host.terminal_wait(t, seconds)` waits until it stops working (Esc
+  ends the wait too).
 - herdr types notes about a chat's helpers into it ("t9 fixer exited").
   The mod shows them as quiet lines, and the chat reads the helper.
 - `Host.hc(args)` runs any `hc` command, but only in a chat started with
@@ -236,7 +241,10 @@ runs reach herdr with.
 
 A held chat cannot reach herdr-core from its sandbox. Its calls go as
 lines to `<data>/agent/herdr-reports/<terminal>.calls`, and the process
-outside the sandbox runs `hc` and writes each answer beside it.
+outside the sandbox runs `hc` and writes each answer beside it. That
+process makes the calls file only where it answers it (an interactive
+`cosmic agent chat`), so a held chat without one, such as `ask`, has no
+herdr calls and its prompt does not name them.
 
 ## measure it
 

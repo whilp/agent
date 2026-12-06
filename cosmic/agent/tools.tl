@@ -120,9 +120,10 @@ local record Tools
     --- left, [`cosmic.agent.budget`]) and provider.get (`{provider, path}`: one read-only GET of its usage API), with
     --- the credentials the agent holds; nil for none, and a snippet's call fails.
     accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-    --- What serves terminal.list, terminal.read, terminal.start, terminal.send and terminal.wait: the herdr terminals
-    --- around a chat that runs in one (cmd.cosmic.agent.herdr); nil outside herdr, and a snippet's call fails.
-    terminals?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+    --- What serves terminal.list, terminal.read, terminal.start, terminal.send, terminal.wait (which ends where
+    --- `stopped` says so) and terminal.hc: the herdr terminals around a chat that runs in one
+    --- (cmd.cosmic.agent.herdr); nil outside herdr, and a snippet's call fails.
+    terminals?: function(name: string, args: {string: Json.Value}, stopped?: function(): boolean): (Json.Value) | (nil, Failure)
     --- Whether the user stopped the turn: a tool that waits asks it, and
     --- ends its wait when it says so.
     stopped?: function(): boolean
@@ -722,7 +723,7 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
       if terminals == nil then
         return nil, Failure.new(name .. ": this chat runs in no herdr terminal")
       end
-      return terminals(name, given)
+      return terminals(name, given, context.stopped)
     end
     if part ~= "mcp" then return nil, unserved(name, { "use" }) end
     local set = context.mcp

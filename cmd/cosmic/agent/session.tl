@@ -7,7 +7,6 @@ local Audio = require("cosmic.agent.audio")
 local Base = require("cmd.cosmic.agent.base")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
@@ -19,7 +18,6 @@ local Number = require("cosmic.number")
 local Proc = require("cosmic.proc")
 local Prompt = require("cosmic.agent.prompt")
 local Protocol = require("cosmic.agent.protocol")
-local type Sandbox = require("cosmic.sandbox")
 local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Sqlite = require("cosmic.sqlite")
@@ -61,17 +59,19 @@ local namer_for = Base.namer_for
 local saved_effort = Base.saved_effort
 local backend = Base.backend
 
---- What serves the chat's herdr calls (cosmic.agent.tools' `terminals`): nil outside a herdr terminal. Held, each
---- call goes to the process outside the sandbox ([`Herdr.asking`]), which runs hc; not held, hc runs here. A chat
---- whose runs may run anything (`--commands`, or no sandbox) may run any hc command too.
-local type Serve = function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
-local function terminals_of(r: Run, got: Flags.Parsed, policy: Sandbox.Policy?): Serve?
+--- What serves the chat's herdr calls (cosmic.agent.tools' `terminals`): nil outside a herdr terminal, and for a
+--- held chat that nothing outside answers. Held, each call goes to the process outside the sandbox
+--- ([`Herdr.asking`]), which runs hc; that process makes the calls file only where it answers it (cmd.cosmic.agent.held).
+--- Not held, hc runs here. `full`: whether the chat may run any hc command, as its runs may run anything.
+local function terminals_of(r: Run, got: Flags.Parsed, full: boolean): Herdr.Serve?
   local terminal = r.io.env("HC_TERMINAL_ID")
   if terminal == nil or terminal == "" then return nil end
-  local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   if r.io.env("COSMIC_AGENT_HELD") == "1" then
+    local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
     if data == nil then return nil end
     local calls = Herdr.calls_path(data, terminal)
+    local there, _ = Fs.status(calls)
+    if there == nil or not there.exists then return nil end
     local n = 0
     return Herdr.asking({
       append = function(line: string) local _, _ = Fs.append(calls, line, 0x180) end,
@@ -89,9 +89,7 @@ local function terminals_of(r: Run, got: Flags.Parsed, policy: Sandbox.Policy?):
   end
   local program, _ = Proc.executable()
   return Herdr.unheld({ terminal = terminal, program = program or "cosmic", model = got.values["--model"],
-    run = Herdr.hc, full = got.set["--commands"] == true or policy == nil,
-    write = function(_: string, _: string): boolean return true end,
-    answer_path = function(id: string): string return id end })
+    run = Herdr.hc, full = full })
 end
 
 --- The session the options of `got` name, kept in `db`, or nil and why.
@@ -259,17 +257,20 @@ local function session(r: Run, got: Flags.Parsed, db: Sqlite.Handle, newest: boo
     local found, _ = Sessions.ref(db, root_id)
     root_ref = found
   end
-  local in_herdr = r.io.env("HC_TERMINAL_ID")
-  local herdr_terminal = if in_herdr ~= nil and in_herdr ~= "" then in_herdr else nil end
+  -- A chat whose runs may run anything (--commands, or no sandbox) may run any hc command too.
+  local full_hc = commands or policy == nil
+  local terminals = terminals_of(r, got, full_hc)
+  -- The prompt tells of herdr only where the calls are answered.
+  local herdr_terminal = if terminals ~= nil then r.io.env("HC_TERMINAL_ID") else nil end
   local s = Agent.new({ model = model, effort = got.values["--effort"] or saved_effort(r), sign = sign, base_url = base,
     provider = chosen.provider, namer = namer_for(r), cwd = here, send = r.io.send, system = Prompt.build(here, Prompt.contexts(here),
       { commands = commands, loads = modules, github = if github ~= nil then github.prefix else nil end,
-        herdr = herdr_terminal, hc = herdr_terminal ~= nil and (commands or policy == nil),
+        herdr = herdr_terminal, hc = herdr_terminal ~= nil and full_hc,
         children = got.set["--children"] == true or root_arg ~= nil, root = root_id,
         root_ref = root_ref }) .. role_brief,
     sandbox = if policy == nil then nil else { policy } end, commands = commands, modules = modules,
     worker = if r.io.worker ~= nil then r.io.worker() else Worker.new() end, layout = r.kit.format,
-    mcp = AgentMcp.new(servers, here), github = github, accounts = accounts_for(r), terminals = terminals_of(r, got, policy), build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
+    mcp = AgentMcp.new(servers, here), github = github, accounts = accounts_for(r), terminals = terminals, build = build(), messages = held, db = db, id = id, restarts = restarts, ended = ended, budget = budget })
   if budget ~= nil and budget.cost ~= nil and not chosen.provider.reports_cost and Agent.cost(model, {}) == nil then
     s:close()
     return refused("--budget cost: no price is known for " .. model .. ", so its cost cannot be counted")
@@ -582,8 +583,8 @@ function Session.herdr(r: Run, again?: {string}): Herdr.Here?
   local dir: string? = nil
   local perf: string? = nil
   if data ~= nil then
-    local made, _ = Fs.mkdirs(data .. "/agent/herdr", 0x1c0)
-    if made then dir = data .. "/agent/herdr" end
+    local made, _ = Fs.mkdirs(Herdr.views_dir(data), 0x1c0)
+    if made then dir = Herdr.views_dir(data) end
     local perf_made, _ = Fs.mkdirs(data .. "/agent/herdr-perf", 0x1c0)
     if perf_made then perf = Herdr.perf_path(data, terminal) end
   end
@@ -666,8 +667,12 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
       local row = if last ~= nil then last[1] else nil end
       if row ~= nil then context = row:integer(1) end
     end
+    -- Messages kept with no time (older sessions) have none: 0.
+    while #ats < #s.messages do ats[#ats + 1] = 0 end
     local function show(now: boolean)
       if here == nil then return end
+      -- The words streaming in are joined only for a view that is written.
+      if not now and not here.due() then return end
       -- Messages only grow; should they shrink, the times past the end go.
       while #ats > #s.messages do table.remove(ats) end
       local at = Clock.now_ns() // Clock.seconds(1)
