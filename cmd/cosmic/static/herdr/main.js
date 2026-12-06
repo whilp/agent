@@ -213,9 +213,29 @@ const chipWords = (words) => words.replace(/\s+/g, " ").trim().slice(0, 120);
 const whose = (who) => who === "prompt" ? "your prompt" : "reply";
 // The UTF-8 bytes of `s`: cosmic counts a text comment's place in bytes, a selection comes in UTF-16 units.
 const utf8Bytes = (s) => { let n = 0; for (const ch of s) { const c = ch.codePointAt(0); n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; } return n; };
-// The reader's width, and how often it looks again at the file it shows (it may change as the model edits it).
+// Where `words` are in `text` nearest the index `near` (UTF-16); -1 where they are not there.
+const nearestIndex = (text, words, near) => {
+  let best = -1;
+  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
+    if (best < 0 || Math.abs(at - near) < Math.abs(best - near)) best = at;
+    if (at >= near) break;
+  }
+  return best;
+};
+// The index in `source` of index `i` in `shown`, the same words that may lack the \r of each \r\n.
+const sourceIndex = (source, shown, i) => {
+  if (source === shown) return i;
+  let s = 0;
+  for (let k = 0; k < i && s < source.length; k++, s++) {
+    if (source[s] === "\r" && shown[k] !== "\r") s++;
+  }
+  return s;
+};
+// The reader's width, how often it looks again at the file it shows (it may change as the model edits it), and how
+// long one look may take.
 const READER_W = 760;
 const READER_EVERY_MS = 1500;
+const DOC_WAIT = 10000;
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 const now = () => Date.now();
 
@@ -859,6 +879,11 @@ export default class Cosmic extends View {
     // machine cannot read them.
     if (this.files.length > 0 && this.filesFor !== terminal && (machineOf(this.filesFor ?? "") || machineOf(terminal ?? ""))) {
       this.note = "these files were attached for another chat: take them off and attach them again";
+      return null;
+    }
+    // Comments are on one chat's words and files: they go to that chat alone.
+    if (this.points.length > 0 && this.pointsFor !== terminal) {
+      this.note = "these comments are another chat's: send them there or take them off";
       return null;
     }
     return this.files.map((f) => `[attach ${sentPath(f)}]\n`).join("") + pointLines(this.points) + text;
@@ -2495,7 +2520,7 @@ export default class Cosmic extends View {
       const about = [file.size, file.why].filter(Boolean).join(", ");
       // An image cosmic copied pops out over the chat on a click ([`pop`]).
       // The line's files are this machine's copies; the log's are the chat's, fetched here where it is on another.
-      const asset = removable ? file.asset : this.asset(file);
+      const asset = removable || file.kind !== "image" ? file.asset : this.asset(file);
       const opens = (file.kind === "image" && file.width > 0 && file.height > 0 && !!asset) || (file.kind === "text" && !file.why);
       const popped = this.popped?.path === file.path;
       return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(RADIUS).border(1)
@@ -2640,6 +2665,7 @@ export default class Cosmic extends View {
 
   // `points` as the next prompt's comments, numbered from 1 in order.
   renumber(points) {
+    if (this.points.length === 0 && points.length > 0) this.pointsFor = this.target();
     this.points = points.map((pt, k) => ({ ...pt, n: k + 1 }));
   }
 
@@ -2706,12 +2732,16 @@ export default class Cosmic extends View {
 
   // A comment on the reader's words from `mark.from` to `mark.to` (UTF-16, as the selection gives them): its place
   // in bytes and its words for cosmic, which finds them again if the file changes, and its words cut, for its chip.
+  // A code view's offsets are in its own words, which may have no \r of the file's \r\n: those are mapped to the file.
   textPoint(p, mark, text) {
     const source = this.doc?.path === p.path ? this.doc.data?.text : null;
     if (typeof source !== "string") return null;
-    const words = source.slice(mark.from, mark.to);
-    const start = utf8Bytes(source.slice(0, mark.from));
-    return { kind: "text", file: p, start, stop: start + utf8Bytes(words), from: mark.from, to: mark.to, words,
+    const shown = this.doc.data.kind === "markdown" ? null : this.editors.get(`doc:${p.path}`)?.state.value();
+    const from = shown ? sourceIndex(source, shown, mark.from) : mark.from;
+    const to = shown ? sourceIndex(source, shown, mark.to) : mark.to;
+    const words = source.slice(from, to);
+    const start = utf8Bytes(source.slice(0, from));
+    return { kind: "text", file: p, start, stop: start + utf8Bytes(words), from, to, words,
       quote: chipWords(words), text };
   }
 
@@ -2736,16 +2766,19 @@ export default class Cosmic extends View {
   }
 
   // The text file at `path`, as cosmic reads it (`cosmic agent herdr doc`, where the chat runs), for the reader; kept
-  // as it was where it has not changed. One read at a time; one that ends after the reader moved on is dropped.
+  // as it was where it has not changed (`--since` its mtime: cosmic then sends no text). One read at a time, for at
+  // most DOC_WAIT; one that ends after the reader moved on is dropped.
   async loadDoc(path, cx) {
     const doc = this.doc;
     if (doc?.path !== path || doc.loading) return;
     doc.loading = true;
     const terminal = this.target();
     const on = terminal ? machineOf(terminal) : null;
+    const since = doc.data ? ["--since", String(doc.data.mtime)] : [];
     let data = null, error = "";
     try {
-      const r = await exec(this.program(on), ["agent", "herdr", "doc", path], on ? { on } : {});
+      const r = await exec(this.program(on), ["agent", "herdr", "doc", ...since, path],
+        on ? { on, timeout: DOC_WAIT } : { timeout: DOC_WAIT });
       if (r.code !== 0) error = (r.stderr || r.stdout || "cosmic agent herdr doc failed").trim();
       else data = JSON.parse(r.stdout);
       if (data?.error) { error = data.error; data = null; }
@@ -2754,20 +2787,29 @@ export default class Cosmic extends View {
     }
     doc.loading = false;
     if (this.doc !== doc || this.popped?.path !== path) return;
-    if (data && doc.data && doc.data.mtime === data.mtime && doc.data.text === data.text) return;
+    if (data?.same || (data && doc.data && doc.data.mtime === data.mtime && doc.data.text === data.text)) return;
     if (!data && doc.data) return; // a failed read again keeps what shows
     this.doc = { path, data, error, loading: false };
-    if (data) this.followWords(path, data.text);
-    if (data && data.kind !== "markdown") this.editor(`doc:${path}`, data.kind === "code" ? data.lang : null, data.text);
+    if (!data) return cx.notify();
+    this.followWords(path, data.text);
+    if (data.kind !== "markdown") {
+      // A code view already open takes the new words in place (its scroll stays); a selection made in the old
+      // words opens no box.
+      const key = `doc:${path}`;
+      const kept = this.editors.get(key);
+      if (kept) { kept.state.set_value(data.text); kept.text = data.text; this.marked = null; }
+      else this.editor(key, data.kind === "code" ? data.lang : null, data.text);
+    }
     cx.notify();
   }
 
-  // The next prompt's comments on the file at `path`, moved to where `text` (it changed) now holds their words, so
-  // their paint follows them; cosmic finds the words again too, so one whose words went stays as it was.
+  // The next prompt's comments on the file at `path`, moved to where `text` (it changed) now holds their words (the
+  // place nearest the old one), so their paint follows them; cosmic finds the words again too, so one whose words
+  // went stays as it was.
   followWords(path, text) {
     this.points = this.points.map((pt) => {
       if (pt.kind !== "text" || pt.file.path !== path || text.slice(pt.from, pt.to) === pt.words) return pt;
-      const from = text.indexOf(pt.words);
+      const from = nearestIndex(text, pt.words, pt.from);
       if (from < 0) return pt;
       const start = utf8Bytes(text.slice(0, from));
       return { ...pt, from, to: from + pt.words.length, start, stop: start + utf8Bytes(pt.words) };
@@ -2876,7 +2918,7 @@ export default class Cosmic extends View {
   // A sent prompt's comments, as chips: a click opens the file they are on (an image with that prompt's pins).
   sentPoints(t, points, key) {
     return h_flex().flex_wrap().gap(6).children(points.map((pt, i) => {
-      const asset = this.asset(pt);
+      const asset = pt.kind === undefined ? this.asset(pt) : null;
       const open = pt.kind === "text" ? (cx) => this.showFile({ path: pt.path, name: pt.name, kind: "text" }, cx)
         : pt.kind !== "chat" && asset && pt.width > 0 && pt.height > 0 ? (cx) => this.showFile({ path: pt.path,
           name: pt.name, kind: "image", width: pt.width, height: pt.height, asset,
