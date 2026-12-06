@@ -18,6 +18,7 @@ local Attach = require("cmd.cosmic.agent.attach")
 local CloudState = require("cmd.cosmic.agent.cloud_state")
 local CloudWire = require("cmd.cosmic.agent.cloud_wire")
 local CloudFake = require("cmd.cosmic.agent.cloud_fake")
+local CloudServe = require("cmd.cosmic.agent.cloud_serve")
 local Defaults = require("cmd.cosmic.agent.defaults")
 local Flags = require("cosmic.flags")
 local Fronts = require("cmd.cosmic.agent.fronts")
@@ -116,6 +117,8 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
   local env = Base.env_of(r)
   local fake_port = got.values["--fake"]
   if fake_port ~= nil then return Cloud.serve_fake(r, fake_port) end
+  local serve_port = got.values["--serve"]
+  if serve_port ~= nil then return CloudServe.run(r, got, serve_port) end
   local base = env("AGENTCLOUD_URL")
   if base == nil or base == "" then
     r.complain("cloud: AGENTCLOUD_URL names no service")

@@ -324,6 +324,7 @@ Kinds.CLOUD = {
     about = "experimental: an agent on a remote service (AGENTCLOUD_URL; its token: cosmic agent login agentcloud, or AGENTCLOUD_TOKEN), drawn by a frontend; words given are the first prompt",
     usage = "[options] [prompt...]",
     spec = { ["--resume"] = { value = "id", about = "go on with this session of the service" },
+      ["--serve"] = { value = "port", about = "serve cosmic's own agent through this API on 127.0.0.1:port (0 picks one)" },
       ["--fake"] = { value = "port", about = "serve a fake service on 127.0.0.1:port (0 picks one) to try the kind against" },
       ["--list"] = { about = "list the service's sessions (what --resume takes), newest first, and start no chat" },
       ["--key"] = { value = "key", about = "the chat's own key: its session is the one the service made for it" },

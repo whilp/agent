@@ -36,7 +36,18 @@ local record CloudFake
     mut turns: integer
   end
 
+  --- An agent that answers in place of the script ([`cmd.cosmic.agent.cloud_serve`]: cosmic's own). The service
+  --- has pushed the prompt and turn_started when `turn` is called; the agent pushes what it says with
+  --- [`CloudFake.event`] and ends the turn with [`CloudFake.finish`], at once or later from a task of its own.
+  record Agent
+    turn: function(sid: string, text: string)
+    --- Stop the turn under way: the agent finishes it as "interrupted".
+    interrupt: function(sid: string)
+  end
+
   record Options
+    --- In place of the scripted agent.
+    mut agent?: Agent
     --- The bearer token every call must carry; nil takes any.
     mut token?: string
     --- Ends each Watch stream with UNAVAILABLE after this many events, as a load balancer cutting it would.
@@ -116,6 +127,11 @@ local function start(f: Fake, h: Held, text: string, client: string)
   push(f, h, { seq = 0, at_ms = 0, kind = "user_message", message_id = id(f, "msg"), client_message_id = client,
     content = { { text = text } } })
   push(f, h, { seq = 0, at_ms = 0, kind = "turn_started" })
+  local agent = f.options.agent
+  if agent ~= nil then
+    agent.turn(h.session.id, text)
+    return
+  end
   local mid = id(f, "msg")
   local command = text:match("^run%s+(.+)$")
   if command ~= nil then
@@ -186,10 +202,41 @@ function CloudFake.resolve(f: Fake, sid: string, approval: string, decision: str
   return true
 end
 
+--- Adds `e` to session `sid`'s events, numbered and timed: what an [`Agent`] says.
+function CloudFake.event(f: Fake, sid: string, e: Event)
+  push(f, assert(f.sessions[sid]), e)
+end
+
+--- Names session `sid` `title`, saying so to its watchers (session_updated).
+function CloudFake.titled(f: Fake, sid: string, title: string)
+  local h = assert(f.sessions[sid])
+  h.session.title = title
+  push(f, h, { seq = 0, at_ms = 0, kind = "session_updated", session = h.session })
+end
+
+--- A fresh id for a message or a call of session events, as the service numbers them.
+function CloudFake.id(f: Fake, prefix: string): string
+  return id(f, prefix)
+end
+
+--- Ends the turn under way in `sid` with `status` ("completed", "failed", "interrupted"), then starts the prompt
+--- that waited for it, if one did.
+function CloudFake.finish(f: Fake, sid: string, status: string, why?: string)
+  local h = assert(f.sessions[sid])
+  if not h.running then return end
+  finish(f, h, status, why)
+  next_turn(f, h)
+end
+
 --- Interrupts the turn under way in `sid`, denying an ask that waits.
 function CloudFake.interrupt(f: Fake, sid: string)
   local h = assert(f.sessions[sid])
   if not h.running then return end
+  local agent = f.options.agent
+  if agent ~= nil then
+    agent.interrupt(sid)
+    return
+  end
   local waiting = h.approval
   if waiting ~= nil then
     CloudFake.resolve(f, sid, waiting.id, "deny", "interrupted", "interrupt")
