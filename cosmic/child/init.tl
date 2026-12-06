@@ -4016,11 +4016,11 @@ local class PtyHolder
   end
 end
 
---- `state`, a terminal state from [`sys.tcgetattr`], with canonical input and echo off (ICANON, ECHO and ECHONL;
---- ISIG stays, so Ctrl-C is still a signal): the same bytes where they were off, and nil where the state is not one
---- of a system it knows the layout of (Linux's 60 bytes, macOS's 72). The state is opaque to Lua, so the local flags are read where
---- each system's struct termios puts them.
-function Child.uncooked(state: string): string?
+--- `state` with the local flags `which` names off (each of "lines", "echo" and "echo_newline" true or not): the
+--- same bytes where they were off, and nil where the state is not one of a system it knows the layout of (Linux's 60
+--- bytes, macOS's 72). The state is opaque to Lua, so the local flags are read where each system's struct termios
+--- puts them.
+local function local_flags_off(state: string, which: {string: boolean}): string?
   local at, width, lines, echo, echo_newline: integer, integer, integer, integer, integer
   if #state == 60 then
     -- Linux (musl and glibc): four 32-bit flags, then c_line and c_cc.
@@ -4031,12 +4031,29 @@ function Child.uncooked(state: string): string?
   else
     return nil
   end
+  local mask = 0
+  if which["lines"] == true then mask = mask | lines end
+  if which["echo"] == true then mask = mask | echo end
+  if which["echo_newline"] == true then mask = mask | echo_newline end
   local format = "<I" .. tostring(width)
   local read = string.unpack(format, state, at)
   if not (read is integer) then return nil end
-  local off = read & ~(lines | echo | echo_newline)
+  local off = read & ~mask
   if off == read then return state end
   return state:sub(1, at - 1) .. string.pack(format, off) .. state:sub(at + width)
+end
+
+--- `state`, a terminal state from [`sys.tcgetattr`], with canonical input and echo off (ICANON, ECHO and ECHONL;
+--- ISIG stays, so Ctrl-C is still a signal): the same bytes where they were off, and nil where the state is not one
+--- of a system it knows the layout of (Linux's 60 bytes, macOS's 72).
+function Child.uncooked(state: string): string?
+  return local_flags_off(state, { lines = true, echo = true, echo_newline = true })
+end
+
+--- `state`, as [`Child.uncooked`] takes it, with echo off alone (ECHO): lines are still edited and read whole, and
+--- what is typed is not shown, as for a password. Nil where the layout is not known.
+function Child.unechoed(state: string): string?
+  return local_flags_off(state, { echo = true })
 end
 
 --- Starts a program as [`Child.start`] does, with a pty of its own as the
