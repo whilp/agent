@@ -19,6 +19,7 @@ local Term = require("cmd.cosmic.agent.term")
 local TermRelay = require("cosmic.sandbox.term_relay")
 local sys = require("cosmic.sys")
 local Url = require("cosmic.url")
+local Upgrade = require("cmd.cosmic.agent.upgrade")
 
 local record Held
 
@@ -339,6 +340,61 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   local terminal = r.io.env("HC_TERMINAL_ID")
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   if terminal ~= nil and terminal ~= "" and data ~= nil then herdr_reset(data, terminal) end
+  -- A chat that upgrades leaves the command line that starts it again here, for this process ([`Upgrade`]): named
+  -- before the policy, which passes the session this process's variables.
+  local restart_file: string? = nil
+  -- The sandbox shows the chat cosmic's file as it was: this process watches it, and flags a newer one to the chat.
+  local watch: Upgrade.Watch? = nil
+  local flagged = false
+  if argv[2] == "chat" and data ~= nil then
+    local dir = data .. "/agent/upgrade"
+    local made, _ = Fs.mkdirs(dir, 0x1c0)
+    if made then
+      local file = dir .. "/" .. tostring(Proc.pid()) .. ".lines"
+      restart_file = file
+      local _, _ = Fs.remove(file)
+      local _, _ = Fs.remove(file .. Upgrade.DUE)
+      local _, _ = Fs.remove(file .. Upgrade.BAD)
+      local _, _ = Env.set(Upgrade.FILE_ENV, file)
+      watch = Upgrade.watch(Base.tool_program())
+    end
+  end
+  -- Flags a newer cosmic only once it starts: the chat exits for it, and this process cannot run the old one again.
+  -- One that does not start is said beside it (the chat then stays, /upgrade too), until another lands.
+  local function flag()
+    local file, w = restart_file, watch
+    if flagged or file == nil or w == nil or not Upgrade.due(w) then return end
+    local path = Upgrade.path(Base.tool_program())
+    local ok, why = false, "no cosmic found"
+    if path ~= nil then ok, why = Upgrade.runs(path) end
+    if ok then
+      flagged = true
+      local _, _ = Fs.remove(file .. Upgrade.BAD)
+      local _, _ = Fs.write(file .. Upgrade.DUE, "", 0x180)
+    else
+      Upgrade.seen(w)
+      local _, _ = Fs.write(file .. Upgrade.BAD, why, 0x180)
+    end
+  end
+  -- The session's exit code; where it asks to start again on a newer cosmic, this process becomes that.
+  local function ended(code: integer): integer
+    local file = restart_file
+    if code ~= Upgrade.CODE or file == nil then return code end
+    local text, _ = Fs.read(file)
+    local _, _ = Fs.remove(file)
+    local _, _ = Fs.remove(file .. Upgrade.DUE)
+    local _, _ = Fs.remove(file .. Upgrade.BAD)
+    local again: mut {string} = {}
+    for word in (text or ""):gmatch("([^\n]+)\n") do
+      again[#again + 1] = word
+    end
+    if #again < 2 then
+      r.complain("upgrade: the chat left no command line to start again")
+      return code
+    end
+    r.complain("upgrade: " .. Upgrade.restart(again))
+    return code
+  end
   local holding = session_policy(r, got, here, argv[2])
   local held_to = holding.policy
   if held_to == nil then
@@ -372,14 +428,18 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   if sys.isatty(0) or sys.isatty(1) or sys.isatty(2) then
     -- A chat that draws its own line ([`Term`]) may not set its terminal held: its pty starts with keys at once.
     local cooked = not (argv[2] == "chat" and Term.wanted(r.io.env))
+    local herdr = herdr_tick(r, got, argv, here)
     local result, trouble = TermRelay.run(command, options, { input = 0, output = 1, error = 2,
-      tick = herdr_tick(r, got, argv, here), cooked = cooked })
+      tick = function(): string
+        flag()
+        return if herdr ~= nil then herdr() else "" end
+      end, cooked = cooked })
     unplumb(plumbing)
     if result == nil then
       r.complain("the session's sandbox: " .. trouble)
       return REFUSED
     end
-    return result.code or (128 + (result.signal or 0))
+    return ended(result.code or (128 + (result.signal or 0)))
   end
   local guard, _ = Signal.guard()
   local handle, trouble = Child.start(command, options)
@@ -401,13 +461,14 @@ function Held.held(r: Run, got: Flags.Parsed, argv: {string}): integer?
       code = result.code or (128 + (result.signal or 0))
       break
     end
+    flag()
     local taken = if guard ~= nil then guard:take() else 0 end
     if taken ~= 0 then local _, _ = handle:stop(taken) end
     local _, _ = sys.nanosleep(HELD_POLL_NS)
   end
   if guard ~= nil then local _, _ = guard:release() end
   unplumb(plumbing)
-  return code
+  return ended(code)
 end
 
 return Held

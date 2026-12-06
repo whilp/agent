@@ -158,6 +158,7 @@ ChatView.FUNCTIONS = {
       { name = "prompt", ask = "Its first prompt, or Enter for none", rest = true } } },
   { call = "/stop", act = "stop", about = "Stop the turn" },
   { call = "/exit", act = "send", about = "End this chat" },
+  { call = "/upgrade", act = "send", about = "Start this chat again on the newest cosmic, keeping its conversation (chats do it by themselves between turns)" },
   { call = "/login", act = "send", about = "Keep an API key for every chat: /login anthropic <key> (or openrouter, anthropic-admin, github)", word = "must",
     args = { { name = "service", ask = "Which service?", required = true, choices = service_choices() },
       { name = "key", ask = "Its key or token", required = true, rest = true, secret = true } } },

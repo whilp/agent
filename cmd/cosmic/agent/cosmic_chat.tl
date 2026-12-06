@@ -21,6 +21,7 @@ local Session = require("cmd.cosmic.agent.session")
 local Sessions = require("cosmic.agent.sessions")
 local Show = require("cosmic.agent.show")
 local Term = require("cmd.cosmic.agent.term")
+local Upgrade = require("cmd.cosmic.agent.upgrade")
 local Usage = require("cmd.cosmic.agent.web.usage")
 local Agent = require("cosmic.agent")
 
@@ -101,11 +102,18 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
     local login: function(line: string) = function(_: string) end
     -- A /rename line names the chat ([`Name.rename`]): it never reaches the model. Set once the session is known.
     local rename: function(name: string) = function(_: string) end
+    -- The cosmic a chat a frontend draws starts again on, once a newer one is there or the person asks (/upgrade):
+    -- between turns ([`Upgrade`]).
+    local watch: Upgrade.Watch? = nil
     -- A line typed while the model works.
     local function steer(line: string)
       local name = Name.rename(line)
       if name ~= nil then
         rename(name)
+      elseif line == Upgrade.LINE then
+        -- It waits for the turn to end, as an upgrade always does.
+        local w = watch
+        if w ~= nil then w.asked = true end
       elseif Login.is(line) or Defaults.is(line) then
         login(line)
       elseif line == "/stop" then
@@ -427,11 +435,54 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
           end
         end
         if next_one ~= nil then return done(next_one) end
+        if Upgrade.due(watch) then return done(Upgrade.LINE) end
       end
+    end
+    -- The command line herdr starts this chat again with (cmd.cosmic.agent.fronts), and the file a held chat leaves
+    -- it in for the process outside, which alone can start it again (cmd.cosmic.agent.held).
+    local program = Base.tool_program()
+    local restart_file = r.io.env(Upgrade.FILE_ENV)
+    local held_here = r.io.env("COSMIC_AGENT_HELD") == "1"
+    if here ~= nil and id ~= nil then
+      -- Held, the sandbox shows this chat cosmic's file as it was: the process outside watches it, and says so by a
+      -- file beside the one this leaves its command line in.
+      if held_here then
+        if restart_file ~= nil then watch = Upgrade.flagged(restart_file .. Upgrade.DUE) end
+      else
+        watch = Upgrade.watch(program)
+      end
+    end
+    -- Upgrades the chat: returns only where it cannot (saying why), or, held, the code that asks the process outside.
+    local function upgrade(): integer?
+      local argv: {string} = { program, "agent", "chat", "--session", tostring(id) }
+      local why: string
+      if watch == nil then
+        why = "no " .. program .. " found to start again"
+      elseif held_here then
+        local file = assert(restart_file)
+        -- The process outside found the newest cosmic does not start: exiting for it would end the chat.
+        local bad, _ = Fs.read(file .. Upgrade.BAD)
+        if bad ~= nil then
+          why = bad
+        else
+          local wrote, write_why = Fs.write(file, table.concat(argv, "\n") .. "\n", 0x180)
+          if wrote then return Upgrade.CODE end
+          why = tostring(write_why)
+        end
+      else
+        why = Upgrade.restart(argv, watch)
+      end
+      told = "could not upgrade: " .. why
+      show(true)
+      return nil
+    end
+    local function cut(): string?
+      return if Upgrade.due(watch) then Upgrade.LINE else nil end
     end
     while true do
       local queued = table.remove(steers, 1) or table.remove(later, 1)
-      local line = queued or (if tty ~= nil then typed_line(tty) else Session.next_line(r, s, "chat", "> ", keep) end)
+      local line = queued or (if tty ~= nil then typed_line(tty) else Session.next_line(r, s, "chat", "> ", keep, nil,
+        if watch ~= nil then cut else nil end) end)
       local pasted = queued == nil and line ~= nil and line:sub(1, 6) == "\27[200~"
       local read = 1
       if line ~= nil then line = Paste.joined(pasting, line) end
@@ -463,6 +514,9 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       local name = Name.rename(line)
       if name ~= nil then
         rename(name)
+      elseif line == Upgrade.LINE then
+        local code = upgrade()
+        if code ~= nil then return code end
       elseif Login.is(line) or Defaults.is(line) then
         login(line)
       -- A /stop that came after its turn ended has nothing to stop.

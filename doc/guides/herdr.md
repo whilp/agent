@@ -425,6 +425,26 @@ cosmic there must be new enough to have `herdr wait`; until it answers,
 the mod asks again every 5 seconds. The poll ends when the machine has
 no cosmic chat (or bridge) left.
 
+## upgrade running chats
+
+A running chat keeps the cosmic it started with. Once a newer cosmic is
+put in place, each chat moves onto it by itself between turns: it ends
+its agent, starts again on the new cosmic in the same terminal (the
+same process), and resumes its conversation. Claude Code goes on with
+`--resume`, and cosmic's own agent with `--session`. A turn under way,
+an ask, or a prompt waiting is finished first. `/upgrade` does it at
+once, or when the turn ends.
+
+Install a new cosmic by renaming it over the old file
+(`cp cosmic /opt/cosmic/cosmic.new && mv /opt/cosmic/cosmic.new
+/opt/cosmic/cosmic`), never by copying over it: a running chat reads its
+own file as it goes, and breaks when the file changes under it. A chat
+first checks that the new cosmic starts (`--version`): where it does
+not, the chat stays on the old one and says why. Each chat watches the
+cosmic on its own machine, so chats on other machines upgrade when that
+machine gets the new cosmic. Chats started before upgrades existed must
+be started again once.
+
 ## change the look
 
 The layout's `theme` names a file in `themes/`. Type `/theme ` in the

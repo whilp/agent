@@ -40,6 +40,7 @@ local Name = require("cmd.cosmic.agent.name")
 local Defaults = require("cmd.cosmic.agent.defaults")
 local Login = require("cmd.cosmic.agent.login")
 local Usage = require("cmd.cosmic.agent.web.usage")
+local Upgrade = require("cmd.cosmic.agent.upgrade")
 
 --- The kind of agent this process hosts: what its helpers and asks are ([`Kinds.Kind`]).
 local KIND <const> = Kinds.BRIDGE
@@ -793,9 +794,10 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local program = Base.tool_program()
   -- The effort named goes with the chat when herdr starts it again; the model comes back from the transcript.
   local named_effort = got.values["--effort"]
-  local view, front_why = Fronts.open(r, if named_effort ~= nil
+  local again_argv: {string} = if named_effort ~= nil
     then { program, "agent", "bridge", "--resume", session, "--effort", named_effort }
-    else { program, "agent", "bridge", "--resume", session } end)
+    else { program, "agent", "bridge", "--resume", session } end
+  local view, front_why = Fronts.open(r, again_argv)
   if view == nil then
     r.complain("bridge: " .. (if front_why ~= "" then front_why else
       "no frontend reads this chat (a herdr terminal, or COSMIC_CHAT_DIR and COSMIC_CHAT_NAME); in a plain terminal run claude" end))
@@ -910,6 +912,11 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local first = if #got.words > 0 then table.concat(got.words, " ") else nil end
   local by_person = false
   local signalled = false
+  -- A newer cosmic, or /upgrade: between turns, this Claude Code ends and the chat starts again on it ([`Upgrade`]).
+  local watch = Upgrade.watch(program)
+  local upgrading = false
+  -- The helpers (namer, summarize) at work: an upgrade waits for them, so what they say is kept.
+  local helping = 0
   while true do
     local resume = history ~= nil or Bridge.transcript(r.io.env, here, session) ~= nil
     local started, start_why = Child.start(Bridge.argv({ program = found, session = session, resume = resume,
@@ -989,9 +996,13 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           if words == nil then return end
           s.named = true
           local was = s.title
+          helping = helping + 1
           local namer = Poll.spawn(function()
             local argv = Bridge.helper_argv(KIND, found, "name")
-            if argv == nil then return end
+            if argv == nil then
+              helping = helping - 1
+              return
+            end
             local done, _ = Child.run(argv, { input = words, cwd = here,
               stdout = "capture", stderr = "null", timeout_ns = Clock.seconds(60) })
             local name = if done ~= nil and done.ok then Bridge.named_by(done.stdout or "") else nil end
@@ -1001,6 +1012,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
               save_title()
               show(true)
             end
+            helping = helping - 1
           end)
           namers[#namers + 1] = namer
         end
@@ -1011,6 +1023,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           local argv = Bridge.helper_argv(KIND, found, "summarize")
           if words == nil or argv == nil then return end
           local turns = #s.messages
+          helping = helping + 1
           local task = Poll.spawn(function()
             local done, _ = Child.run(argv, { input = words, cwd = here, stdout = "capture", stderr = "null",
               timeout_ns = Clock.seconds(60) })
@@ -1022,6 +1035,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
               if path ~= nil then local _, _ = Fs.write(path, line .. "\n", 0x180) end
               show(true)
             end
+            helping = helping - 1
           end)
           namers[#namers + 1] = task
         end
@@ -1054,11 +1068,27 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         local prompt = first
         first = nil
         if prompt ~= nil then deliver(prompt) end
+        -- Whether the chat may upgrade now: nothing under way, asked or waiting, and no helper at work.
+        local function settled(): boolean
+          return s.state == "idle" and #s.waiting == 0 and #s.asks == 0 and helping == 0 and first == nil
+        end
         while not ended do
-          local input = next_input(function(): boolean return not ended end)
-          if input == nil or input == "/exit" then
+          local input = next_input(function(): boolean
+            if not ended and settled() and Upgrade.due(watch) then upgrading = true end
+            return not ended and not upgrading
+          end)
+          if upgrading then
+            break
+          elseif input == nil or input == "/exit" then
             by_person = lost == nil
             break
+          elseif input == Upgrade.LINE then
+            if watch == nil then
+              s.note = "cannot upgrade: no " .. program .. " found to start again"
+              show(true)
+            else
+              watch.asked = true
+            end
           elseif input == "\27" then
             send(Bridge.typed(s, "/stop"))
           elseif input ~= "" then
@@ -1086,62 +1116,77 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         local g = guard
         if g ~= nil then local _, _ = g:release() end
       end)
-      if not by_person and not signalled and lost == nil and failed == nil then
+      if not by_person and not signalled and not upgrading and lost == nil and failed == nil then
         local done = result
         local how = if done == nil then "ended" elseif done.signal ~= nil then "ended by signal " ..
             tostring(done.signal) elseif done.ok then "ended" else "exited " .. tostring(done.code) end
         failed = "Claude Code " .. how .. (if #stderr > 0 then ": " .. table.concat(stderr, "\n") else "" end)
       end
     end
-    local why = failed
-    if by_person or signalled or lost ~= nil or why == nil then break end
-    s.state, s.error, s.note = "error", why, "type to start Claude Code again"
-    -- The prompts Claude Code never took stay, shown, and go to the next Claude Code first.
-    s.asks, s.stopping, s.running, s.live = {}, false, false, {}
-    status()
-    show(true)
-    -- Wait for the next line; SIGTERM still ends the chat, and Ctrl-C does nothing here.
-    local again: string? = first
-    Poll.run(function()
-      local waiting = again == nil
-      local guard: Signal.Guard? = (Signal.guard())
-      local watcher = Poll.spawn(function()
-        while waiting do
-          local g = guard
-          if g == nil then break end
-          local signal, _ = g:wait(Clock.seconds(1) // 4)
-          if signal ~= nil then
-            local _, _ = g:release()
-            guard = (Signal.guard())
-            if signal == 15 then
-              signalled = true
-              waiting = false
+    if upgrading and not by_person and not signalled and lost == nil then
+      -- Claude Code has ended: this process becomes the newer cosmic's bridge, which resumes the session. Where it
+      -- cannot, the chat goes on here, saying why.
+      upgrading = false
+      s.note = "upgrading cosmic"
+      show(true)
+      stty("icanon")
+      local _, _ = put("\27[?2004l")
+      local why_not = Upgrade.restart(again_argv, watch)
+      local _, _ = put("\27[?2004h")
+      stty("-icanon")
+      s.note = "could not upgrade: " .. why_not
+      show(true)
+    else
+      local why = failed
+      if by_person or signalled or lost ~= nil or why == nil then break end
+      s.state, s.error, s.note = "error", why, "type to start Claude Code again"
+      -- The prompts Claude Code never took stay, shown, and go to the next Claude Code first.
+      s.asks, s.stopping, s.running, s.live = {}, false, false, {}
+      status()
+      show(true)
+      -- Wait for the next line; SIGTERM still ends the chat, and Ctrl-C does nothing here.
+      local again: string? = first
+      Poll.run(function()
+        local waiting = again == nil
+        local guard: Signal.Guard? = (Signal.guard())
+        local watcher = Poll.spawn(function()
+          while waiting do
+            local g = guard
+            if g == nil then break end
+            local signal, _ = g:wait(Clock.seconds(1) // 4)
+            if signal ~= nil then
+              local _, _ = g:release()
+              guard = (Signal.guard())
+              if signal == 15 then
+                signalled = true
+                waiting = false
+              end
             end
           end
+        end)
+        while waiting do
+          local input = next_input(function(): boolean return waiting end)
+          if input ~= "\27" and input ~= "" then
+            again = input
+            waiting = false
+          elseif input == "" then
+            break
+          end
         end
+        waiting = false
+        local _, _ = watcher:join()
+        local g = guard
+        if g ~= nil then local _, _ = g:release() end
       end)
-      while waiting do
-        local input = next_input(function(): boolean return waiting end)
-        if input ~= "\27" and input ~= "" then
-          again = input
-          waiting = false
-        elseif input == "" then
-          break
-        end
+      if signalled or lost ~= nil then break end
+      local line = again
+      if line == nil or line == "/exit" then
+        by_person = true
+        break
       end
-      waiting = false
-      local _, _ = watcher:join()
-      local g = guard
-      if g ~= nil then local _, _ = g:release() end
-    end)
-    if signalled or lost ~= nil then break end
-    local line = again
-    if line == nil or line == "/exit" then
-      by_person = true
-      break
+      first = line
+      s.error, s.note = nil, nil
     end
-    first = line
-    s.error, s.note = nil, nil
   end
   stty("icanon")
   local _, _ = put("\27[?2004l")

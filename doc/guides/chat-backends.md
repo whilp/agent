@@ -88,6 +88,15 @@ same process. Its loop:
    `ChatFiles` paces those writes (150 ms) and handles pages. Pass `now
    = true` when a message lands or the state changes.
 
+6. **Upgrade between turns.** Take `Upgrade.watch(program)` at start.
+   While idle (no turn, no ask, no prompt waiting, no helper at work),
+   once `Upgrade.due(watch)` is true, or the person typed `/upgrade`
+   (set `watch.asked`), end the agent cleanly and call
+   `Upgrade.restart(again, watch)`. It replaces the process with
+   `again` on the newest cosmic, which resumes the chat. It returns
+   only where the new cosmic does not start: show why in `note` and go
+   on.
+
 Keep the steps apart from the process, as [`Bridge.take`] (one line from
 the agent) and [`Bridge.typed`] (one line from the person) are, so that a
 test drives them with plain lines and no child process.

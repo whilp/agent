@@ -297,38 +297,63 @@ end
 
 --- The next line `r` reads, `prompt` shown first, keeping `s`'s cache
 --- warm while it waits, for at most `keep` nanoseconds: nil at the
---- input's end. Each warm request is told to `on`.
+--- input's end. Each warm request is told to `on`. Where `cut` is given
+--- (and `r` can wait), it is asked about once a second while nothing is
+--- typed: a line it returns is returned in place of one typed.
 function Session.next_line(r: Run, s: Agent.Session, name: string, prompt: string, keep: integer,
-                           on?: function(event: Agent.Event)): string?
+                           on?: function(event: Agent.Event), cut?: function(): string?): string?
   local waits = r.io.wait
-  local sent = s.sent_ns
-  if waits == nil or sent == nil or keep <= 0 then return r.io.read_line(prompt) end
+  if waits == nil then return r.io.read_line(prompt) end
   local clock = r.io.now or Clock.now_ns
-  local idle = clock()
-  -- When the next warm request is due, on `clock`: the last request was
-  -- sent `Clock.now_ns() - sent` ago.
-  local due = idle + WARM_EVERY - (Clock.now_ns() - sent)
-  local shown = r.io.tty()
-  if shown then local _, _ = put(prompt) end
-  while true do
-    local now = clock()
-    if now - idle >= keep then break end
-    if due > now then
-      if waits(math.min(due, idle + keep) - now) then break end
-    else
-      local before = s.on
-      s.on = on
-      local ok, why = s:warm()
-      s.on = before
-      if not ok then
-        r.complain(name .. ": keeping the cache warm: " .. why)
-        -- The complaint took the prompt's line.
-        if shown then local _, _ = put(prompt) end
-        break
-      end
-      due = clock() + WARM_EVERY
+  local cut_line: string? = nil
+  -- Waits up to `ns` for a line, asking `cut` each second: true once a line, the end, or `cut`'s line is there.
+  local function pause(ns: integer): boolean
+    if cut == nil then return waits(ns) end
+    local deadline = clock() + ns
+    while true do
+      local left = deadline - clock()
+      if left <= 0 then return false end
+      if waits(math.min(left, Clock.seconds(1))) then return true end
+      cut_line = cut()
+      if cut_line ~= nil then return true end
     end
   end
+  local sent = s.sent_ns
+  local shown = r.io.tty()
+  if sent ~= nil and keep > 0 then
+    local idle = clock()
+    -- When the next warm request is due, on `clock`: the last request was
+    -- sent `Clock.now_ns() - sent` ago.
+    local due = idle + WARM_EVERY - (Clock.now_ns() - sent)
+    if shown then local _, _ = put(prompt) end
+    while true do
+      local now = clock()
+      if now - idle >= keep then break end
+      if due > now then
+        if pause(math.min(due, idle + keep) - now) then break end
+      else
+        local before = s.on
+        s.on = on
+        local ok, why = s:warm()
+        s.on = before
+        if not ok then
+          r.complain(name .. ": keeping the cache warm: " .. why)
+          -- The complaint took the prompt's line.
+          if shown then local _, _ = put(prompt) end
+          break
+        end
+        due = clock() + WARM_EVERY
+      end
+    end
+  elseif cut == nil then
+    return r.io.read_line(prompt)
+  elseif shown then
+    local _, _ = put(prompt)
+  end
+  if cut ~= nil then
+    while cut_line == nil and not pause(Clock.minutes(60)) do end
+  end
+  if cut_line ~= nil then return cut_line end
   return r.io.read_line("")
 end
 
