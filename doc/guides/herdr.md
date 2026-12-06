@@ -95,16 +95,17 @@ The line takes prompts, cosmic's functions and herdr's commands:
 - `/go ` lists the open chats, `/theme ` herdr's themes and `/run ` the
   agents herdr knows (installed ones first), each filtered as you type.
 - `/tabs` lists the tabs of the shown space, and `/spaces` the spaces,
-  in place of the chat; the line stays. Type to filter, Up and Down
-  pick, Enter opens (a space lists its tabs, a cosmic chat shows, another
-  tab is peeked at), Esc goes back. The breadcrumb's parts open the same
-  levels: cosmic the spaces, the space its tabs, the chat itself.
-- The tabs list follows herdr's model: a space holds tabs, and a tab is
-  a piece of work. A tab with two or more agents lists them under it.
-  An agent's helpers (terminals it started with `hc run`) fold under it,
-  and settled tabs fold at the end. `agent.next` and `agent.prev` follow
-  the list. A tab that holds one cosmic chat takes the chat's title as
-  its name, unless you named it yourself.
+  in place of the chat; the line stays. Each row has its title, how long
+  it has been in its state, and a lighter line on what it works on (a
+  cosmic chat's last prompt). Rows come in groups by herdr's status, most
+  done first: Ready for review (finished while you were away), Waiting
+  for you, Needs an answer, Working, Not started; settled tabs fold at
+  the end. A space goes in the group of its most done tab. Type to
+  filter, Up and Down pick, Enter opens (a space lists its tabs, a cosmic
+  chat shows, another tab is peeked at), Esc goes back. The breadcrumb's
+  parts open the same levels: cosmic the spaces, the space its tabs, the
+  chat itself. A tab that holds one cosmic chat takes the chat's title
+  as its name, unless you named it yourself.
 - In the cosmic layout no herdr dialog opens from a key. The keys that
   would open one open the line instead: the command palette
   (Ctrl+Shift+P), Settings (Ctrl+,) and help at `/`, the terminal picker

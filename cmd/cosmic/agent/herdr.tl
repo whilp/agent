@@ -743,7 +743,8 @@ function Herdr.functions(program: string, asking?: boolean): Json.Value
 end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
---- state, error, note, ask, context = {target, share, label}, functions, perf, updated, entries, earlier} (the words
+--- state, error, note, ask, context = {target, share, label}, functions, perf, updated, about, entries, earlier}
+--- (`about`: the first line of the person's last prompt, which the lists show under the title; the words
 --- streaming in go to the live file instead: [`Herdr.live`]); `title` is `v.title`, else the first prompt's first
 --- words (else `#<session>`, else "new"), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
@@ -774,6 +775,18 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   -- half of them at a time. Each text is cut at MOST_TEXT, so the newest entries always fit.
   local entries, earlier = Herdr.entries(v.messages, v.ats, v.asked, v.dropped,
     v.state ~= "working" and v.state ~= "blocked")
+  -- What the session is about, for the lists: the person's last prompt, its first line.
+  for i = #entries, 1, -1 do
+    local entry = Json.object_of(entries[i]) or {}
+    if entry["kind"] == "you" and entry["asked"] == nil then
+      for _, part in ipairs(Json.array_of(entry["parts"]) or {}) do
+        local text = Json.string_of((Json.object_of(part) or {})["text"])
+        local line = if text ~= nil then first_line(text) else nil end
+        if line ~= nil and out["about"] == nil then out["about"] = (cut(line, 200):gsub("\n", "")) end
+      end
+      if out["about"] ~= nil then break end
+    end
+  end
   local dropped = 0
   while true do
     local kept: mut {Json.Value} = {}

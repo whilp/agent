@@ -54,10 +54,13 @@ const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, 
 
 // "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-// The width of a list row's facts column, px: its cells start at its left edge, so they line up row to row.
-const FACTS = 200;
-// A window narrower than this (a phone, a split) is narrow: the lists leave out their facts column, and the column
-// keeps room at its sides for the rule and the input box that hang left of the text.
+// The lists' groups, most done first, by herdr's status: finished and not looked at, waiting for the next prompt,
+// waiting on an answer mid-turn, working, and no status yet (nothing reported, or no agent).
+const GROUPS = [{ status: "done", name: "Ready for review" }, { status: "idle", name: "Waiting for you" },
+  { status: "blocked", name: "Needs an answer" }, { status: "working", name: "Working" },
+  { status: null, name: "Not started" }];
+// A window narrower than this (a phone, a split) is narrow: the column keeps room at its sides for the rule and the
+// input box that hang left of the text.
 const NARROW = 560;
 
 // How long ago ms-since-1970 `at` was: "now", "4m", "2h", "3d".
@@ -485,7 +488,7 @@ export default class Cosmic extends View {
     const rows = this.rows(this.views[this.target()] ?? null);
     const row = rows[this.pick];
     if (row && !text.includes(" ") && row.call !== text) return this.take(row, cx);
-    if ((row?.go && text.trim().startsWith("/go")) || row?.act) return this.take(row, cx);
+    if ((row?.go && text.trim().startsWith("/go")) || row?.pick) return this.take(row, cx);
     this.setLine("");
     const herdr = text.match(/^\/([a-z]+\.[a-z_.]+)\s*(.*)$/s);
     if (herdr) return this.command(herdr[1], herdr[2].trim(), cx);
@@ -530,85 +533,73 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
-  // The list shown, filtered by what is typed (not a function): for "spaces", each space; for "tabs", herdr's
-  // order under a space: each tab (a piece of work), its agents under it when it has more than one, and each
-  // agent's helpers (terminals it started, without a pane) folded under it; settled tabs fold at the end.
-  // A row: {key, depth, name, branch, about: [facts], since (ms), status, active, open: what Enter does, fold: the key it folds,
-  // section: a heading row}.
+  // The list shown, filtered by what is typed (not a function): for "spaces", each space (grouped by its most done
+  // tab, its line that of its latest tab); for "tabs", each tab of
+  // the shown space (a piece of work), its agents folded into its one row. Rows come in groups by herdr's status,
+  // most done first (GROUPS), each under a heading; settled tabs fold at the end.
+  // A row: {key, name, about (the line under it), since (ms), agents (addresses), active, open: what Enter does},
+  // or a heading {key, heading, name, fold?: the key it folds}.
   listRows() {
     const words = this.typed.startsWith("/") ? "" : this.typed.trim().toLowerCase();
+    const space = spaces().find((sp) => sp.active) ?? spaces()[0];
     let rows = [];
+    let settled = [];
     if (this.mode === "spaces") {
-      rows = spaces().map((sp) => ({ key: sp.id, depth: 0, name: sp.name, status: sp.status, active: sp.active,
-        since: Math.max(0, ...sp.tabs.map((tab) => tab.changed_at ?? 0)) || null,
-        branch: sp.branch, about: [],
-        open: { space: sp.id } }));
+      rows = spaces().map((sp) => {
+        const tabs = sp.tabs.filter((tab) => !tab.settled).map((tab) => this.tabRow(tab));
+        const latest = tabs.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
+        const status = GROUPS.find((g) => tabs.some((r) => r.status === g.status))?.status ?? null;
+        return { key: sp.id, name: sp.name, status, active: sp.active, since: latest?.since ?? null,
+          about: latest?.about || latest?.name || "", agents: [], open: { space: sp.id } };
+      });
     } else if (this.mode === "tabs") {
-      const space = spaces().find((sp) => sp.active) ?? spaces()[0];
       const tabs = space?.tabs ?? [];
-      const settled = tabs.filter((tab) => tab.settled);
-      for (const tab of tabs.filter((tab) => !tab.settled)) rows.push(...this.tabRows(tab, words));
-      if (settled.length > 0) {
-        const key = `settled:${space.id}`;
-        rows.push({ key, depth: 0, name: `${settled.length} settled`, about: [], fold: key, section: true });
-        if (this.open[key] || words) for (const tab of settled) rows.push(...this.tabRows(tab, words));
-      }
+      rows = tabs.filter((tab) => !tab.settled).map((tab) => this.tabRow(tab));
+      settled = tabs.filter((tab) => tab.settled).map((tab) => this.tabRow(tab));
     }
-    return words ? rows.filter((r) => !r.section && [r.name, r.branch, ...r.about].join(" ").toLowerCase().includes(words)) : rows;
+    const match = (r) => !words || [r.name, r.about].join(" ").toLowerCase().includes(words);
+    const out = [];
+    for (const g of GROUPS) {
+      const these = rows.filter((r) => r.status === g.status && match(r)).sort((x, y) => (y.since ?? 0) - (x.since ?? 0));
+      if (these.length === 0) continue;
+      out.push({ key: `group:${g.status}`, heading: true, name: g.name }, ...these);
+    }
+    const put = settled.filter(match);
+    if (put.length > 0) {
+      const key = `settled:${space?.id}`;
+      out.push({ key, heading: true, name: `Settled / ${put.length}`, fold: key });
+      if (this.open[key] || words) out.push(...put);
+    }
+    return out;
   }
 
-  // A tab's rows: the tab, then its agents when there are two or more, then the helpers of each open agent.
-  tabRows(tab, words) {
+  // A tab's one row: its name (else its agents' names), how long it has been in its status, and what its latest
+  // agent works on: a cosmic chat's last prompt (the view's `about`), another agent's title.
+  tabRow(tab) {
     const all = terminals();
     const helped = new Set(all.filter((x) => x.parent).map((x) => x.address));
     const mine = agents().filter((a) => a.tab === tab.id && !helped.has(a.address));
     const pane = panes().find((p) => p.tab === tab.id && p.terminal);
     const named = (a) => a.app === "cosmic" ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
-    const opens = (a) => a.app === "cosmic" ? { tab: tab.id, agent: a.address } : { tab: tab.id, terminal: a.address };
-    const helpers = (a) => all.filter((x) => x.parent === a.address || x.parent === a.address.split("/").pop());
-    // When a terminal last changed: its status, else when it ended or began (herdr's changed_at and since start
-    // only at the app's start, or at an agent's first report).
+    // When a terminal last changed: its status, else when it ended or began (herdr's own times start only at the
+    // app's start, or at an agent's first report).
     const changed = (address) => {
       const x = all.find((y) => y.address === address);
       return x ? x.status_ms ?? x.finished_ms ?? x.created_ms ?? null : null;
     };
+    const lead = mine.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
+    const about = (a) => a.app === "cosmic" ? this.views[a.address]?.about ?? "" :
+      a.title && a.title !== named(a) ? a.title : a.program?.name ?? "";
     const folder = (cwd) => (cwd ?? "").replace(/\/+$/, "").split("/").pop() || "~";
-    // An agent's own fields, and its helpers' fold.
-    const agent = (a) => {
-      const hs = helpers(a);
-      const key = `helpers:${a.address}`;
-      return { name: named(a), status: a.status, since: a.since ?? changed(a.address), active: a.address === this.target(), open: opens(a),
-        about: [a.app === "cosmic" ? "" : a.program?.name].filter(Boolean),
-        ...(hs.length > 0 ? { fold: key } : {}) };
-    };
-    const lead = mine.length === 1 ? mine[0] : null; // a tab with one agent is that agent's row
-    const rows = [];
-    if (lead) rows.push({ key: tab.id, depth: 0, ...agent(lead), name: tab.named ? tab.name : named(lead) });
-    else if (mine.length > 1) {
-      rows.push({ key: tab.id, depth: 0, status: tab.status, since: tab.changed_at, open: { tab: tab.id },
-        name: tab.named ? tab.name : mine.map(named).join(" / "), about: [] });
-    } else {
-      rows.push({ key: tab.id, depth: 0, status: null, since: tab.changed_at ?? changed(pane?.terminal), open: { tab: tab.id, terminal: pane?.terminal ?? null },
-        name: tab.named ? tab.name : pane?.program?.name ?? tab.name,
-        about: [tab.named ? pane?.program?.name : "", folder(pane?.cwd)].filter(Boolean) });
-    }
-    const under = (a, depth) => {
-      const key = `helpers:${a.address}`;
-      if (!this.open[key] && !words) return;
-      for (const h of helpers(a)) {
-        const name = h.name || h.program?.name || h.address;
-        rows.push({ key: `h:${h.address}`, depth, name, since: changed(h.address), about: [h.program?.name && h.program.name !== name ? h.program.name : ""].filter(Boolean), status: h.status && h.status !== "none" ? h.status : null,
-          open: { terminal: h.address } });
-      }
-    };
-    if (lead) under(lead, 1);
-    else {
-      for (const a of mine) {
-        rows.push({ key: `a:${a.address}`, depth: 1, ...agent(a) });
-        under(a, 2);
-      }
-    }
-    return rows;
+    const name = tab.named ? tab.name : mine.length > 0 ? mine.map(named).join(" / ") : pane?.program?.name ?? tab.name;
+    const since = tab.status === "working" ? tab.working_since ?? lead?.since :
+      lead ? lead.since ?? changed(lead.address) : tab.changed_at ?? changed(pane?.terminal);
+    const open = mine.length === 1 && mine[0].app === "cosmic" ? { tab: tab.id, agent: mine[0].address } :
+      mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
+      mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
+    return { key: tab.id, name, status: tab.status ?? null, since: since ?? null, agents: mine.map((a) => a.address),
+      active: mine.some((a) => a.address === this.target()), open,
+      about: lead ? about(lead) : [pane?.program?.name, folder(pane?.cwd)].filter(Boolean).join(" / ") };
   }
 
   // Names each tab that holds one cosmic chat after the chat, as herdr's own tab bar and sidebar show it. A name
@@ -634,7 +625,7 @@ export default class Cosmic extends View {
     }
   }
 
-  // Folds or unfolds what `row` folds (an agent's helpers, the settled tabs).
+  // Folds or unfolds what `row` folds (the settled tabs).
   toggle(row, cx) {
     if (!row?.fold) return;
     this.open[row.fold] = !this.open[row.fold];
@@ -647,7 +638,7 @@ export default class Cosmic extends View {
   // A list row opened: a space shows its tabs; a tab with a cosmic chat shows the chat; another tab is peeked at.
   openRow(row, cx) {
     if (!row) return;
-    if (row.section) return this.toggle(row, cx);
+    if (row.heading) return this.toggle(row, cx);
     this.setLine("");
     if (row.open.space) {
       run("space.select", { id: row.open.space });
@@ -709,19 +700,19 @@ export default class Cosmic extends View {
     return [...own, ...theirs].slice(0, MOST_ROWS);
   }
 
-  // What /theme and /run pick from, as rows {call, about, act, value}: herdr's themes, the current one marked; the
+  // What /theme and /run pick from, as rows {call, about, act, pick, value}: herdr's themes, the current one marked; the
   // agents programs.json can start, those not installed marked (asked of the shell once, then kept).
   picks(act) {
     if (act === "theme") {
       const now = settings()?.theme;
-      return themes().map((th) => ({ call: `/theme ${th.name}`, act, value: th.name,
+      return themes().map((th) => ({ call: `/theme ${th.name}`, act, pick: true, value: th.name,
         about: `${th.light ? "light" : "dark"}${th.name === now ? " / in use" : ""}` }));
     }
     if (!this.known) {
       this.known = [];
       knownAgents().then((list) => { this.known = list; this.later?.(0); }).catch(() => { this.known = null; });
     }
-    return [...this.known].sort((a, b) => Number(b.installed) - Number(a.installed)).map((p) => ({ call: `/run ${slug(p.name)}`, act, value: p.run,
+    return [...this.known].sort((a, b) => Number(b.installed) - Number(a.installed)).map((p) => ({ call: `/run ${slug(p.name)}`, act, pick: true, value: p.run,
       about: `${p.name}${p.installed ? "" : " / not installed"}` }));
   }
 
@@ -739,8 +730,11 @@ export default class Cosmic extends View {
     } else if (fn.act === "close") {
       if (tab) run("tab.close", { id: tab, confirmed: true });
     } else if (fn.act === "theme") {
+      // herdr keeps a light and a dark theme, and shows the one the system's appearance asks for.
+      const light = themes().find((th) => th.name === rest)?.light;
       if (rest) run("app.theme", { name: rest });
       else this.setLine("/theme ");
+      if (light !== undefined) this.note = `${rest} is now the ${light ? "light" : "dark"} theme: it shows while the system is ${light ? "light" : "dark"}`;
     } else if (fn.act === "zoom") {
       const command = { in: "app.zoom_in", out: "app.zoom_out", reset: "app.zoom_reset" }[rest];
       if (command) run(command, {});
@@ -756,7 +750,7 @@ export default class Cosmic extends View {
   // A row taken: a chat is shown; a pick runs its function; a command with nothing to ask runs; else its call waits
   // in the line for the rest.
   take(row, cx) {
-    if (row.act) {
+    if (row.pick) {
       this.setLine("");
       this.act({ act: row.act }, row.call.slice(row.call.indexOf(" ") + 1), cx);
     } else if (row.go) {
@@ -823,7 +817,14 @@ export default class Cosmic extends View {
           && !!this.open[list[this.at].fold] === (e.key === "left")) {
           this.toggle(list[this.at], cx);
         } else if ((e.key === "down" || e.key === "up") && list && list.length > 0) {
-          this.at = (this.at + (e.key === "down" ? 1 : list.length - 1)) % list.length;
+          const step = e.key === "down" ? 1 : list.length - 1;
+          let at = this.at;
+          // Headings are passed over, but the one that folds the settled tabs.
+          for (let i = 0; i < list.length; i++) {
+            at = (at + step) % list.length;
+            if (!list[at].heading || list[at].fold) break;
+          }
+          this.at = at;
         } else if (e.key === "escape" && view?.state === "working") {
           this.interrupt(cx);
         } else if ((e.key === "down" || e.key === "up") && rows.length > 0) {
@@ -1225,47 +1226,37 @@ export default class Cosmic extends View {
     }
     const rows = this.listRows();
     this.at = Math.min(this.at, Math.max(0, rows.length - 1));
+    // A heading that folds nothing is never the picked row.
+    while (rows[this.at]?.heading && !rows[this.at].fold && this.at < rows.length - 1) this.at++;
     this.pickedKey = rows[this.at]?.key;
     // agent.next and agent.prev follow the list, as herdr asks of a mod that lists agents.
-    if (this.mode === "tabs") setAgentOrder(rows.map((r) => r.open?.agent ?? r.open?.terminal).filter(Boolean));
+    if (this.mode === "tabs") setAgentOrder(rows.flatMap((r) => r.agents ?? []));
     const space = spaces().find((sp) => sp.active);
     const heading = this.mode === "spaces" ? "Spaces" : `Tabs of ${space?.name ?? "this space"}`;
-    const color = (status) => t[status] ?? t.dim;
     return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(this.side()).pt(SHADE).pb(SHADE)
       .child(this.measure()
         .child(h_flex().pb(12).gap(6).text_size(12).text_color(t.dim).children(slashed([div().child(heading),
           div().child(rows.length === 0 ? "none" : "type to filter / Enter opens / Esc goes back")])))
-        .children(rows.map((row, i) => this.listRow(t, row, i === this.at, color))));
+        .children(rows.map((row, i) => this.listRow(t, row, i === this.at))));
   }
 
-  // One list row, the same height at each level: its name, then (dim, at the right) what it is and
-  // how long ago it changed, then its status in a fixed column. Rows under another sit on a left rule.
-  listRow(t, row, picked, color) {
-    const depth = row.depth ?? 0;
-    const open = !!this.open[row.fold];
-    // A gutter before every name, so names line up; on a row that folds, it holds ▸/▾, as run lines do in a chat.
-    const gutter = div().id(`fold-${row.key}`).flex_none().w(10).text_size(12).text_color(t.dim)
-      .when(!!row.fold, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => this.toggle(row, cx)).child(open ? "▾" : "▸"));
-    const facts = [row.branch ? div().truncate().font_family(MONO).child(row.branch) : null,
-      ...(row.about ?? []).map((text) => div().flex_none().child(text))].filter(Boolean);
-    const line = h_flex().id(`list-${row.key}`).h(row.section ? 32 : 36).pl(2).pr(12).gap(12).rounded(6).items_center()
-      .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).cursor_pointer()
+  // One list row: the title at the left and how long it has been so at the right, then, lighter and cut short,
+  // what it works on. A heading is a small dim line; the settled one folds (▸/▾).
+  listRow(t, row, picked) {
+    if (row.heading) {
+      const open = !!this.open[row.fold];
+      return div().id(`list-${row.key}`).pt(16).pb(4).px(12).text_size(12).text_color(t.dim).rounded(6)
+        .when(!!row.fold, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground))
+          .when(picked, (e) => e.bg(t.selected)).on_click((_e, cx) => this.toggle(row, cx)))
+        .child(row.fold ? `${open ? "▾" : "▸"} ${row.name}` : row.name);
+    }
+    return v_flex().id(`list-${row.key}`).px(12).py(8).gap(2).rounded(6).cursor_pointer()
+      .when(picked, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.openRow(row, cx))
-      .child(gutter)
-      .child(div().ml(-10).flex_1().min_w(0).truncate()
-        .text_size(row.section ? 12 : depth > 0 ? 14 : 16)
-        .text_color(row.section ? t.dim : row.active ? t.foreground : depth > 0 ? t.muted : t.foreground)
-        .child(row.name))
-      .when(!this.narrow(), (el) => el.child(h_flex().flex_none().w(FACTS).min_w(0).overflow_hidden().gap(6).text_size(12)
-        .text_color(t.dim).children(slashed(facts))))
-      .child(h_flex().flex_none().w(32).justify_end().text_size(12).text_color(t.dim).child(row.since ? ago(row.since) : ""))
-      .child(h_flex().flex_none().w(56).justify_end().text_size(12).text_color(color(row.status))
-        .child(row.status && row.status !== "idle" ? row.status : ""));
-    let indented = line;
-    for (let d = 0; d < depth; d++) indented = div().ml(12).pl(4).border_l(1).border_color(t.border).child(indented);
-    return row.section ? div().pt(12).child(indented) : indented;
+      .child(h_flex().gap(12).items_baseline()
+        .child(div().flex_1().min_w(0).truncate().text_size(16).text_color(t.foreground).child(row.name))
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(row.since ? ago(row.since) : "")))
+      .when(!!row.about, (el) => el.child(div().truncate().text_size(14).text_color(t.muted).child(row.about)));
   }
 
   empty(t) {
