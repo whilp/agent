@@ -15,6 +15,11 @@ local function decoded(text?: string): {string: Json.Value}
   return Json.object_of((Json.decode(text or ""))) or {}
 end
 
+--- Claude Code's echo of a prompt sent, as it takes it (--replay-user-messages).
+local function replay(s: Bridge.State, text: string)
+  local _, _ = Bridge.take(s, line({ type = "user", isReplay = true, message = { role = "user", content = text } }))
+end
+
 local function test_a_prompt_goes_to_claude_code_as_a_user_message()
   local s = Bridge.new(ID)
   local out = Bridge.typed(s, "fix the build", 7)
@@ -22,12 +27,17 @@ local function test_a_prompt_goes_to_claude_code_as_a_user_message()
   local sent = decoded(out[1])
   assert(sent["type"] == "user" and sent["session_id"] == ID)
   assert((Json.object_of(sent["message"]) or {})["content"] == "fix the build")
-  assert(#s.messages == 1 and s.ats[1] == 7)
+  -- It waits, shown, until Claude Code takes it; then it joins the conversation, typed when it was.
+  local shown, ats = Bridge.shown(s)
+  assert(#s.messages == 0 and #s.waiting == 1 and #shown == 1 and ats[1] == 7)
+  replay(s, "fix the build")
+  assert(#s.messages == 1 and s.ats[1] == 7 and #s.waiting == 0)
 end
 
 local function test_a_reply_written_a_block_at_a_time_is_one_message()
   local s = Bridge.new(ID)
   local _ = Bridge.typed(s, "hi", 1)
+  replay(s, "hi")
   local _, live = Bridge.take(s, line({ type = "stream_event", event = { type = "content_block_delta",
     delta = { type = "text_delta", text = "I'll" } } }))
   assert(live == "live" and s.live[1] == "I'll")
@@ -47,22 +57,45 @@ end
 local function test_usage_fills_the_context_and_a_result_ends_the_turn()
   local s = Bridge.new(ID)
   local _ = Bridge.typed(s, "hi")
+  replay(s, "hi")
   local _, _ = Bridge.take(s, line({ type = "stream_event", event = { type = "message_start", message = {
     model = "claude-haiku-5-5", usage = { input_tokens = 1200, cache_read_input_tokens = 3000,
       cache_creation_input_tokens = 0 } } } }))
   assert(s.context == 4200 and s.model == "claude-haiku-5-5")
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false, total_cost_usd = 0.5 }))
-  assert(s.state == "idle" and s.turns == 0)
+  assert(s.state == "idle")
   local _ = Bridge.typed(s, "again")
+  replay(s, "again")
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "error_during_execution", is_error = true }))
   assert(s.state == "error" and s.error == "error_during_execution")
-  -- A prompt sent during a turn is queued: the chat stays working until its turn ends too.
+  -- A prompt sent after a turn's last tool call is taken once the turn ends: the chat stays working until its own
+  -- turn ends too.
   local _ = Bridge.typed(s, "one")
+  replay(s, "one")
   local _ = Bridge.typed(s, "two")
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false }))
-  assert(s.state == "working" and s.turns == 1)
+  assert(s.state == "working" and #s.waiting == 1)
+  replay(s, "two")
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false }))
-  assert(s.state == "idle" and s.turns == 0)
+  assert(s.state == "idle" and #s.waiting == 0)
+end
+
+local function test_a_prompt_sent_during_a_turn_steers_it()
+  local s = Bridge.new(ID)
+  local _ = Bridge.typed(s, "run it", 1)
+  replay(s, "run it")
+  local _, _ = Bridge.take(s, line({ type = "assistant", message = { id = "m1", role = "assistant", content = {
+    { type = "tool_use", id = "toolu_1", name = "Bash", input = { command = "sleep 8" } } } } }))
+  local _ = Bridge.typed(s, "also say banana", 3)
+  -- Claude Code takes it beside the tool result, within the turn: it follows the result, and the turn's one result
+  -- ends the chat's work.
+  local _, _ = Bridge.take(s, line({ type = "user", message = { role = "user", content = {
+    { type = "tool_result", tool_use_id = "toolu_1", content = "slept" } } } }))
+  replay(s, "also say banana")
+  assert(#s.waiting == 0 and #s.messages == 4 and s.ats[4] == 3)
+  assert((Json.object_of(s.messages[4]) or {})["content"] == "also say banana")
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success", is_error = false }))
+  assert(s.state == "idle")
 end
 
 local function test_a_permission_waits_and_the_person_answers_it()
@@ -165,26 +198,24 @@ local function test_a_cancel_takes_back_the_ask_and_two_questions_are_refused()
   assert(denied["behavior"] == "deny" and #s.asks == 0 and s.state == "working")
 end
 
-local function test_stop_ends_the_prompts_queued_behind_the_turn()
+local function test_stop_ends_the_turn_and_a_prompt_sent_still_runs()
   local s = Bridge.new(ID)
   local _ = Bridge.typed(s, "one")
+  replay(s, "one")
   local _ = Bridge.typed(s, "two")
-  assert(s.turns == 2)
   local _ = Bridge.typed(s, "/stop")
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "error_during_execution", is_error = true }))
-  assert(s.turns == 0 and s.state == "idle" and s.note == "stopped" and s.error == nil)
-  -- Without a stop, a queued prompt keeps the chat working.
-  local _ = Bridge.typed(s, "three")
-  local _ = Bridge.typed(s, "four")
+  assert(s.state == "working" and s.note == "stopped" and s.error == nil and not s.stopping)
+  replay(s, "two")
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success" }))
-  assert(s.turns == 1 and s.state == "working")
+  assert(s.state == "idle" and #s.messages == 2)
 end
 
 local function test_a_prompt_that_could_not_be_sent_is_taken_back()
   local s = Bridge.new(ID)
   local _ = Bridge.typed(s, "hello", 3)
   Bridge.take_back(s)
-  assert(#s.messages == 0 and #s.ats == 0 and s.turns == 0 and s.state == "idle")
+  assert(#s.waiting == 0 and #s.messages == 0 and s.state == "idle")
 end
 
 local function test_typed_bytes_split_into_lines_pastes_and_esc()
@@ -217,12 +248,15 @@ local function test_the_transcript_gives_the_conversation_back()
       content = { { type = "text", text = "ok" } } } }),
     line({ type = "assistant", message = { id = "m1", role = "assistant", content = { { type = "tool_use", id = "t1",
       name = "Bash", input = { command = "ls" } } } } }),
+    line({ type = "attachment", timestamp = "2026-12-06T05:53:49.351Z", attachment = { type = "queued_command",
+      prompt = "also say banana" } }),
     line({ type = "assistant", isSidechain = true, message = { id = "m9", role = "assistant", content = "inner" } }),
     line({ type = "user", message = { role = "user", content = { { type = "tool_result", tool_use_id = "t1", content = "a" } } } }),
   }, "\n")
   local s = Bridge.new(ID)
   Bridge.load_history(s, text)
-  assert(#s.messages == 3 and #s.ats == 3, tostring(#s.messages))
+  assert(#s.messages == 4 and #s.ats == 4, tostring(#s.messages))
+  assert((Json.object_of(s.messages[3]) or {})["content"] == "also say banana" and (s.ats[3] or 0) > 0)
   assert(s.model == "claude-x")
 end
 
@@ -230,11 +264,13 @@ local function test_a_long_chat_holds_only_the_newest_messages()
   local s = Bridge.new(ID)
   local keep = Entries.MOST_MESSAGES
   local _ = Bridge.typed(s, "fix the build", 1)
+  replay(s, "fix the build")
   local _, _ = Bridge.take(s, line({ type = "assistant", message = { id = "m1", role = "assistant", content = {
     { type = "tool_use", id = "toolu_old", name = "Bash", input = { command = "ls" } } } } }))
   s.asked["toolu_old"] = { answer = "allowed", at = 1 }
   for i = 3, 2 * keep + 1 do
     local _ = Bridge.typed(s, "more " .. tostring(i), i)
+    replay(s, "more " .. tostring(i))
   end
   assert(#s.messages == keep, tostring(#s.messages))
   assert(s.dropped == keep + 1 and s.title == "fix the build" and s.asked["toolu_old"] == nil)
@@ -247,6 +283,7 @@ end
 local function test_claude_code_starts_in_print_mode_asking_cosmic()
   local argv = Bridge.argv({ program = "/bin/claude", session = ID, resume = true, model = "sonnet" })
   local text = table.concat(argv, " ")
+  assert(text:find("--replay-user-messages", 1, true) ~= nil)
   assert(text:find("--permission-prompt-tool stdio", 1, true) ~= nil)
   assert(text:find("--resume " .. ID, 1, true) ~= nil and text:find("--model sonnet", 1, true) ~= nil)
   local fresh = table.concat(Bridge.argv({ program = "claude", session = ID, resume = false }), " ")

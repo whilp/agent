@@ -87,8 +87,10 @@ local record Bridge
     mut asked: mut {string: Json.Value}
     --- Whether `asked` changed since it was last saved ([`Bridge.asked_text`]).
     mut asked_changed: boolean
-    --- The prompts sent whose turns have not ended: Claude Code queues a prompt sent during a turn.
-    mut turns: integer
+    --- The prompts sent that Claude Code has not yet taken, oldest first. Claude Code echoes each as it takes it
+    --- (--replay-user-messages): at a turn's start, or, sent during a turn, beside the turn's next tool result, where
+    --- it steers the turn. One sent after the turn's last tool call starts a turn of its own after it.
+    mut waiting: mut {Bridge.Prompt}
     --- How many of the oldest messages were let go: cosmic holds only the newest the view draws, as Claude Code
     --- holds the conversation itself.
     mut dropped: integer
@@ -101,6 +103,12 @@ local record Bridge
     mut naming: boolean
     --- Whether the title changed since it was last saved.
     mut title_changed: boolean
+  end
+
+  --- A prompt sent: what it says, as Claude Code takes it, and when it was typed.
+  record Prompt
+    content: Json.Value
+    at: integer
   end
 
   --- What [`Bridge.argv`] starts Claude Code with.
@@ -131,14 +139,14 @@ local MAX_LINE <const> = 16 * 1024 * 1024
 function Bridge.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
     state = "idle", context = 0, stopping = false, asked = {}, asked_changed = false,
-    dropped = 0, turns = 0, named = false, naming = false, title_changed = false }
+    dropped = 0, waiting = {}, named = false, naming = false, title_changed = false }
 end
 
---- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, and its
---- permission prompts asked of cosmic on standard input.
+--- The command line that starts Claude Code for `s`: print mode, JSON lines both ways, streamed words, each prompt
+--- echoed as Claude Code takes it, and its permission prompts asked of cosmic on standard input.
 function Bridge.argv(s: Bridge.Start): {string}
   local argv: mut {string} = { s.program, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-    "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio" }
+    "--verbose", "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio" }
   argv[#argv + 1] = if s.resume then "--resume" else "--session-id" end
   argv[#argv + 1] = s.session
   local model, effort = s.model, s.effort
@@ -278,6 +286,13 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
     local message = Json.object_of(o["message"])
     if message == nil then return {}, "" end
     if kind == "assistant" then s.live = {} end
+    if o["isReplay"] == true then
+      -- A prompt sent, as Claude Code takes it: here it joins the conversation, and a turn runs.
+      local sent = table.remove(s.waiting, 1)
+      add(s, message, if sent ~= nil then sent.at else when end)
+      if s.state ~= "blocked" then s.state = "working" end
+      return {}, "view"
+    end
     add(s, message, when)
     return {}, "view"
   elseif kind == "control_request" then
@@ -310,13 +325,12 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
     if #s.asks == 0 and s.state == "blocked" then s.state = "working" end
     return {}, "view"
   elseif kind == "result" then
-    -- One turn ended; a prompt queued during it starts the next, so the chat stays working until none is left.
+    -- One turn ended; a prompt Claude Code has not taken yet starts the next, so the chat stays working until none
+    -- is left. A stop ends this turn alone: Claude Code runs those prompts all the same.
     s.live = {}
     s.asks = {}
-    s.turns = math.max(0, s.turns - 1)
     if s.stopping then
-      -- A stopped turn takes the prompts queued behind it with it.
-      s.turns = 0
+      s.stopping = false
       s.error = nil
       s.note = "stopped"
     elseif o["is_error"] == true then
@@ -325,10 +339,9 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
       s.error = nil
       if not s.named then s.naming = true end
     end
-    if s.turns > 0 then
+    if #s.waiting > 0 then
       s.state = "working"
     else
-      s.stopping = false
       s.state = if s.error ~= nil then "error" else "idle" end
     end
     return {}, "view"
@@ -555,14 +568,33 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
       content = Json.array(blocks)
     end
   end
-  s.messages[#s.messages + 1] = { role = "user", content = content }
-  s.ats[#s.ats + 1] = when
-  Bridge.trim(s)
-  s.turns = s.turns + 1
+  s.waiting[#s.waiting + 1] = { content = content, at = when }
   s.state = "working"
   s.error = nil
   s.note = nil
-  return { encoded({ type = "user", session_id = s.session, message = { role = "user", content = content } }) }
+  return { Bridge.prompt_line(s, content) }
+end
+
+--- The line that gives Claude Code a prompt that says `content`.
+function Bridge.prompt_line(s: State, content: Json.Value): string
+  return encoded({ type = "user", session_id = s.session, message = { role = "user", content = content } })
+end
+
+--- The conversation as the view draws it: the messages, then the prompts Claude Code has not taken yet, and when
+--- each came.
+function Bridge.shown(s: State): {Json.Value}, {integer}
+  if #s.waiting == 0 then return s.messages, s.ats end
+  local messages: mut {Json.Value} = {}
+  local ats: mut {integer} = {}
+  for i, m in ipairs(s.messages) do
+    messages[i] = m
+    ats[i] = s.ats[i] or 0
+  end
+  for _, sent in ipairs(s.waiting) do
+    messages[#messages + 1] = { role = "user", content = sent.content }
+    ats[#ats + 1] = sent.at
+  end
+  return messages, ats
 end
 
 --- What the view shows of the oldest ask: {n, tool, summary, code = {lang, text}, choices = {{label, call}}, waiting =
@@ -594,6 +626,15 @@ function Bridge.load_history(s: State, text: string)
         local model = Json.string_of(message["model"])
         if kind == "assistant" and model ~= nil and model:sub(1, 1) ~= "<" then s.model = model end
       end
+    end
+    -- A prompt sent during a turn that steered it is kept as an attachment beside the tool result it came with.
+    local attachment = if o ~= nil and kind == "attachment" then Json.object_of(o["attachment"]) else nil end
+    local steered = if attachment ~= nil and attachment["type"] == "queued_command" then
+      Json.string_of(attachment["prompt"]) else nil end
+    if o ~= nil and steered ~= nil and o["isSidechain"] ~= true then
+      local stamp = Json.string_of(o["timestamp"])
+      local ns = if stamp ~= nil then (Time.parse_rfc3339(stamp)) else nil end
+      add(s, { role = "user", content = steered }, if ns ~= nil then ns // Clock.seconds(1) else 0 end)
     end
   end
 end
@@ -663,10 +704,8 @@ end
 
 --- Takes back the prompt [`Bridge.typed`] just added, which could not be sent.
 function Bridge.take_back(s: State)
-  table.remove(s.messages)
-  table.remove(s.ats)
-  s.turns = math.max(0, s.turns - 1)
-  if s.turns == 0 and s.state == "working" then s.state = "idle" end
+  table.remove(s.waiting)
+  if #s.waiting == 0 and s.state == "working" then s.state = "idle" end
 end
 
 --- The last lines Claude Code wrote to standard error, kept to say why it failed.
@@ -741,9 +780,10 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local here_view: Herdr.Here = view
   local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
   local function show(now: boolean)
+    local messages, ats = Bridge.shown(s)
     here_view.show({ terminal = here_view.terminal, cwd = here, model = s.model, effort = got.values["--effort"],
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note,
-      live = if #s.live > 0 then table.concat(s.live) else nil end, messages = s.messages, ats = s.ats, asked = s.asked,
+      live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, context = s.context, target = target, ask = Bridge.ask_view(s),
       program = program, agent = "Claude Code", renames = true }, now)
   end
@@ -840,9 +880,9 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           first = line
           return
         end
-        local before = #s.messages
+        local before = #s.waiting
         if not send(Bridge.typed(s, line, nil, Attach.read)) then
-          if #s.messages > before then Bridge.take_back(s) end
+          if #s.waiting > before then Bridge.take_back(s) end
           first = line
         end
         status()
@@ -909,6 +949,14 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           if why ~= nil and failed == nil then failed = "reading Claude Code: " .. why end
           ended = true
         end)
+        local again: mut {string} = {}
+        for _, sent in ipairs(s.waiting) do
+          again[#again + 1] = Bridge.prompt_line(s, sent.content)
+        end
+        if #again > 0 then
+          s.state = "working"
+          send(again)
+        end
         local prompt = first
         first = nil
         if prompt ~= nil then deliver(prompt) end
@@ -954,7 +1002,8 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     local why = failed
     if by_person or signalled or lost ~= nil or why == nil then break end
     s.state, s.error, s.note = "error", why, "type to start Claude Code again"
-    s.asks, s.turns, s.stopping, s.live = {}, 0, false, {}
+    -- The prompts Claude Code never took stay, shown, and go to the next Claude Code first.
+    s.asks, s.stopping, s.live = {}, false, {}
     status()
     show(true)
     -- Wait for the next line; SIGTERM still ends the chat, and Ctrl-C does nothing here.
