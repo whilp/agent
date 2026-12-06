@@ -14,7 +14,7 @@ local function test_an_answer_that_is_not_a_title_is_not()
 end
 
 local function test_the_first_prompt_gives_a_name()
-  assert(Name.from_prompt("make the namer handle failure please, it broke") == "make the namer handle")
+  assert(Name.from_prompt("make the namer handle failure please, it broke") == "make the namer handle…")
   assert(Name.from_prompt("[you ran /model haiku]\nlist the todos") == "list the todos")
   assert(Name.from_prompt("[begin]") == nil and Name.from_prompt("   ") == nil)
   assert(Name.from_prompt("tools please\n\n[sent Tue 2026-12-01 05:58 PST, America/Los_Angeles]") == "tools please")

@@ -6,7 +6,7 @@ local record Name
   --- question, and not the model speaking of itself ("I need more context").
   ok: function(said: string): boolean
   --- A name from `prompt`, a session's first prompt: its first words, without the page's own lines ("[you ran
-  --- ...]", "[begin]" first, "[sent ...]" last); nil where it has none.
+  --- ...]", "[begin]" first, "[sent ...]" last), and "…" where the prompt goes on; nil where it has none.
   from_prompt: function(prompt: string): string?
   --- The name `line`, typed in a chat, gives with /rename (one line, trimmed, cut to GIVEN_BYTES at a character's
   --- edge): "" where it gives none, nil where the line is no /rename. Both chats, cosmic's and bridge mode's, read
@@ -67,8 +67,12 @@ function Name.from_prompt(prompt: string): string?
   end
   if left:match("^%[[^\n]*%]$") ~= nil then return nil end
   local words: mut {string} = {}
+  local cut = false
   for word in left:gmatch("%S+") do
-    if #words >= WORDS then break end
+    if #words >= WORDS then
+      cut = true
+      break
+    end
     words[#words + 1] = word
   end
   if #words == 0 then return nil end
@@ -78,6 +82,7 @@ function Name.from_prompt(prompt: string): string?
   if #words == 0 then return nil end
   local name = table.concat(words, " ")
   if #name > BYTES then
+    cut = true
     name = name:sub(1, BYTES)
     -- Cut at a character's edge.
     while #name > 0 do
@@ -86,6 +91,8 @@ function Name.from_prompt(prompt: string): string?
       name = name:sub(1, #name - 1)
     end
   end
+  -- A name cut from a longer prompt says so (Will: the cut was not obvious), so it does not read as whole.
+  if cut then name = name .. "…" end
   return name
 end
 

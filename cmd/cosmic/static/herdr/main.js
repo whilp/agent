@@ -345,7 +345,8 @@ export default class Cosmic extends View {
     const w = Math.min(MEASURE, this.size.w - 2 * this.side());
     const left = Math.round((this.size.w - w) / 2 - this.hang());
     // The box's bottom: above the line under it (FOOT_LINE), the gap over it and the bar's padding.
-    return { left, top: 24, width: w + this.hang(), bottom: this.size.h - 14 - FOOT_LINE - 6 };
+    // As wide as the box, which hangs out as much on each side.
+    return { left, top: 24, width: w + 2 * this.hang(), bottom: this.size.h - 14 - FOOT_LINE - 6 };
   }
 
   // The shell's terminal in a window over the box: a mod cannot hold a terminal, a window's layout can. It has no
@@ -441,8 +442,8 @@ export default class Cosmic extends View {
     return this.narrow() ? 30 : 24;
   }
 
-  // How far the input box hangs out left of the column, so what is typed starts where the replies do: its border and
-  // padding.
+  // How far the input box hangs out of the column on each side, so what is typed starts where the replies do and the
+  // send ring ends where they do: its border and padding.
   hang() {
     return 17;
   }
@@ -1933,14 +1934,15 @@ export default class Cosmic extends View {
       .child(h_flex().min_w(0).gap(6)
         .child(crumb("crumb-spaces", "cosmic", "spaces", t.dim).flex_none())
         .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-agents", space, "agents", t.dim)))
-        .when(!!v && this.mode === "chat" && !this.shell, (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted)))
+        .when(!!v && this.mode === "chat" && !this.shell, (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted).min_w(0)))
         // On the shell: the chat's crumb goes back to it, and the shell is where you are.
         .when(!!v && this.mode === "chat" && !!this.shell, (el) => el.child(div().child("/"))
-          .child(div().id("crumb-chat").truncate().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
+          .child(div().id("crumb-chat").min_w(0).truncate().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => this.shellOff(cx)).child(name))
           .child(div().child("/")).child(div().flex_none().text_color(t.foreground).child("shell"))))
-      // Which agent answers (Will): cosmic or Claude Code, then its model and effort.
-      .when(!!v && this.mode === "chat", (el) => el.child(h_flex().flex_none().gap(6)
+      // Which agent answers (Will): cosmic or Claude Code, then its model and effort; at the right, with how the chat
+      // stands and which chat it is after it (Will: right aligned).
+      .when(!!v && this.mode === "chat", (el) => el.child(h_flex().ml_auto().flex_none().gap(6)
         .child(div().child(v.agent ?? "cosmic"))
         .when(!!model, (el) => el.child(div().text_color(t.muted).child(model)))
         .when(!!v?.effort, (el) => el.child(div().child(v.effort)))))
@@ -1948,14 +1950,15 @@ export default class Cosmic extends View {
       .when(!!v && this.mode === "chat" && (v.state !== "idle" || !!v.ask), (el) => el.child(div().flex_none()
         .text_color(v.ask ? t.blocked : state).child(v.ask ? "waiting for you" : v.state === "error" ? "failed" : v.state)))
       .when(chats.length > 1 && this.mode === "chat", (el) => el.child(div().flex_none().child(`${at + 1} of ${chats.length}`)))
-      .when(!!this.note, (el) => el.child(div().ml_auto().min_w(0)
+      .when(!!this.note, (el) => el.child(div().when(!v || this.mode !== "chat", (el) => el.ml_auto()).min_w(0)
         .text_color(this.note === this.okNote ? t.muted : t.blocked).truncate().child(this.note)));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
     return v_flex().items_center().px(this.side()).pb(14)
       .child(this.measure().pt(4).gap(6)
         .child(this.picker(t, rows))
-        // The box hangs out by its border and padding, so what is typed starts where the replies do.
-        .child(v_flex().id("box").ml(-this.hang())
+        // The box hangs out by its border and padding on each side, as much: what is typed starts where the replies
+        // do, and the send ring ends where they and the line under the box do (Will).
+        .child(v_flex().id("box").mx(-this.hang())
           // Hidden while the word stands where it is; it fades in as the word's stars drift apart. The shell's box
           // stands in its place.
           .opacity(this.boxHidden(terminal) || this.shell ? 0 : 1)
@@ -1965,7 +1968,7 @@ export default class Cosmic extends View {
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
           // The ring and the choices stay at the box's foot as it grows.
-          .child(h_flex().pl(16).pr(6).py(6).gap(8).items_end()
+          .child(h_flex().px(this.hang() - 1).py(6).gap(8).items_end()
             // A click on the line is the line's: the root's own click handler would take the keys back.
             .child(this.lineEdits.reduce((el, name) => el.on_action(`cosmic-line.${name}`, (_e, cx) => this.edit(name, cx)),
               div().relative().flex_1().text_size(16).key_context(LINE_BOX)
@@ -2008,7 +2011,7 @@ export default class Cosmic extends View {
     // As wide as the input box, hung out as the box is: its dot sits in the margin, so its title starts at the
     // same left edge as the rest; it takes no more height than the line it stands for, so nothing moves.
     const dot = { error: t.blocked, warning: t.working, success: t.done, info: t.accent }[n.level] ?? t.accent;
-    return h_flex().id("toast").ml(-this.hang()).h(FOOT_LINE + 6).my(-3).pl(6).pr(10).gap(5).items_center().text_size(12)
+    return h_flex().id("toast").mx(-this.hang()).h(FOOT_LINE + 6).my(-3).pl(6).pr(10).gap(5).items_center().text_size(12)
       .cursor_pointer().min_w(0).hover((s) => s.opacity(0.8))
       .on_click(() => {
         if (n.action?.name) run(n.action.name, n.action.args ?? {});

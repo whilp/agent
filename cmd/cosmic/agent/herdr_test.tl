@@ -155,10 +155,10 @@ local function test_a_long_text_is_cut_and_a_view_names_its_chat()
   local unnamed = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
     messages = {} }, 1)))) or {}
   assert(unnamed["title"] == "New chat" and unnamed["earlier"] == false)
-  -- Words cut from a sentence lose its marks.
+  -- Words cut from a sentence lose its marks, and an ellipsis says the prompt goes on.
   local cut = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle",
     messages = { { role = "user", content = "List the files here, then write a function" } } }, 1)))) or {}
-  assert(cut["title"] == "List the files here", tostring(cut["title"]))
+  assert(cut["title"] == "List the files here…", tostring(cut["title"]))
 end
 
 local function test_a_long_output_is_cut()
