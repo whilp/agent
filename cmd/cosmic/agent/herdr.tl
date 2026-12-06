@@ -1,6 +1,6 @@
---- herdr ([herdr-core and herdr-app](https://github.com/herdrdev)): what `cosmic agent chat` tells the terminal it
---- runs in, what it writes for the cosmic mod to draw, and the mod, layout and + menu entry it puts in herdr-app's
---- home so cosmic configures itself there.
+--- herdr ([herdr-core and herdr-app](https://github.com/herdrdev)): what `cosmic agent chat` (and `bridge`, Claude
+--- Code hosted by cosmic) tells the terminal it runs in, what it writes for the cosmic mod to draw, and the mod,
+--- layout and + menu entry it puts in herdr-app's home so cosmic configures itself there.
 ---
 --- herdr-core runs each program in a terminal of its own, whose address it gives in HC_TERMINAL_ID. A program says
 --- what it is doing by OSC 7501, the Program Status Protocol ([`Herdr.status`]), and how to start it again after a
@@ -122,12 +122,11 @@ local record Herdr
 
   --- One of the line's functions, as the mod offers it: what to type, what the mod does with it (new: start a chat,
   --- go: show another, stop: interrupt the turn, send: give the line to the chat) and what it does, for a person.
-  --- A new chat starts with `argv` where given, else with the layout's.
+  --- (In the view a new chat's function may carry `argv`, what it starts: /claude.)
   record Function
     call: string
     act: string
     about: string
-    argv?: {string}
   end
 
   --- What [`Herdr.open`] reads and writes through.
@@ -675,6 +674,14 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string:
   return Json.array(group_runs(out, ended, saids)), first > 1 or offset > 0
 end
 
+--- The answers to an ask, as functions ([`Herdr.view`] lists them while one waits).
+local ASK_FUNCTIONS <const>: {Herdr.Function} = {
+  { call = "/allow", act = "send", about = "allow the ask (or ask N)" },
+  { call = "/always", act = "send", about = "allow it, and keep the rule Claude Code suggests" },
+  { call = "/deny", act = "send", about = "deny it; words after say why" },
+  { call = "/answer", act = "send", about = "answer a question: the ask's number, then an option" },
+}
+
 --- A chat's title: the first words of its first prompt that make a name ([`Name.from_prompt`]), or nil.
 function Herdr.named(messages: {Json.Value}): string?
   for _, m in ipairs(messages) do
@@ -707,6 +714,12 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   functions[#functions + 1] = { call = "/claude", act = "new",
     about = "start a Claude Code chat (bridge mode); the rest of the line is its first prompt",
     argv = Json.array({ v.program or "cosmic", "agent", "bridge" }) }
+  -- While an ask waits, its answers are functions too, so "/" lists them and a picked row never runs another.
+  if v.ask ~= nil then
+    for _, f in ipairs(ASK_FUNCTIONS) do
+      functions[#functions + 1] = { call = f.call, act = f.act, about = f.about }
+    end
+  end
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
   if perf ~= nil then out["perf"] = perf end
@@ -775,8 +788,8 @@ local function seconds(): integer
 end
 
 --- The reports themselves, written to the terminal by `d.put`: for a chat that runs in the terminal's own process
---- (unheld, or on macOS), or for the process outside a held one. Resume starts `d.program agent chat --session <id>`
---- in `d.cwd`, and is reported only with a token.
+--- (unheld, or on macOS), or for the process outside a held one. Resume starts `d.again`, else `d.program agent chat
+--- --session <id>`, in `d.cwd`, and is reported only with a token.
 function Herdr.direct(d: Herdr.Direct): Herdr.Reporter
   local time = d.time or seconds
   local token = d.token

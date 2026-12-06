@@ -1,5 +1,5 @@
-// Cosmic: the whole chat with a cosmic agent, as one view and one line. The agent runs in a herdr-core
-// terminal that nothing shows: it writes its session to <data>/agent/herdr/<terminal>.json, which this
+// Cosmic: the whole chat with a cosmic agent (or Claude Code in bridge mode), as one view and one line. The agent
+// runs in a herdr-core terminal that nothing shows: it writes its session to <data>/agent/herdr/<terminal>.json, which this
 // draws, and this sends what is typed with `hc send` (a bracketed paste the chat reads as one prompt).
 //
 // Layers: cosmic decides what a chat says and offers (entries as Markdown, run summaries, the context's share,
@@ -45,7 +45,7 @@ const CODE_LINES = 30;
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
 const MOST_ROWS = 8;
-// Before any chat, when no view says what the line offers: start one, or list what there is.
+// Before any chat, when no view says what the line offers: Herdr.FUNCTIONS and /claude, as a view lists them.
 const START = [{ call: "/new", act: "new", about: "start a chat; the rest of the line is its first prompt" },
   { call: "/tabs", act: "tabs", about: "list the tabs of this space" }, { call: "/spaces", act: "spaces", about: "list the spaces" },
   { call: "/claude", act: "new", argv: ["cosmic", "agent", "bridge"], about: "start a Claude Code chat (bridge mode); the rest of the line is its first prompt" }];
@@ -299,7 +299,7 @@ export default class Cosmic extends View {
     cx.spawn(async (cx) => {
       let since = null;
       // It ends once no chat is left on that machine; a new one starts it again.
-      while (!this.closed && agents().some((a) => machineOf(a.address) === on)) {
+      while (!this.closed && agents().some((a) => a.app === "cosmic" && machineOf(a.address) === on)) {
         let r = null;
         try {
           const args = ["agent", "herdr", "wait", ...(since === null ? [] : ["--since", String(since)])];
@@ -426,10 +426,9 @@ export default class Cosmic extends View {
   async send(text, cx) {
     const terminal = this.target();
     if (!terminal) return this.start(text, cx);
-    // A chat that asks in its view (Claude Code's permissions) reports blocked, which hc send refuses to type into
-    // lest it answer a dialog on the screen; the chat has no screen, and what is typed is its answer.
-    const force = this.views[terminal]?.ask ? ["--force"] : [];
-    const r = await hc(["send", ...force, terminal, text]);
+    // A chat that asks (bridge mode) reports blocked, which hc send refuses to type into lest it answer a dialog on
+    // the screen; a cosmic chat has no screen dialog, and what is typed is its answer.
+    const r = await hc(["send", "--force", terminal, text]);
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
     cx.notify();
   }
