@@ -349,6 +349,9 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
   local out: mut {Json.Value} = {}
   local saids: mut {string: Json.Value} = {}
   local calls: mut {string: mut {string: Json.Value}} = {}
+  -- A run's reply, shown after its run: cosmic also keeps it as the model's next message (loop.tl), which is the
+  -- same words again and is left out.
+  local replied: string? = nil
   local ended: mut {string: integer} = {}
   local first = math.max(1, #messages - Entries.MOST_MESSAGES + 1)
   local function id_of(call: {string: Json.Value}): string
@@ -402,7 +405,10 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
         local kind = block["type"]
         local text = Json.string_of(block["text"])
         if kind == "text" and text ~= nil then
-          if role == "assistant" then
+          if role == "assistant" and text == replied then
+            replied = nil
+          elseif role == "assistant" then
+            replied = nil
             local parts = parts_of(text)
             out[#out + 1] = { kind = "said", id = id, parts = parts }
           else
@@ -422,7 +428,9 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           local call: mut {string: Json.Value} = { kind = "run", id = id, status = "running",
             summary = summary, code = { lang = lang, text = shown } }
           if at > 0 then call["at"] = at end
-          out[#out + 1] = call
+          -- A run with a reply and no code ran nothing: only its reply shows.
+          local reply_only = name == "run" and input["code"] == nil and Json.string_of(input["reply"]) ~= nil
+          if not reply_only then out[#out + 1] = call end
           local use = Json.string_of(block["id"])
           if use ~= nil then calls[use] = call end
           local answered = if use ~= nil and asked ~= nil then Json.object_of(asked[use]) else nil end
@@ -442,6 +450,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           if reply ~= nil and reply:match("^%s*$") == nil then
             local parts = parts_of(reply)
             out[#out + 1] = { kind = "said", id = id .. "r", parts = parts }
+            replied = reply
           end
         elseif kind == "tool_result" then
           local use = Json.string_of(block["tool_use_id"])

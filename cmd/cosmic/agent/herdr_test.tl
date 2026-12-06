@@ -471,3 +471,16 @@ local function test_an_error_is_one_sentence_with_the_rest_folded()
   local first, rest = Entries.error_sentence("no key: set ANTHROPIC_API_KEY\nmore lines")
   assert(first == "No key: set ANTHROPIC_API_KEY." and rest ~= nil, first)
 end
+
+local function test_a_runs_reply_shows_once()
+  local messages: {Json.Value} = {
+    { role = "user", content = "say hi" },
+    { role = "assistant", content = Json.array({ { type = "tool_use", id = "u1", name = "run", input = { reply = "hi" } } }) },
+    { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "u1", content = "(no snippet)" } }) },
+    { role = "assistant", content = Json.array({ { type = "text", text = "hi" } }) },
+  }
+  local e = Entries.entries(messages)
+  assert(#e == 2, tostring(#e))
+  local said = assert(Json.object_of(e[2]))
+  assert(said["kind"] == "said" and said["id"] == "2.1r")
+end
