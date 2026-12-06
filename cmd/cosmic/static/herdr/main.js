@@ -1390,7 +1390,7 @@ export default class Cosmic extends View {
           // Hidden while the word stands where it is; it fades in as the word's stars drift apart.
           .opacity(this.boxHidden(terminal) ? 0 : 1)
           // Gone at once when a new chat opens; back slowly as the word's stars drift apart.
-          .when(!this.boxHidden(terminal), (el) => el.transition("opacity", { duration: 700, delay: 250, easing: "ease-out" }))
+          .when(this.fading(terminal), (el) => el.transition("opacity", { duration: 700, delay: 250, easing: "ease-out" }))
           .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
@@ -1403,7 +1403,10 @@ export default class Cosmic extends View {
               .child(Input.new(this.line)))
             .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.plusing(v)))))
-        .child(v_flex().gap(2).child(facts).child(crumbs)));
+        // The lines under the box come last: hidden through the intro, in once the box is in.
+        .child(v_flex().id("foot").gap(2).opacity(this.boxHidden(terminal) ? 0 : 1)
+          .when(this.fading(terminal), (el) => el.transition("opacity", { duration: 600, delay: 1000, easing: "ease-out" }))
+          .child(facts).child(crumbs)));
   }
 
   // The newest notification (the layout's toast mod hands each on: toast.js), in place of the line under the input
@@ -1646,6 +1649,13 @@ export default class Cosmic extends View {
   // how to begin ([`hint`]).
   empty(_t, _view, _cx) {
     return div().flex_1();
+  }
+
+  // Whether the box and the lines under it fade (true) or snap (false) to their opacity. A transition animates only
+  // when it is already there before the change, so it starts a moment after the chat opens: the box snaps hidden
+  // when a new chat opens, and fades in when the word's stars drift apart.
+  fading(terminal) {
+    return !!this.spell && this.spell.key === (terminal ?? "none") && Date.now() - this.spell.at > 100;
   }
 
   // Whether the word "cosmic" stands where the line's box is, so the box waits hidden.
