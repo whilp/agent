@@ -249,7 +249,11 @@ herdr it refuses: nothing would draw it, so run `claude` there.
 
 Cosmic starts `claude -p` in stream-json mode as its child. Your prompts
 go to it as messages, and its replies, runs and streamed words come back
-to the view. A prompt sent during a turn waits for the turn to end.
+to the view. A prompt sent during a turn steers it, as in Claude Code's
+own screen: Claude Code adds it beside the next tool result, and Claude
+goes on with your words within the same turn. A prompt sent after the
+turn's last tool call runs as the next turn. Until Claude Code takes a
+prompt, the log shows it at its end; then it moves to where Claude saw it.
 
 Each permission Claude Code asks for shows as an OK? box in the line:
 the tool, what it does (paths in mono) and its code (left out where it
@@ -262,8 +266,8 @@ Code to ask each question on its own. Any other line typed while an ask waits de
 that line as the reason, as Claude Code's own "tell Claude what to do
 differently" does, so Claude goes on with your words; for a question,
 the line is the answer. Esc (or `hc interrupt`, which presses Esc) stops
-the turn, denying any ask first, and drops the prompts that waited
-behind it.
+the turn, denying any ask first. A prompt Claude Code has not taken yet
+still runs after it, as the next turn.
 
 Each answer stays in the log: the run's line says "you allowed" or "you
 denied", and words you gave follow the run as your own message, under
