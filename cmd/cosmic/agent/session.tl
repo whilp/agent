@@ -699,12 +699,14 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     local here = Session.herdr(r)
     login = function(line: string)
       local said = if Defaults.is(line) then Defaults.line(r, line) else Login.line(r, line) end
-      if tty ~= nil then
-        Term.note(tty, said)
-      elseif here ~= nil then
+      -- Both where both are: the herdr view is what the cosmic layout shows, the terminal what herdr's others do.
+      if here ~= nil then
         told = said
         show_now(true)
-      else
+      end
+      if tty ~= nil then
+        Term.note(tty, said)
+      elseif here == nil then
         r.io.err(said)
       end
     end
