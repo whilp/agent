@@ -90,7 +90,8 @@ local record Herdr
     --- The view file, where there is a data directory.
     path?: string
     report: Herdr.Reporter
-    --- Writes `view` to the view file, at most once each [`Herdr.EVERY_NS`] unless `now`.
+    --- Writes `view` to the view file now, or else (as words stream in) only its `live` words to the live file, at
+    --- most once each [`Herdr.EVERY_NS`]. A view written empties the live file.
     show: function(view: Herdr.View, now?: boolean)
     --- What the views written since the last call cost, as one JSON line's fields, and starts counting afresh:
     --- views written and skipped, their bytes (all, most) and the milliseconds making them took (all, most).
@@ -300,7 +301,8 @@ local function code_language(lang: string): string
 end
 
 --- `text` (Markdown) as the parts the mod draws: {kind = "text", text} for prose and {kind = "code", lang, text} for
---- each fenced code block (``` or ~~~), its language as [`code_language`] names it. A fence left open runs to the end.
+--- each fenced code block (``` or ~~~), its language as [`code_language`] names it. A fence left open runs to the end,
+--- and its part says `open = true`.
 ---
 ---     local p = Herdr.parts("Look:\n```lua\nprint(1)\n```\nDone.")
 ---     assert(#p == 3 and Json.object_of(p[2])["lang"] == "lua" and Json.object_of(p[2])["text"] == "print(1)")
@@ -317,8 +319,9 @@ function Herdr.parts(text: string): {Json.Value}
       table.remove(prose, i)
     end
   end
-  local function flush_code()
-    local block: {string: Json.Value} = { kind = "code", lang = code_language(lang), text = table.concat(code, "\n") }
+  local function flush_code(open?: boolean)
+    local block: mut {string: Json.Value} = { kind = "code", lang = code_language(lang), text = table.concat(code, "\n") }
+    if open == true then block["open"] = true end
     out[#out + 1] = block
     for i = #code, 1, -1 do
       table.remove(code, i)
@@ -345,7 +348,7 @@ function Herdr.parts(text: string): {Json.Value}
       end
     end
   end
-  if fence ~= nil then flush_code() else flush_prose() end
+  if fence ~= nil then flush_code(true) else flush_prose() end
   return Json.array(out)
 end
 
@@ -525,7 +528,8 @@ function Herdr.entries(messages: {Json.Value}, ats?: {integer}): {Json.Value}, b
 end
 
 --- The view of `v` as JSON, all the mod needs to draw it: {v = 2, terminal, session, title, place, model, effort,
---- state, error, live, context = {target, share, label}, functions, perf, updated, entries, earlier}; `title` is the
+--- state, error, context = {target, share, label}, functions, perf, updated, entries, earlier} (the words streaming
+--- in go to the live file instead: [`Herdr.live`]); `title` is the
 --- first prompt's first words (else `#<session>`, else "new"), `place` the last name of `cwd`, `share` the context's
 --- share of its target (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and
 --- `earlier` whether older entries are left out. `perf` ([`Herdr.open`]) goes in as given.
@@ -550,11 +554,10 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time, functions = Json.array(functions) }
   if perf ~= nil then out["perf"] = perf end
-  local model, effort, why, live = v.model, v.effort, v.error, v.live
+  local model, effort, why = v.model, v.effort, v.error
   if model ~= nil then out["model"] = model end
   if effort ~= nil and effort ~= "" then out["effort"] = effort end
   if why ~= nil then out["error"] = why end
-  if live ~= nil then out["live"] = cut(live, Herdr.MOST_TEXT) end
   local context, target = v.context, v.target
   if session ~= nil then out["session"] = session end
   if context ~= nil and context > 0 and target ~= nil and target > 0 then
@@ -578,6 +581,34 @@ function Herdr.view(v: Herdr.View, time: integer, perf?: {string: Json.Value}): 
     if text == nil then return "{}" end
     dropped = dropped + math.max(1, (#entries - dropped) // 2)
   end
+end
+
+--- The words streaming in, as the live file beside the view holds them: {v = 1, seq, at_ms, parts, holding}. `parts`
+--- are [`Herdr.parts`] of `text` (cut at MOST_TEXT) but a code block not yet closed, which is held back until it is
+--- whole: `holding` counts its lines so far (0: none). An empty `text` is an empty live file: nothing streams.
+---
+---     local live = Json.object_of((Json.decode(Herdr.live("Here:\n```lua\nlocal x", 1, 9)))) or {}
+---     assert(#(Json.array_of(live["parts"]) or {}) == 1 and live["holding"] == 1)
+function Herdr.live(text: string, seq: integer, at_ms: integer): string
+  local parts: mut {Json.Value} = {}
+  local holding = 0
+  for _, part in ipairs(Herdr.parts(cut(text, Herdr.MOST_TEXT))) do
+    local p = Json.object_of(part) or {}
+    if p["open"] == true then
+      local _, breaks = (Json.string_of(p["text"]) or ""):gsub("\n", "")
+      holding = breaks + 1
+    else
+      parts[#parts + 1] = part
+    end
+  end
+  local out: {string: Json.Value} = { v = 1, seq = seq, at_ms = at_ms, parts = Json.array(parts), holding = holding }
+  local encoded, _ = Json.encode(out)
+  return encoded or "{}"
+end
+
+--- The live file's name for terminal `terminal`, beside its view: `<name>.live.json`.
+function Herdr.live_name(terminal: string): string
+  return safe_name(terminal) .. ".live.json"
 end
 
 local function seconds(): integer
@@ -660,6 +691,9 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
   local time = o.time or seconds
   local dir = o.dir
   local path = if dir ~= nil then dir .. "/" .. Herdr.file_name(terminal) else nil end
+  local live_path = if dir ~= nil then dir .. "/" .. Herdr.live_name(terminal) else nil end
+  -- Whether the live file holds words, so the next view empties it once.
+  local streaming = false
   local clock = o.clock
   local last: integer? = nil
   -- What the views cost, for the next perf(); each view also carries the cost of the one before it, and when it
@@ -678,6 +712,23 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
     wrote, bytes, ns = wrote + 1, bytes + #text, ns + took
     most_bytes, most_ns = math.max(most_bytes, #text), math.max(most_ns, took)
     before_bytes, before_ns = #text, took
+    if streaming and live_path ~= nil then
+      local _ = write_to(live_path, "")
+      streaming = false
+    end
+  end
+  -- The words streaming in, alone: a small file, so a stream never rewrites the whole view.
+  local function write_live(words: string)
+    local write_to = o.write
+    if live_path == nil or write_to == nil then return end
+    local started = Clock.now_ns()
+    seq = seq + 1
+    local text = Herdr.live(words, seq, started // 1000000)
+    local _ = write_to(live_path, text)
+    streaming = true
+    local took = Clock.now_ns() - started
+    wrote, bytes, ns = wrote + 1, bytes + #text, ns + took
+    most_bytes, most_ns = math.max(most_bytes, #text), math.max(most_ns, took)
   end
   return {
     terminal = terminal,
@@ -697,7 +748,8 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
         return
       end
       last = at
-      write(view)
+      local words = view.live
+      if words ~= nil and words ~= "" then write_live(words) else write(view) end
     end,
     perf = function(): mut {string: Json.Value}
       local out: mut {string: Json.Value} = { views = wrote, skipped = skipped, bytes = bytes, most_bytes = most_bytes,

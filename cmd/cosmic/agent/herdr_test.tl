@@ -167,6 +167,33 @@ local function test_a_chat_outside_herdr_opens_nothing_and_inside_paces_its_view
   assert(#said == 1 and said[1] == "\27]7501;state=idle:app=cosmic\27\\")
 end
 
+local function test_streaming_words_go_to_the_live_file_and_a_view_empties_it()
+  local paths: mut {string} = {}
+  local datas: mut {string} = {}
+  local now = 0
+  local here = assert(Herdr.open({ env = function(_: string): string? return "t7" end, dir = "/v",
+    report = Herdr.direct({ put = function(_: string) end, pid = 1, program = "c", cwd = "/" }),
+    time = function(): integer return TIME end, clock = function(): integer return now end,
+    write = function(path: string, data: string): boolean
+      paths[#paths + 1] = path
+      datas[#datas + 1] = data
+      return true
+    end }))
+  here.show({ terminal = "t7", cwd = "/", state = "working", messages = {}, live = "Here:\n```lua\nlocal x" })
+  assert(#paths == 1 and paths[1] == "/v/t7.live.json", tostring(#paths))
+  local live = Json.object_of((Json.decode(datas[1]!))) or {}
+  local parts = Json.array_of(live["parts"]) or {}
+  assert(live["holding"] == 1 and #parts == 1 and (Json.object_of(parts[1]) or {})["text"] == "Here:")
+  now = Herdr.EVERY_NS
+  here.show({ terminal = "t7", cwd = "/", state = "idle", messages = {} }, true)
+  assert(#paths == 3 and paths[2] == "/v/t7.json" and paths[3] == "/v/t7.live.json" and datas[3] == "")
+  -- Once empty, later views leave it alone.
+  here.show({ terminal = "t7", cwd = "/", state = "idle", messages = {} }, true)
+  assert(#paths == 4)
+  local closed = Json.object_of((Json.decode(Herdr.live("a\n```sh\nls\n```\n", 2, 9)))) or {}
+  assert(closed["holding"] == 0 and #(Json.array_of(closed["parts"]) or {}) == 2 and closed["seq"] == 2)
+end
+
 local function test_a_held_chats_lines_become_the_outer_processes_reports()
   local said: mut {string} = {}
   local outer = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, token = TOKEN, pid = 74877,
@@ -241,7 +268,8 @@ local function test_markdown_parts_split_prose_from_fenced_code()
   assert(at(p, 3)["text"] == "Then ~~~" and at(p, 4)["lang"] == "" and at(p, 4)["text"] == "raw ```" and at(p, 5)["text"] == "end")
   -- A fence left open runs to the end; prose alone is one part.
   local open = Herdr.parts("a\n```sh\nls")
-  assert(#open == 2 and at(open, 2)["lang"] == "sh" and at(open, 2)["text"] == "ls")
+  assert(#open == 2 and at(open, 2)["lang"] == "sh" and at(open, 2)["text"] == "ls" and at(open, 2)["open"] == true)
+  assert(at(p, 2)["open"] == nil)
   assert(#Herdr.parts("just **words**") == 1)
 end
 

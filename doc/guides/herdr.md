@@ -140,8 +140,13 @@ mod ──hc send──▶ the chat's terminal (the line's prompts)
   `~/.local/share/cosmic` on Linux). The file holds all the mod draws:
   the entries (prompts, replies split into prose and code, run groups),
   the model, the state, the context and the functions. It stays under
-  900 KB, dropping the oldest entries. While the model streams, it is
-  written at most every 150 ms.
+  900 KB, dropping the oldest entries.
+- **The live file.** While the model streams, the chat writes only the
+  new words, at most every 150 ms, to `<terminal>.live.json` beside the
+  view. It never rewrites the whole view for a stream. A code block shows
+  only once its closing fence arrives, so it is highlighted from its
+  first frame; until then the mod says "Writing code… N lines". The next
+  view empties the live file.
 - **The mod** draws. It watches the folder, rereads the files that
   changed, sends what you type with `hc send`, and writes what it
   measures. The logic stays in cosmic.
