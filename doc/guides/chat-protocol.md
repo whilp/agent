@@ -359,7 +359,7 @@ what the chat reads of one.
         },
         "note": {
           "type": "string",
-          "description": "A quiet line that is no message or failure (\"stopped\")."
+          "description": "A quiet line that is no message or failure: Stopping… while a stop takes effect, Stopped. once it has."
         },
         "doing": {
           "type": "object",
@@ -818,7 +818,7 @@ what the chat reads of one.
             "id",
             "parts"
           ],
-          "description": "The person's prompt; asked: the run whose ask these words answer; steered: sent during a turn, it came beside a tool result and steered the turn; waiting: sent, not yet taken (bridge mode).",
+          "description": "The person's prompt; asked: the run whose ask these words answer; steered: sent during a turn, it came beside a tool result and steered the turn; waiting: sent, not yet taken by the turn.",
           "properties": {
             "kind": {
               "const": "you"

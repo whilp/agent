@@ -220,11 +220,25 @@ local function test_stop_ends_the_turn_and_a_prompt_sent_still_runs()
   replay(s, "one")
   local _ = Bridge.typed(s, "two")
   local _ = Bridge.typed(s, "/stop")
+  assert(s.note == ChatView.STOPPING)
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "error_during_execution", is_error = true }))
   assert(s.state == "working" and s.note == ChatView.STOPPED and s.error == nil and not s.stopping)
+  -- The next turn starting puts "Stopped." away.
   replay(s, "two")
+  assert(s.note == nil)
   local _, _ = Bridge.take(s, line({ type = "result", subtype = "success" }))
   assert(s.state == "idle" and #s.messages == 2)
+end
+
+local function test_a_stop_with_no_turn_running_says_nothing_it_cannot_keep()
+  local s = Bridge.new(ID)
+  -- Sent, not yet taken: no turn runs, so no result would put "Stopping…" away.
+  local _ = Bridge.typed(s, "one")
+  local _ = Bridge.typed(s, "/stop")
+  assert(s.note == nil and not s.stopping)
+  replay(s, "one")
+  local _, _ = Bridge.take(s, line({ type = "result", subtype = "success" }))
+  assert(s.state == "idle" and s.note == nil)
 end
 
 local function test_a_prompt_that_could_not_be_sent_is_taken_back()

@@ -86,6 +86,8 @@ local record Bridge
     mut note?: string
     --- Whether the person stopped the turn under way: its end is no failure.
     mut stopping: boolean
+    --- Whether Claude Code runs a turn now: from the first prompt it takes to the turn's result.
+    mut running: boolean
     --- How the person answered each ask, by the tool call's id: {answer (allowed, always allowed, denied, answered
     --- or stopped), said (the words they gave, if any), at}. The view shows it on the run.
     mut asked: mut {string: Json.Value}
@@ -145,7 +147,7 @@ local MAX_LINE <const> = 16 * 1024 * 1024
 --- A new chat of Claude Code session `session`, with no messages.
 function Bridge.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
-    state = "idle", context = 0, stopping = false, asked = {}, asked_changed = false,
+    state = "idle", context = 0, stopping = false, running = false, asked = {}, asked_changed = false,
     dropped = 0, waiting = {}, named = false, naming = false, title_changed = false }
 end
 
@@ -298,6 +300,9 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
       local sent = table.remove(s.waiting, 1)
       add(s, message, if sent ~= nil then sent.at else when end)
       if s.state ~= "blocked" then s.state = "working" end
+      s.running = true
+      -- The turn a stop ended said so; the next one starting puts the word away.
+      if not s.stopping and s.note == ChatView.STOPPED then s.note = nil end
       return {}, "view"
     end
     add(s, message, when)
@@ -336,6 +341,7 @@ function Bridge.take(s: State, line: string, at?: integer): {string}, string
     -- is left. A stop ends this turn alone: Claude Code runs those prompts all the same.
     s.live = {}
     s.asks = {}
+    s.running = false
     if s.stopping then
       s.stopping = false
       s.error = nil
@@ -525,7 +531,9 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
         interrupt = true })
     end
     s.asks = {}
-    if s.state == "working" or s.state == "blocked" then
+    -- Only a turn running stops: prompts Claude Code has not taken yet run all the same, and no result would ever
+    -- put the word away.
+    if s.running or s.state == "blocked" then
       s.stopping = true
       -- Said at once: the turn ends when Claude Code answers the interrupt, a moment later.
       s.note = ChatView.STOPPING
@@ -1025,7 +1033,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
     if by_person or signalled or lost ~= nil or why == nil then break end
     s.state, s.error, s.note = "error", why, "type to start Claude Code again"
     -- The prompts Claude Code never took stay, shown, and go to the next Claude Code first.
-    s.asks, s.stopping, s.live = {}, false, {}
+    s.asks, s.stopping, s.running, s.live = {}, false, false, {}
     status()
     show(true)
     -- Wait for the next line; SIGTERM still ends the chat, and Ctrl-C does nothing here.
