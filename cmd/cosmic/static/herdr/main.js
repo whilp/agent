@@ -1024,7 +1024,7 @@ export default class Cosmic extends View {
   }
 
   // The newest notification (the layout's toast mod hands each on: toast.js), in place of the line under the input
-  // box while it lasts: a bar as wide as the box, with a dot of its level, its title and body; a click runs its action and lets it go. Null when
+  // box while it lasts: as wide as the box, with a dot of its level, its title and body; a click runs its action and lets it go. Null when
   // none is showing.
   toast(t) {
     const n = shared("cosmic.toast");
@@ -1036,11 +1036,11 @@ export default class Cosmic extends View {
       this.toastTimed = n.at;
       this.later?.(lasts - (Date.now() - n.at) + 20);
     }
-    // A bar as wide as the input box, hung out as the box is: its dot sits in the margin, so its title starts at the
+    // As wide as the input box, hung out as the box is: its dot sits in the margin, so its title starts at the
     // same left edge as the rest; it takes no more height than the line it stands for, so nothing moves.
     const dot = { error: t.blocked, warning: t.working, success: t.done, info: t.accent }[n.level] ?? t.accent;
-    return h_flex().id("toast").ml(-17).h(FOOT_LINE + 6).my(-3).pl(6).pr(10).gap(5).rounded(6).bg(t.surface).items_center().text_size(12)
-      .cursor_pointer().min_w(0).hover((s) => s.bg(t.hover))
+    return h_flex().id("toast").ml(-17).h(FOOT_LINE + 6).my(-3).pl(6).pr(10).gap(5).items_center().text_size(12)
+      .cursor_pointer().min_w(0).hover((s) => s.opacity(0.8))
       .on_click(() => {
         if (n.action?.name) run(n.action.name, n.action.args ?? {});
         this.toastGone = n.at;
