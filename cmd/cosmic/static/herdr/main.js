@@ -104,7 +104,7 @@ export default class Cosmic extends View {
     await cx.sleep(50);
     this.meteor.moved = true;
     cx.notify();
-    await cx.sleep(1800);
+    await cx.sleep(2800);
     this.meteor = null;
     cx.notify();
   }
@@ -409,8 +409,8 @@ export default class Cosmic extends View {
     const at = m.moved ? [m.x1, m.y1] : [m.x0, m.y0];
     const box = div().id(`meteor${m.id}`).absolute().w(TAIL).h(TAIL)
       .left(at[0] - (m.dir > 0 ? TAIL : 0)).top(at[1] - TAIL).opacity(m.moved ? 0 : 0.4)
-      .transition("left", { duration: 1200, easing: "ease-in" }).transition("top", { duration: 1200, easing: "ease-in" })
-      .transition("opacity", { duration: 900, delay: 300, easing: "ease-in" });
+      .transition("left", { duration: 2600, easing: "ease-out" }).transition("top", { duration: 2600, easing: "ease-out" })
+      .transition("opacity", { duration: 1900, delay: 700, easing: "ease-in" });
     const from = clear(t.foreground), to = t.foreground;
     const angle = m.dir > 0 ? 90 : 270;
     return box.child(window.paint_path(streak(m), Background.linear_gradient(angle, from, to)).absolute().top(0).left(0).size_full());
