@@ -6,6 +6,7 @@
 ---     local _, got = LineEdit.feed(e, "hi\27[Dx\n", true)
 ---     assert(got[1].kind == "send" and got[1].text == "hxi")
 
+local LineKeys = require("cmd.cosmic.agent.line_keys")
 local String = require("cosmic.string")
 
 local record LineEdit
@@ -23,6 +24,8 @@ local record LineEdit
     mut draft: string
     --- The bytes of a bracketed paste not yet ended; nil outside one.
     mut paste?: string
+    --- What was cut last (Ctrl-K, Ctrl-U, Ctrl-W, Alt-D): Ctrl-Y puts it back.
+    mut cut: string
   end
   --- What a feed asks for besides the edits it made: send the line (`text`), Esc, the end of input (Ctrl-D on an
   --- empty line), or Tab.
@@ -42,7 +45,7 @@ function LineEdit.new(history: {string}): LineEdit.Editor
   for i, h in ipairs(history) do
     kept[i] = h
   end
-  return { text = "", at = 0, history = kept, back = 0, draft = "" }
+  return { text = "", at = 0, history = kept, back = 0, draft = "", cut = "" }
 end
 
 --- Whether byte `b` continues a UTF-8 character.
@@ -96,9 +99,15 @@ local function insert(e: LineEdit.Editor, s: string)
   e.at = e.at + #s
 end
 
-local function cut(e: LineEdit.Editor, from: integer, to: integer)
+local function remove(e: LineEdit.Editor, from: integer, to: integer)
   e.text = e.text:sub(1, from) .. e.text:sub(to + 1)
   e.at = from
+end
+
+--- Removes what is between `from` and `to`, and keeps it for yank (nothing cut keeps what was).
+local function kill(e: LineEdit.Editor, from: integer, to: integer)
+  if to > from then e.cut = e.text:sub(from + 1, to) end
+  remove(e, from, to)
 end
 
 --- Sets the line to `text`, the cursor at its end.
@@ -167,8 +176,58 @@ local function csi(e: LineEdit.Editor, params: string, final: string)
     elseif n == "4" or n == "8" then
       csi(e, "", "F")
     elseif n == "3" then
-      cut(e, e.at, after(e.text, e.at))
+      remove(e, e.at, after(e.text, e.at))
     end
+  end
+end
+
+--- Makes the edit a key names ([`LineKeys.KEYS`]); Ctrl-D on an empty line is the end of input, put in `out`.
+local function apply(e: LineEdit.Editor, edit: LineKeys.Edit, out: mut {LineEdit.Input})
+  local text, at = e.text, e.at
+  if edit == "forward-char" then
+    e.at = after(text, at)
+  elseif edit == "backward-char" then
+    e.at = before(text, at)
+  elseif edit == "beginning-of-line" then
+    csi(e, "", "H")
+  elseif edit == "end-of-line" then
+    csi(e, "", "F")
+  elseif edit == "forward-word" then
+    e.at = word_after(text, at)
+  elseif edit == "backward-word" then
+    e.at = word_before(text, at)
+  elseif edit == "delete-char" then
+    if text == "" then
+      out[#out + 1] = { kind = "eof" }
+    else
+      remove(e, at, after(text, at))
+    end
+  elseif edit == "backward-delete-char" then
+    remove(e, before(text, at), at)
+  elseif edit == "kill-line" then
+    local _, stop = line_bounds(text, at)
+    kill(e, at, if stop == at and stop < #text then stop + 1 else stop end)
+  elseif edit == "unix-line-discard" then
+    local start, _ = line_bounds(text, at)
+    kill(e, start, at)
+  elseif edit == "unix-word-rubout" or edit == "backward-kill-word" then
+    kill(e, word_before(text, at), at)
+  elseif edit == "kill-word" then
+    kill(e, at, word_after(text, at))
+  elseif edit == "yank" then
+    insert(e, e.cut)
+  elseif edit == "transpose-chars" then
+    -- At the end it swaps the last two, as readline does; else the one before the cursor and the one at it.
+    local here = if at >= #text then before(text, at) else at end
+    local from = before(text, here)
+    local to = after(text, here)
+    if here == 0 or from == here or to == here then return end
+    e.text = text:sub(1, from) .. text:sub(here + 1, to) .. text:sub(from + 1, here) .. text:sub(to + 1)
+    e.at = to
+  elseif edit == "previous-history" then
+    csi(e, "", "A")
+  elseif edit == "next-history" then
+    csi(e, "", "B")
   end
 end
 
@@ -223,14 +282,9 @@ function LineEdit.feed(e: LineEdit.Editor, held: string, quiet: boolean): string
             -- Alt-Enter: a new line in the line.
             insert(e, "\n")
             s = s:sub(3)
-          elseif c == "b" then
-            e.at = word_before(e.text, e.at)
-            s = s:sub(3)
-          elseif c == "f" then
-            e.at = word_after(e.text, e.at)
-            s = s:sub(3)
-          elseif c == "\127" or c == "\8" then
-            cut(e, word_before(e.text, e.at), e.at)
+          elseif LineKeys.KEYS["alt-" .. (if c == "\127" or c == "\8" then "backspace" else c end)] ~= nil then
+            local edit = LineKeys.KEYS["alt-" .. (if c == "\127" or c == "\8" then "backspace" else c end)]!
+            apply(e, edit, out)
             s = s:sub(3)
           else
             out[#out + 1] = { kind = "esc" }
@@ -245,36 +299,14 @@ function LineEdit.feed(e: LineEdit.Editor, held: string, quiet: boolean): string
             e.text = e.text:sub(1, -2) .. "\n"
             e.at = #e.text
           else
-            out[#out + 1] = send(e)
+            local sent = send(e)
+            out[#out + 1] = sent
           end
-        elseif b == 127 or b == 8 then
-          cut(e, before(e.text, e.at), e.at)
-        elseif b == 1 then
-          csi(e, "", "H")
-        elseif b == 5 then
-          csi(e, "", "F")
-        elseif b == 2 then
-          e.at = before(e.text, e.at)
-        elseif b == 6 then
-          e.at = after(e.text, e.at)
-        elseif b == 11 then
-          local _, stop = line_bounds(e.text, e.at)
-          cut(e, e.at, if stop == e.at and stop < #e.text then stop + 1 else stop end)
-        elseif b == 21 then
-          local start, _ = line_bounds(e.text, e.at)
-          cut(e, start, e.at)
-        elseif b == 23 then
-          cut(e, word_before(e.text, e.at), e.at)
-        elseif b == 16 then
-          csi(e, "", "A")
-        elseif b == 14 then
-          csi(e, "", "B")
-        elseif b == 4 then
-          if e.text == "" then
-            out[#out + 1] = { kind = "eof" }
-          else
-            cut(e, e.at, after(e.text, e.at))
-          end
+        elseif b == 127 then
+          remove(e, before(e.text, e.at), e.at)
+        elseif b < 27 and LineKeys.KEYS["ctrl-" .. string.char(96 + b)] ~= nil then
+          -- A control byte is Ctrl and its letter (8 is Ctrl-H): the shared table says what it does.
+          apply(e, LineKeys.KEYS["ctrl-" .. string.char(96 + b)]!, out)
         elseif b == 9 then
           -- Tab stops the feed: what it completes comes before the keys after it.
           out[#out + 1] = { kind = "tab" }

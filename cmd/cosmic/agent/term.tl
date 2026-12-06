@@ -686,7 +686,7 @@ function Term.read(c: Term.Chat, ns: integer): {string}?
     for _, i in ipairs(inputs) do
       if i.kind == "send" then
         local text = i.text or ""
-        local shown, _, _ = LineEdit.rows({ text = text, at = 0, history = {}, back = 0, draft = "" }, c.prompt)
+        local shown, _, _ = LineEdit.rows({ text = text, at = 0, history = {}, back = 0, draft = "", cut = "" }, c.prompt)
         Term.print(c, shown)
         local word = text:match("^%s*(.-)%s*$")
         if word == "/more" then

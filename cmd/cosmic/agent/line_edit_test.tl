@@ -108,3 +108,31 @@ local function test_rows_fold_a_long_paste()
   assert(#lines == 8 and lines[1] == "> 1" and lines[2]:find("3 more lines", 1, true) ~= nil, lines[2])
   assert(lines[8] == "  10" and line == 8)
 end
+
+local function test_readline_keys_cut_yank_and_swap()
+  -- Ctrl-K cuts to the end, Ctrl-Y puts it back at the cursor.
+  local got, _ = typed("one two\1\27f\11\1\25\n")
+  assert(got[1]!.text == " twoone", got[1]!.text)
+  -- Alt-D cuts the word after the cursor; Ctrl-U cuts to the line's start and is kept for Ctrl-Y.
+  got, _ = typed("alpha beta\1\27d\n")
+  assert(got[1]!.text == " beta", got[1]!.text)
+  got, _ = typed("abc def\21X\25\n")
+  assert(got[1]!.text == "Xabc def", got[1]!.text)
+  -- Ctrl-T swaps the two characters before the cursor at the end, else the one before it and the one at it.
+  got, _ = typed("ab\20\n")
+  assert(got[1]!.text == "ba", got[1]!.text)
+  got, _ = typed("abc\2\20\n")
+  assert(got[1]!.text == "acb", got[1]!.text)
+  -- Ctrl-H erases as Backspace does; Ctrl-P and Ctrl-N go through history as Up and Down.
+  got, _ = typed("ab\8\n")
+  assert(got[1]!.text == "a", got[1]!.text)
+  got, _ = typed("\16\n", { "before" })
+  assert(got[1]!.text == "before", got[1]!.text)
+end
+
+local function test_every_key_of_the_shared_table_is_one_the_terminal_line_reads()
+  local LineKeys = require("cmd.cosmic.agent.line_keys")
+  for key, _ in pairs(LineKeys.KEYS) do
+    assert(key:match("^ctrl%-[a-z]$") ~= nil or key:match("^alt%-[a-z]$") ~= nil or key == "alt-backspace", key)
+  end
+end
