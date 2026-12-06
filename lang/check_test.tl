@@ -129,6 +129,14 @@ local CASES <const>: {Case} = {
     msg = "`R.n` is fixed: it is not declared `mut`", fix = "declare `mut n: integer` in `R`, or make a new `R`",
   },
   {
+    code = "field_fixed",
+    source = "local record B\n  go: function(): integer\nend\nlocal b: B = { go = function(): integer return 1 end }\n" ..
+      "b.go = function(): integer return 2 end\n",
+    at = { line = 5, column = 1 },
+    msg = "`B.go` is fixed: it is not declared `mut`",
+    fix = "make the function first as a local, then write `{ go = go_fn, ... }`",
+  },
+  {
     code = "array_hole", source = "local xs: mut {integer} = {}\nxs[2] = 2\n", at = { line = 2, column = 1 },
     msg = "`xs[2]` may leave a hole in the array `xs`", fix = "append with `xs[#xs + 1] = v` or `table.insert`",
   },

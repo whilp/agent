@@ -1262,7 +1262,12 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
           (if Types.shape_record(base.decl) then "declare a record (`local record R ... end`) with `mut " .. target.name ..
               ": " .. show(ctx, field.type) .. "`, and name it in place of the braces" else "declare `mut " .. target.name ..
               ": " .. show(ctx, field.type) .. "` in " .. quoted(Types.decl_name(base.decl)) end) ..
-            ", or make a new " .. quoted(Types.decl_name(base.decl)), { show(ctx, base) })
+            ", or make a new " .. quoted(Types.decl_name(base.decl)) ..
+            -- A function field set after the literal is most often a closure that names the value: it can be made
+            -- first, as a local, and named in the literal.
+            (if ctx.store:non_nil(field.type).tag == "fn" then ", giving `" .. target.name .. "` in its literal: " ..
+                "make the function first as a local, then write `{ " .. target.name .. " = " .. target.name ..
+                "_fn, ... }`" else "" end), { show(ctx, base) })
       end
       return put_in(ctx, base, field.type), false
     end
