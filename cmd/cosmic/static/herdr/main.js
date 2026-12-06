@@ -13,7 +13,7 @@
 //
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
-import { View, div, PathBuilder, Background } from "gpui-kit";
+import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input, TextView, EditorState, Editor } from "gpui-base";
 import { shared, window as shown_window, agents, spaces, panes, focused, theme, home, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles } from "herdr";
@@ -86,6 +86,15 @@ const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
 const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null;
 const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
 // A layer that fills its box with `path` in `color`.
+// An attached image's preview: herdr draws images only from its own home, where `cosmic agent herdr attach` links
+// `cosmic-files` to the copies it makes; null for a path that is not such a copy.
+const imageAsset = (path) => {
+  const at = String(path).indexOf("/agent/herdr-files/");
+  return at < 0 ? null : `cosmic-files/${String(path).slice(at + "/agent/herdr-files/".length)}`;
+};
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+// The most an opened image is tall.
+const PREVIEW = 360;
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 const now = () => Date.now();
 
@@ -1335,20 +1344,39 @@ export default class Cosmic extends View {
   // its path on hover and, where cosmic did not take it, why. `files` are paths (the line) or the view's files.
   chips(t, files, removable, key = "line") {
     if (!files || files.length === 0) return div();
-    return h_flex().flex_wrap().gap(6).children(files.map((f, i) => {
-      const file = typeof f === "string" ? { name: f.split("/").filter(Boolean).pop() ?? f, path: f } : f;
+    const shown = this.open[`${key}:image`];
+    const list = files.map((f) => typeof f === "string" ? { name: f.split("/").filter(Boolean).pop() ?? f, path: f,
+      kind: IMAGE.test(f) ? "image" : "file" } : f);
+    const open = list[shown];
+    const preview = open ? imageAsset(open.path) : null;
+    // At its own size, up to twice that, inside the column and PREVIEW tall: it keeps its shape.
+    const scale = open ? Math.min(2, Math.min(MEASURE, this.size.w - 2 * this.side()) / open.width, PREVIEW / open.height) : 1;
+    return v_flex().gap(8).child(h_flex().flex_wrap().gap(6).children(list.map((file, i) => {
       const about = [file.size, file.why].filter(Boolean).join(", ");
+      // An image cosmic copied opens below the chips on a click, and shuts on another.
+      const opens = file.kind === "image" && file.width > 0 && file.height > 0 && !!imageAsset(file.path);
       return h_flex().id(`file-${key}-${i}`).h(24).px(8).gap(6).items_center().rounded(8).border(1)
-        .border_color(file.why ? t.blocked : t.input).text_size(14).max_w(280)
+        .border_color(file.why ? t.blocked : shown === i ? t.accent : t.input).text_size(14).max_w(280)
         .tooltip(about ? `${file.path} (${about})` : file.path)
+        .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { this.open[`${key}:image`] = shown === i ? undefined : i; cx.notify(); }))
         .child(div().min_w(0).truncate().child(file.name))
         .when(!!file.size, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(file.size)))
         .when(removable, (el) => el.child(div().id(`unfile-${i}`).flex_none().text_color(t.dim).cursor_pointer()
           .hover((s) => s.text_color(t.foreground))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { this.files.splice(i, 1); cx.notify(); })
+          .on_click((_e, cx) => {
+            this.files.splice(i, 1);
+            this.open[`${key}:image`] = undefined;
+            cx.notify();
+          })
           .child("×")));
-    }));
+    })))
+      .when(!!preview, (el) => el.child(div().id(`image-${key}`).w(Math.round(open.width * scale))
+        .h(Math.round(open.height * scale)).rounded(8).overflow_hidden().cursor_pointer().tooltip(open.path)
+        .on_click((_e, cx) => { this.open[`${key}:image`] = undefined; cx.notify(); })
+        .child(image(preview).size_full())));
   }
 
   // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns

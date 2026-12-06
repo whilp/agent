@@ -140,7 +140,11 @@ each file, in a cosmic chat and in bridge mode alike:
 
 The prompt keeps one line for each file, such as `[attached image
 /home/me/shot.png (PNG, 120 KB)]`. The log draws those lines as chips
-above your words, never the file's bytes; hover over a chip for its
+above your words, never the file's bytes. Click an image's chip to open
+the image under the chips, at its own shape, up to the column's width
+and 360 px tall; click it again to shut it. herdr draws a mod's images
+only from its own home, so `cosmic agent herdr attach` links
+`cosmic-files` there to the copies. Hover over a chip for its
 path, and a file the chat could not take has a border in the theme's warning color and says why.
 
 herdr gives a mod no image from the clipboard, so a pasted screenshot

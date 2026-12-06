@@ -23,6 +23,9 @@ local record Attach
     kind: string
     size: string
     why: string
+    --- An image's pixels across and down, which the mod opens it at; 0 where unknown.
+    width: integer
+    height: integer
   end
 
   --- Reads up to `most` bytes of the file at `path`: its bytes, or nil and why.
@@ -51,6 +54,8 @@ local record Attach
   expand: function(line: string, read: Attach.Read): string, {Image.Picture}
   --- The files `text` (a prompt [`expand`] made) starts with, and the rest of it: the person's own words.
   shown: function(text: string): {Attach.File}, string
+  --- An image's pixels across and down, read from its header (PNG, GIF, WebP, JPEG); nil where it says none.
+  dimensions: function(data: string): integer?, integer?
   --- The files of [`shown`] as the view's JSON.
   json: function(files: {Attach.File}): Json.Value
 end
@@ -145,7 +150,9 @@ function Attach.expand(line: string, read: Attach.Read): string, {Image.Picture}
       if picture ~= nil then
         images[#images + 1] = picture
         local format = picture.media_type:match("/(%w+)$") or picture.media_type
-        named("image", format:upper() .. ", " .. size)
+        local w, h = Attach.dimensions(data)
+        local dims = if w ~= nil and h ~= nil then tostring(w) .. "x" .. tostring(h) .. ", " else "" end
+        named("image", format:upper() .. ", " .. dims .. size)
       elseif data:find("\0", 1, true) ~= nil or utf8.len(data) == nil then
         named("file", size .. ", not text: read it at its path")
       elseif #data > Attach.TEXT_MOST then
@@ -163,6 +170,49 @@ function Attach.expand(line: string, read: Attach.Read): string, {Image.Picture}
   return table.concat(out, "\n"), images
 end
 
+local function be16(data: string, at: integer): integer
+  local a, b = data:byte(at, at + 1)
+  return (a or 0) * 256 + (b or 0)
+end
+
+local function le(data: string, at: integer, n: integer): integer
+  local v = 0
+  for k = n - 1, 0, -1 do
+    v = v * 256 + (data:byte(at + k) or 0)
+  end
+  return v
+end
+
+function Attach.dimensions(data: string): integer?, integer?
+  if data:sub(1, 8) == "\137PNG\r\n\26\n" and #data >= 24 then
+    return be16(data, 17) * 65536 + be16(data, 19), be16(data, 21) * 65536 + be16(data, 23)
+  end
+  if data:sub(1, 3) == "GIF" and #data >= 10 then return le(data, 7, 2), le(data, 9, 2) end
+  if data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WEBP" and #data >= 30 then
+    local chunk = data:sub(13, 16)
+    if chunk == "VP8 " then return le(data, 27, 2) & 0x3fff, le(data, 29, 2) & 0x3fff end
+    if chunk == "VP8L" then
+      local bits = le(data, 22, 4)
+      return (bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1
+    end
+    if chunk == "VP8X" then return le(data, 25, 3) + 1, le(data, 28, 3) + 1 end
+    return nil, nil
+  end
+  if data:sub(1, 2) == "\255\216" then
+    -- JPEG: walk the segments to the frame header (SOF0..SOF15 but DHT, JPG and DAC), which holds the size.
+    local at = 3
+    while at + 9 <= #data do
+      if data:byte(at) ~= 0xff then return nil, nil end
+      local marker = data:byte(at + 1) or 0
+      if marker >= 0xc0 and marker <= 0xcf and marker ~= 0xc4 and marker ~= 0xc8 and marker ~= 0xcc then
+        return be16(data, at + 7), be16(data, at + 5)
+      end
+      at = at + 2 + be16(data, at + 2)
+    end
+  end
+  return nil, nil
+end
+
 function Attach.shown(text: string): {Attach.File}, string
   local files: mut {Attach.File} = {}
   local rest = text
@@ -173,10 +223,15 @@ function Attach.shown(text: string): {Attach.File}, string
     local path = named_path or head
     local about = named_about or ""
     local size, why = about:match("^([^,]*), (.*)$")
-    if kind == "image" then size = about:match(", (.*)$") or about end
+    local width, height = 0, 0
+    if kind == "image" then
+      size = (about:match("([^,]*)$") or about):gsub("^%s+", "")
+      local w, h = about:match(", (%d+)x(%d+),")
+      width, height = math.tointeger(tonumber(w or "")) or 0, math.tointeger(tonumber(h or "")) or 0
+    end
     if about:match("^not included: ") ~= nil then size, why = "", about:sub(15) end
     files[#files + 1] = { name = name_of(path), path = path, kind = kind, size = size or about,
-      why = if kind == "image" or kind == "text" then "" else why or "" end }
+      why = if kind == "image" or kind == "text" then "" else why or "" end, width = width, height = height }
     rest = after
     if kind == "text" and rest:sub(1, #OPEN) == OPEN then
       local close = rest:find("\n" .. CLOSE, 1, true)
@@ -192,6 +247,7 @@ function Attach.json(files: {Attach.File}): Json.Value
   for _, f in ipairs(files) do
     local one: mut {string: Json.Value} = { name = f.name, path = f.path, kind = f.kind, size = f.size }
     if f.why ~= "" then one["why"] = f.why end
+    if f.width > 0 and f.height > 0 then one["width"], one["height"] = f.width, f.height end
     out[#out + 1] = one
   end
   return Json.array(out)

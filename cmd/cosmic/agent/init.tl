@@ -215,14 +215,23 @@ end
 
 --- `cosmic agent herdr attach PATH...`: for the mod's + glyph and drops. Copies the files into
 --- <data>/agent/herdr-files ([`Attach.stage`]), where a chat held in its sandbox can read them, and prints
---- {paths} as JSON: the copies, which the mod sends as the prompt's `[attach]` lines.
+--- {paths} as JSON: the copies, which the mod sends as the prompt's `[attach]` lines. A link in herdr-app's home
+--- (`cosmic-files`) points at the copies, so the mod can draw an image.
 local function herdr_attach(r: Run, paths: {string}): integer
   local data, why = Fs.data_dir("cosmic", { environment = r.environment })
   if data == nil then
     r.complain("herdr attach: " .. tostring(why))
     return Base.FAILED
   end
-  local copies = Attach.stage(data .. "/agent/herdr-files", paths, Clock.now_ns() // 1000000)
+  local dir = data .. "/agent/herdr-files"
+  local copies = Attach.stage(dir, paths, Clock.now_ns() // 1000000)
+  -- herdr draws a mod's images only from its own home: a link there to the copies lets the mod show them
+  -- (image("cosmic-files/...")); herdr follows links out of its home.
+  local home = Herdr.app_home(r.io.env)
+  local there = if home ~= nil then (Fs.status(home)) else nil end
+  if home ~= nil and there ~= nil and there.exists and Fs.readlink(home .. "/cosmic-files") == nil then
+    local _, _ = Fs.symlink(dir, home .. "/cosmic-files")
+  end
   local text, _ = Json.encode({ paths = Json.array(copies) })
   r.io.out(text or "{}")
   return Base.OK
