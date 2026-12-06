@@ -116,7 +116,7 @@ function ChatFiles.open(o: ChatFiles.Options): ChatFiles.Chat
     local view: ChatView.View = { terminal = given.terminal, session = given.session, cwd = given.cwd,
       model = given.model, effort = given.effort, state = given.state, error = given.error, live = given.live,
       messages = given.messages, ats = given.ats, dropped = given.dropped, title = given.title, summary = given.summary, asked = given.asked,
-      context = given.context, target = given.target, note = given.note, ask = given.ask, program = given.program,
+      context = given.context, target = given.target, note = given.note, writing = given.writing, ask = given.ask, program = given.program,
       kind = given.kind, sealed = page(given, write_to), pages = pages }
     local text = ChatView.view(view, time(), { seq = seq, at_ms = started // 1000000, before_bytes = before_bytes,
       before_ms = before_ns / 1e6 }, o.pictures)

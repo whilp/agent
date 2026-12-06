@@ -414,12 +414,17 @@ function Request.call(s: Types.Session, r: Sessions.Request, warming?: integer):
     raw[#raw + 1] = chunk
     return chunk, ""
   end
+  -- The blocks whose tool call input has begun, told once each.
+  local calling: mut {integer: boolean} = {}
   local function heard(piece: Streamed.Piece)
     if r.first_ms == nil then r.first_ms = (Clock.now_ns() - started) // Clock.ms(1) end
     local words = piece.text
     if words ~= nil and words ~= "" then
       words_so_far[#words_so_far + 1] = words
       Request.tell(s, { kind = "delta", text = words, index = piece.index })
+    elseif piece.kind == "input_json_delta" and calling[piece.index] == nil then
+      calling[piece.index] = true
+      Request.tell(s, { kind = "delta", text = "", index = piece.index, calls = true })
     end
   end
   local reply: {string: Json.Value}? = nil

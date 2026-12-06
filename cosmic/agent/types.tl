@@ -202,6 +202,9 @@ local record Types
     --- The index of the content block it belongs to: it changes where
     --- the model starts another text block.
     index: integer
+    --- True (with no text) the first time the model writes a tool call's
+    --- input in this block: it is writing an action, which comes whole.
+    calls?: boolean
   end
 
   --- `message` was added to the conversation.

@@ -65,6 +65,38 @@ end
 ---
 ---     assert(Entries.code_line('local Fs = require("cosmic.fs")\n-- list the files\nprint(1)') == "list the files")
 ---     assert(Entries.code_line("local r = Child.run({\n  argv = {}\n})") == "local r = Child.run(…)")
+--- The files a run's Lua `code` writes with Host.edit or Host.write (a literal path, their first argument), made
+--- absolute under `cwd` where relative (left out where relative with no `cwd`).
+---
+---     assert(Entries.written('Host.edit("calc.py", {})\nHost.write(\'/t/a.md\', "x")', "/p")[1] == "/p/calc.py")
+---     assert(Entries.written('Host.edit("calc.py", {})\nHost.write(\'/t/a.md\', "x")', "/p")[2] == "/t/a.md")
+---     assert(#Entries.written('Host.edit("calc.py", {})') == 0)
+function Entries.written(code: string, cwd?: string): {string}
+  local out: mut {string} = {}
+  local had: mut {string: boolean} = {}
+  local found: mut {string} = {}
+  for _, call in ipairs({ "edit", "write" }) do
+    for path in code:gmatch("Host%." .. call .. "%s*%(%s*[\"']([^\"'\n]+)[\"']") do
+      found[#found + 1] = path
+    end
+  end
+  for _, path in ipairs(found) do
+    local abs: string? = nil
+    if path:sub(1, 1) == "/" then
+      abs = path
+    elseif cwd ~= nil and cwd ~= "" then
+      local base = cwd:gsub("/+$", "")
+      local rest = path:gsub("^%./", "")
+      abs = base .. "/" .. rest
+    end
+    if abs ~= nil and had[abs] == nil then
+      had[abs] = true
+      out[#out + 1] = abs
+    end
+  end
+  return out
+end
+
 function Entries.code_line(code: string): string?
   for line in code:gmatch("[^\n]+") do
     local trimmed = line:match("^%s*(.-)%s*$") or ""
@@ -380,8 +412,12 @@ end
 ---     local e = Entries.entries({ { role = "user", content = "hi" }, { role = "assistant", content = { { type = "text", text = "**yo**" } } } })
 ---     assert(Json.object_of(Json.array_of(Json.object_of(e[2])["parts"])[1])["text"] == "**yo**")
 function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {string: Json.Value}, dropped?: integer,
-                         settled?: boolean, pictures?: Attach.Pictures, describe?: Entries.Describe): {Json.Value}, boolean
+                         settled?: boolean, pictures?: Attach.Pictures, describe?: Entries.Describe,
+                         cwd?: string): {Json.Value}, boolean
   local offset = dropped or 0
+  -- The files a run's Lua writes (Host.edit, Host.write), by the call's id: chips once it ran, as Claude Code's
+  -- Edit and Write show theirs.
+  local writes: mut {string: {string}} = {}
   local say_call: Entries.Describe = describe or Entries.call
   -- The images a picture block, a reply or a run's output holds, as chips ([`Attach.pictures`]); none without it.
   local function block_file(block: {string: Json.Value}): Json.Value?
@@ -541,6 +577,9 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           if described.quiet ~= true then out[#out + 1] = call end
           local use = Json.string_of(block["id"])
           if use ~= nil then calls[use] = call end
+          if use ~= nil and described.lang == "lua" then
+            writes[use] = Entries.written(described.code, cwd)
+          end
           local answered = if use ~= nil and asked ~= nil then Json.object_of(asked[use]) else nil end
           if answered ~= nil then
             local word = Json.string_of(answered["answer"]) or "answered"
@@ -580,6 +619,20 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
               end
             end
             named_files(whole, files)
+            -- The files its Lua wrote, where it ran: each once.
+            if block["is_error"] ~= true and pictures ~= nil and use ~= nil then
+              for _, path in ipairs(writes[use] or {}) do
+                local f = pictures.path(path)
+                local had = false
+                for _, kept in ipairs(files) do
+                  if f ~= nil and (Json.object_of(kept) or {})["path"] == f.path then had = true end
+                end
+                if f ~= nil and not had and #files < Entries.MOST_PICTURES then
+                  local chip = Attach.file_json(f)
+                  files[#files + 1] = chip
+                end
+              end
+            end
             if #files > 0 then call["files"] = Json.array(files) end
             call["status"] = if block["is_error"] == true then "failed" else "ran" end
             local reason = if block["is_error"] == true then Entries.failure(output) else nil end

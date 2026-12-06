@@ -54,6 +54,8 @@ local record ChatView
     target?: integer
     --- A quiet line for the person that is no message or failure ("stopped", "nothing waits for /allow").
     note?: string
+    --- Whether the model writes an action now: its doing says so rather than Thinking.
+    writing?: boolean
     --- What waits for the person (bridge mode: a permission Claude Code asks for), as the kind's `ask` makes it
     --- ([`ChatView.Kind`]); the mod sends a choice's call.
     ask?: Json.Value
@@ -118,6 +120,8 @@ local record ChatView
   UNNAMED: string
   --- The word the view's `doing` says while a turn waits on the model.
   THINKING: string
+  --- The word the view's `doing` says while the model writes an action (a tool call's input streaming in).
+  WRITING: string
   --- The view's note while a stop the person asked for takes effect, and once it has.
   STOPPING: string
   STOPPED: string
@@ -172,6 +176,7 @@ ChatView.MOST_BYTES = 900 * 1000
 ChatView.PAGE_BYTES = 128 * 1000
 ChatView.UNNAMED = "New chat"
 ChatView.THINKING = "Thinking"
+ChatView.WRITING = "Writing an action"
 ChatView.STOPPING = "Stopping…"
 ChatView.STOPPED = "Stopped."
 
@@ -422,7 +427,7 @@ function ChatView.next_page(v: ChatView.View, sealed: integer, pictures?: Attach
         times[#times + 1] = if ats ~= nil then ats[i] or 0 else 0 end
       end
     end
-    return Entries.entries(slice, times, v.asked, dropped + first - 1, true, pictures, (v.kind or Kinds.COSMIC).call)
+    return Entries.entries(slice, times, v.asked, dropped + first - 1, true, pictures, (v.kind or Kinds.COSMIC).call, v.cwd)
   end
   local start, total = sealed + 1, 0
   for i = sealed + 2, #messages do
@@ -492,7 +497,7 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
   local sealed = math.max(0, math.min(v.sealed or 0, #v.messages))
   local pages = v.pages or {}
   local entries, earlier = Entries.entries(from(v.messages, sealed + 1), from(v.ats or {}, sealed + 1), v.asked,
-    (v.dropped or 0) + sealed, v.state ~= "working" and v.state ~= "blocked", pictures, kind.call)
+    (v.dropped or 0) + sealed, v.state ~= "working" and v.state ~= "blocked", pictures, kind.call, v.cwd)
   if #pages > 0 then
     out["pages"] = Json.array(pages)
     earlier = #v.messages - sealed > Entries.MOST_MESSAGES
@@ -508,7 +513,8 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
       if message["waiting"] ~= true then
         if message["role"] == "user" or waited then
           local at = if message["role"] == "user" then ats[i] or 0 else waited_at end
-          out["doing"] = { word = ChatView.THINKING, at = if at > 0 then at else time end }
+          out["doing"] = { word = if v.writing == true then ChatView.WRITING else ChatView.THINKING end,
+            at = if at > 0 then at else time end }
         end
         break
       end

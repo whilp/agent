@@ -184,6 +184,8 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
     local state = "idle"
     local failed = ""
     local live: mut {string} = {}
+    -- Whether the model writes an action now (a tool call's input streams in, to come whole).
+    local writing = false
     -- When each message came, by its place: the kept times, then the time each new one is first shown.
     local ats: mut {integer} = {}
     local context = 0
@@ -255,7 +257,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       end
       waited = still
       here.show({ terminal = here.name, session = s.id, cwd = here_cwd, model = s.model, effort = s.effort,
-        state = state,
+        state = state, writing = if writing and state == "working" then true else nil end,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = messages, ats = shown_ats, context = context, target = target, program = Base.tool_program(),
         title = chat_name, summary = summary, kind = Kinds.COSMIC,
@@ -295,12 +297,16 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
     if here ~= nil or tty ~= nil then
       on = function(e: Agent.Event)
         shown(e)
-        if e.kind == "delta" then
+        if e.kind == "delta" and e.calls == true then
+          -- The model writes an action, which comes whole: the view says so rather than Thinking.
+          writing = true
+          show(true)
+        elseif e.kind == "delta" then
           if first_words == 0 then first_words = Clock.monotonic_ns() end
           live[#live + 1] = e.text
           show(false)
         elseif e.kind == "message" then
-          live = {}
+          live, writing = {}, false
           show(true)
         elseif e.kind == "request" then
           local q = e.request
@@ -322,7 +328,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       first_words = 0
       if here ~= nil then
         state, failed = "working", ""
-        live, summary = {}, nil
+        live, summary, writing = {}, nil, false
         here.front.status("working")
         local _ = here.perf()
         show(true)
@@ -333,7 +339,17 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       local ok, trouble = Session.turn(r, s, on, go, poll, steers)
       stop_asked = false
       halted = not ok and s.stopped
-      if halted then ok, trouble = true, "" end
+      if halted then
+        ok, trouble = true, ""
+        -- Stop stops what waits too, as Claude Code's interrupt does in bridge mode: the prompts typed during the
+        -- turn are not sent (the mod puts their words back in the line). Only an /exit stays.
+        for i = #steers, 1, -1 do
+          table.remove(steers, i)
+        end
+        for i = #later, 1, -1 do
+          if later[i] ~= "/exit" then table.remove(later, i) end
+        end
+      end
       if tty ~= nil then
         -- A shooting star crosses the line at each tenth of the context's target, as in the mod.
         if target > 0 and context * 10 // target > tenths_before then Term.comet(tty) end

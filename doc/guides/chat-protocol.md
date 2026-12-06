@@ -451,7 +451,7 @@ what the chat reads of one.
           "properties": {
             "word": {
               "type": "string",
-              "description": "What the turn does, as the person reads it: Thinking."
+              "description": "What the turn does, as the person reads it: Thinking, or Writing an action while the model writes an action (which comes whole)."
             },
             "at": {
               "type": "integer",
