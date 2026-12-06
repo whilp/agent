@@ -96,8 +96,13 @@ The line takes prompts, cosmic's functions and herdr's commands:
   only while one runs), `/exit` (end the chat), `/theme` and `/zoom` (the look) and
   `/settings` (herdr's Settings window), and `/help`: a new chat that
   has read this guide and answers your questions (`/help how do I resume
-  a chat?`), or shows you around when you ask nothing. `/new` keeps the
-  model and effort of the chat on screen. Type on and it finds herdr's
+  a chat?`), or shows you around when you ask nothing. `/new` and
+  `/help` keep the model and effort of the chat on screen. `/new` on an
+  empty chat gives it the prompt, and an empty chat you leave closes, so
+  `/go` lists only chats that began. Enter on a function that takes no
+  words runs it (`/ta` Enter opens `/tabs`). A chat is named after its
+  first turn, in a few words; until then it is "New chat". Esc stops a
+  turn and keeps the words already written. Type on and it finds herdr's
   own commands too (`/layout.switch`), under a "herdr" rule, by a part
   of their name or by a word of what they do (4 letters or more). Past 8
   rows, a line says how many more. Up and Down pick, Tab fills the

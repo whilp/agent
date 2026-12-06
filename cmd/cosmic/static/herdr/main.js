@@ -282,7 +282,8 @@ export default class Cosmic extends View {
 
   // The send ring is a + (the file picker) while there is nothing to send: no words and no files.
   plusing(v) {
-    return !v?.ask && !this.typed.trim() && this.files.length === 0;
+    // Only a chat takes files: a list shows ↵, as Enter opens its row.
+    return this.mode === "chat" && !v?.ask && !this.typed.trim() && this.files.length === 0;
   }
 
   // The transcript column's left and right edges, px.
@@ -575,10 +576,12 @@ export default class Cosmic extends View {
   }
 
   // Does `go` (it shows another chat), then closes the chat left where it was empty.
-  leave(go) {
+  leave(go, cx) {
     const empty = this.emptyTab();
     go();
     if (empty && this.target() !== null) run("tab.close", { id: empty, confirmed: true });
+    // herdr focuses the chat's terminal; the keys come back to the line once it has, so typing goes on.
+    cx?.spawn(async (cx) => { await cx.sleep(400); this.line.focus(); cx.notify(); });
   }
 
   start(task, cx, argv, closing) {
@@ -680,7 +683,7 @@ export default class Cosmic extends View {
       const words = rest.toLowerCase();
       const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] :
         chats.find((a) => this.title(a).toLowerCase().includes(words));
-      if (chosen) this.leave(() => run("agent.focus", { terminal: chosen.address }));
+      if (chosen) this.leave(() => run("agent.focus", { terminal: chosen.address }), cx);
       else this.note = `no chat ${rest}`;
     } else if (fn?.act === "tabs" || fn?.act === "spaces") {
       this.show(fn.act, cx);
@@ -947,7 +950,7 @@ export default class Cosmic extends View {
       this.act({ act: row.act }, row.call.slice(row.call.indexOf(" ") + 1), cx);
     } else if (row.go) {
       this.setLine("");
-      this.leave(() => run("agent.focus", { terminal: row.go }));
+      this.leave(() => run("agent.focus", { terminal: row.go }), cx);
     } else if (row.herdr && !row.herdr.args.some((a) => a.required)) {
       this.setLine("");
       run(row.herdr.name, {});
@@ -1183,7 +1186,8 @@ export default class Cosmic extends View {
   // A turn's last line, with Copy for its replies: always its height, drawn only while the turn is hovered.
   turnEnd(t, said, turn, key) {
     const shown = this.hovered === turn || this.copied === key;
-    return h_flex().h(16).text_size(12)
+    // Close under the reply, so a turn's lines do not stack the log's gaps into a hole between turns.
+    return h_flex().h(16).mt(-10).text_size(12)
       .when(shown, (el) => el.child(this.copy(t, key, () => said.map((e) => this.copied_text(e)).join("\n\n"), "Copy reply")));
   }
 
@@ -1193,7 +1197,7 @@ export default class Cosmic extends View {
     const items = [];
     if (shown && e.at) items.push(div().child(clock(new Date(e.at * 1000))));
     if (shown) items.push(this.copy(t, key, () => this.copied_text(e)));
-    return h_flex().h(16).gap(6).text_size(12).text_color(t.dim).children(slashed(items));
+    return h_flex().h(16).mb(-10).gap(6).text_size(12).text_color(t.dim).children(slashed(items));
   }
 
   prose(key, text) {
@@ -1623,7 +1627,9 @@ export default class Cosmic extends View {
       // A pick shows its name alone: the line above says what it picks for.
       .child(div().flex_none().w(callWidth).font_family(MONO).child(row.label ?? row.call))
       .child(div().flex_1().text_color(t.muted).truncate().child(row.about ?? ""))
-      .when(!!row.status, (el) => el.child(div().text_size(12).text_color(t[row.status] ?? t.dim).child(row.status)))]))
+      // In the lists' words, so a chat's status reads the same everywhere.
+      .when(!!row.status, (el) => el.child(div().text_size(12).text_color(t[row.status] ?? t.dim)
+        .child(GROUPS.find((g) => g.status === row.status)?.name ?? row.status)))]))
       .when(rows.more > 0, (el) => el.child(div().pt(2).text_size(12).text_color(t.dim)
         .child(`${rows.more} more: keep typing`)));
   }
