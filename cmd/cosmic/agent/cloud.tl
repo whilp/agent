@@ -12,6 +12,8 @@ local Base = require("cmd.cosmic.agent.base")
 local ChatFiles = require("cmd.cosmic.agent.chat_files")
 local Clock = require("cosmic.clock")
 local CloudClient = require("cmd.cosmic.agent.cloud_client")
+local ChatState = require("cmd.cosmic.agent.chat_state")
+local Attach = require("cmd.cosmic.agent.attach")
 local CloudState = require("cmd.cosmic.agent.cloud_state")
 local CloudWire = require("cmd.cosmic.agent.cloud_wire")
 local Defaults = require("cmd.cosmic.agent.defaults")
@@ -105,13 +107,11 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
     return if Defaults.is(line) then Defaults.line(r, line) else Login.line(r, line) end
   end
   local function show(now: boolean)
-    local messages, ats = CloudState.shown(s)
-    local ask = s.asks[1]
-    local ask_of = Kinds.CLOUD.ask
+    local messages, ats = ChatState.shown(s)
     chat.show({ terminal = chat.name, cwd = here, model = s.model, state = if s.state == "blocked" then "working" else
       s.state end, error = s.error, note = s.note, live = if #s.live > 0 then table.concat(s.live) else nil end,
       messages = messages, ats = ats, asked = s.asked, title = s.title, context = s.context,
-      ask = if ask ~= nil and ask_of ~= nil then ask_of(ask.tool, ask.input, ask.n, false, #s.asks) else nil end,
+      ask = ChatState.ask_view(s, Kinds.CLOUD),
       program = program, kind = Kinds.CLOUD }, now)
   end
   local reported = ""
@@ -170,7 +170,7 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
       end
     end)
     local function deliver(line: string)
-      local calls = CloudState.typed(s, line)
+      local calls = CloudState.typed(s, line, nil, Attach.read)
       status()
       show(true)
       for _, call in ipairs(calls) do
@@ -178,8 +178,7 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
         if why ~= nil then
           if call.method == "SendMessage" then
             -- Not sent: the prompt goes back off the view; the person may send it again.
-            table.remove(s.waiting)
-            if #s.waiting == 0 and s.state == "working" then s.state = "idle" end
+            ChatState.take_back(s)
           end
           s.note = call.method .. " failed: " .. why
           status()
