@@ -245,8 +245,9 @@ end
 function Herdr.joined(held: mut {string}, line: string): string?
   local rest = line
   if #held == 0 then
-    local body = line:match("^\27%[200~(.*)$")
-    if body == nil then return line end
+    -- Keys before the paste (a stray Esc) are no part of the prompt.
+    local lead, body = line:match("^(.-)\27%[200~(.*)$")
+    if body == nil or lead == nil or lead:find("[^%c]") ~= nil then return Herdr.plain(line) end
     rest = body
   end
   local before = rest:match("^(.-)\27%[201~")
@@ -259,7 +260,15 @@ function Herdr.joined(held: mut {string}, line: string): string?
   for i = #held, 1, -1 do
     table.remove(held, i)
   end
-  return text
+  return Herdr.plain(text)
+end
+
+--- `text` with no terminal controls: escape sequences and control characters go, tabs and line ends stay.
+---
+---     assert(Herdr.plain("\27\27hi\27[201~\tthere\7") == "hi\tthere")
+function Herdr.plain(text: string): string
+  local out = text:gsub("\27%[[%d;?]*[%a~]", ""):gsub("[%z\1-\8\11-\31\127]", "")
+  return out
 end
 
 --- herdr-app's home, where its layouts, mods and programs.json are: HERDR_APP_HOME, else XDG_CONFIG_HOME's

@@ -385,6 +385,9 @@ end
 local function test_a_bracketed_paste_is_one_prompt()
   local held: mut {string} = {}
   assert(Herdr.joined(held, "plain") == "plain")
+  -- A stray Esc before a paste, as an Esc key typed while idle, is dropped with the marks.
+  assert(Herdr.joined(held, "\27\27\27[200~Write it.\27[201~") == "Write it." and #held == 0)
+  assert(Herdr.joined(held, "a\27b") == "ab")
   assert(Herdr.joined(held, "\27[200~one") == nil and #held == 1)
   assert(Herdr.joined(held, "") == nil)
   assert(Herdr.joined(held, "three\27[201~") == "one\n\nthree" and #held == 0)
