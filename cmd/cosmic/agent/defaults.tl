@@ -9,14 +9,15 @@
 ---     cosmic agent new 'fix the login test'   a new chat of the default kind, its first prompt given
 
 local Base = require("cmd.cosmic.agent.base")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Config = require("cosmic.agent.config")
 local Flags = require("cosmic.flags")
 local Settings = require("cosmic.agent.settings")
 local type Sqlite = require("cosmic.sqlite")
 
 local record Defaults
-  --- A chat's kind: cosmic's own agent, or Claude Code in bridge mode.
-  enum Kind "cosmic" "bridge" end
+  --- A chat's kind, by name ([`Kinds.BY_NAME`]): cosmic's own agent, Claude Code in bridge mode, or any other.
+  type Kind = string
   --- What new chats start with; nil where cosmic's own default holds (cosmic, the agent's model, its effort).
   record Chosen
     mut kind?: Kind
@@ -36,9 +37,15 @@ local type Run = Base.Run
 
 --- `word` as a kind, nil where it is none.
 local function kind_of(word?: string): Defaults.Kind?
-  if word == "cosmic" then return "cosmic" end
-  if word == "bridge" then return "bridge" end
+  if word ~= nil and Kinds.BY_NAME[word] ~= nil then return word end
   return nil
+end
+
+-- The kinds as a person picks one: "cosmic or bridge".
+local function either(): string
+  local names = Kinds.names()
+  if #names == 1 then return names[1] end
+  return table.concat(names, ", ", 1, #names - 1) .. " or " .. names[#names]!
 end
 
 local EFFORTS <const>: {string: boolean} = { low = true, medium = true, high = true, xhigh = true, max = true }
@@ -55,7 +62,7 @@ function Defaults.parse(words: {string}): Defaults.Change?, string
     if w == "clear" then
       c.clear = true
     elseif kind_of(w) ~= nil then
-      if c.kind ~= nil then return nil, "name one kind: cosmic or bridge" end
+      if c.kind ~= nil then return nil, "name one kind: " .. either() end
       c.kind = kind_of(w)
     elseif EFFORTS[w] == true then
       if c.effort ~= nil then return nil, "name one effort: low, medium, high, xhigh or max" end
@@ -84,16 +91,20 @@ function Defaults.said(chosen: Defaults.Chosen): string
 end
 
 --- The command line, after the tool's own name, that starts a new chat as `chosen` says, its first prompt `words`.
---- A model named vendor/name is OpenRouter's, which Claude Code cannot use: bridge mode leaves it out.
+--- A model named vendor/name is OpenRouter's, which a kind that takes no routed models (Claude Code) cannot use: its
+--- line leaves it out.
 ---
 ---     local a = Defaults.argv({ kind = "bridge", model = "opus" }, { "hi" })
 ---     assert(table.concat(a, " ") == "agent bridge --model opus -- hi")
 ---     assert(table.concat(Defaults.argv({}, {}), " ") == "agent chat --new")
 function Defaults.argv(chosen: Defaults.Chosen, words: {string}): {string}
-  local bridge = chosen.kind == "bridge"
-  local out: mut {string} = if bridge then { "agent", "bridge" } else { "agent", "chat", "--new" } end
+  local kind = Kinds.BY_NAME[chosen.kind or "cosmic"] or Kinds.COSMIC
+  local out: mut {string} = {}
+  for _, w in ipairs(kind.start) do
+    out[#out + 1] = w
+  end
   local model = chosen.model
-  if model ~= nil and not (bridge and model:find("/", 1, true) ~= nil) then
+  if model ~= nil and (kind.routed_models or model:find("/", 1, true) == nil) then
     out[#out + 1] = "--model"
     out[#out + 1] = model
   end
@@ -163,7 +174,7 @@ function Defaults.line(r: Run, line: string): string
   end
   if #words == 0 then
     return "new chats start as " .. Defaults.said(Defaults.chosen(Base.env_of(r))) ..
-      ": /default cosmic|bridge, a model, an effort (low to max), or clear"
+      ": /default " .. table.concat(Kinds.names(), "|") .. ", a model, an effort (low to max), or clear"
   end
   local c, why = Defaults.parse(words)
   if c == nil then return "/default: " .. why end
@@ -203,7 +214,7 @@ function Defaults.new_argv(r: Run, got: Flags.Parsed): {string}?, string
   local chosen = Defaults.chosen(Base.env_of(r))
   local kind = got.values["--kind"]
   if kind ~= nil then
-    if kind_of(kind) == nil then return nil, "--kind is cosmic or bridge" end
+    if kind_of(kind) == nil then return nil, "--kind is " .. either() end
     chosen.kind = kind_of(kind)
   end
   chosen.model = got.values["--model"] or chosen.model

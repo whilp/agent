@@ -38,11 +38,25 @@ local function test_the_agent_knows_no_frontend()
   end
 end
 
--- The bridge and the chat protocol's modules name no herdr: the bridge picks its front through Fronts alone.
+-- The bridge and the chat protocol's modules name no herdr: the bridge picks its front through Fronts alone. Every
+-- module that opens a front (Fronts.open: each kind's chat, a new kind's too) is the bridge's, found by that require.
 local function test_the_bridge_knows_no_herdr()
+  local paths: mut {string} = {}
+  local listed: mut {string: boolean} = {}
   for _, name in ipairs({ "bridge", "cosmic_chat", "chat_view", "chat_entries", "chat_kinds", "chat_files", "front",
       "host_calls", "paste" }) do
     local path = "cmd/cosmic/agent/" .. name .. ".tl"
+    paths[#paths + 1] = path
+    listed[path] = true
+  end
+  for _, name in ipairs(assert(Fs.list("cmd/cosmic/agent"))) do
+    local path = "cmd/cosmic/agent/" .. name
+    if name:match("%.tl$") ~= nil and name:match("_test%.tl$") == nil and name ~= "init.tl" and listed[path] == nil and
+        requires(source(path), "cmd.cosmic.agent.fronts") then
+      paths[#paths + 1] = path
+    end
+  end
+  for _, path in ipairs(paths) do
     local text = source(path)
     assert(not requires(text, "cmd.cosmic.agent.herdr"), path .. " requires herdr")
     assert(not requires(text, "cmd.cosmic.agent.herdr_view"), path .. " requires herdr's view")

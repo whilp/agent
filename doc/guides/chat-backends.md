@@ -8,19 +8,30 @@ Claude Code (`cosmic agent bridge`, a `claude -p` child process,
 frontend changes: herdr's mod and any other frontend draw a new agent's
 chats as they draw the first two.
 
-A new agent is two things: a **kind** (one record that says how its
-chats look) and a **process** (a `cosmic agent <name>` command that
-speaks the agent's own protocol below and writes the chat above).
+A new agent is three things: a **kind** (one record that says how its
+chats look and what starts them), a **process** (a `cosmic agent
+<command>` that speaks the agent's own protocol below and writes the
+chat above), and one line that names the process's function.
 
 ## 1. the kind
 
 Add one `Kind` record to [`cmd/cosmic/agent/chat_kinds.tl`] and put it in
-`Kinds.BY_NAME`:
+[`Kinds.ALL`]. Every list of kinds reads that list: `cosmic agent new
+--kind`, `/default`, the help, the line's functions and herdr's + menu.
 
 - `name`: the word `cosmic agent new --kind` and `/default` take.
 - `agent`: who answers, as the person says it ("Claude Code").
+- `command`: the command that runs a chat of the kind (`bridge` runs
+  `cosmic agent bridge`).
 - `start`: the command line after the program that starts a new chat
   (`{ "agent", "bridge" }`).
+- `help`: the command's help and options, as [`Flags.Command`].
+- `starts`: the line's function that starts a chat of the kind, such as
+  `/claude` (optional).
+- `entry`: the key of herdr's + menu entry that starts one (optional).
+- `routed_models`: whether it takes OpenRouter models (`vendor/name`).
+  Where it does not, a default model of that form is left out of its
+  command line.
 - `call`: how one tool call shows: name and input to a summary line, a
   code language, the code, and optionally a reply. [`Entries.call`] (the
   name and the input as JSON) is a good start.
@@ -65,23 +76,14 @@ Keep the steps apart from the process, as [`Bridge.take`] (one line from
 the agent) and [`Bridge.typed`] (one line from the person) are, so that a
 test drives them with plain lines and no child process.
 
-## 3. the places that still name each kind
+## 3. the one line
 
-These still list the two kinds by hand. Add the new kind to each:
-
-- `cmd/cosmic/agent/init.tl`: the subcommand table, and the check that
-  installs the herdr kit before `chat` or `bridge` starts.
-- `cmd/cosmic/help/agent.tl`: the command's help, and the `--kind`
-  choices of `new`.
-- `cmd/cosmic/agent/defaults.tl`: the `Kind` enum, `kind_of`, and
-  [`Defaults.argv`].
-- `cmd/cosmic/agent/chat_view.tl`: a function that starts a chat of the
-  kind from the line, as `/claude` does (optional).
-- `cmd/cosmic/agent/herdr.tl`: the herdr layout entry with a menu key,
-  as `claude` has (optional).
-- `cmd/cosmic/agent/layers_test.tl`: the module list, so the layer check
-  holds the new module to the bridge's rules (no herdr module, no
-  `HC_TERMINAL_ID`).
+Name the process's function in `CHATS` in [`cmd/cosmic/agent/init.tl`]
+(`bridge = Bridge.chat`). The build follows a require by its literal
+name alone, so the record cannot name its module. A kind with no entry
+there stops `cosmic agent` at its start. `layers_test.tl` finds the new
+module by its require of [`cmd.cosmic.agent.fronts`], and holds it to the
+bridge's rules (no herdr module, no `HC_TERMINAL_ID`).
 
 ## 4. the checks
 
@@ -98,13 +100,16 @@ These still list the two kinds by hand. Add the new kind to each:
 [`Bridge.take`]: ../../cmd/cosmic/agent/bridge.tl
 [`Bridge.typed`]: ../../cmd/cosmic/agent/bridge.tl
 [`ChatView.view`]: ../../cmd/cosmic/agent/chat_view.tl
+[`cmd.cosmic.agent.fronts`]: ../../cmd/cosmic/agent/fronts.tl
 [`cmd/cosmic/agent/bridge.tl`]: ../../cmd/cosmic/agent/bridge.tl
 [`cmd/cosmic/agent/chat_entries.tl`]: ../../cmd/cosmic/agent/chat_entries.tl
 [`cmd/cosmic/agent/chat_kinds.tl`]: ../../cmd/cosmic/agent/chat_kinds.tl
 [`cmd/cosmic/agent/cosmic_chat.tl`]: ../../cmd/cosmic/agent/cosmic_chat.tl
-[`Defaults.argv`]: ../../cmd/cosmic/agent/defaults.tl
+[`cmd/cosmic/agent/init.tl`]: ../../cmd/cosmic/agent/init.tl
 [`Defaults.line`]: ../../cmd/cosmic/agent/defaults.tl
 [`Entries.call`]: ../../cmd/cosmic/agent/chat_entries.tl
+[`Flags.Command`]: ../../cosmic/flags.tl
+[`Kinds.ALL`]: ../../cmd/cosmic/agent/chat_kinds.tl
 [`Login.line`]: ../../cmd/cosmic/agent/login.tl
 [`Name.rename`]: ../../cmd/cosmic/agent/name.tl
 [`Paste.joined`]: ../../cmd/cosmic/agent/paste.tl

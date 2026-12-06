@@ -100,6 +100,7 @@
 local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Bridge = require("cmd.cosmic.agent.bridge")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
 local Assets = require("cosmic.web.assets")
 local Clock = require("cosmic.clock")
@@ -407,11 +408,18 @@ local function herdr(r: Run, got: Flags.Parsed): integer
   return herdr_install(r, false)
 end
 
-local SUBCOMMANDS <const>: {string: function(Run, Flags.Parsed): integer} = {
+-- What runs a chat of each kind ([`Kinds.ALL`]), by its name: the one line a new kind adds here, as the build follows
+-- a require by its literal name alone (doc/guides/chat-backends.md).
+local CHATS <const>: {string: function(Run, Flags.Parsed): integer} = { cosmic = chat, bridge = Bridge.chat }
+
+local SUBCOMMANDS <const>: mut {string: function(Run, Flags.Parsed): integer} = {
   -- claude: bridge's first name, which herdr may still start again; TODO remove with it in help/agent.tl.
-  herdr = herdr, bridge = Bridge.chat, claude = Bridge.chat, ask = ask, chat = chat, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
+  herdr = herdr, claude = Bridge.chat, ask = ask, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
   worker = worker, login = Login.cli, default = Defaults.cli,
 }
+for _, k in ipairs(Kinds.ALL) do
+  SUBCOMMANDS[k.command] = assert(CHATS[k.name], "agent: kind " .. k.name .. " names no chat in CHATS")
+end
 
 --- A run call's code as `cosmic fix` lays out a Teal file, its strings of several lines written as long strings
 --- ([`build.fix.long_strings`]); nil where the formatter refuses it. The session lays out
@@ -495,7 +503,7 @@ function Cli.run(argv: {string}, io?: Cli.Io): integer
   end
   -- In a herdr terminal the chat configures herdr first, before its sandbox, which cannot reach herdr-app's home.
   local terminal = to.env("HC_TERMINAL_ID")
-  if (sub == "chat" or sub == "bridge" or sub == "claude") and io == nil and terminal ~= nil and terminal ~= "" and to.env("COSMIC_AGENT_HELD") ~= "1" then
+  if (Kinds.BY_COMMAND[sub] ~= nil or sub == "claude") and io == nil and terminal ~= nil and terminal ~= "" and to.env("COSMIC_AGENT_HELD") ~= "1" then
     local _ = herdr_install(r, true)
     -- One dim line for a person who sees this terminal: how to get the kit, or the full view. In the cosmic layout
     -- nobody sees the terminal, so it says nothing there.

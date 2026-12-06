@@ -366,7 +366,8 @@ end
 
 --- The question of an AskUserQuestion call, and its options' labels.
 local function question_of(ask: Ask): string?, {string}
-  return Kinds.question(ask.input)
+  local asked = Kinds.question(ask.input)
+  return asked.text, asked.labels
 end
 
 --- Keeps how the person answered `ask`: `word` (allowed, always allowed, denied, answered, stopped) and the words

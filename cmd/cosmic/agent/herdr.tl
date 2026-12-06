@@ -19,6 +19,7 @@ local Failure = require("cosmic.failure")
 local Front = require("cmd.cosmic.agent.front")
 local Hash = require("cosmic.hash")
 local ChatView = require("cmd.cosmic.agent.chat_view")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
@@ -581,16 +582,33 @@ function Herdr.kit(source: Assets.Source, views: string, program: string): {Herd
   return out, ""
 end
 
+-- `program`, then a kind's `start`.
+local function started(program: string, kind: Kinds.Kind): Json.Value
+  local line: mut {Json.Value} = { program }
+  for _, w in ipairs(kind.start) do
+    line[#line + 1] = w
+  end
+  return Json.array(line)
+end
+
 --- The + menu's cosmic entry of programs.json: a new chat, by `program` (the tool, bare where PATH finds it).
 function Herdr.entry(program: string): {string: Json.Value}
   return { name = "Cosmic", icon = "mods/cosmic/icon.svg", tint = false, tile = "#0d1117", color = "#ffffff",
-    run = Json.array({ program, "agent", "chat", "--new" }) }
+    run = started(program, Kinds.COSMIC) }
 end
 
---- The + menu's entries cosmic adds to programs.json, by key: Cosmic ([`Herdr.entry`]), and herdr's own Claude Code
---- entry (key "claude") started through cosmic, so the mod draws it ([`cmd.cosmic.agent.bridge`]).
+--- The + menu's entries cosmic adds to programs.json, by key: each kind's `entry` starts a chat of that kind, so the
+--- mod draws it. Cosmic's is its own ([`Herdr.entry`]); another kind's runs herdr's entry of that key (claude, herdr's
+--- own Claude Code entry) through cosmic.
 function Herdr.programs(program: string): {string: {string: Json.Value}}
-  return { cosmic = Herdr.entry(program), claude = { run = Json.array({ program, "agent", "bridge" }) } }
+  local out: mut {string: {string: Json.Value}} = {}
+  for _, k in ipairs(Kinds.ALL) do
+    local key = k.entry
+    if key ~= nil then
+      out[key] = if k == Kinds.COSMIC then Herdr.entry(program) else { run = started(program, k) } end
+    end
+  end
+  return out
 end
 
 return Herdr

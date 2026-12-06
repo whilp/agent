@@ -225,6 +225,7 @@
 --- @public
 
 local Flags = require("cosmic.flags")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 
 local model: Flags.Option = { value = "name", about = "the latest of opus, sonnet or haiku, or an OpenRouter model such as openai/gpt-5 (needs OPENROUTER_API_KEY; default sonnet, or the session's own)" }
 local provider: Flags.Option = { value = "name", about = "where the conversation goes: anthropic (the default) or " ..
@@ -248,13 +249,12 @@ local connect: Flags.Option = { value = "host:port", about = "let the tools reac
     "written out may be loopback or private (127.0.0.1:8123); a port of * opens every port" }
 local grant: Flags.Option = { value = "path[:rwxc]",
   about = "let the tools reach this path too, read alone unless letters say more" }
---- Bridge mode: Claude Code run by cosmic; `claude`, its old name, takes the same.
-local bridge: Flags.Command = {
-  about = "bridge mode: Claude Code, run by cosmic and drawn by its herdr mod; words given are the first prompt",
-  usage = "[options] [prompt...]",
-  spec = { ["--resume"] = { value = "id", about = "go on with this Claude Code session" },
-    ["--model"] = { value = "model", about = "the model Claude Code uses (an alias such as sonnet, or a full name)" },
-    ["--effort"] = { value = "level", about = "Claude Code's effort level", choices = { "low", "medium", "high", "xhigh", "max" } } } }
+-- The kinds as `new --kind` and `default` take them: "cosmic|bridge", and who answers in each.
+local kinds = table.concat(Kinds.names(), "|")
+local answers: mut {string} = {}
+for _, k in ipairs(Kinds.ALL) do
+  answers[#answers + 1] = k.name .. " (" .. k.agent .. ")"
+end
 
 local commands: Flags.Option = { about = "let snippets run programs (Host.bash), as the grants below let them; " ..
     "by default none runs" }
@@ -326,6 +326,56 @@ ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound
     "needs --provider openrouter; may be repeated, up to 5" }
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
+local subcommands: mut {string: Flags.Command} = {
+  ask = { about = "run one prompt to the end: the words, where `-` is standard input, or with none, standard input",
+    usage = "[options] [prompt...]", spec = ask_spec },
+  chat = { about = "a conversation, a prompt a line, until /exit; words given are the first prompt",
+    usage = "[options] [prompt...]", spec = waiting_spec() },
+  resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
+  rpc = { about = "one session for another program, as JSON lines", spec = rpc_spec },
+  serve = { about = "one session as a web page on this machine", spec = serve_spec() },
+  sessions = { about = "the newest sessions in this directory" },
+  login = { about = "keep an API key or token (read from standard input, unechoed at a terminal) for every command and the page",
+    usage = "[--remove] [anthropic|openrouter|anthropic-admin|github]",
+    spec = { ["--remove"] = { about = "let the service's key go" } } },
+  show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
+    spec = { ["--session"] = session, ["--full"] = { about = "show every line of each tool result and call input" } } },
+  prompt = { about = "the system prompt the model reads",
+    spec = { ["--commands"] = commands, ["--modules"] = modules } },
+  policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
+    usage = "[options] [clear-home]",
+    spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
+      ["--commands"] = commands } },
+  worker = { about = "the process that runs the snippets; the agent starts it", spec = { ["--modules"] = modules } },
+  herdr = { about = "put cosmic's mod, layout and + menu entry in herdr-app's home (chat in a herdr terminal does at its start); " ..
+      "wait prints the views that changed, for the mod on another machine",
+    usage = "[wait [--since ms] [--timeout s]]",
+    spec = { ["--since"] = { value = "ms",
+      about = "wait: name the views changed at or after this time (the last wait's now); doc: say only same where the file has this mtime" },
+      ["--to"] = { value = "chat", about = "attach: the chat the files go to; on another machine (box/t3), they are sent there" },
+      ["--on"] = { value = "machine", about = "fetch: the machine the image is on" },
+      ["--timeout"] = { value = "s", about = "wait: return after this many seconds with nothing changed (default 50)" } } },
+  new = { about = "a new chat as the defaults say (cosmic agent default), of any kind; words given are the first prompt",
+    usage = "[--kind " .. kinds .. "] [--model m] [--effort e] [prompt...]",
+    spec = { ["--kind"] = { value = "kind", about = "the kind of agent: " .. table.concat(answers, ", "), choices = Kinds.names() },
+      ["--model"] = { value = "model", about = "the model, in place of the default" },
+      ["--effort"] = { value = "level", about = "the effort, in place of the default", choices = { "low", "medium", "high", "xhigh", "max" } } } },
+  default = { about = "what new chats start with (cosmic agent new, cmd-n in herdr): a kind (" .. kinds .. "), a model, an effort, or clear",
+    usage = "[" .. kinds .. "] [model] [low|medium|high|xhigh|max] | clear" },
+}
+
+-- Each kind's own command, where its record holds its help (cosmic's chat is above: it shares ask's options).
+for _, k in ipairs(Kinds.ALL) do
+  local help = k.help
+  if help ~= nil then subcommands[k.command] = help end
+end
+-- TODO: remove once no herdr keeps a `cosmic agent claude --resume` from the first builds (2026-12-06).
+local bridge = Kinds.BRIDGE.help
+if bridge ~= nil then
+  subcommands["claude"] = { about = "bridge's old name, kept for chats herdr starts again", usage = bridge.usage,
+    spec = bridge.spec }
+end
+
 local command: Flags.Command = {
   about = "a coding agent, Claude, held to a sandbox",
   usage = "<command> ...",
@@ -335,46 +385,7 @@ local command: Flags.Command = {
     { line = "sessions", about = "list the kept sessions" },
     { line = "show --session 3", about = "print a kept session as Markdown" },
   },
-  subcommands = {
-    ask = { about = "run one prompt to the end: the words, where `-` is standard input, or with none, standard input",
-      usage = "[options] [prompt...]", spec = ask_spec },
-    chat = { about = "a conversation, a prompt a line, until /exit; words given are the first prompt",
-      usage = "[options] [prompt...]", spec = waiting_spec() },
-    resume = { about = "finish the turn a run left unfinished", spec = session_spec() },
-    rpc = { about = "one session for another program, as JSON lines", spec = rpc_spec },
-    serve = { about = "one session as a web page on this machine", spec = serve_spec() },
-    sessions = { about = "the newest sessions in this directory" },
-    login = { about = "keep an API key or token (read from standard input, unechoed at a terminal) for every command and the page",
-      usage = "[--remove] [anthropic|openrouter|anthropic-admin|github]",
-      spec = { ["--remove"] = { about = "let the service's key go" } } },
-    show = { about = "a kept session as Markdown: the newest in this directory, or --session's",
-      spec = { ["--session"] = session, ["--full"] = { about = "show every line of each tool result and call input" } } },
-    prompt = { about = "the system prompt the model reads",
-      spec = { ["--commands"] = commands, ["--modules"] = modules } },
-    policy = { about = "the sandbox the tools would run under here; clear-home empties their kept home",
-      usage = "[options] [clear-home]",
-      spec = { ["--sandbox"] = sandbox, ["--network"] = network, ["--connect"] = connect, ["--grant"] = grant,
-        ["--commands"] = commands } },
-    worker = { about = "the process that runs the snippets; the agent starts it", spec = { ["--modules"] = modules } },
-    herdr = { about = "put cosmic's mod, layout and + menu entry in herdr-app's home (chat in a herdr terminal does at its start); " ..
-        "wait prints the views that changed, for the mod on another machine",
-      usage = "[wait [--since ms] [--timeout s]]",
-      spec = { ["--since"] = { value = "ms",
-        about = "wait: name the views changed at or after this time (the last wait's now); doc: say only same where the file has this mtime" },
-        ["--to"] = { value = "chat", about = "attach: the chat the files go to; on another machine (box/t3), they are sent there" },
-        ["--on"] = { value = "machine", about = "fetch: the machine the image is on" },
-        ["--timeout"] = { value = "s", about = "wait: return after this many seconds with nothing changed (default 50)" } } },
-    bridge = bridge,
-    new = { about = "a new chat as the defaults say (cosmic agent default): cosmic's chat or bridge mode; words given are the first prompt",
-      usage = "[--kind cosmic|bridge] [--model m] [--effort e] [prompt...]",
-      spec = { ["--kind"] = { value = "kind", about = "cosmic (the agent) or bridge (Claude Code)", choices = { "cosmic", "bridge" } },
-        ["--model"] = { value = "model", about = "the model, in place of the default" },
-        ["--effort"] = { value = "level", about = "the effort, in place of the default", choices = { "low", "medium", "high", "xhigh", "max" } } } },
-    default = { about = "what new chats start with (cosmic agent new, cmd-n in herdr): a kind (cosmic or bridge), a model, an effort, or clear",
-      usage = "[cosmic|bridge] [model] [low|medium|high|xhigh|max] | clear" },
-    -- TODO: remove once no herdr keeps a `cosmic agent claude --resume` from the first builds (2026-12-06).
-    claude = { about = "bridge's old name, kept for chats herdr starts again", usage = bridge.usage, spec = bridge.spec },
-  },
+  subcommands = subcommands,
 }
 
 return command

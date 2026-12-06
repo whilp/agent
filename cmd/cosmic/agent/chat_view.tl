@@ -189,7 +189,7 @@ function ChatView.function_json(f: ChatView.Function): Json.Value
   return out
 end
 
---- The chat's own functions as a frontend takes them: [`ChatView.FUNCTIONS`], /rename and /claude, starting chats
+--- The chat's own functions as a frontend takes them: [`ChatView.FUNCTIONS`], /rename and each kind's `starts` (/claude), starting chats
 --- with `program`. Without `kind` (a frontend's list before any chat says) /new starts what the frontend says and
 --- /rename is left to the frontend. In a chat's view (`kind`), /new starts a chat like it (its kind, `model` and
 --- `effort`), /rename names the chat, the kind's answers follow where an ask waits (`asking`), and a function that
@@ -235,9 +235,14 @@ function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.
       out[#out + 1] = ChatView.function_json(f)
     end
     if f.call == "/new" then
-      out[#out + 1] = starts({ call = "/claude", act = "new",
-        about = "Start a Claude Code chat (bridge mode); the rest of the line is its first prompt", word = "may",
-        argv = argv(Kinds.BRIDGE.start) }, Kinds.BRIDGE)
+      for _, k in ipairs(Kinds.ALL) do
+        local s = k.starts
+        if s ~= nil then
+          local one: mut {string: Json.Value} = { call = s.call, act = s.act, about = s.about, argv = argv(k.start) }
+          if s.word ~= nil then one["word"] = s.word end
+          out[#out + 1] = starts(one, k)
+        end
+      end
       if kind ~= nil then
         out[#out + 1] = { call = "/rename", act = "send", about = "Name this chat: /rename fix login", word = "must" }
       end

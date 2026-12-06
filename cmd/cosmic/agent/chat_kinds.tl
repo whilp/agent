@@ -1,14 +1,20 @@
 --- What sets each kind of agent apart in its herdr views, one record a kind: cosmic's own chat ([`Kinds.COSMIC`]) and
 --- Claude Code in bridge mode ([`Kinds.BRIDGE`]). A kind says who answers, how a call of each of its tools shows, how
 --- it asks the person and what the line offers to answer. The rest of a view is the same for every kind
---- ([`cmd.cosmic.agent.chat_view`]), and the mod knows no kind at all: another agent is one more record here and the
---- process that writes its view.
+--- ([`cmd.cosmic.agent.chat_view`]), and the mod knows no kind at all. A kind also says what starts it: its command,
+--- its help, the line's function and herdr's + menu entry that start one, and which models it takes. Every list of
+--- kinds (`cosmic agent new --kind`, /default, the help, herdr's menu) is read from [`Kinds.ALL`], so another agent is
+--- one more record here, the process that writes its view, and the line in cmd/cosmic/agent/init.tl that names that
+--- process's function (doc/guides/chat-backends.md).
 ---
 ---     local c = Kinds.BRIDGE.call("Bash", { command = "make test", description = "Run the tests" })
 ---     assert(c.summary == "Run the tests" and c.lang == "sh" and c.code == "make test")
 ---     assert(Kinds.COSMIC.call("run", { reply = "Done." }).quiet == true)
+---
+--- @public
 
 local Entries = require("cmd.cosmic.agent.chat_entries")
+local type Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
 
 local record Kinds
@@ -26,8 +32,20 @@ local record Kinds
     name: string
     --- Who answers, as the person calls it.
     agent: string
-    --- What starts a chat of this kind, after the program: `agent chat --new`.
+    --- Its command: `cosmic agent <command>` runs a chat of this kind.
+    command: string
+    --- What starts a new chat of this kind, after the program: `agent chat --new`.
     start: {string}
+    --- The command's help and options; nil where cmd/cosmic/help/agent.tl writes it (cosmic's chat shares its
+    --- options with ask).
+    help?: Flags.Command
+    --- The line's function that starts a chat of this kind, the rest of the line its first prompt (/claude); nil for
+    --- none beyond /new.
+    starts?: Answer
+    --- The key of herdr's + menu entry that starts a chat of this kind (programs.json).
+    entry?: string
+    --- Whether it takes an OpenRouter model (vendor/name): a default such model leaves out --model where it does not.
+    routed_models: boolean
     --- How a call of its tool `name` with `input` shows.
     call: Entries.Describe
     --- What the view shows of an ask waiting (`tool` asked with `input`, its number `n`, whether a rule can be kept,
@@ -39,11 +57,24 @@ local record Kinds
   end
   COSMIC: Kind
   BRIDGE: Kind
+  --- Every kind, cosmic's own first.
+  ALL: {Kind}
   --- The kinds by name.
-  BY_NAME: {string: Kind}
+  BY_NAME: mut {string: Kind}
+  --- The kinds by command.
+  BY_COMMAND: mut {string: Kind}
+  --- Their names, in [`Kinds.ALL`]'s order.
+  names: function(): {string}
+  --- An AskUserQuestion's question ([`Kinds.question`]).
+  record Question
+    --- Its words; nil where the input holds none.
+    text?: string
+    --- Its options' labels.
+    labels: {string}
+  end
   --- The question of an AskUserQuestion `input` (its first; Claude Code is asked one at a time) and its options'
-  --- labels; nil and none where it holds none.
-  question: function(input: {string: Json.Value}): string?, {string}
+  --- labels; no text and no labels where it holds none.
+  question: function(input: {string: Json.Value}): Question
 end
 
 local function field(input: {string: Json.Value}, key: string): string
@@ -97,15 +128,15 @@ local function claude_call(name: string, input: {string: Json.Value}): Entries.C
   return Entries.call(name, input)
 end
 
-function Kinds.question(input: {string: Json.Value}): string?, {string}
+function Kinds.question(input: {string: Json.Value}): Kinds.Question
   local first = Json.object_of((Json.array_of(input["questions"]) or {})[1])
-  if first == nil then return nil, {} end
+  if first == nil then return { labels = {} } end
   local labels: mut {string} = {}
   for _, option in ipairs(Json.array_of(first["options"]) or {}) do
     local label = Json.string_of((Json.object_of(option) or {})["label"])
     if label ~= nil then labels[#labels + 1] = label end
   end
-  return Json.string_of(first["question"]), labels
+  return { text = Json.string_of(first["question"]), labels = labels }
 end
 
 --- Claude Code's ask: a question's choices are its options; a permission's are Allow, Always (where it suggested a
@@ -115,7 +146,8 @@ local function claude_ask(tool: string, input: {string: Json.Value}, n: integer,
   local summary = c.summary
   local number = tostring(n)
   local choices: mut {Json.Value} = {}
-  local question, labels = Kinds.question(input)
+  local asked = Kinds.question(input)
+  local question, labels = asked.text, asked.labels
   if tool == "AskUserQuestion" and question ~= nil then
     summary = question
     for i, label in ipairs(labels) do
@@ -133,12 +165,23 @@ local function claude_ask(tool: string, input: {string: Json.Value}, n: integer,
   return view
 end
 
+local EFFORTS <const> = { "low", "medium", "high", "xhigh", "max" }
+
 Kinds.COSMIC = {
-  name = "cosmic", agent = "cosmic", start = { "agent", "chat", "--new" },
-  call = cosmic_call, answers = {},
+  name = "cosmic", agent = "cosmic", command = "chat", start = { "agent", "chat", "--new" }, entry = "cosmic",
+  routed_models = true, call = cosmic_call, answers = {},
 }
 Kinds.BRIDGE = {
-  name = "bridge", agent = "Claude Code", start = { "agent", "bridge" },
+  name = "bridge", agent = "Claude Code", command = "bridge", start = { "agent", "bridge" }, entry = "claude",
+  routed_models = false,
+  help = {
+    about = "bridge mode: Claude Code, run by cosmic and drawn by its herdr mod; words given are the first prompt",
+    usage = "[options] [prompt...]",
+    spec = { ["--resume"] = { value = "id", about = "go on with this Claude Code session" },
+      ["--model"] = { value = "model", about = "the model Claude Code uses (an alias such as sonnet, or a full name)" },
+      ["--effort"] = { value = "level", about = "Claude Code's effort level", choices = EFFORTS } } },
+  starts = { call = "/claude", act = "new", word = "may",
+    about = "Start a Claude Code chat (bridge mode); the rest of the line is its first prompt" },
   call = claude_call, ask = claude_ask,
   answers = {
     { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },
@@ -147,6 +190,20 @@ Kinds.BRIDGE = {
     { call = "/answer", act = "send", about = "Answer a question: the ask's number, then an option", word = "must" },
   },
 }
-Kinds.BY_NAME = { cosmic = Kinds.COSMIC, bridge = Kinds.BRIDGE }
+Kinds.ALL = { Kinds.COSMIC, Kinds.BRIDGE }
+Kinds.BY_NAME = {}
+Kinds.BY_COMMAND = {}
+for _, k in ipairs(Kinds.ALL) do
+  Kinds.BY_NAME[k.name] = k
+  Kinds.BY_COMMAND[k.command] = k
+end
+
+function Kinds.names(): {string}
+  local out: mut {string} = {}
+  for i, k in ipairs(Kinds.ALL) do
+    out[i] = k.name
+  end
+  return out
+end
 
 return Kinds
