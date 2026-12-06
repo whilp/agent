@@ -105,12 +105,12 @@ const GROUPS = [{ status: "done", name: "Ready for review" }, { status: "idle", 
 // input box that hang left of the text.
 const NARROW = 560;
 
-// The lists' order (Will): grouped by status as GROUPS lists them, and in a group by when last active, oldest first
-// (a working row is active now, so it goes last).
+// The lists' order (Will): grouped by status as GROUPS lists them, and in a group by when last active, newest first
+// (a working row is active now, so it goes first).
 const lastActive = (r) => r.done ?? (r.status === "working" ? Date.now() : r.since ?? 0);
 const ordered = (rows) => [...GROUPS.map((g) => g.status), undefined].flatMap((status) => rows
   .filter((r) => status === undefined ? !GROUPS.some((g) => g.status === r.status) : r.status === status)
-  .sort((x, y) => lastActive(x) - lastActive(y)));
+  .sort((x, y) => lastActive(y) - lastActive(x)));
 // How long ago ms-since-1970 `at` was (Will: every time shown is relative): "now", "4m ago", "2h ago", "3d ago".
 const ago = (at) => {
   const s = Math.max(0, (Date.now() - at) / 1000);
