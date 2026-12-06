@@ -86,6 +86,9 @@ const asked_words = (summary) => {
   const m = /^(.*?)\s((?:~|\.{0,2})\/\S.*)$/.exec(summary);
   return m ? [[m[1], false], [m[2], true]].filter(([w]) => w) : [[summary, false]];
 };
+const SKY_FLOOR = 0.05;
+// A chat that has nothing to show yet: no entries, no turn running, nothing failed or waiting.
+const fresh = (v) => (v.entries ?? []).length === 0 && v.state === "idle" && !v.error && !v.ask && !v.note;
 // The first MOST_ROWS of `rows`, the rest counted in `more`.
 const capped = (rows) => {
   const shown = rows.slice(0, MOST_ROWS);
@@ -620,7 +623,11 @@ export default class Cosmic extends View {
     const fn = word ? this.functions(view).find((f) => f.call === word[1]) : null;
     const rest = word ? word[2].trim() : "";
     if (fn?.act === "new") {
-      this.start(rest, cx, fn.argv);
+      // A new chat keeps the model and effort of the cosmic chat on screen.
+      const v = this.views[this.target()];
+      const keep = !fn.argv && v && (v.agent ?? "cosmic") === "cosmic" && v.model
+        ? [...this.argv, "--model", v.model, ...(v.effort ? ["--effort", v.effort] : [])] : fn.argv;
+      this.start(rest, cx, keep);
     } else if (fn?.act === "help") {
       // A chat whose role is to help, its first prompt the question (or a tour where there is none).
       this.start(rest || fn.first, cx, fn.argv);
@@ -920,7 +927,8 @@ export default class Cosmic extends View {
       this.pick = Math.max(0, rows.findIndex((r) => r.current));
     }
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));
-    const share = this.sky ?? view?.context?.share ?? 0;
+    // A few stars from the start, so an empty chat has its sky too.
+    const share = this.sky ?? Math.max(SKY_FLOOR, view?.context?.share ?? 0);
     const tree = div().id("root").relative().size_full().bg(t.canvas).font_family(SANS).text_color(t.foreground)
       .on_size_change((size, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
@@ -957,7 +965,8 @@ export default class Cosmic extends View {
           this.setLine("");
         } else if (e.key === "escape" && list) {
           if (this.typed) this.setLine("");
-          else this.mode = this.mode === "tabs" ? "chat" : "tabs";
+          // Through show, so the list opens on the tab in use.
+          else this.show(this.mode === "tabs" ? "chat" : "tabs", cx);
         } else if ((e.key === "right" || e.key === "left") && list && list[this.at]?.fold && !this.typed
           && !!this.open[list[this.at].fold] === (e.key === "left")) {
           this.toggle(list[this.at], cx);
@@ -994,8 +1003,8 @@ export default class Cosmic extends View {
           .loop("opacity", { ...TWINKLE[group], to: 1 }).child(layer(path, color))))
       .when(!!this.meteor, (el) => el.child(this.shooting(t)))
       .child(v_flex().absolute().top(0).left(0).size_full()
-        .child(div().relative().flex_1().min_h(0)
-          .child(this.mode !== "chat" ? this.list(t, cx) : view ? this.log(t, view, terminal, cx) : this.empty(t))
+        .child(v_flex().relative().flex_1().min_h(0)
+          .child(this.mode !== "chat" ? this.list(t, cx) : view && !fresh(view) ? this.log(t, view, terminal, cx) : this.empty(t, view))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar.
           .child(this.edge(t, "top"))
           .child(this.edge(t, "bottom"))
@@ -1332,6 +1341,10 @@ export default class Cosmic extends View {
       // How the chat stands, in words: an ask waits for you; an error says the turn failed.
       .when(!!v && (v.state !== "idle" || !!v.ask), (el) => el.child(div().text_color(v.ask ? t.blocked : state)
         .child(v.ask ? "waiting for you" : v.state === "error" ? "failed" : v.state)))
+      // Hovering the ring says what it does, and how much of the context the chat uses: in place, not in a tooltip.
+      .when(!!this.overSend, (el) => el.child(div().ml_auto().text_color(t.dim).children(slashed([
+        div().child(this.plusing(v) ? "attach files" : "send"),
+        ...(v?.context?.label ? [div().child(v.context.label)] : [])]))))
       .when(!!this.note, (el) => el.child(div().text_color(t.blocked).truncate().child(this.note)));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
     return v_flex().items_center().px(this.side()).pb(14)
@@ -1488,14 +1501,13 @@ export default class Cosmic extends View {
       fill = PathBuilder.stroke(STROKE).move_to(c, STROKE)
         .arc_to(r, r, 0, share > 0.5, true, c + r * Math.sin(angle), c - r * Math.cos(angle)).build();
     }
-    const used = v?.context?.label ?? "";
     // The return glyph, drawn: fonts without ↵ fall back to a color emoji.
     // With nothing to send ("swap"), the ring offers the file picker: a plus in place of the return glyph.
     const glyph = plus ? PathBuilder.stroke(1.5).move_to(c - 5, c).line_to(c + 5, c).move_to(c, c - 5).line_to(c, c + 5).build()
       : PathBuilder.stroke(1.5).move_to(c + 4, c - 4).line_to(c + 4, c + 1).line_to(c - 4, c + 1)
         .move_to(c - 1, c - 2).line_to(c - 4, c + 1).line_to(c - 1, c + 4).build();
     return div().id("send").relative().size(RING).flex_none().cursor_pointer()
-      .tooltip(plus ? `attach files${used ? ` (${used})` : ""}` : used || "send")
+      // What it does and how full the context is show in the line under the box while it is hovered ([`foot`]).
       .on_hover((over, cx) => { this.overSend = over; cx.notify(); })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => plus ? this.pickFiles(cx) : this.submit(cx))
@@ -1566,9 +1578,11 @@ export default class Cosmic extends View {
       .when(!!row.about, (el) => el.child(div().truncate().text_size(14).text_color(t.muted).child(row.about)));
   }
 
-  empty(t) {
+  // No chat here, or a new one that has nothing yet: what the line below does, in the middle of the sky.
+  empty(t, view) {
+    const who = view?.agent ?? "cosmic";
     return v_flex().flex_1().items_center().justify_center().gap(6)
-      .child(div().text_size(16).text_color(t.muted).child("No cosmic chat yet."))
-      .child(this.small(t, "Type a prompt to start one, or /new."));
+      .child(div().text_size(16).text_color(t.muted).child(view ? `A new chat with ${who}.` : "No cosmic chat yet."))
+      .child(this.small(t, view ? "Type a prompt to start, or / for functions." : "Type a prompt to start one, or /new."));
   }
 }
