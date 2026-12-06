@@ -268,13 +268,33 @@ const star4 = (c, r, k) => PathBuilder.fill().add_polygon([[c, c - r], [c + k, c
 const star = (size, color) => div().relative().flex_none().size(size)
   .child(layer(PathBuilder.fill().add_polygon([[size / 2, 0], [size * 0.63, size * 0.37], [size, size / 2], [size * 0.63, size * 0.63],
     [size / 2, size], [size * 0.37, size * 0.63], [0, size / 2], [size * 0.37, size * 0.37]], true).build(), color));
-// The c-star: the star inside a ring open on the right, as the send ring looks part filled (a c), `size` px square.
-const cstar = (size, color) => {
-  const c = size / 2, r = c - 0.75, k = r * Math.SQRT1_2;
-  const arc = PathBuilder.stroke(1.5).move_to(c + k, c - k).arc_to(r, r, 0, true, false, c + k, c + k).build();
-  return div().relative().flex_none().size(size).child(layer(arc, color))
-    .child(layer(star4(c, r * 0.5, r * 0.13), color));
+// The c-star, cosmic's mark (Will): IBM Plex Mono Regular's "c" (its outline, traced from IBMPlexMono-Regular.ttf in
+// font units, y down, ink box C_W by C_H) with the send ring's star in its bowl. One shape, used wherever the mark
+// shows; cstar.svg beside this file is the same shape for anything outside the mod.
+const C_W = 432;
+const C_H = 540;
+const C_GLYPH = [["M",234,540],["Q",178,540,134.5,520.5],["Q",91,501,61.0,466.0],["Q",31,431,15.5,381.0],["Q",0,331,0,270],["Q",0,209,16.0,159.0],["Q",32,109,62.0,73.5],["Q",92,38,135.0,19.0],["Q",178,0,233,0],["Q",308,0,355.0,33.0],["Q",402,66,424,119],["L",360,153],["Q",346,113,313.5,91.0],["Q",281,69,233,69],["Q",198,69,170.5,80.5],["Q",143,92,124.0,113.0],["Q",105,134,95.5,163.0],["Q",86,192,86,226],["L",86,314],["Q",86,348,95.5,377.0],["Q",105,406,124.0,427.0],["Q",143,448,171.0,459.5],["Q",199,471,235,471],["Q",287,471,321.0,447.0],["Q",355,423,375,381],["L",432,420],["Q",409,472,360.5,506.0],["Q",312,540,234,540],["Z"]];
+// The star's centre and size in the same units: the c's own centre, as large as its bowl holds.
+const C_STAR = [234, 270, 115, 32];
+// The mark's paths in a box `size` px tall (and size wide: the ink is centred across it).
+const cstarPaths = (size) => {
+  const s = size / C_H, dx = (size - C_W * s) / 2;
+  const x = (u) => dx + u * s, y = (u) => u * s;
+  let b = PathBuilder.fill();
+  for (const [op, ...a] of C_GLYPH) {
+    if (op === "M") b = b.move_to(x(a[0]), y(a[1]));
+    else if (op === "L") b = b.line_to(x(a[0]), y(a[1]));
+    else if (op === "Q") b = b.curve_to(x(a[2]), y(a[3]), x(a[0]), y(a[1]));
+    else b = b.close();
+  }
+  const [cx, cy, r, k] = C_STAR;
+  const X = x(cx), Y = y(cy), R = r * s, K = k * s;
+  const star = PathBuilder.fill().add_polygon([[X, Y - R], [X + K, Y - K], [X + R, Y], [X + K, Y + K], [X, Y + R], [X - K, Y + K],
+    [X - R, Y], [X - K, Y - K]], true).build();
+  return [b.build(), star];
 };
+const cstar = (size, color) => div().relative().flex_none().size(size)
+  .children(cstarPaths(size).map((path) => layer(path, color)));
 // The set the ring draws (Will picks among them).
 const GLYPHS = "star";
 // Dots drawn on each side of the last-read rule: enough for the widest column.
@@ -2311,7 +2331,7 @@ export default class Cosmic extends View {
       .when(side === "left", (el) => el.justify_end())
       .children(Array.from({ length: RULE_DOTS }, () => div().flex_none().size(2).rounded_full().bg(t.input)));
     return h_flex().items_center().py(4)
-      .child(dots("left")).child(div().px(10).child(cstar(20, t.dim))).child(dots("right"));
+      .child(dots("left")).child(div().px(10).child(cstar(18, t.dim))).child(dots("right"));
   }
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
