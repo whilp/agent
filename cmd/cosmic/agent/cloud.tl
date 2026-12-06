@@ -17,10 +17,13 @@ local ChatLoop = require("cmd.cosmic.agent.chat_loop")
 local Attach = require("cmd.cosmic.agent.attach")
 local CloudState = require("cmd.cosmic.agent.cloud_state")
 local CloudWire = require("cmd.cosmic.agent.cloud_wire")
+local CloudFake = require("cmd.cosmic.agent.cloud_fake")
 local Defaults = require("cmd.cosmic.agent.defaults")
 local Flags = require("cosmic.flags")
 local Fronts = require("cmd.cosmic.agent.fronts")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
+local Net = require("cosmic.net")
+local Server = require("cosmic.http.server")
 local Login = require("cmd.cosmic.agent.login")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
@@ -60,9 +63,38 @@ local function make(client: CloudClient.Client, call: CloudState.Call): string?
   return why
 end
 
+--- `cosmic agent cloud --fake PORT`: serves the fake service ([`CloudFake`]) on 127.0.0.1:PORT (0 picks one) until
+--- the process ends, saying the AGENTCLOUD_URL to start chats against: a live check of the cloud kind in herdr with
+--- no real service. Its agent echoes prompts, and `run <command>` asks to run Bash.
+function Cloud.serve_fake(r: Base.Run, port_text: string): integer
+  local port = math.tointeger(tonumber(port_text))
+  if port == nil or port < 0 or port > 65535 then
+    r.complain("cloud: --fake takes a port (0 picks one), not " .. port_text)
+    return REFUSED
+  end
+  local fake = CloudFake.new()
+  local ok, why = Server.serve({
+    listeners = { Net.tcp("127.0.0.1", port) },
+    handle = function(req: Server.Request): Server.Reply return CloudFake.handle(fake, req) end,
+    on_ready = function(addresses: {Net.Address}, _: Net.Server)
+      local first = addresses[1]
+      if first ~= nil then
+        r.io.out("AGENTCLOUD_URL=http://127.0.0.1:" .. tostring(first.port) .. "  (any token; Ctrl-C ends it)")
+      end
+    end,
+  })
+  if not ok then
+    r.complain("cloud: serving the fake: " .. tostring(why))
+    return FAILED
+  end
+  return Base.OK
+end
+
 --- `cosmic agent cloud [--resume id | --key key] [--model m] [prompt...]`.
 function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
   local env = Base.env_of(r)
+  local fake_port = got.values["--fake"]
+  if fake_port ~= nil then return Cloud.serve_fake(r, fake_port) end
   local base = env("AGENTCLOUD_URL")
   if base == nil or base == "" then
     r.complain("cloud: AGENTCLOUD_URL names no service")
