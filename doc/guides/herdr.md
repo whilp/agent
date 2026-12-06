@@ -83,19 +83,31 @@ focused space (a new space when there is none). From a shell in a herdr terminal
 The line takes prompts, cosmic's functions and herdr's commands:
 
 - A prompt goes to the chat. A prompt sent while the model works steers it.
-  Typing anywhere in the window types into the line.
+  Typing anywhere in the window types into the line. The empty line says
+  what Enter does there: message cosmic (or Claude Code), filter a list,
+  or answer what waits.
+- Sending a prompt shows the log's end. While you read further up, new
+  words do not move the log: a quiet "↓ new" at its foot takes you down.
 - `/` lists the functions: `/new` (a new chat), `/claude` (a new Claude
   Code chat, in bridge mode), `/go` (switch chats), `/tabs` and
   `/spaces` (lists, below), `/run` (another agent from herdr's + menu,
-  in a new tab), `/rename` and `/close` (this tab), `/stop` (stop the
-  turn), `/exit` (end the chat), `/theme` and `/zoom` (the look) and
+  in a new tab), `/rename` and `/close` (this tab; close asks OK? in the
+  line first, as its terminals end), `/stop` (stop the turn, listed
+  only while one runs), `/exit` (end the chat), `/theme` and `/zoom` (the look) and
   `/settings` (herdr's Settings window), and `/help`: a new chat that
   has read this guide and answers your questions (`/help how do I resume
-  a chat?`), or shows you around when you ask nothing. Type on and it finds herdr's
-  own commands too (`/layout.switch`). Up and Down pick, Tab fills the
-  line, Enter runs, Esc clears.
-- `/go ` lists the open chats, `/theme ` herdr's themes and `/run ` the
-  agents herdr knows (installed ones first), each filtered as you type.
+  a chat?`), or shows you around when you ask nothing. `/new` keeps the
+  model and effort of the chat on screen. Type on and it finds herdr's
+  own commands too (`/layout.switch`), under a "herdr" rule, by a part
+  of their name or by a word of what they do (4 letters or more). Past 8
+  rows, a line says how many more. Up and Down pick, Tab fills the
+  line, Enter runs.
+- Esc steps back one thing at a time: the rows, then what is typed, then
+  the turn (it stops it, and the log says "Stopped.").
+- `/go ` lists the open chats, `/theme ` herdr's themes (starting on the
+  one in use; one of the other lightness says when it would show) and
+  `/run ` the agents herdr knows (installed ones first), each filtered as
+  you type.
 - `/tabs` lists the tabs of the shown space, and `/spaces` the spaces,
   in place of the chat; the line stays. Each row has its title, how long
   it has been in its state, and a lighter line on what it works on (a
@@ -162,20 +174,32 @@ the prompt instead.
 - Your prompts have a rule on their left. A turn's time shows when you
   hover over the turn.
 - Runs that follow one another fold into one line, "Ran 3 actions". Click
-  it to list the runs, and click a run to see its code and output. Each
-  line says how long it took; hover over it for its start time.
-- Code is highlighted by herdr's editor. Teal is shown as Lua.
+  it to list the runs, and click a run to see its code and output. A run's
+  line says what it does, in the Host calls it makes (`find ., read
+  money.tl`), and why it failed where it did; each line says how long it
+  took, and hover over it for its start time. The ▸ marks hang in the
+  margin, so every line starts at the column's one left edge.
+- Code is highlighted by herdr's editor. Teal is shown as Lua. Code past
+  30 lines shows its first 30, with "Show all N lines" under it. The
+  wheel over code scrolls the log; click the code to select in it.
+- A run's output wraps, under a quiet "output" with Copy.
+- A turn that failed says why in one sentence (an API's answer: what its
+  status means and its message), with the whole answer under "Details".
 - Copy shows on hover: beside a turn's time (your prompt's Markdown),
   as "Copy reply" on the turn's last line (the replies' Markdown), at the
-  corner of a code block (its code), and on an open run line (its code).
+  corner of a code block (its code), on an open run line (its code), and
+  on a run's output.
   The clipboard gets plain text.
 - The ring around the send mark fills as the chat uses its context, up
-  to `CONTEXT_TARGET`. Stars come in from the edges as it fills, and a
+  to `CONTEXT_TARGET`. Hover over it, and the line under the box says
+  what it does and how much context the chat uses. Stars come in from the edges as it fills, and a
   shooting star passes at each tenth of the target. A chat's stars are
   its own.
-- Below the line: the model and effort, then cosmic / folder / chat.
-  A notification (a chat done, an agent that needs you) takes the model's
-  line for six seconds, with a dot in its color; click it to go there.
+- Below the line: the model and effort, how the chat stands (working,
+  failed, waiting for you), then cosmic / folder / chat. A notification
+  (a chat done, an agent that needs you) takes the model's line for six
+  seconds, with a dot in its color; click it to go there. News of the
+  chat on screen shows no notification: it is on screen already.
 - In a narrow window (under 560 px, such as a split or a phone-sized
   window) the column fills the width, and the lists leave out their
   facts column.
@@ -194,7 +218,8 @@ go to it as messages, and its replies, runs and streamed words come back
 to the view. A prompt sent during a turn waits for the turn to end.
 
 Each permission Claude Code asks for shows as an OK? box in the line:
-the tool, what it does and its code, with Allow, Always (keeps the rule
+the tool, what it does (paths in mono) and its code (left out where it
+only repeats the path), with Allow, Always (keeps the rule
 Claude Code suggests) and Deny where the send mark was. Enter on an
 empty line takes the first. Typing `/allow`, `/always` or `/deny [why]`
 with the ask's number does the same, and `/answer 2 1` answers ask 2
