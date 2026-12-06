@@ -114,7 +114,7 @@ end
 
 Herdr.TITLE_MOST = 60
 
-Herdr.KIT_VERSION = 68
+Herdr.KIT_VERSION = 69
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 

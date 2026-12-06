@@ -2074,9 +2074,10 @@ export default class Cosmic extends View {
           this.load(a.address).then(() => this.later?.(0));
         }
       }
-      return [...under, ...this.goRows().map((r, i) => ({ call: `/agent ${i + 1}`, about: r.name, status: r.status,
+      // The agents first, so the first row, the one picked, is the one active last; "/agent new" after them (t4z).
+      return [...this.goRows().map((r, i) => ({ call: `/agent ${i + 1}`, about: r.name, status: r.status,
         go: r.open.agent ?? null, open: r.open, row: r }))
-        .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/agent ${words}`)];
+        .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/agent ${words}`), ...under];
     }
     // A function that picks from a list (a theme, a space) lists it as the rest of the line is typed.
     const fn = named?.fn;
