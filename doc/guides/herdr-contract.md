@@ -137,7 +137,7 @@ person had typed it.
       "properties": {
         "call": {
           "type": "string",
-          "minLength": 2
+          "pattern": "^/[a-z]+$"
         },
         "act": {
           "enum": [
@@ -356,7 +356,9 @@ person had typed it.
                 "type": "string"
               },
               "call": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^/(allow|always|deny|answer) [0-9]+( [0-9]+)?$",
+                "description": "Typed into the chat as the answer: /allow N, /always N, /deny N, /answer N OPTION."
               }
             }
           }
@@ -481,7 +483,8 @@ person had typed it.
     },
     "asset": {
       "type": "string",
-      "description": "Where herdr's image() finds an image cosmic copied: a path under herdr-app's home. The mod opens an image only where it has one, and never makes one of a path."
+      "description": "Where herdr's image() finds an image cosmic copied: a path under herdr-app's home. The mod opens an image only where it has one, and never makes one of a path.",
+      "pattern": "^cosmic-files/"
     },
     "run": {
       "description": "One tool call: its first line, its code, what it gave, when it began and how long it took.",
