@@ -80,6 +80,8 @@ export default class Cosmic extends View {
     this.editors = new Map(); // key -> { text, state }: the code views, made outside render and freed when gone
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
     this.seqs = {}; // terminal -> the perf.seq of the view last read
+    this.lives = {}; // terminal -> the words streaming in (its .live.json), null when none
+    this.liveTexts = {}; // terminal -> the live text last parsed
     this.open = {}; // terminal:entry id -> a run group or run shown open
     this.hovered = null; // the turn under the pointer, whose time shows
     this.overCode = null; // the code view under the pointer, whose Copy shows
@@ -151,7 +153,9 @@ export default class Cosmic extends View {
   keepEditors(terminal, view) {
     const used = new Set();
     const keep = (key, lang, text) => { this.editor(key, lang, text); used.add(key); };
-    for (const e of view?.entries ?? []) {
+    const live = this.live(terminal, view);
+    const entries = live ? [...(view?.entries ?? []), { id: "live", parts: live.parts }] : view?.entries ?? [];
+    for (const e of entries) {
       (e.parts ?? []).forEach((p, j) => { if (p.kind === "code") keep(`${terminal}:${e.id}:${j}`, p.lang, p.text); });
       if (e.kind !== "runs" || !this.open[`${terminal}:${e.id}`]) continue;
       (e.runs ?? []).forEach((r) => {
@@ -222,8 +226,10 @@ export default class Cosmic extends View {
       if (!all) {
         const named = new Set(paths.map((path) => path.split("/").pop()));
         const changed = Object.keys(this.views).filter((t) => named.has(`${fileOf(t)}.json`));
-        if (changed.length > 0) {
-          await this.reload(changed);
+        const streamed = Object.keys(this.views).filter((t) => named.has(`${fileOf(t)}.live.json`));
+        for (const t of streamed) await this.loadLive(t);
+        if (changed.length > 0) await this.reload(changed);
+        if (changed.length + streamed.length > 0) {
           cx.notify();
           if (this.shooting_due) {
             this.shooting_due = false;
@@ -235,7 +241,35 @@ export default class Cosmic extends View {
   }
 
   async reload(terminals) {
-    for (const t of terminals) await this.load(t);
+    for (const t of terminals) {
+      await this.load(t);
+      await this.loadLive(t);
+    }
+  }
+
+  // The words a chat streams go to a small file beside its view ({seq, at_ms, parts, holding}), so a stream never
+  // rewrites the view; an empty file is no stream.
+  async loadLive(terminal) {
+    const text = await readTextFile(`${this.dir}/${fileOf(terminal)}.live.json`).catch(() => null);
+    if (text === this.liveTexts[terminal]) return;
+    this.liveTexts[terminal] = text;
+    try {
+      const live = text ? JSON.parse(text) : null;
+      const seq = live?.seq ?? 0;
+      if (live?.at_ms && seq > (this.seqs[terminal] ?? 0)) count(this.perf.lag, now() - live.at_ms);
+      if (seq > (this.seqs[terminal] ?? 0)) this.seqs[terminal] = seq;
+      this.lives[terminal] = live;
+      this.keepEditors(terminal, this.views[terminal]);
+    } catch (_e) {
+      // A bad file keeps the last good words.
+    }
+  }
+
+  // The words streaming in now for `terminal`'s view `v`, or null: only words newer than the view count.
+  live(terminal, v) {
+    const live = this.lives[terminal];
+    if (!live || v?.state !== "working" || (live.seq ?? 0) <= (v.perf?.seq ?? 0)) return null;
+    return live;
   }
 
   async load(terminal) {
@@ -259,7 +293,7 @@ export default class Cosmic extends View {
       // Lag only for a view newer than the last one read: a reread of an old file is not lag.
       const seq = view?.perf?.seq ?? 0;
       if (view?.perf?.at_ms && seq > (this.seqs[terminal] ?? 0)) count(this.perf.lag, now() - view.perf.at_ms);
-      this.seqs[terminal] = seq;
+      if (seq > (this.seqs[terminal] ?? 0)) this.seqs[terminal] = seq;
     } catch (_e) {
       // The chat replaces the file whole, so a read is never torn; a bad file keeps the last good view.
     }
@@ -579,10 +613,13 @@ export default class Cosmic extends View {
       rows.push([turn, this.entry(t, e, terminal)]);
     }
     if (v.state !== "working") close();
-    if (v.state === "working" && v.live) rows.push([turn, this.prose(`${terminal}:live`, v.live)]);
+    // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
+    const live = this.live(terminal, v);
+    if (live?.parts?.length) rows.push([turn, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
+    if (live?.holding) rows.push([turn, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
     if (v.state === "error" && v.error) rows.push([turn, div().text_size(14).text_color(t.blocked).child(v.error)]);
     if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
-    this.follow_tail(terminal, v);
+    this.follow_tail(terminal, v, live);
     // Hovering any row of a turn shows its time and Copy lines; leaving the log hides them.
     const children = rows.map(([n, row], i) => this.measure().id(`row${i}`).child(row)
       .on_hover((over, cx) => {
@@ -603,9 +640,9 @@ export default class Cosmic extends View {
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
   // its end. The last child is an empty mark, so revealing it shows the end of a row taller than the log.
-  follow_tail(terminal, v) {
+  follow_tail(terminal, v, live) {
     const was = this.shown;
-    const seen = { terminal, updated: v.updated, live: (v.live ?? "").length };
+    const seen = { terminal, updated: v.updated, live: live?.seq ?? 0 };
     this.shown = seen;
     if (was.terminal === seen.terminal && was.updated === seen.updated && was.live === seen.live) return;
     const o = this.scroll.offset();
