@@ -238,7 +238,7 @@ Herdr.FUNCTIONS = {
   { call = "/zoom", act = "zoom", about = "make everything bigger or smaller: /zoom in, out or reset" },
   { call = "/settings", act = "settings", about = "open herdr's Settings window" },
 }
-Herdr.KIT_VERSION = 4
+Herdr.KIT_VERSION = 5
 Herdr.HELP_ROLE = "herdr-help"
 Herdr.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
 Herdr.HELP_BRIEF = [[
