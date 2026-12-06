@@ -475,6 +475,32 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
     end
     return files
   end
+  -- The images the person's words name by path, a path's spaces and all ("CleanShot 2026-12-06 at 12.11.png"): from
+  -- each word that starts with "/", the shortest run to a word's end that is an image the chat can read. Each path
+  -- is noted in `named`, so a run that reads it shows no second chip.
+  local prompted: mut {string: boolean} = {}
+  local function prompt_files(text: string): {Json.Value}
+    local files: mut {Json.Value} = {}
+    if pictures == nil then return files end
+    for start in ("\n" .. text):gmatch("[%s`'\"(<]()/") do
+      local line = text:sub(start - 1):match("^[^\n]*") or ""
+      for stop in line:gmatch("%.%w+()") do
+        local after = line:sub(stop, stop)
+        local path = line:sub(1, stop - 1)
+        if (after == "" or after:match("[%s`'\").,;:>]") ~= nil) and prompted[path] == nil then
+          local f = pictures.path(path)
+          if f ~= nil then
+            prompted[path] = true
+            if #files < Entries.MOST_PICTURES then files[#files + 1] = Attach.file_json(f) end
+            break
+          end
+        end
+      end
+    end
+    return files
+  end
+  -- The file each Read call reads, by its id: an image the prompt named shows there, not again under the run.
+  local read_of: mut {string: string} = {}
   local out: mut {Json.Value} = {}
   local saids: mut {string: Json.Value} = {}
   local calls: mut {string: mut {string: Json.Value}} = {}
@@ -548,12 +574,15 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
       text = relayed(text)
       local files, words, points = Attach.shown(text)
       local mine = said_by_person(words)
-      if #files == 0 and #points == 0 then
+      local none: {Json.Value} = {}
+      local named = if #files == 0 and mine ~= nil then prompt_files(mine) else none end
+      if #files == 0 and #points == 0 and #named == 0 then
         if mine ~= nil then you(id, mine) end
         return false
       end
       local entry: mut {string: Json.Value} = { kind = "you", id = id, parts = parts_of(mine or "") }
       if #files > 0 then entry["files"] = Attach.json(files) end
+      if #named > 0 then entry["files"] = Json.array(named) end
       if #points > 0 then entry["points"] = Attach.points_json(points) end
       if mine == nil then entry["parts"] = Json.array({}) end
       if at > 0 then entry["at"] = at end
@@ -633,6 +662,8 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           local use = Json.string_of(block["id"])
           if use ~= nil then
             calls[use] = call
+            local read = if name == "Read" then Json.string_of(input["file_path"]) else nil end
+            if read ~= nil then read_of[use] = read end
             local reads = described.ended
             if reads ~= nil then endings[use] = reads end
           end
@@ -686,7 +717,9 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
             local files: mut {Json.Value} = {}
             for _, part in ipairs(Json.array_of(block["content"]) or {}) do
               local inner = Json.object_of(part) or {}
-              if inner["type"] == "image" and #files < Entries.MOST_PICTURES then
+              local read = if use ~= nil then read_of[use] else nil end
+              local named = read ~= nil and prompted[read] == true
+              if inner["type"] == "image" and #files < Entries.MOST_PICTURES and not named then
                 local file = block_file(inner)
                 if file ~= nil then files[#files + 1] = file end
               end

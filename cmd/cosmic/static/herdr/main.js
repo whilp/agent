@@ -15,7 +15,7 @@
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, TextareaState, Textarea, InputState, Input, TextView, Editor } from "gpui-base";
+import { v_flex, h_flex, Popup, ScrollHandle, TextareaState, Textarea, InputState, Input, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles, openOverlay, closeOverlay,
   terminalRows, setShared } from "herdr";
@@ -61,9 +61,6 @@ const LINE_ROWS = 10;
 // A list's sky, as a share of a chat's context (a chat's grows with it), and how long a new screen's sky fades in.
 const LIST_SKY = 0.35;
 const SKY_IN = 700;
-// The room left empty under the log's end: the bottom shade, and a line more, so the newest words come in clear of
-// the shade, just above the box (30% of the window was too much: Will).
-const END_ROOM = SHADE + 24;
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
 // frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
 const LOG_TAIL = 60;
@@ -2572,8 +2569,7 @@ export default class Cosmic extends View {
         }
       });
     });
-    // Room under the end (Will): following, the newest words, sent or received, sit well above the box, not at its edge.
-    children.push(div().flex_none().h(END_ROOM));
+    // Under the end, the log's gap and its shade alone: more room left a hole above the box (t4z).
     children.push(div().h(0));
     if (this.end) {
       // Again a moment later, twice: a markdown row, or the line's box under an ask, can take its height frames later.
@@ -3223,21 +3219,28 @@ export default class Cosmic extends View {
       .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => cx.stop_propagation());
     // Words selected in the chat may be for copying: a button asks first, and the keys stay where they were.
+    // In a Popup's layer, above the window: drawn in the log's, the text painted over it and took its clicks (t4z).
+    // A press opens the box: the selection it clears on the way may drop the ask before a click would come.
     if (mark.ask) {
-      return stop(div().id("noteask").absolute().left(Math.round(left)).top(Math.round(top)).h(24).px(8).flex().items_center()
-        .rounded(RADIUS).border(1).border_color(t.accent).bg(t.surface).shadow_xl().text_size(12).cursor_pointer()
+      const button = stop(div().id("noteask").h(24).px(8).flex().items_center().text_size(12).line_height("16px")
+        .rounded(RADIUS).border(1).border_color(t.accent).bg(t.surface).shadow_xl().cursor_pointer()
         .hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => { cx.stop_propagation(); this.mark({ ...mark, ask: false }, "", cx); })
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.mark({ ...mark, ask: false }, "", cx); })
         .child("Comment");
+      return Popup.new("noteask-at", div().size(1)).absolute().left(Math.round(left)).top(Math.round(top))
+        .anchor("top_left").content(button);
     }
-    return stop(v_flex().id("notebox").absolute().left(Math.round(left)).top(Math.round(top)).w(w).gap(4).p(8)
+    // Over words, in a Popup's layer as the ask is: the text would paint over it.
+    const over = (box) => text ? Popup.new("notebox-at", div().size(1)).absolute().left(Math.round(left)).top(Math.round(top))
+      .anchor("top_left").content(box) : box.absolute().left(Math.round(left)).top(Math.round(top));
+    return over(stop(v_flex().id("notebox").w(w).gap(4).p(8)
       .rounded(RADIUS).border(1).border_color(t.accent).bg(t.surface).shadow_xl())
       .child(div().relative().text_size(14)
         .when(!this.noteBox.value(), (el) => el.child(div().absolute().top(0).left(0).size_full().text_color(t.muted)
           .child("What about here?")))
         .child(Textarea.new(this.noteBox)))
       .child(h_flex().gap(8).text_size(12).text_color(t.dim)
-        .child(div().child(kept ? "Enter keeps · ⌘Enter sends · empty deletes" : "Enter adds to the line · ⌘Enter sends now")));
+        .child(div().child(kept ? "Enter keeps · ⌘Enter sends · empty deletes" : "Enter adds to the line · ⌘Enter sends now"))));
   }
 
   // The comment in the box, kept: changed where it was kept, else added to the next prompt's (a chip in the line);

@@ -715,6 +715,29 @@ local function test_images_a_reply_names_or_a_result_holds_are_chips()
   assert(assert(Json.object_of(plain[1]))["files"] == nil)
 end
 
+local function test_an_image_a_prompt_names_is_a_chip_of_the_prompt_not_of_the_run_that_reads_it()
+  local png = "\137PNG\r\n\26\n\0\0\0\13IHDR\0\0\0\32\0\0\0\16" .. string.rep("x", 84)
+  local shot = "/d/screens/CleanShot 2026-12-06 at 12.13.46.png"
+  local pictures = Attach.pictures("/d/agent/herdr-files", function(path: string, most: integer): string?, string
+    if path == shot then return png:sub(1, most), "" end
+    return nil, "gone"
+  end, function(_p: string, _d: string): boolean return true end)
+  local data = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAQ"
+  local e = entries_of({
+    { role = "user", content = "the box here " .. shot .. " is off" },
+    { role = "assistant", content = { { type = "tool_use", id = "u1", name = "Read", input = { file_path = shot } } } },
+    { role = "user", content = { { type = "tool_result", tool_use_id = "u1",
+      content = { { type = "image", source = { type = "base64", media_type = "image/png", data = data } } } } } },
+  }, nil, nil, nil, true, pictures)
+  local you = assert(Json.object_of(e[1]))
+  local files = assert(Json.array_of(you["files"]))
+  assert(you["kind"] == "you" and #files == 1, tostring(#files))
+  assert(assert(Json.object_of(files[1]))["name"] == "CleanShot 2026-12-06 at 12.13.46.png")
+  local after = assert(Json.object_of(e[2]))
+  local run = if after["kind"] == "runs" then assert(Json.object_of(assert(Json.array_of(after["runs"]))[1])) else after end
+  assert(run["files"] == nil, "no second chip")
+end
+
 local function test_a_long_chat_writes_its_older_turns_to_pages_once()
   local files: mut {string: string} = {}
   local writes: mut {string} = {}
