@@ -11,9 +11,23 @@ const STARS = 700;
 const LEVELS = 5; // star brightness steps, one path each
 const STEP = 0.02; // the share is drawn in steps of this
 const FADE = 60; // px over which a star fades out toward the column
-const GROUPS = 6; // twinkle groups: each pulses on its own period, so the stars never pulse together
-// Each group's twinkle: its opacity swings between `from` and 1 every `period` ms (there and back).
-export const TWINKLE = Array.from({ length: GROUPS }, (_, g) => ({ from: 0.45 + 0.08 * (g % 3), period: 2300 + 900 * g }));
+const GROUPS = 9; // twinkle groups: each pulses on its own period, so the stars never pulse together
+// Each group's twinkle: its opacity swings between `from` and 1 every `period` ms (there and back). The periods are
+// slow (5 to 16 s) and not multiples of each other, so the groups drift in and out of step; some swing deep, some
+// barely.
+export const TWINKLE = Array.from({ length: GROUPS }, (_, g) => ({
+  from: [0.35, 0.7, 0.5, 0.8, 0.42, 0.62, 0.3, 0.75, 0.55][g], period: Math.round(5200 + 1370 * g + 400 * Math.sin(g * 2.3)),
+}));
+const CLUSTERS = 9; // knots of stars in each sky
+const CLUSTERED = 0.45; // the share of stars that lie in a knot
+// Waves of light that pass across the sky: a soft band (BANDS nested strips, each `width` px) sweeps along `axis`
+// and back every `period` ms, lighting the stars under it; its strength swells between `from` and `to` every
+// `swell` ms, so no two passes look alike.
+export const WAVES = [
+  { axis: "x", period: 34000, swell: 47000, from: 0.05, to: 0.6 },
+  { axis: "y", period: 52000, swell: 29000, from: 0, to: 0.5 },
+];
+export const BANDS = [260, 150, 70];
 
 // mulberry32: a small seeded random source.
 function seeded(seed) {
@@ -27,15 +41,29 @@ function seeded(seed) {
 }
 
 // Each star of the sky of `seed`: the edge it starts from, where along it, how deep in (0 at the edge; most are near
-// it), its size and its own brightness.
+// it), its size, its own brightness and its twinkle group. About a third lie in knots: close round a centre, mostly
+// twinkling together.
 let field = { seed: null, stars: [] };
 function stars(seed) {
   if (field.seed === seed) return field.stars;
   const r = seeded(seed);
-  const made = Array.from({ length: STARS }, () => ({
-    side: Math.floor(r() * 4), along: r(), depth: Math.pow(r(), 1.8), size: r() < 0.88 ? 0.5 + r() * 0.5 : 1 + r() * 0.9,
-    light: 0.35 + 0.65 * r(),
+  const gauss = () => (r() + r() + r() - 1.5) / 1.5;
+  const knots = Array.from({ length: CLUSTERS }, () => ({
+    side: Math.floor(r() * 4), along: 0.05 + 0.9 * r(), depth: Math.pow(r(), 1.6) * 0.9,
+    spread: 0.025 + 0.04 * r(), group: Math.floor(r() * GROUPS),
   }));
+  const made = Array.from({ length: STARS }, () => {
+    const size = r() < 0.88 ? 0.5 + r() * 0.5 : 1 + r() * 0.9, light = 0.35 + 0.65 * r();
+    if (r() < CLUSTERED) {
+      const k = knots[Math.floor(r() * CLUSTERS)];
+      return {
+        side: k.side, along: Math.max(0, Math.min(1, k.along + gauss() * k.spread)),
+        depth: Math.max(0, k.depth + Math.abs(gauss()) * k.spread * 1.6 * (r() < 0.5 ? -1 : 1)), size, light: Math.min(1, light + 0.2),
+        group: r() < 0.75 ? k.group : Math.floor(r() * GROUPS),
+      };
+    }
+    return { side: Math.floor(r() * 4), along: r(), depth: Math.pow(r(), 1.8), size, light, group: Math.floor(r() * GROUPS) };
+  });
   field = { seed, stars: made };
   return made;
 }
@@ -65,13 +93,15 @@ const alpha = (color, a) => color.slice(0, 7) + Math.round(Math.max(0, Math.min(
 let kept = { key: null, layers: [] };
 
 // The sky's layers for a window of `w` by `h` px at `share`, in theme `t`: [path, color, group] triples; `group`
-// indexes TWINKLE.
+// indexes TWINKLE. `layers.glow` holds the same stars again as [path, color] pairs by brightness, without the
+// twinkle, for the waves to light.
 export function sky(w, h, share, t, column, seed = 7) {
   const f = Math.round(Math.max(0, Math.min(1.2, share)) / STEP) * STEP;
   const [left, right] = column ?? [w / 2, w / 2];
   const key = `${seed}:${Math.round(w)}x${Math.round(h)}:${f}:${t.foreground}:${Math.round(left)}-${Math.round(right)}`;
   if (kept.key === key) return kept.layers;
   const layers = [];
+  layers.glow = [];
   if (w > 0 && h > 0) {
     // How far in the sky reaches, as a share of half the window: a rim at first, all of it at the target.
     const reach = 0.06 + 0.94 * Math.min(1, f);
@@ -79,7 +109,9 @@ export function sky(w, h, share, t, column, seed = 7) {
     const used = new Array(LEVELS * GROUPS).fill(false);
     // Denser too: a quarter of the stars at first, all of them at the target.
     const shown = Math.round(STARS * (0.25 + 0.75 * Math.min(1, f)));
-    for (const [i, s] of stars(seed).slice(0, shown).entries()) {
+    const glow = Array.from({ length: LEVELS }, () => PathBuilder.fill());
+    const lit = new Array(LEVELS).fill(false);
+    for (const s of stars(seed).slice(0, shown)) {
       if (s.depth > reach) continue;
       // Brighter the farther the sky has passed it, and by its own light.
       const a = Math.min(1, (reach - s.depth) / 0.3 + 0.15) * s.light * (0.2 + 0.8 * Math.min(1, f));
@@ -88,13 +120,16 @@ export function sky(w, h, share, t, column, seed = 7) {
       const faded = a * Math.min(1, off / FADE);
       if (faded < 1 / LEVELS / 2) continue;
       const level = Math.min(LEVELS - 1, Math.floor(faded * LEVELS));
-      const slot = (i % GROUPS) * LEVELS + level;
+      const slot = s.group * LEVELS + level;
       ellipse(levels[slot], x, y, s.size, s.size);
       used[slot] = true;
+      ellipse(glow[level], x, y, s.size, s.size);
+      lit[level] = true;
     }
     levels.forEach((b, i) => {
       if (used[i]) layers.push([b.build(), alpha(t.foreground, ((i % LEVELS) + 1) / LEVELS), Math.floor(i / LEVELS)]);
     });
+    layers.glow = glow.flatMap((b, i) => lit[i] ? [[b.build(), alpha(t.foreground, 0.4 + 0.6 * (i + 1) / LEVELS)]] : []);
   }
   kept = { key, layers };
   return layers;
@@ -152,7 +187,14 @@ export function spelled() {
 // The stars of the full sky the word comes out of: `n` of them over the whole window, each [x, y, size], from `seed`.
 export function scattered(n, w, h, seed = 7) {
   const r = seeded(seed * 7 + 3);
-  return Array.from({ length: n }, () => [r() * w, r() * h, r() < 0.85 ? 1 + r() : 2 + r()]);
+  const knots = Array.from({ length: CLUSTERS }, () => [r() * w, r() * h, 12 + r() * 40]);
+  const size = () => r() < 0.85 ? 1 + r() : 2 + r();
+  return Array.from({ length: n }, () => {
+    if (r() >= CLUSTERED) return [r() * w, r() * h, size()];
+    const [kx, ky, spread] = knots[Math.floor(r() * CLUSTERS)];
+    const a = r() * Math.PI * 2, d = spread * Math.sqrt(-2 * Math.log(1 - r() * 0.95));
+    return [Math.max(0, Math.min(w, kx + Math.cos(a) * d)), Math.max(0, Math.min(h, ky + Math.sin(a) * d)), size()];
+  });
 }
 
 // Where star `i` of the word goes when the chat begins: out in the sky beside the column, left or right.

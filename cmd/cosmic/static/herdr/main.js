@@ -27,7 +27,7 @@ const spaces = () => (frame ? (frame.spaces ??= hostSpaces()) : hostSpaces());
 const focused = () => (frame ? (frame.focused === undefined ? (frame.focused = hostFocused()) : frame.focused) : hostFocused());
 import { Reader, PIN, NOTE_W, DOC_WAIT, READER_EVERY_MS, utf8Bytes } from "./reader.js";
 import { MONO, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected } from "./ui.js";
-import { sky, seedOf, TWINKLE, meteor, streak, TAIL, spelled, drift, scattered } from "./sky.js";
+import { sky, seedOf, TWINKLE, WAVES, BANDS, meteor, streak, TAIL, spelled, drift, scattered } from "./sky.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -2393,10 +2393,7 @@ export default class Cosmic extends View {
       })
       .child(div().id(`sky${skyId}`).absolute().top(0).left(0).size_full().opacity(skyIn ? 1 : 0)
         .transition("opacity", { duration: SKY_IN, easing: "ease-out" })
-        .children(sky(this.size.w, this.size.h, share, t, this.column(), seedOf(skyId))
-          // The twinkle runs natively on a box around each group's path (a path itself takes no motion).
-          .map(([path, color, group]) => div().absolute().top(0).left(0).size_full()
-            .loop("opacity", { ...TWINKLE[group], to: 1 }).child(layer(path, color)))))
+        .children(this.stars(sky(this.size.w, this.size.h, share, t, this.column(), seedOf(skyId)))))
       .when(!!this.meteor, (el) => el.child(this.shooting(t)))
       .children(this.word(t, view, terminal))
       // The shell's box, the line's grown to the column's top, under the window that holds the terminal.
@@ -2430,6 +2427,30 @@ export default class Cosmic extends View {
   }
 
   // The shooting star: a streak whose head leads, sliding from its start to its end and fading as it goes.
+  // The sky's stars: each twinkle group's paths in a box that pulses natively (a path itself takes no motion), then
+  // the waves. A wave is a strip that slides across the window and back (a native loop on `left` or `top`) and clips
+  // the stars' glow; the glow inside slides the other way on the same clock, so the stars stay put and only the
+  // light moves. Nested strips of different widths make the band's edges soft.
+  stars(layers) {
+    const { w, h } = this.size;
+    const full = () => div().absolute().top(0).left(0).size_full();
+    const twinkles = layers.map(([path, color, group]) => full().loop("opacity", { ...TWINKLE[group], to: 1 })
+      .child(layer(path, color)));
+    const waves = layers.glow.length === 0 ? [] : WAVES.map((wave) => {
+      const x = wave.axis === "x", span = x ? w : h;
+      const strips = BANDS.map((band) => {
+        const move = { from: -band, to: span, period: wave.period, easing: "linear" };
+        const back = { from: band, to: -span, period: wave.period, easing: "linear" };
+        const strip = div().absolute().top(0).left(0).overflow_hidden().opacity(1 / BANDS.length);
+        const inner = div().absolute().top(0).left(0).w(w).h(h).children(layers.glow.map(([p, c]) => layer(p, c)));
+        return x ? strip.w(band).h(h).loop("left", move).child(inner.loop("left", back))
+          : strip.w(w).h(band).loop("top", move).child(inner.loop("top", back));
+      });
+      return full().loop("opacity", { from: wave.from, to: wave.to, period: wave.swell }).children(strips);
+    });
+    return [...twinkles, ...waves];
+  }
+
   shooting(t) {
     const m = this.meteor;
     const at = m.moved ? [m.x1, m.y1] : [m.x0, m.y0];
