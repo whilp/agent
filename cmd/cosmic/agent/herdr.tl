@@ -166,7 +166,7 @@ local record Herdr
   EVERY_NS: integer
 end
 
-Herdr.KIT_VERSION = 32
+Herdr.KIT_VERSION = 33
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -191,6 +191,8 @@ Herdr.KEYS = {
   ["cmd-shift-i"] = "cosmic.intro", ["ctrl-shift-i"] = "cosmic.intro",
   ["f2"] = "cosmic.rename", ["shift-f2"] = "cosmic.rename",
   ["ctrl-shift-w"] = "cosmic.close", ["cmd-w"] = "cosmic.close",
+  -- The chat's shell and back: it wins with the shell's terminal holding the keyboard too.
+  ["ctrl-`"] = "cosmic.shell",
 }
 Herdr.EVERY_NS = 150 * 1000 * 1000
 

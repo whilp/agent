@@ -245,6 +245,22 @@ the prompt instead.
   window) the column fills the width, and the lists leave out their
   facts column.
 
+## the chat's shell
+
+`/shell` (or ctrl-`) switches the column to the chat's shell: a real
+terminal, in the chat's folder, that fills the line's box. Type straight
+into it; the keys go to the shell, so Esc and Ctrl-C are its own. Click
+into it to give it the keyboard (selecting text, mouse programs). The
+stars come in as the shell prints, as they do as a chat's context
+fills. ctrl-`, `/shell` or the chat's crumb goes back to the chat.
+
+Each chat has one shell. `cosmic agent herdr shell CHAT` finds it by
+its label (`cosmic.shell=<terminal>`) or starts it: this machine's own
+shell, with no parent, so herdr types no note of it into the chat, and
+kept, so herdr-core gives it back after a reboot. Exit the shell to end
+it; the next `/shell` starts a new one. Chats on other machines get a
+shell there.
+
 ## Bridge mode: Claude Code in the mod
 
 `cosmic agent bridge` runs Claude Code in a herdr terminal, and the mod
