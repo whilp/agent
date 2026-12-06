@@ -1,2 +1,3 @@
 { "place": "none", "title": "Cosmic", "focusable": true,
-  "palette": [{ "title": "Cosmic layout", "command": "layout.switch", "args": { "name": "cosmic" }, "words": "cosmic agent chat" }] }
+  "palette": [{ "title": "Cosmic layout", "command": "layout.switch", "args": { "name": "cosmic" }, "words": "cosmic agent chat" },
+    { "title": "Cosmic intro again", "command": "cosmic.intro", "words": "cosmic splash welcome replay" }] }

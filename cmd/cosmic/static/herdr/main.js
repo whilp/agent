@@ -55,6 +55,11 @@ const CODE_LINES = 30;
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
 const MOST_ROWS = 8;
+// The key context of the line's box: the line's keys (props.line_keys) are bound in it, over the input's own.
+const LINE_BOX = "CosmicLine";
+const LINE_CONTEXT = `${LINE_BOX} > Input`;
+// The most places back and forward keep.
+const MOST_PLACES = 50;
 // Before any chat, where no view says what the line offers and the layout names nothing (a layout copied by hand):
 // starting one is all it can do. The layout carries cosmic's list (Herdr.functions).
 const START = [{ call: "/new", act: "new", about: "Start a chat; the rest of the line is its first prompt", word: "may" }];
@@ -189,7 +194,25 @@ export default class Cosmic extends View {
     // so it acts only while the root itself holds them: InputState sends no focus or blur events (herdr-app 0.1.20),
     // so ask the root's handle.
     this.handle = cx.focus_handle();
+    // The keys that edit the line, as readline has them: cosmic's table (props.line_keys), which the terminal chat
+    // reads too. Bound in the line's own context, so they win over the input's defaults (ctrl-a selects all on
+    // Linux) and touch no other input of herdr's. cmd-[ and cmd-] there go back and forward, as they do elsewhere
+    // in the layout (keys.json), and not indent.
+    const keys = p.line_keys && typeof p.line_keys === "object" ? p.line_keys : {};
+    this.lineEdits = [...new Set(Object.values(keys))];
+    this.cut = ""; // what the line's last kill cut, for yank
+    this.places = []; // what the mod showed, in order ("chat:<terminal>", "agents", "spaces"), for back and forward
+    this.placeAt = -1;
+    this.going = null; // the place back or forward goes to, until it shows: {place, at}
+    this.replays = 0; // how many times the intro was asked for again (cmd-shift-i)
     if (checking()) return;
+    try {
+      cx.bind_keys([...Object.entries(keys).map(([keystroke, edit]) => ({ keystroke, action: `cosmic-line.${edit}`, context: LINE_CONTEXT })),
+        { keystroke: "cmd-[", action: "cosmic-line.back", context: LINE_CONTEXT },
+        { keystroke: "cmd-]", action: "cosmic-line.forward", context: LINE_CONTEXT }]);
+    } catch (e) {
+      console.log(`cosmic: the line's keys: ${e}`);
+    }
     cx.spawn(async (cx) => this.follow(cx));
     // Draws again `ms` from now (a notification's end).
     this.later = (ms) => cx.spawn(async (cx) => { await cx.sleep(ms); cx.notify(); });
@@ -197,6 +220,13 @@ export default class Cosmic extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        // cmd-n: a new chat as cosmic's defaults say (the layout's argv, `cosmic agent new`).
+        if (c === "start") { this.start("", cx, this.argv, this.emptyTab()); continue; }
+        // cmd-t and cmd-l: the space's agents, the spaces; again, back to the chat.
+        if (c === "agents" || c === "spaces") { this.show(this.mode === c ? "chat" : c, cx); continue; }
+        if (c === "back" || c === "forward") { this.travel(c === "back" ? -1 : 1, cx); continue; }
+        // cmd-shift-i: the empty chat's intro once more, to look at it.
+        if (c === "intro") { this.replays += 1; this.replaying = true; cx.notify(); continue; }
         // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
         const at = { palette: "/", help: "/help ", picker: "/go ", new: "/new ", rename: "/rename ", close: "/close" }[c];
         if (at !== undefined) this.setLine(at);
@@ -697,7 +727,7 @@ export default class Cosmic extends View {
     // A new chat keeps the model and effort of the cosmic chat on screen.
     const v = this.views[this.target()];
     const model = v && (v.agent ?? "cosmic") === "cosmic" && v.model
-      ? ["--model", v.model, ...(v.effort ? ["--effort", v.effort] : [])] : [];
+      ? ["--kind", "cosmic", "--model", v.model, ...(v.effort ? ["--effort", v.effort] : [])] : [];
     if (fn?.act === "new" && !fn.argv && this.emptyTab()) {
       // The chat on screen is empty: it takes the prompt, so empty chats do not pile up.
       if (rest) cx.spawn(async (cx) => this.send(rest, cx));
@@ -706,7 +736,8 @@ export default class Cosmic extends View {
       this.start(rest, cx, !fn.argv && model.length > 0 ? [...this.argv, ...model] : fn.argv, this.emptyTab());
     } else if (fn?.act === "help") {
       // A chat whose role is to help, its first prompt the question (or a tour where there is none).
-      this.start(rest || fn.first, cx, fn.argv ? [...fn.argv, ...model] : fn.argv, this.emptyTab());
+      // Its argv is a chat's own (`agent chat`), which takes no --kind.
+      this.start(rest || fn.first, cx, fn.argv ? [...fn.argv, ...model.slice(2)] : fn.argv, this.emptyTab());
     } else if (fn?.act === "go") {
       const rows = this.goRows();
       const n = Number(rest);
@@ -724,6 +755,114 @@ export default class Cosmic extends View {
       // done
     } else {
       cx.spawn(async (cx) => this.send(text, cx));
+    }
+    cx.notify();
+  }
+
+  // Up or down ("up", "down") through the rows "/" lists, else through the list shown.
+  step(key, rows, list) {
+    if (rows.length > 0) {
+      this.pick = (this.pick + (key === "down" ? 1 : rows.length - 1)) % rows.length;
+    } else if (list && list.length > 0) {
+      const step = key === "down" ? 1 : list.length - 1;
+      let at = this.at;
+      // Headings are passed over, but the one that folds the settled tabs.
+      for (let i = 0; i < list.length; i++) {
+        at = (at + step) % list.length;
+        if (!list[at].heading || list[at].fold) break;
+      }
+      this.at = at;
+    }
+  }
+
+  // An edit of the line by a key of cosmic's table (props.line_keys), made as the terminal chat makes it
+  // (cosmic agent chat): words end at spaces, and the last kill waits for yank. The line keeps no
+  // history: previous-history and next-history move through the rows or the list, as Up and Down do.
+  edit(name, cx) {
+    if (name === "previous-history" || name === "next-history") {
+      const rows = this.rows(this.views[this.target()] ?? null);
+      this.step(name === "previous-history" ? "up" : "down", rows, this.mode !== "chat" && rows.length === 0 ? this.listRows() : null);
+      cx.notify();
+      return;
+    }
+    const text = this.line.value();
+    const space = (c) => /\s/.test(c);
+    // Offsets are UTF-16, as JS strings and the input count: a character outside the BMP is two.
+    const back = (i) => (i >= 2 && /[\uDC00-\uDFFF]/.test(text[i - 1]) ? i - 2 : Math.max(0, i - 1));
+    const fwd = (i) => (i >= text.length ? i : /[\uD800-\uDBFF]/.test(text[i]) ? i + 2 : i + 1);
+    const wordBack = (i) => { while (i > 0 && space(text[i - 1])) i--; while (i > 0 && !space(text[i - 1])) i--; return i; };
+    const wordFwd = (i) => { while (i < text.length && space(text[i])) i++; while (i < text.length && !space(text[i])) i++; return i; };
+    let at = Math.min(this.line.selected_range().end, text.length);
+    let value = text;
+    const start = text.lastIndexOf("\n", at - 1) + 1;
+    const nl = text.indexOf("\n", at);
+    const end = nl < 0 ? text.length : nl;
+    const cut = (from, to, keep) => {
+      if (keep && to > from) this.cut = text.slice(from, to);
+      value = text.slice(0, from) + text.slice(to);
+      at = from;
+    };
+    if (name === "forward-char") at = fwd(at);
+    else if (name === "backward-char") at = back(at);
+    else if (name === "beginning-of-line") at = start;
+    else if (name === "end-of-line") at = end;
+    else if (name === "forward-word") at = wordFwd(at);
+    else if (name === "backward-word") at = wordBack(at);
+    else if (name === "delete-char") cut(at, fwd(at), false);
+    else if (name === "backward-delete-char") cut(back(at), at, false);
+    else if (name === "kill-line") cut(at, end === at && end < text.length ? end + 1 : end, true);
+    else if (name === "unix-line-discard") cut(start, at, true);
+    else if (name === "unix-word-rubout" || name === "backward-kill-word") cut(wordBack(at), at, true);
+    else if (name === "kill-word") cut(at, wordFwd(at), true);
+    else if (name === "yank") { value = text.slice(0, at) + this.cut + text.slice(at); at += this.cut.length; }
+    else if (name === "transpose-chars") {
+      // At the end it swaps the last two, as readline does; else the one before the cursor and the one at it.
+      const here = at >= text.length ? back(at) : at;
+      const from = back(here), to = fwd(here);
+      if (here > 0 && from < here && to > here) {
+        value = text.slice(0, from) + text.slice(here, to) + text.slice(from, here) + text.slice(to);
+        at = to;
+      }
+    }
+    if (value !== text) { this.line.set_value(value); this.typed = value; }
+    this.line.set_selected_range({ start: at, end: at });
+    cx.notify();
+  }
+
+  // Where the mod is: a chat ("chat:<terminal>") or a list ("agents", "spaces"). Each new place is kept in order,
+  // as a browser keeps pages, for back and forward (cmd-[ and cmd-]).
+  place(terminal) {
+    return this.mode === "chat" ? (terminal ? `chat:${terminal}` : null) : this.mode;
+  }
+
+  remember(terminal) {
+    const p = this.place(terminal);
+    if (!p) return;
+    // Back or forward to a chat shows it once herdr has focused it: the places on the way are not kept.
+    if (this.going) {
+      if (this.going.place !== p && Date.now() - this.going.at < 1500) return;
+      this.going = null;
+    }
+    if (this.places[this.placeAt] === p) return;
+    this.places = [...this.places.slice(0, this.placeAt + 1), p].slice(-MOST_PLACES);
+    this.placeAt = this.places.length - 1;
+  }
+
+  // Back (-1) or forward (1) one place, passing over chats closed since.
+  travel(step, cx) {
+    const open = (p) => !p.startsWith("chat:") || this.chats().some((a) => `chat:${a.address}` === p);
+    let i = this.placeAt + step;
+    while (i >= 0 && i < this.places.length && !open(this.places[i])) i += step;
+    if (i < 0 || i >= this.places.length) return;
+    this.placeAt = i;
+    const p = this.places[i];
+    this.going = { place: p, at: Date.now() };
+    if (p.startsWith("chat:")) {
+      const terminal = p.slice("chat:".length);
+      if (this.mode !== "chat") this.show("chat", cx);
+      if (terminal !== this.target()) this.leave(() => run("agent.focus", { terminal }), cx);
+    } else {
+      this.show(p, cx);
     }
     cx.notify();
   }
@@ -1045,6 +1184,7 @@ export default class Cosmic extends View {
     const started = now();
     const t = theme();
     const terminal = this.target();
+    this.remember(terminal);
     if (terminal && this.views[terminal] === undefined) {
       this.views[terminal] = null;
       cx.spawn(async (cx) => { await this.load(terminal); cx.notify(); });
@@ -1109,21 +1249,14 @@ export default class Cosmic extends View {
           && !!this.open[list[this.at].fold] === (e.key === "left")) {
           this.toggle(list[this.at], cx);
         } else if ((e.key === "down" || e.key === "up") && list && list.length > 0) {
-          const step = e.key === "down" ? 1 : list.length - 1;
-          let at = this.at;
-          // Headings are passed over, but the one that folds the settled tabs.
-          for (let i = 0; i < list.length; i++) {
-            at = (at + step) % list.length;
-            if (!list[at].heading || list[at].fold) break;
-          }
-          this.at = at;
+          this.step(e.key, rows, list);
         } else if (e.key === "escape" && this.typed && this.mode === "chat") {
           // Esc steps back one thing at a time: the rows, then what is typed, then the turn.
           this.setLine("");
         } else if (e.key === "escape" && (view?.state === "working" || view?.state === "blocked")) {
           this.interrupt(cx);
         } else if ((e.key === "down" || e.key === "up") && rows.length > 0) {
-          this.pick = (this.pick + (e.key === "down" ? 1 : rows.length - 1)) % rows.length;
+          this.step(e.key, rows, list);
         } else if (e.key === "tab" && rows[this.pick]) {
           const row = rows[this.pick];
           if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
@@ -1522,7 +1655,11 @@ export default class Cosmic extends View {
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
           .child(h_flex().pl(16).pr(6).py(6).gap(8).items_center()
             // A click on the line is the line's: the root's own click handler would take the keys back.
-            .child(div().relative().flex_1().text_size(16).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .child(this.lineEdits.reduce((el, name) => el.on_action(`cosmic-line.${name}`, (_e, cx) => this.edit(name, cx)),
+              div().relative().flex_1().text_size(16).key_context(LINE_BOX)
+                .on_action("cosmic-line.back", (_e, cx) => this.travel(-1, cx))
+                .on_action("cosmic-line.forward", (_e, cx) => this.travel(1, cx)))
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               // Under the line, so a click on it is the line's.
               .when(!this.typed, (el) => el.child(div().absolute().top(0).left(0).size_full().flex().items_center()
                 .text_color(t.muted).truncate().child(this.hint(v))))
@@ -1783,12 +1920,17 @@ export default class Cosmic extends View {
   // when it is already there before the change, so it starts a moment after the chat opens: the box snaps hidden
   // when a new chat opens, and fades in when the word's stars drift apart.
   fading(terminal) {
-    return !!this.spell && this.spell.key === (terminal ?? "none") && Date.now() - this.spell.at > 100;
+    return !!this.spell && this.spell.key === this.spellKey(terminal) && Date.now() - this.spell.at > 100;
   }
 
   // Whether the word "cosmic" stands where the line's box is, so the box waits hidden.
   boxHidden(terminal) {
-    return !!this.spell && this.spell.key === (terminal ?? "none") && !this.spell.leaving;
+    return !!this.spell && this.spell.key === this.spellKey(terminal) && !this.spell.leaving;
+  }
+
+  // What the intro is played for: a chat, once; again each time cmd-shift-i asks (replays).
+  spellKey(terminal) {
+    return `${terminal ?? "none"}#${this.replays}`;
   }
 
   // An empty chat opens in five steps (Will): black; a full sky fades in, quickly; "cosmic", in Plex Mono stars,
@@ -1796,8 +1938,9 @@ export default class Cosmic extends View {
   // apart to the sides, and the box fades in where it stood. Each step is a new target for native transitions, so
   // the mod draws only at the steps. The first key goes straight to the last step, and lands in the line.
   word(t, view, terminal) {
-    const empty = this.mode === "chat" && (!view || fresh(view));
-    const key = terminal ?? "none";
+    // Asked for again (cmd-shift-i), it plays over any chat, as though it were empty.
+    const empty = this.mode === "chat" && (!view || fresh(view) || !!this.replaying);
+    const key = this.spellKey(terminal);
     const now = Date.now();
     // Once per empty chat.
     if (this.spell?.key !== key) {
@@ -1808,6 +1951,7 @@ export default class Cosmic extends View {
       this.spell.leaving = now;
       this.later?.(WORD_DRIFT + 100);
     }
+    if (this.spell?.leaving && now - this.spell.leaving > WORD_DRIFT) this.replaying = false;
     if (!this.spell || this.size.w <= 0 || (this.spell.leaving && now - this.spell.leaving > WORD_DRIFT)) return [];
     const since = now - this.spell.at;
     const stage = this.spell.leaving ? "apart" : since < 25 ? "black" : since < WORD_REVEAL ? "sky"

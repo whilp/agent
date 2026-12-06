@@ -103,7 +103,7 @@ person had typed it.
         },
         "argv": {
           "$ref": "#/$defs/argv",
-          "description": "What starts a new chat: cosmic, by name where PATH finds it."
+          "description": "What starts a new chat: cosmic, by name where PATH finds it (`cosmic agent new`, which starts the kind, model and effort `cosmic agent default` sets)."
         },
         "functions": {
           "type": "array",
@@ -111,6 +111,17 @@ person had typed it.
             "$ref": "#/$defs/function"
           },
           "description": "The line's functions before any chat's view says, and those an older chat's view lacks."
+        },
+        "line_keys": {
+          "type": "object",
+          "description": "The keys that edit the line, as readline has them (cmd.cosmic.agent.line_keys): a chord (ctrl-f, alt-backspace) and its edit's readline name. The terminal chat reads the same table.",
+          "additionalProperties": {
+            "enum": [
+              "forward-char", "backward-char", "beginning-of-line", "end-of-line", "forward-word", "backward-word",
+              "delete-char", "backward-delete-char", "kill-line", "unix-line-discard", "unix-word-rubout", "kill-word",
+              "backward-kill-word", "yank", "transpose-chars", "previous-history", "next-history"
+            ]
+          }
         },
         "sky": {
           "type": "number",
@@ -1098,9 +1109,13 @@ The layout's props:
   "argv": [
     "cosmic",
     "agent",
-    "chat",
-    "--new"
+    "new"
   ],
+  "line_keys": {
+    "ctrl-f": "forward-char",
+    "ctrl-k": "kill-line",
+    "ctrl-y": "yank"
+  },
   "functions": [
     {
       "call": "/new",

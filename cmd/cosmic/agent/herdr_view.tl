@@ -13,6 +13,7 @@
 local Attach = require("cmd.cosmic.agent.attach")
 local Entries = require("cmd.cosmic.agent.herdr_entries")
 local Json = require("cosmic.json")
+local LineKeys = require("cmd.cosmic.agent.line_keys")
 
 local record HerdrView
   --- What [`HerdrView.view`] draws: one chat session as the mod shows it.
@@ -317,7 +318,8 @@ end
 
 --- The kit's layout `text` (its layout.json) with the cosmic mod's props filled in: `dir` the folder of the views,
 --- `perf` the folder beside it the mod writes what it measures to (the views' folder, "-perf", beside the chats' perf
---- lines), `argv` starting new chats with `program`, and `functions` the line's before any chat says.
+--- lines), `argv` starting new chats with `program`, `functions` the line's before any chat says, and `line_keys` the
+--- keys that edit the line ([`LineKeys.KEYS`]).
 ---
 ---     local text = HerdrView.layout('{"dir": "@VIEWS@", "perf": "@PERF@"}', "/v", "cosmic")
 ---     assert(text == '{"dir": "/v", "perf": "/v-perf"}')
@@ -327,6 +329,12 @@ function HerdrView.layout(text: string, views: string, program: string): string
   out = out:gsub("@PROGRAM@", function(): string return in_json(program) end)
   local functions, _ = Json.encode(HerdrView.functions(program))
   out = out:gsub("\"@FUNCTIONS@\"", function(): string return functions or "[]" end)
+  local keys: mut {string: Json.Value} = {}
+  for key, edit in pairs(LineKeys.KEYS) do
+    keys[key] = edit
+  end
+  local line_keys, _ = Json.encode(keys)
+  out = out:gsub("\"@LINE_KEYS@\"", function(): string return line_keys or "{}" end)
   return out
 end
 

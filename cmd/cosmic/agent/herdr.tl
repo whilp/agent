@@ -156,8 +156,10 @@ local record Herdr
   --- The brief that follows the system prompt of a chat /help starts ([`HerdrView.HELP_ROLE`]).
   HELP_BRIEF: string
   --- The keys.json section of the cosmic layout, and its keys: herdr's keys that open a dialog open the mod's line
-  --- instead: the command palette and settings at "/", help at "/help ", the terminal picker at "/go ", a new tab or space at
-  --- "/new ", rename at "/rename ", close at "/close".
+  --- instead: the command palette and settings at "/", help at "/help ", the terminal picker at "/go ", rename at
+  --- "/rename ", close at "/close". cmd-n starts a chat as the defaults say (`cosmic agent new`), cmd-t lists the
+  --- space's agents, cmd-l the spaces, cmd-[ and cmd-] go back and forward through what the mod showed, and
+  --- cmd-shift-i plays the empty chat's intro again (to look at it).
   KEYS_SECTION: string
   KEYS: {string: string}
   --- The fewest nanoseconds between two writes of a view while the model streams.
@@ -183,7 +185,10 @@ Herdr.KEYS = {
   ["ctrl-,"] = "cosmic.palette", ["cmd-,"] = "cosmic.palette",
   ["ctrl-?"] = "cosmic.help", ["ctrl-shift-/"] = "cosmic.help", ["ctrl-shift-?"] = "cosmic.help",
   ["cmd-/"] = "cosmic.help", ["cmd-shift-/"] = "cosmic.help",
-  ["ctrl-shift-n"] = "cosmic.new", ["ctrl-shift-t"] = "cosmic.new", ["cmd-n"] = "cosmic.new", ["cmd-t"] = "cosmic.new",
+  ["ctrl-shift-n"] = "cosmic.start", ["cmd-n"] = "cosmic.start",
+  ["ctrl-shift-t"] = "cosmic.agents", ["cmd-t"] = "cosmic.agents", ["cmd-l"] = "cosmic.spaces",
+  ["cmd-["] = "cosmic.back", ["cmd-]"] = "cosmic.forward", ["alt-["] = "cosmic.back", ["alt-]"] = "cosmic.forward",
+  ["cmd-shift-i"] = "cosmic.intro", ["ctrl-shift-i"] = "cosmic.intro",
   ["f2"] = "cosmic.rename", ["shift-f2"] = "cosmic.rename",
   ["ctrl-shift-w"] = "cosmic.close", ["cmd-w"] = "cosmic.close",
 }
