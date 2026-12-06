@@ -21,6 +21,17 @@ local function test_a_resume_report_is_signed_as_herdr_core_checks_it()
   assert(Herdr.resume(TOKEN, 1, TIME, { "x" }, "rel"):find("cwd=", 1, true) == nil)
 end
 
+local function test_a_chats_shell_is_found_by_its_label_live_only()
+  assert(HerdrView.shell_label("box/t3") == "cosmic.shell=box/t3")
+  assert(HerdrView.live_address('{"terminals":[{"address":"t2","state":"finished"},{"address":"t5","state":"live"}]}') == "t5")
+  assert(HerdrView.live_address('{"terminals":[]}') == nil)
+  assert(HerdrView.live_address("not json") == nil)
+  local made = HerdrView.shell("t5", true)
+  assert(made["shell"] == "t5" and made["started"] == true and made["error"] == nil)
+  assert(HerdrView.shell(nil, true, "core did not start")["error"] == "core did not start")
+  assert(HerdrView.shell(nil, false)["error"] == "no shell")
+end
+
 local function test_status_reports_carry_the_word_and_base64_text()
   assert(Herdr.status({ state = "working", app = "cosmic" }) == "\27]7501;state=working:app=cosmic\27\\")
   assert(Herdr.status({ state = "error", msg = "no key" }) == "\27]7501;state=error:msg=bm8ga2V5\27\\")

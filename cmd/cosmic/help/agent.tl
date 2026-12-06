@@ -54,6 +54,9 @@
 --- - `herdr attach PATH...` copies files into `<data>/agent/herdr-files/`,
 ---   where a chat held in its sandbox can read them, and prints their new
 ---   paths as JSON: the mod runs it for the files a prompt attaches.
+--- - `herdr shell CHAT` prints the address of the shell of the chat in
+---   terminal CHAT, starting one in the chat's folder where none is live:
+---   the mod runs it for /shell.
 --- - `rpc` runs one session for another program. It reads commands as
 ---   JSON lines on standard input and writes events on standard output.
 ---   A failed turn does not end the session.

@@ -254,14 +254,45 @@ local function herdr_folder(r: Run, path: string): integer
   return Base.OK
 end
 
+--- `cosmic agent herdr shell CHAT`: for the mod's /shell. Prints [`HerdrView.shell`]: the shell of the chat in
+--- terminal CHAT (`owner`), the one herdr-core keeps with its label ([`HerdrView.shell_label`]) if it is live, else a new one,
+--- this machine's own shell in the chat's folder. It has no parent, so herdr types no note of it into the chat,
+--- and herdr-core recovers it where it is lost (--keep).
+local function herdr_shell(r: Run, owner: string): integer
+  local label = HerdrView.shell_label(owner)
+  local listed, code = Herdr.hc({ "ls", "--json", "--label", label })
+  local address = if code == 0 then HerdrView.live_address(listed) else nil end
+  local out: {string: Json.Value}
+  if address ~= nil then
+    out = HerdrView.shell(address, false)
+  else
+    local args: mut {string} = { "run", "--bg", "--json", "--no-parent", "--keep", "--label", label }
+    local about, got = Herdr.hc({ "get", owner })
+    local cwd = if got == 0 then Json.string_of((Json.object_of((Json.decode(about))) or {})["cwd"]) else nil end
+    if cwd ~= nil then
+      args[#args + 1] = "--cwd"
+      args[#args + 1] = cwd
+    end
+    local started, ran = Herdr.hc(args)
+    local made = if ran == 0 then Json.string_of((Json.object_of((Json.decode(started))) or {})["address"]) else nil end
+    local why: string? = nil
+    if made == nil then why = (started:gsub("%s+$", "")) end
+    out = HerdrView.shell(made, true, why)
+  end
+  local text, _ = Json.encode(out)
+  r.io.out(text or "{}")
+  return if out["error"] == nil then Base.OK else Base.FAILED end
+end
+
 local function herdr(r: Run, got: Flags.Parsed): integer
   if #got.words == 1 and got.words[1] == "wait" then return herdr_wait(r, got) end
+  if #got.words == 2 and got.words[1] == "shell" then return herdr_shell(r, got.words[2]) end
   if #got.words > 1 and got.words[1] == "folder" then return herdr_folder(r, table.concat(got.words, " ", 2)) end
   if #got.words > 1 and got.words[1] == "attach" then
     return herdr_attach(r, { table.unpack(got.words, 2) })
   end
   if #got.words > 0 then
-    r.complain("herdr: takes no words but wait, attach and folder; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
+    r.complain("herdr: takes no words but wait, attach, folder and shell; " .. Flags.usage(Verb, "cosmic agent", { "herdr" }))
     return REFUSED
   end
   return herdr_install(r, false)

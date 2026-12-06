@@ -94,6 +94,7 @@ HerdrView.FUNCTIONS = {
   { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must" },
   { call = "/close", act = "close", about = "Close this tab and end its terminals" },
   { call = "/stop", act = "stop", about = "Stop the turn (Esc does too)" },
+  { call = "/shell", act = "shell", about = "Switch to this chat's shell, in its folder, and back (ctrl-`)" },
   { call = "/exit", act = "send", about = "End this chat" },
   { call = "/login", act = "send", about = "Keep an API key for every chat: /login anthropic <key> (or openrouter, anthropic-admin, github)", word = "must" },
   { call = "/default", act = "send", about = "What new chats start with (cmd-n): /default bridge opus high, or clear", word = "may" },
@@ -382,6 +383,29 @@ function HerdrView.folder(path: string, home: string, is_dir: function(path: str
   if #p > 1 then p = p:gsub("/$", "") end
   if not is_dir(p) then return { error = "no folder " .. path } end
   return { folder = p }
+end
+
+--- The label herdr-core keeps on the shell of the chat in terminal `chat`: `cosmic.shell=<chat>`.
+function HerdrView.shell_label(chat: string): string
+  return "cosmic.shell=" .. chat
+end
+
+--- The address of the first live terminal `listed` (what `hc ls --json` prints) shows; nil where none.
+function HerdrView.live_address(listed: string): string?
+  local got = Json.object_of((Json.decode(listed))) or {}
+  for _, t in ipairs(Json.array_of(got["terminals"]) or {}) do
+    local one = Json.object_of(t) or {}
+    local address = Json.string_of(one["address"])
+    if one["state"] == "live" and address ~= nil then return address end
+  end
+  return nil
+end
+
+--- What `cosmic agent herdr shell CHAT` prints (doc/guides/herdr-contract.md, `shell`): the address of the chat's
+--- shell and whether it was started now, or why there is none.
+function HerdrView.shell(address: string?, started: boolean, why?: string): {string: Json.Value}
+  if address == nil then return { error = why or "no shell" } end
+  return { shell = address, started = started }
 end
 
 function HerdrView.attached(copies: {string}, read: Attach.Read): {string: Json.Value}

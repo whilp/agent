@@ -40,12 +40,13 @@ added here first, or the doctest fails.
 - **The live file** (`live`): the model's words streaming in, at most
   every 150 ms, beside the view. The mod shows it only while its `seq` is
   above the view's `perf.seq`. An empty file is no stream.
-- **The commands** (`wait`, `attach`, `folder`): `cosmic agent herdr wait`
+- **The commands** (`wait`, `attach`, `folder`, `shell`): `cosmic agent herdr wait`
   follows the views on another machine, which the mod cannot watch;
   `cosmic agent herdr attach` copies a file the person attaches to where
   a sandboxed chat can read it; `cosmic agent herdr folder` says where a
-  folder the person names is, for a space's new chats. Each prints one
-  JSON object.
+  folder the person names is, for a space's new chats; `cosmic agent
+  herdr shell` finds or starts a chat's shell. Each prints one JSON
+  object.
 - **The toast** (`toast`): what the toast mod passes the cosmic mod
   through `shared("cosmic.toast")`.
 - **The kit's version**: [`Herdr.KIT_VERSION`], kept in
@@ -72,6 +73,8 @@ A function's `act` says what the mod does when the line runs it:
 - `send`: type the whole line into the chat, as a prompt.
 - `go`, `tabs`, `spaces`, `stop`, `run`, `rename`, `close`, `theme`,
   `zoom`, `settings`: the mod's own, done with herdr's commands.
+- `shell`: switch the column to the chat's shell (`cosmic agent herdr
+  shell` names it), and back.
 
 A choice of an `ask` is typed into the chat as its `call`, as if the
 person had typed it.
@@ -139,7 +142,7 @@ person had typed it.
       "minItems": 1
     },
     "function": {
-      "description": "One of the line's functions. act says what the mod does: new (start a chat with argv, the rest of the line its first prompt), help (the same, with first where the line has no more), go, agents, spaces, space, folder, stop, run, rename, close, theme, zoom, settings (the mod's own, with herdr's commands), send (type the line into the chat).",
+      "description": "One of the line's functions. act says what the mod does: new (start a chat with argv, the rest of the line its first prompt), help (the same, with first where the line has no more), go, agents, spaces, space, folder, stop, run, rename, close, theme, zoom, settings, shell (the mod's own, with herdr's commands), send (type the line into the chat).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -168,7 +171,8 @@ person had typed it.
             "close",
             "theme",
             "zoom",
-            "settings"
+            "settings",
+            "shell"
           ]
         },
         "about": {
@@ -833,6 +837,23 @@ person had typed it.
         }
       }
     },
+    "shell": {
+      "description": "`cosmic agent herdr shell CHAT`: the address of the chat's shell, and whether it was started now; or why there is none.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shell": {
+          "type": "string",
+          "pattern": "^t[0-9]+$"
+        },
+        "started": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
     "toast": {
       "description": "shared(\"cosmic.toast\"), which the cosmic-toast mod sets from herdr's notification and the cosmic mod shows in the line under the input box.",
       "type": "object",
@@ -1206,6 +1227,15 @@ What `cosmic agent herdr folder ~/src/api` prints:
 }
 ```
 
+What `cosmic agent herdr shell t7` prints:
+
+```teal file=contract/09-shell.json
+{
+  "shell": "t12",
+  "started": true
+}
+```
+
 ## checking it
 
 Each example above is a file named after its part. This compiles the
@@ -1340,6 +1370,10 @@ assert(api["folder"] == "/home/me/src/api" and HerdrView.folder("src/api/", "/ho
 local none = HerdrView.folder("/nope", "/home/me", dirs)
 holds("folder", none, "folder")
 assert(none["error"] == "no folder /nope")
+local listed = '{"terminals":[{"address":"t9","state":"finished"},{"address":"t12","state":"live"}]}'
+assert(HerdrView.shell_label("t7") == "cosmic.shell=t7" and HerdrView.live_address(listed) == "t12")
+holds("shell", HerdrView.shell(HerdrView.live_address(listed), false), "shell")
+holds("shell", HerdrView.shell(nil, true, "core did not start"), "shell")
 print("commands")
 ```
 
@@ -1352,6 +1386,7 @@ print("commands")
 06-attach.json
 07-toast.json
 08-folder.json
+09-shell.json
 chat views
 bridge views
 layout
