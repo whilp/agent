@@ -268,6 +268,13 @@ const star4 = (c, r, k) => PathBuilder.fill().add_polygon([[c, c - r], [c + k, c
 const star = (size, color) => div().relative().flex_none().size(size)
   .child(layer(PathBuilder.fill().add_polygon([[size / 2, 0], [size * 0.63, size * 0.37], [size, size / 2], [size * 0.63, size * 0.63],
     [size / 2, size], [size * 0.37, size * 0.63], [0, size / 2], [size * 0.37, size * 0.37]], true).build(), color));
+// The c-star: the star inside a ring open on the right, as the send ring looks part filled (a c), `size` px square.
+const cstar = (size, color) => {
+  const c = size / 2, r = c - 0.75, k = r * Math.SQRT1_2;
+  const arc = PathBuilder.stroke(1.5).move_to(c + k, c - k).arc_to(r, r, 0, true, false, c + k, c + k).build();
+  return div().relative().flex_none().size(size).child(layer(arc, color))
+    .child(layer(star4(c, r * 0.5, r * 0.13), color));
+};
 // The set the ring draws (Will picks among them).
 const GLYPHS = "star";
 // Dots drawn on each side of the last-read rule: enough for the widest column.
@@ -2298,13 +2305,13 @@ export default class Cosmic extends View {
   }
 
   // The line where the person last stopped reading (Will): what follows is new to them.
-  // Dotted and quiet (Will): a run of 2 px dots on each side of the send ring's star, cut where the column ends.
+  // Dotted and quiet (Will): a run of 2 px dots on each side of the send ring's c-star, cut where the column ends.
   readRule(t) {
     const dots = (side) => h_flex().flex_1().min_w(0).overflow_hidden().gap(4).items_center()
       .when(side === "left", (el) => el.justify_end())
       .children(Array.from({ length: RULE_DOTS }, () => div().flex_none().size(2).rounded_full().bg(t.input)));
     return h_flex().items_center().py(4)
-      .child(dots("left")).child(div().px(10).child(star(10, t.dim))).child(dots("right"));
+      .child(dots("left")).child(div().px(10).child(cstar(20, t.dim))).child(dots("right"));
   }
 
   // Keeps the end in sight as the chat writes, unless the person scrolled up to read; a chat shown anew starts at
