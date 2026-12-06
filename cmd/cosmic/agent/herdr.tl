@@ -12,6 +12,7 @@
 ---     assert(line == "\27]7501;state=working:app=cosmic\27\\")
 
 local type Assets = require("cosmic.web.assets")
+local type Attach = require("cmd.cosmic.agent.attach")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -98,6 +99,8 @@ local record Herdr
     clock?: function(): integer
     --- Appends a line to the perf log ([`Herdr.perf_path`]); nil keeps none.
     log?: function(line: string)
+    --- Where the chat's images become chips ([`HerdrView.view`]), for each view [`Here.show`] writes.
+    pictures?: Attach.Pictures
   end
 
   --- What [`Herdr.install`] did: the files it wrote, and those it left as the person's own.
@@ -166,7 +169,7 @@ local record Herdr
   EVERY_NS: integer
 end
 
-Herdr.KIT_VERSION = 38
+Herdr.KIT_VERSION = 39
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -396,7 +399,7 @@ function Herdr.open(o: Herdr.Options): Herdr.Here?
     local started = Clock.now_ns()
     seq = seq + 1
     local text = HerdrView.view(view, time(), { seq = seq, at_ms = started // 1000000, before_bytes = before_bytes,
-      before_ms = before_ns / 1e6 })
+      before_ms = before_ns / 1e6 }, o.pictures)
     local took = Clock.now_ns() - started
     local _ = write_to(path, text)
     wrote, bytes, ns = wrote + 1, bytes + #text, ns + took

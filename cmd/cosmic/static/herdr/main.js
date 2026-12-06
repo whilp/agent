@@ -170,6 +170,17 @@ const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.i
 // A layer that fills its box with `path` in `color`.
 // The room a popped-out image leaves around it, px.
 const POP_MARGIN = 48;
+// The popped image's zoom: at most this many times its own pixels; a wheel or pinch step's share per pixel.
+const ZOOM_MOST = 8;
+const ZOOM_PER_PX = 0.004;
+// A press that moves more than this many px pans; less is a click (a comment).
+const DRAG_PX = 4;
+// A comment's pin, and its box beside it.
+const PIN = 20;
+const NOTE_W = 280;
+// Comments on images as the prompt's lines (doc/guides/herdr.md, comments): cosmic tells the model where each
+// points and gives it the image (Attach.expand). One line each: its words end at the line's end.
+const pointLines = (points) => points.map((pt) => `[point ${pt.file.path} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 const now = () => Date.now();
 
@@ -216,6 +227,10 @@ export default class Cosmic extends View {
     this.typed = "";
     this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
     this.popped = null; // the image shown over the chat (a chip clicked): {path, width, height}
+    this.zoom = null; // how the popped image shows: {path, z, ox, oy}, z its scale, ox/oy its corner in the view
+    this.drag = null; // a press on the popped image: {x, y, moved}
+    this.points = []; // comments on images for the next prompt: {n, file, x, y, text}, chips in the line
+    this.marking = null; // the comment box open on the popped image: {x, y, n} (n: a point's, to edit it)
     this.pick = 0; // the row Enter and Tab take
     this.mode = "chat"; // what the log shows: the chat, the agents of the shown space ("agents"), or the spaces
     this.at = 0; // the list row Enter opens
@@ -236,6 +251,11 @@ export default class Cosmic extends View {
     });
     // Enter sends; shift-Enter starts a new line in the box (the box adds it, and tells of it as a shifted submit).
     this.line.on("submit", (e, cx) => { if (!e?.shift) this.submit(cx); });
+    // A comment on the popped image: Enter keeps it for the next prompt (a chip in the line), cmd-Enter sends it now.
+    this.noteBox = TextareaState.new({ placeholder: "", rows: 1 });
+    this.noteBox.set_auto_grow(1, 4);
+    this.noteBox.on("change", (_e, cx) => cx.notify());
+    this.noteBox.on("submit", (e, cx) => { if (!e?.shift) this.keepPoint(!!e?.secondary, cx); });
     // Typing anywhere in the pane types in the line: a click elsewhere leaves the keys with the root, which hands
     // the first printable key to the line. The root's handler also sees the keys the line takes (they bubble up),
     // so it acts only while the root itself holds them: InputState sends no focus or blur events (herdr-app 0.1.20),
@@ -462,7 +482,7 @@ export default class Cosmic extends View {
   // The send ring is a + (the file picker) while there is nothing to send: no words and no files.
   plusing(v) {
     // Only a chat takes files: a list shows ↵, as Enter opens its row.
-    return this.mode === "chat" && !v?.ask && !this.typed.trim() && this.files.length === 0;
+    return this.mode === "chat" && !v?.ask && !this.typed.trim() && this.files.length === 0 && this.points.length === 0;
   }
 
   // The transcript column's left and right edges, px.
@@ -711,11 +731,14 @@ export default class Cosmic extends View {
     // gives them back.
     const files = sent !== text ? this.files : [];
     if (files.length > 0) this.files = [];
+    const points = sent !== text ? this.points : [];
+    if (points.length > 0) { this.points = []; this.marking = null; }
     // What the person sends, they want to see answered: the log goes to its end, wherever they had scrolled.
     if (!text.startsWith("/")) this.toEnd();
     const r = await hc(["send", "--force", terminal, sent]);
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
     if (r.code !== 0 && files.length > 0) this.files = [...files, ...this.files];
+    if (r.code !== 0 && points.length > 0) this.points = [...points, ...this.points];
     cx.notify();
   }
 
@@ -724,12 +747,12 @@ export default class Cosmic extends View {
   // a drop give this machine's paths, and a chat on another machine reads its own.
   attached(terminal, text) {
     // A function (an ask's /allow) takes no files: they wait for the next prompt.
-    if (this.files.length === 0 || text.startsWith("/")) return text;
+    if ((this.files.length === 0 && this.points.length === 0) || text.startsWith("/")) return text;
     if (terminal ? machineOf(terminal) : spaces().find((sp) => sp.active)?.machine) {
       this.note = "files attach only to chats on this machine";
       return null;
     }
-    return this.files.map((f) => `[attach ${f.path}]\n`).join("") + text;
+    return this.files.map((f) => `[attach ${f.path}]\n`).join("") + pointLines(this.points) + text;
   }
 
   // Adds `paths` (absolute, from the picker or a drop) to the files the next prompt attaches. cosmic copies each
@@ -903,7 +926,7 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => this.send(asking.choices[0].call, cx));
       return;
     }
-    if (!text.trim() && this.files.length === 0) return;
+    if (!text.trim() && this.files.length === 0 && this.points.length === 0) return;
     if (!text.trim()) {
       cx.spawn(async (cx) => this.send("", cx));
       return;
@@ -1512,6 +1535,8 @@ export default class Cosmic extends View {
           cx.stop_propagation();
           return;
         }
+        // The comment box keeps its keys; only Esc, which closes it, goes on.
+        if (this.marking && e.key !== "escape") return;
         if (atRoot && e.key.length === 1 && !m.control && !m.platform && !m.alt) {
           this.setLine(this.typed + (e.key_char ?? e.key));
           this.line.focus();
@@ -1526,7 +1551,14 @@ export default class Cosmic extends View {
           return;
         }
         const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
-        if (e.key === "backspace" && !this.typed && this.files.length > 0 && this.mode === "chat") {
+        if (e.key === "escape" && this.marking) {
+          // Esc in a comment's box drops a new comment (its pin goes) and leaves a kept one as it was.
+          this.marking = null;
+          this.handle.focus();
+        } else if (e.key === "backspace" && !this.typed && this.points.length > 0 && this.mode === "chat" && !this.popped) {
+          // Backspace on an empty line takes back the last comment, then the files, as it would a character.
+          this.points.pop();
+        } else if (e.key === "backspace" && !this.typed && this.files.length > 0 && this.mode === "chat") {
           // Backspace on an empty line takes back the last file, as it would a character.
           this.files.pop();
         } else if (e.key === "escape" && this.note && this.dir) {
@@ -1536,6 +1568,7 @@ export default class Cosmic extends View {
           cx.notify();
         } else if (e.key === "escape" && this.popped) {
           this.popped = null;
+          this.line.focus();
         } else if (e.key === "escape" && this.confirm) {
           this.confirm = null;
         } else if (e.key === "escape" && rows.length > 0) {
@@ -1765,11 +1798,15 @@ export default class Cosmic extends View {
       .when(!!e.waiting, (el) => el.border_dashed())
       .when(!!e.asked, (el) => el.child(div().pb(4).text_size(12).text_color(t.dim).truncate().child(`OK? ${e.asked}`)))
       .when((e.files ?? []).length > 0, (el) => el.child(this.chips(t, e.files, false, key)
+        .when((e.parts ?? []).length > 0 || (e.points ?? []).length > 0, (c) => c.pb(8))))
+      .when((e.points ?? []).length > 0, (el) => el.child(this.sentPoints(t, e.points, key)
         .when((e.parts ?? []).length > 0, (c) => c.pb(8))))
       .child(this.parts(t, e, key));
-    if (e.kind === "said") return this.parts(t, e, key);
+    // Images a reply names follow its words as chips; a picture cosmic copied is a chip of its own.
+    if (e.kind === "said") return (e.files ?? []).length === 0 ? this.parts(t, e, key)
+      : v_flex().gap(8).child(this.parts(t, e, key)).child(this.chips(t, e.files, false, key));
     if (e.kind === "runs") return this.runs(t, e, terminal);
-    if (e.kind === "picture") return this.small(t, "(picture)");
+    if (e.kind === "picture") return e.file ? this.chips(t, [e.file], false, key) : this.small(t, "(picture)");
     // herdr's note about a helper (it exited, its turn ended): a quiet line, without the hc command it suggests.
     if (e.kind === "note") return this.small(t, e.text ?? "");
     return div();
@@ -1853,9 +1890,12 @@ export default class Cosmic extends View {
     if (e.note) cells.push(div().child(e.note));
     if (e.asked) cells.push(div().child(e.asked));
     const line = this.fold(t, terminal, key, open, cells, e);
-    if (!open) return line;
+    // Images the runs made or read show under the line, open or shut: chips that pop out.
+    const files = (e.runs ?? []).flatMap((r) => r.files ?? []);
+    const shown = files.length > 0 ? v_flex().gap(6).child(line).child(this.chips(t, files, false, key)) : line;
+    if (!open) return shown;
     // The runs keep the column's edge: their marks hang in the margin, and their lines are mono, as code is.
-    return v_flex().gap(6).child(line)
+    return v_flex().gap(6).child(shown)
       .children((e.runs ?? []).map((r) => this.run(t, r, terminal)));
   }
 
@@ -2001,6 +2041,7 @@ export default class Cosmic extends View {
           .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
+          .when(this.points.length > 0, (el) => el.child(this.pointChips(t).pl(this.hang() - 1).pr(16).pt(8)))
           // The ring and the choices stay at the box's foot as it grows.
           .child(h_flex().px(this.hang() - 1).py(6).gap(8).items_end()
             // A click on the line is the line's: the root's own click handler would take the keys back.
@@ -2146,22 +2187,235 @@ export default class Cosmic extends View {
     }));
   }
 
-  // The image a chip popped out, over the whole chat on a wash of the canvas: at its own size, inside the window less a
-  // margin, in its shape. A click anywhere or Esc puts it away.
+  // The image a chip popped out, over the whole chat on a wash of the canvas, at first whole and in its shape (never
+  // past its own pixels, but a small one at up to twice). A pinch, or cmd/ctrl and the wheel, zooms about the pointer;
+  // zoomed in, the wheel or a drag pans; a double click goes between whole and its own pixels. A click on the image
+  // pins a comment there ([`keepPoint`]); a click beside it, or Esc, puts it away.
   pop(t) {
     const p = this.popped;
-    const asset = p.asset;
-    // Never past its own pixels (blurred), but a small one (an icon, a crop) at up to twice.
-    const most = Math.max(p.width, p.height) < 320 ? 2 : 1;
-    const scale = Math.min(most, (this.size.w - 2 * POP_MARGIN) / p.width, (this.size.h - 2 * POP_MARGIN) / p.height);
-    return div().id("pop").absolute().top(0).left(0).size_full().flex().items_center().justify_center()
+    const vw = Math.max(1, this.size.w - 2 * POP_MARGIN), vh = Math.max(1, this.size.h - 2 * POP_MARGIN - 28);
+    const fit = Math.min(Math.max(p.width, p.height) < 320 ? 2 : 1, vw / p.width, vh / p.height);
+    if (this.zoom?.path !== p.path) this.zoom = this.placed(p, vw, vh, fit, fit, vw / 2, vh / 2);
+    const zm = this.zoom;
+    const w = p.width * zm.z, h = p.height * zm.z;
+    const zoomTo = (z, x, y, cx) => { this.zoom = this.placed(p, vw, vh, fit, z, x, y); cx.notify(); };
+    const at = (e) => e.local_position ?? { x: vw / 2, y: vh / 2 };
+    // The point of the image under (x, y) of the view, in its pixels; null off it.
+    const pixel = (x, y) => {
+      const px = Math.round((x - zm.ox) / zm.z), py = Math.round((y - zm.oy) / zm.z);
+      return px >= 0 && py >= 0 && px < p.width && py < p.height ? { x: px, y: py } : null;
+    };
+    // A sent prompt's comments show as pins too, to look at; the next prompt's open again on a click.
+    const pins = [...(p.pins ?? []).map((pt) => ({ ...pt, open: true, sent: true })), ...this.points.filter((pt) => pt.file.path === p.path)];
+    const mark = this.marking;
+    const shown = mark && mark.n === undefined ? [...pins, { n: this.points.length + 1, x: mark.x, y: mark.y, open: true }] : pins;
+    const view = div().id("popview").absolute().left(POP_MARGIN).top(POP_MARGIN).w(vw).h(vh).overflow_hidden()
+      .on_scroll_wheel((e, cx) => {
+        const m = e.modifiers ?? {};
+        if (m.platform || m.control) return zoomTo(zm.z * Math.exp(e.delta.y * ZOOM_PER_PX), at(e).x, at(e).y, cx);
+        this.zoom = this.placed(p, vw, vh, fit, zm.z, null, null, zm.ox + e.delta.x, zm.oy + e.delta.y);
+        cx.notify();
+      })
+      .on_pinch((e, cx) => zoomTo(zm.z * (1 + e.delta), at(e).x, at(e).y, cx))
+      .on_mouse_down("left", (e, cx) => {
+        cx.stop_propagation();
+        if (e.click_count === 2) {
+          this.drag = null;
+          this.marking = null;
+          return zoomTo(Math.abs(zm.z - fit) < 0.01 ? Math.max(1, fit * 2) : fit, at(e).x, at(e).y, cx);
+        }
+        this.drag = { x: e.position.x, y: e.position.y, moved: false };
+      })
+      .on_mouse_move((e, cx) => {
+        const d = this.drag;
+        if (!d || e.pressed_button !== "left") return;
+        const dx = e.position.x - d.x, dy = e.position.y - d.y;
+        if (!d.moved && Math.hypot(dx, dy) < DRAG_PX) return;
+        d.moved = true;
+        d.x = e.position.x;
+        d.y = e.position.y;
+        this.zoom = this.placed(p, vw, vh, fit, zm.z, null, null, zm.ox + dx, zm.oy + dy);
+        cx.notify();
+      })
+      .on_mouse_up("left", (e, cx) => {
+        const d = this.drag;
+        this.drag = null;
+        cx.stop_propagation();
+        if (!d || d.moved) return;
+        const hit = pixel(at(e).x, at(e).y);
+        if (!hit && this.marking) { this.marking = null; this.handle.focus(); cx.notify(); return; }
+        if (!hit) { this.popped = null; this.marking = null; this.line.focus(); cx.notify(); return; }
+        this.mark({ x: hit.x, y: hit.y }, "", cx);
+      })
+      .child(div().absolute().left(Math.round(zm.ox)).top(Math.round(zm.oy)).w(Math.round(w)).h(Math.round(h))
+        .rounded(RADIUS).overflow_hidden().shadow_xl().child(image(p.asset).size_full()))
+      .children(shown.map((pt) => this.pin(t, pt, zm, p)))
+      .when(!!mark, (el) => el.child(this.noteAt(t, mark, zm, vw, vh)));
+    const pct = Math.round(zm.z * 100);
+    const words = [p.name ?? p.path.split("/").pop(), `${p.width}×${p.height}`, `${pct}%`];
+    if (!mark) words.push(pins.length > 0 ? "click to comment again" : "click to comment");
+    return div().id("pop").absolute().top(0).left(0).size_full()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { this.popped = null; cx.notify(); })
+      .on_click((_e, cx) => { this.popped = null; this.marking = null; this.line.focus(); cx.notify(); })
       .child(div().absolute().top(0).left(0).size_full().bg(t.canvas).opacity(0.85))
-      .child(v_flex().relative().gap(8).items_center()
-        .child(div().w(Math.round(p.width * scale)).h(Math.round(p.height * scale)).rounded(RADIUS).overflow_hidden()
-          .shadow_xl().child(image(asset).size_full()))
-        .child(div().text_size(12).text_color(t.muted).child(`${p.path.split("/").pop()} · ${p.width}×${p.height}`)));
+      .child(view)
+      .child(div().absolute().left(POP_MARGIN).w(vw).bottom(POP_MARGIN - 20).flex().justify_center()
+        .text_size(12).text_color(t.muted).child(words.join(" · ")));
+  }
+
+  // Where the popped image stands at scale `z` (between whole and ZOOM_MOST), the point (x, y) of the view kept
+  // where it is; or, with x null, its corner moved to (ox, oy). Smaller than the view it is centered; larger, it
+  // covers the view.
+  placed(p, vw, vh, fit, z, x, y, ox, oy) {
+    const before = this.zoom?.path === p.path ? this.zoom : { z: fit, ox: (vw - p.width * fit) / 2, oy: (vh - p.height * fit) / 2 };
+    const scale = Math.min(Math.max(z, Math.min(fit, 1)), Math.max(ZOOM_MOST, fit));
+    let left = ox ?? before.ox, top = oy ?? before.oy;
+    if (x !== null && x !== undefined) {
+      left = x - ((x - before.ox) / before.z) * scale;
+      top = y - ((y - before.oy) / before.z) * scale;
+    }
+    const w = p.width * scale, h = p.height * scale;
+    left = w <= vw ? (vw - w) / 2 : Math.min(0, Math.max(vw - w, left));
+    top = h <= vh ? (vh - h) / 2 : Math.min(0, Math.max(vh - h, top));
+    return { path: p.path, z: scale, ox: left, oy: top };
+  }
+
+  // A comment's pin on the popped image, its number in a dot; a click on a kept one opens its box again.
+  pin(t, pt, zm, p) {
+    const x = zm.ox + pt.x * zm.z, y = zm.oy + pt.y * zm.z;
+    return div().id(`pin-${pt.n}`).absolute().left(Math.round(x - PIN / 2)).top(Math.round(y - PIN / 2)).size(PIN)
+      .rounded(PIN / 2).bg(pt.sent ? t.muted : t.accent).border(2).border_color(t.canvas).shadow_xl()
+      .flex().items_center().justify_center().text_size(12).font_weight(600).text_color(t.canvas)
+      .cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_up("left", (_e, cx) => {
+        cx.stop_propagation();
+        this.drag = null;
+        if (pt.open) return;
+        this.mark({ x: pt.x, y: pt.y, n: pt.n }, pt.text, cx);
+      })
+      .child(String(pt.n));
+  }
+
+  // Opens the comment box at (x, y) of the popped image (n: a kept comment's, to change it), with `text` in it.
+  mark(at, text, cx) {
+    this.marking = at;
+    this.noteBox.set_value(text);
+    this.noteBox.focus();
+    cx.notify();
+  }
+
+  // The comment box, beside its pin, inside the view: what is typed, and what Enter does.
+  noteAt(t, mark, zm, vw, vh) {
+    const x = zm.ox + mark.x * zm.z, y = zm.oy + mark.y * zm.z;
+    const w = Math.min(NOTE_W, vw - 16);
+    const left = Math.max(8, Math.min(vw - w - 8, x + PIN));
+    const top = Math.max(8, Math.min(vh - 96, y - PIN / 2));
+    const kept = mark.n !== undefined;
+    return v_flex().id("notebox").absolute().left(Math.round(left)).top(Math.round(top)).w(w).gap(4).p(8)
+      .rounded(RADIUS).border(1).border_color(t.accent).bg(t.surface).shadow_xl()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(div().relative().text_size(14)
+        .when(!this.noteBox.value(), (el) => el.child(div().absolute().top(0).left(0).size_full().text_color(t.muted)
+          .child("What about here?")))
+        .child(Textarea.new(this.noteBox)))
+      .child(h_flex().gap(8).text_size(12).text_color(t.dim)
+        .child(div().child(kept ? "Enter keeps · ⌘Enter sends · empty deletes" : "Enter adds to the line · ⌘Enter sends now")));
+  }
+
+  // The comment in the box, kept: changed where it was kept, else added to the next prompt's (a chip in the line);
+  // with `now`, sent at once alone. An empty kept one goes.
+  keepPoint(now, cx) {
+    const mark = this.marking;
+    const p = this.popped;
+    if (!mark || !p) return;
+    const text = this.noteBox.value().replace(/\s+/g, " ").trim();
+    this.marking = null;
+    this.handle.focus();
+    if (mark.n !== undefined) {
+      const i = this.points.findIndex((pt) => pt.n === mark.n);
+      if (i >= 0 && !text) this.points.splice(i, 1);
+      else if (i >= 0) this.points[i] = { ...this.points[i], text };
+      this.points.forEach((pt, k) => { pt.n = k + 1; });
+      if (!now || i < 0 || !text) return cx.notify();
+      const [one] = this.points.splice(i, 1);
+      this.points.forEach((pt, k) => { pt.n = k + 1; });
+      return this.sendPoints([one], cx);
+    }
+    if (!text) return cx.notify();
+    const point = { n: this.points.length + 1, file: p, x: mark.x, y: mark.y, text };
+    if (now) return this.sendPoints([{ ...point, n: 1 }], cx);
+    this.points.push(point);
+    cx.notify();
+  }
+
+  // Sends comments now, alone, to the chat on screen; the image goes away, so the answer shows.
+  sendPoints(points, cx) {
+    const terminal = this.target();
+    if (!terminal) { this.note = "open a chat first"; return cx.notify(); }
+    if (machineOf(terminal)) { this.note = "comments go only to chats on this machine"; return cx.notify(); }
+    this.popped = null;
+    this.line.focus();
+    this.toEnd();
+    cx.spawn(async (cx) => {
+      const r = await hc(["send", "--force", terminal, pointLines(points).replace(/\n$/, "")]);
+      if (r.code !== 0) {
+        this.note = (r.stderr || r.stdout || "the send failed").trim();
+        this.points = [...points, ...this.points].map((pt, k) => ({ ...pt, n: k + 1 }));
+      }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  // A sent prompt's comments, as chips: a click pops out the image with that prompt's pins on it.
+  sentPoints(t, points, key) {
+    return h_flex().flex_wrap().gap(6).children(points.map((pt, i) => {
+      const opens = !!pt.asset && pt.width > 0 && pt.height > 0;
+      return h_flex().id(`sent-${key}-${i}`).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
+        .border_color(t.input).text_size(14).max_w(360).tooltip(`${pt.name} at ${pt.x}, ${pt.y}: ${pt.text}`)
+        .when(opens, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            this.popped = { path: pt.path, name: pt.name, kind: "image", width: pt.width, height: pt.height, asset: pt.asset,
+              pins: points.filter((o) => o.path === pt.path) };
+            this.zoom = null;
+            cx.notify();
+          }))
+        .child(div().flex_none().size(16).rounded(8).bg(t.accent).flex().items_center().justify_center()
+          .text_size(10).font_weight(600).text_color(t.canvas).child(String(pt.n)))
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(pt.name))
+        .child(div().min_w(0).truncate().child(pt.text));
+    }));
+  }
+
+  // The comments for the next prompt, as chips in the line: number, image, words; a click opens the image at it, ×
+  // takes it back.
+  pointChips(t) {
+    return h_flex().flex_wrap().gap(6).children(this.points.map((pt, i) => {
+      const name = pt.file.name ?? String(pt.file.path).split("/").pop();
+      return h_flex().id(`point-${i}`).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
+        .border_color(t.input).text_size(14).max_w(360).cursor_pointer().hover((s) => s.bg(t.hover))
+        .tooltip(`${name} at ${pt.x}, ${pt.y}: ${pt.text}`)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { this.popped = pt.file; this.mark({ x: pt.x, y: pt.y, n: pt.n }, pt.text, cx); })
+        .child(div().flex_none().size(16).rounded(8).bg(t.accent).flex().items_center().justify_center()
+          .text_size(10).font_weight(600).text_color(t.canvas).child(String(pt.n)))
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(name))
+        .child(div().min_w(0).truncate().child(pt.text))
+        .child(div().id(`unpoint-${i}`).flex_none().text_color(t.dim).cursor_pointer()
+          .hover((s) => s.text_color(t.foreground))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            this.points.splice(i, 1);
+            this.points.forEach((p, k) => { p.n = k + 1; });
+            cx.notify();
+          })
+          .child("×"));
+    }));
   }
 
   // The send button: ↵ inside a ring that fills clockwise with the context's share of its target, and turns
