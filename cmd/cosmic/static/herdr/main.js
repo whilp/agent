@@ -1858,6 +1858,13 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
+  // `text` in the line, to type on from its end, as a key that opens a function does.
+  seed(text, cx) {
+    this.setLine(text);
+    this.focusLine();
+    cx.notify();
+  }
+
   setLine(given) {
     // Words put back (a prompt that did not go) come without the newline the box's value ends in, which would
     // keep the box a line taller than its words.
@@ -3011,7 +3018,10 @@ export default class Cosmic extends View {
       .child(h_flex().min_w(0).gap(6)
         .child(crumb("crumb-spaces", "cosmic", "spaces", t.dim).flex_none())
         .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-agents", space, "agents", t.dim)))
-        .when(!!v && this.mode === "chat" && !this.shell, (el) => el.child(div().child("/")).child(crumb("crumb-chat", name, "chat", t.muted).min_w(0)))
+        // The chat's own crumb names it: a click starts "/rename " in the line (t4z).
+        .when(!!v && this.mode === "chat" && !this.shell, (el) => el.child(div().child("/")).child(div().id("crumb-chat").min_w(0)
+          .truncate().cursor_pointer().text_color(t.foreground).hover((s) => s.text_color(t.muted))
+          .on_click((_e, cx) => this.seed("/rename ", cx)).child(name)))
         // On the shell: the chat's crumb goes back to it, and the shell is where you are.
         .when(!!v && this.mode === "chat" && !!this.shell, (el) => el.child(div().child("/"))
           .child(div().id("crumb-chat").min_w(0).truncate().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
@@ -3021,8 +3031,11 @@ export default class Cosmic extends View {
       // stands and which chat it is after it (Will: right aligned).
       .when(!!v && this.mode === "chat", (el) => el.child(h_flex().ml_auto().flex_none().gap(6)
         .child(div().child(v.agent ?? ""))
-        .when(!!model, (el) => el.child(div().text_color(t.muted).child(model)))
-        .when(!!v?.effort, (el) => el.child(div().child(v.effort)))))
+        // The model and effort start the command that changes them in the line (t4z).
+        .when(!!model, (el) => el.child(div().id("foot-model").cursor_pointer().text_color(t.muted)
+          .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.seed("/model ", cx)).child(model)))
+        .when(!!v?.effort, (el) => el.child(div().id("foot-effort").cursor_pointer()
+          .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.seed("/effort ", cx)).child(v.effort)))))
       // No word for how the chat stands (Will): the log shows it working, an ask or an error.
       // A note that something went wrong is muted words after a small blocked dot, as an error in the log is (Will:
       // never orange words); one that tells what was done is dim.
