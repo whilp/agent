@@ -120,6 +120,9 @@ local record Tools
     --- left, [`cosmic.agent.budget`]) and provider.get (`{provider, path}`: one read-only GET of its usage API), with
     --- the credentials the agent holds; nil for none, and a snippet's call fails.
     accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+    --- What serves terminal.list, terminal.read, terminal.start, terminal.send and terminal.wait: the herdr terminals
+    --- around a chat that runs in one (cmd.cosmic.agent.herdr); nil outside herdr, and a snippet's call fails.
+    terminals?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
     --- Whether the user stopped the turn: a tool that waits asks it, and
     --- ends its wait when it says so.
     stopped?: function(): boolean
@@ -640,7 +643,7 @@ end
 
 --- Each call a snippet may make of the agent ([`Host.call`]), in the order a refusal names them, with the part of the
 --- agent that serves it: "history", "store", "cosmic", "git", "github", "sessions" (serve's tree of sessions), "accounts"
---- (the providers' accounts) or "mcp". `use` and `answer` are served apart, before these.
+--- (the providers' accounts), "terminals" (herdr's, around a chat in one) or "mcp". `use` and `answer` are served apart, before these.
 local CALLS <const>: {{string}} = {
   { "history", "history" }, { "store.put", "store" }, { "store.get", "store" }, { "cosmic", "cosmic" },
   { "git.add", "git" }, { "git.commit", "git" }, { "git.branch", "git" }, { "git.merge", "git" }, { "git.rebase", "git" },
@@ -651,6 +654,8 @@ local CALLS <const>: {{string}} = {
   { "project.send", "sessions" }, { "serve.restart", "sessions" }, { "session.pin", "sessions" },
   { "session.archive", "sessions" }, { "project.rename", "sessions" }, { "project.archive", "sessions" },
   { "budget", "accounts" }, { "provider.get", "accounts" },
+  { "terminal.list", "terminals" }, { "terminal.read", "terminals" }, { "terminal.start", "terminals" },
+  { "terminal.send", "terminals" }, { "terminal.wait", "terminals" }, { "terminal.hc", "terminals" },
   { "mcp.servers", "mcp" }, { "mcp.tools", "mcp" }, { "mcp.call", "mcp" },
 }
 
@@ -711,6 +716,13 @@ local function served_unguarded(context: Tools.Context): Worker.Serve
         return nil, Failure.new(name .. ": this agent reads no provider's account")
       end
       return accounts(name, given)
+    end
+    if part == "terminals" then
+      local terminals = context.terminals
+      if terminals == nil then
+        return nil, Failure.new(name .. ": this chat runs in no herdr terminal")
+      end
+      return terminals(name, given)
     end
     if part ~= "mcp" then return nil, unserved(name, { "use" }) end
     local set = context.mcp

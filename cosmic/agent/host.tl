@@ -1500,6 +1500,85 @@ function Host.provider_get(provider: string, path: string): Json.Value
   return got
 end
 
+--- Why a call of the agent answered `got` (not what was wanted): its failure `why`, else `what`.
+local function failed(why: Failure?, what: string): string
+  return if why ~= nil then tostring(why) else what end
+end
+
+--- The herdr terminals of this machine, as `hc ls --json` lists them: each with its address (`t7`), name, state
+--- ("live" or "finished"), its parent's address where another terminal started it, and where it shows ("space / tab").
+--- Only a chat that runs in herdr has them: it raises elsewhere.
+function Host.terminals(): Json.Value
+  local none: {string: Json.Value} = {}
+  local got, why = Host.call("terminal.list", none)
+  if got == nil then error("host: terminals: " .. failed(why, "the agent answered nothing"), 2) end
+  return got
+end
+
+--- What herdr terminal `address` (`t7`, or its name) shows: its screen, and `lines` lines of history above it (none
+--- where nil). Raises outside herdr.
+function Host.terminal_read(address: string, lines?: integer): string
+  local args: mut {string: Json.Value} = { terminal = address }
+  if lines ~= nil then args["lines"] = lines end
+  local got, why = Host.call("terminal.read", args)
+  if not (got is string) then
+    error("host: terminal_read: " .. failed(why, "the agent answered no text"), 2)
+  end
+  return got
+end
+
+--- Starts a helper: a cosmic chat in a herdr terminal of its own, a child of this one, whose first prompt is `task`
+--- (it sees none of this conversation, so give it all it needs); `name` names its terminal (1-32 of a-z 0-9 - _).
+--- Its address, which [`Host.terminal_send`], [`Host.terminal_read`] and [`Host.terminal_wait`] take. herdr types a
+--- note into this chat when a helper ends its turn or exits. Raises outside herdr.
+function Host.terminal_start(task: string, name?: string): string
+  local args: mut {string: Json.Value} = { task = task }
+  if name ~= nil then args["name"] = name end
+  local got, why = Host.call("terminal.start", args)
+  if not (got is string) then
+    error("host: terminal_start: " .. failed(why, "the agent answered no address"), 2)
+  end
+  return got
+end
+
+--- Types `text` into helper `address` as one prompt (a bracketed paste, then Enter). Only this chat's own helpers
+--- ([`Host.terminal_start`]) take one. Raises outside herdr.
+function Host.terminal_send(address: string, text: string)
+  local _, why = Host.call("terminal.send", { terminal = address, text = text })
+  if why ~= nil then error("host: terminal_send: " .. tostring(why), 2) end
+end
+
+--- Waits, at most `seconds` (60 where nil, 600 at most), until terminal `address` stops working: its status then
+--- ("idle", "done", "blocked", "error"), "finished" where it exited, or "working" where the time ran out. Raises
+--- outside herdr.
+function Host.terminal_wait(address: string, seconds?: number): string
+  local args: mut {string: Json.Value} = { terminal = address }
+  if seconds ~= nil then args["seconds"] = seconds end
+  local got, why = Host.call("terminal.wait", args)
+  if not (got is string) then
+    error("host: terminal_wait: " .. failed(why, "the agent answered no status"), 2)
+  end
+  return got
+end
+
+--- Runs `hc` (herdr-core's command line) with `args` (`{"ls"}`, `{"run", "--bg", "--", "make", "test"}`): what it
+--- printed (`output`) and its exit status (`code`, `ok`), as [`Host.bash`]'s. Only a chat whose runs may run any
+--- program (started with --commands, or --sandbox off) has it, since hc runs programs outside the sandbox; it raises
+--- elsewhere, and outside herdr.
+function Host.hc(args: {string}): Host.Ran
+  local words: mut {Json.Value} = {}
+  for i, word in ipairs(args) do
+    words[i] = word
+  end
+  local got, why = Host.call("terminal.hc", { args = Json.array(words) })
+  local fields, _ = Json.to_object(got)
+  if fields == nil then error("host: hc: " .. failed(why, "the agent answered nothing"), 2) end
+  local output, given = fields["output"], fields["code"]
+  local code = if given is number then math.tointeger(given) or 1 else 1 end
+  return { output = if output is string then output else "" end, cut = false, code = code, ok = code == 0,
+    timed_out = false }
+end
+
 --- Where `text` (3 characters or more) was said or seen, newest first: messages' words and tools' outputs, less
 --- the runs that read history; `q.kind = "reply"` (or another message kind) for what was said, `"output"` for
 --- what tools gave.

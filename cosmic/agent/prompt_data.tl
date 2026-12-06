@@ -48,6 +48,11 @@ local record PromptData
     run: boolean
     --- The branch prefix a snippet pushes under (Host.git_push), where run is offered and a GitHub credential is set.
     github?: string
+    --- The herdr terminal this chat runs in (`t7`), where run is offered: a snippet reaches its terminals
+    --- (Host.terminals and the rest).
+    herdr?: string
+    --- Whether a snippet may run any hc command (Host.hc), with `herdr`.
+    hc: boolean
     --- Whether this is the root of a tree of sessions, which starts and messages child sessions, where run is offered.
     children: boolean
     --- The root of the tree this session is a child of; nil for the root.

@@ -314,7 +314,8 @@ local function loop(s: Types.Session): boolean, string
           else
             local context: Tools.Context = { cwd = s.cwd, db = s.db, session = s.id,
               policy = policy, worker = s.worker,
-              mcp = s.mcp, github = s.github, sessions = s.sessions, accounts = s.accounts, stopped = asking, deadline_ns = deadline, tools = s.tools,
+              mcp = s.mcp, github = s.github, sessions = s.sessions, accounts = s.accounts,
+              terminals = s.terminals, stopped = asking, deadline_ns = deadline, tools = s.tools,
               commands = s.commands, modules = s.modules,
               guard = if s.before == nil then nil else function(host: string, args: Tools.Object): string?
                 local touches, touches_why = code_paths(s, host, args)
@@ -481,6 +482,7 @@ local class AgentSession is Types.Session
   mut github?: AgentGithub.Forge
   mut sessions?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
   mut accounts?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
+  mut terminals?: function(name: string, args: {string: Json.Value}): (Json.Value) | (nil, Failure)
   mut build?: string
   mut on?: function(event: Types.Event)
   mut before?: Types.Before
@@ -563,6 +565,7 @@ function Loop.new(options: Types.Options): Types.Session
     where = options.where or Prompt.where(options.cwd, servers_of(options.mcp)), cwd = options.cwd,
     send = options.send, sandbox = options.sandbox, commands = options.commands == true, modules = options.modules,
     worker = options.worker, layout = options.layout, mcp = options.mcp, github = options.github, sessions = options.sessions, accounts = options.accounts,
+    terminals = options.terminals,
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
