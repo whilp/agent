@@ -247,7 +247,8 @@ function Herdr.joined(held: mut {string}, line: string): string?
   if #held == 0 then
     -- Keys before the paste (a stray Esc) are no part of the prompt.
     local lead, body = line:match("^(.-)\27%[200~(.*)$")
-    if body == nil or lead == nil or lead:find("[^%c]") ~= nil then return Herdr.plain(line) end
+    -- A line that is no paste stays as typed: a key's sequence (Esc O A) is the reader's to take.
+    if body == nil or lead == nil or lead:find("[^%c]") ~= nil then return line end
     rest = body
   end
   local before = rest:match("^(.-)\27%[201~")

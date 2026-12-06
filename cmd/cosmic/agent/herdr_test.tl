@@ -71,7 +71,7 @@ local function test_entries_join_a_call_to_its_result_and_drop_added_lines()
   assert(reply ~= nil and reply["kind"] == "said" and prose(reply) == "Done: **1**.")
   local view = Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", session = 3, cwd = "/src", state = "idle",
     messages = messages }, 9))))
-  assert(view ~= nil and view["title"] == "list the files" and view["session"] == 3 and view["updated"] == 9)
+  assert(view ~= nil and view["title"] == "List the files" and view["session"] == 3 and view["updated"] == 9)
   assert(view["error"] == nil and view["live"] == nil and view["context"] == nil)
   -- A "you" entry carries its message's time, and the view the context and its target.
   local timed = Json.object_of((Json.decode(HerdrView.view({ terminal = "t7", cwd = "/src", state = "idle",
@@ -133,10 +133,14 @@ local function test_a_long_text_is_cut_and_a_view_names_its_chat()
   assert(#(Json.string_of(part["text"]) or "") < Entries.MOST_TEXT + 8 and you["id"] == "1")
   local view = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
     messages = { { role = "user", content = Json.array({ { type = "text", text = "fix the build" } }) } } }, 1)))) or {}
-  assert(view["title"] == "fix the build", tostring(view["title"]))
+  assert(view["title"] == "Fix the build", tostring(view["title"]))
   local unnamed = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle", session = 4,
     messages = {} }, 1)))) or {}
-  assert(unnamed["title"] == "#4" and unnamed["earlier"] == false)
+  assert(unnamed["title"] == "New chat" and unnamed["earlier"] == false)
+  -- Words cut from a sentence lose its marks.
+  local cut = Json.object_of((Json.decode(HerdrView.view({ terminal = "t", cwd = "/", state = "idle",
+    messages = { { role = "user", content = "List the files here, then write a function" } } }, 1)))) or {}
+  assert(cut["title"] == "List the files here", tostring(cut["title"]))
 end
 
 local function test_a_long_output_is_cut()
@@ -387,7 +391,7 @@ local function test_a_bracketed_paste_is_one_prompt()
   assert(Herdr.joined(held, "plain") == "plain")
   -- A stray Esc before a paste, as an Esc key typed while idle, is dropped with the marks.
   assert(Herdr.joined(held, "\27\27\27[200~Write it.\27[201~") == "Write it." and #held == 0)
-  assert(Herdr.joined(held, "a\27b") == "ab")
+  assert(Herdr.joined(held, "\27[200~a\27b\7\27[201~") == "ab")
   assert(Herdr.joined(held, "\27[200~one") == nil and #held == 1)
   assert(Herdr.joined(held, "") == nil)
   assert(Herdr.joined(held, "three\27[201~") == "one\n\nthree" and #held == 0)

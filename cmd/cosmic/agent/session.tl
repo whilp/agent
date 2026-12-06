@@ -694,6 +694,8 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
     -- Whether the person stopped the last turn: no failure, the chat waits for the next prompt.
     local halted = false
     local target = Usage.target(Base.env_of(r)("CONTEXT_TARGET"))
+    -- The chat's name, as the namer gave it after its first turn: the herdr view's title.
+    local chat_name: string? = nil
     local db, id = s.db, s.id
     if (here ~= nil or tty ~= nil) and db ~= nil and id ~= nil then
       local loaded, _ = Sessions.load(db, id)
@@ -707,6 +709,9 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         { { integer = id } })
       local row = if last ~= nil then last[1] else nil end
       if row ~= nil then context = row:integer(1) end
+      local named, _ = db:rows("SELECT name FROM sessions WHERE id = ?1", { { integer = id } })
+      local named_row = if named ~= nil then named[1] else nil end
+      if named_row ~= nil and not named_row:is_null(1) then chat_name = named_row:text(1) end
     end
     -- Messages kept with no time (older sessions) have none: 0.
     while #ats < #s.messages do ats[#ats + 1] = 0 end
@@ -722,6 +727,7 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         state = state,
         error = if failed ~= "" then failed else nil end, live = if #live > 0 then table.concat(live) else nil end,
         messages = s.messages, ats = ats, context = context, target = target, program = Base.tool_program(),
+        title = chat_name,
         note = if halted then "Stopped." else nil end }, now)
     end
     local shown: function(event: Agent.Event) = if tty ~= nil then Term.on(tty) else events end
@@ -788,6 +794,18 @@ function Session.chat(r: Run, got: Flags.Parsed): integer
         live = {}
         here.report.status(if ok then "idle" else "error" end, failed)
         show(true)
+        -- A chat is named after its first turn, in a few words the namer reads from it, not its first words cut.
+        if chat_name == nil and db ~= nil and id ~= nil and #s.messages > 0 then
+          local said, _ = s:title()
+          if said ~= nil and Name.ok(said) then
+            local name = said:match("^%s*(.-)%s*$") or said
+            local renamed, _ = Sessions.rename(db, id, name)
+            if renamed then
+              chat_name = name
+              show(true)
+            end
+          end
+        end
       end
       if not ok then return false, trouble end
       return true, ""

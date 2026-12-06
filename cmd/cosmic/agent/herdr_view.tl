@@ -7,7 +7,7 @@
 ---
 ---     local view = Json.decode_object(HerdrView.view({ terminal = "t7", cwd = "/src", state = "idle",
 ---       messages = { { role = "user", content = "list the files" } } }, 9))!
----     assert(view["title"] == "list the files" and view["place"] == "src")
+---     assert(view["title"] == "List the files" and view["place"] == "src")
 --- @public
 
 local Attach = require("cmd.cosmic.agent.attach")
@@ -68,6 +68,8 @@ local record HerdrView
 
   --- The line's functions, in the order the mod lists them.
   FUNCTIONS: {HerdrView.Function}
+  --- The title of a chat with no name yet.
+  UNNAMED: string
   --- The most bytes of a view file: the mod reads at most 1 MiB.
   MOST_BYTES: integer
   --- The role of a chat /help starts (`--role herdr-help`), and its first prompt where /help is given none.
@@ -92,6 +94,7 @@ HerdrView.FUNCTIONS = {
 HerdrView.HELP_ROLE = "herdr-help"
 HerdrView.HELP_FIRST = "How do I use cosmic in herdr? Show me around."
 HerdrView.MOST_BYTES = 900 * 1000
+HerdrView.UNNAMED = "New chat"
 
 function HerdrView.base_name(terminal: string): string
   local name = terminal:gsub("[^%w_-]", "_")
@@ -148,13 +151,14 @@ end
 --- state, error, note, ask, context = {target, share, label}, functions, perf, updated, about, entries, earlier}
 --- (`about`: the first line of the person's last prompt, which the lists show under the title; the words
 --- streaming in go to the live file instead: [`HerdrView.live`]); `title` is `v.title`, else the first prompt's first
---- words (else `#<session>`, else "new"), `place` the last name of `cwd`, `share` the context's share of its target
+--- words (else "New chat": one number names a chat, its place in /go), `place` the last name of `cwd`, `share` the context's share of its target
 --- (0.25), `label` that in words ("context 25% of 250k"), `updated` the time in seconds and `earlier` whether older
 --- entries are left out. `perf` ([`Herdr.open`]) goes in as given. The functions are [`HerdrView.FUNCTIONS`] and /claude.
 function HerdrView.view(v: HerdrView.View, time: integer, perf?: {string: Json.Value}): string
   local name = v.title or Entries.named(v.messages)
   local session = v.session
-  local title = name or (if session ~= nil then "#" .. tostring(session) else "new" end)
+  -- A name starts with a capital, as the namer's lower case ones would not.
+  local title = if name ~= nil then (name:gsub("^%l", string.upper)) else HerdrView.UNNAMED end
   local out: mut {string: Json.Value} = { v = 2, terminal = v.terminal, title = title,
     place = v.cwd:match("([^/]+)/*$") or v.cwd, state = v.state, updated = time,
     functions = HerdrView.functions(v.program or "cosmic", v.ask ~= nil) }

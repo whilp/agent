@@ -563,7 +563,25 @@ export default class Cosmic extends View {
 
   // A new chat in a tab of the space shown, or in a space of its own where none is open.
   // `argv`, where a function gives one (/claude), starts another program than the layout's.
-  start(task, cx, argv) {
+  // The tab of the chat on screen where it is an empty cosmic chat alone in its tab, else null: an empty chat left
+  // behind closes, so /go does not fill with chats that never began.
+  emptyTab() {
+    const terminal = this.target();
+    const v = this.views[terminal];
+    if (!terminal || !v || !fresh(v) || (v.agent ?? "cosmic") !== "cosmic") return null;
+    const tab = agents().find((a) => a.address === terminal)?.tab;
+    if (!tab || agents().filter((a) => a.tab === tab).length !== 1) return null;
+    return tab;
+  }
+
+  // Does `go` (it shows another chat), then closes the chat left where it was empty.
+  leave(go) {
+    const empty = this.emptyTab();
+    go();
+    if (empty && this.target() !== null) run("tab.close", { id: empty, confirmed: true });
+  }
+
+  start(task, cx, argv, closing) {
     if (this.files.length > 0) {
       task = this.attached(null, task ?? "");
       if (task === null) return cx.notify();
@@ -573,6 +591,8 @@ export default class Cosmic extends View {
     // On another machine the tool is the one its PATH finds, not this machine's path to it.
     if (spaces().find((sp) => sp.active)?.machine && using[0]?.includes("/")) using = ["cosmic", ...using.slice(1)];
     run(focused()?.space ? "tab.new" : "space.new", task ? { argv: using, task } : { argv: using });
+    // The empty chat it was started from closes once the new one is up.
+    if (closing) cx.spawn(async (cx) => { await cx.sleep(600); run("tab.close", { id: closing, confirmed: true }); });
     this.note = "";
     this.toEnd();
     // herdr focuses the new tab's terminal; the keys come back to the line once it has, so typing goes on.
@@ -641,22 +661,26 @@ export default class Cosmic extends View {
     const word = text.match(/^(\/\w+)\s*(.*)$/s);
     const fn = word ? this.functions(view).find((f) => f.call === word[1]) : null;
     const rest = word ? word[2].trim() : "";
-    if (fn?.act === "new") {
-      // A new chat keeps the model and effort of the cosmic chat on screen.
-      const v = this.views[this.target()];
-      const keep = !fn.argv && v && (v.agent ?? "cosmic") === "cosmic" && v.model
-        ? [...this.argv, "--model", v.model, ...(v.effort ? ["--effort", v.effort] : [])] : fn.argv;
-      this.start(rest, cx, keep);
+    // A new chat keeps the model and effort of the cosmic chat on screen.
+    const v = this.views[this.target()];
+    const model = v && (v.agent ?? "cosmic") === "cosmic" && v.model
+      ? ["--model", v.model, ...(v.effort ? ["--effort", v.effort] : [])] : [];
+    if (fn?.act === "new" && !fn.argv && this.emptyTab()) {
+      // The chat on screen is empty: it takes the prompt, so empty chats do not pile up.
+      if (rest) cx.spawn(async (cx) => this.send(rest, cx));
+      this.toEnd();
+    } else if (fn?.act === "new") {
+      this.start(rest, cx, !fn.argv && model.length > 0 ? [...this.argv, ...model] : fn.argv, this.emptyTab());
     } else if (fn?.act === "help") {
       // A chat whose role is to help, its first prompt the question (or a tour where there is none).
-      this.start(rest || fn.first, cx, fn.argv);
+      this.start(rest || fn.first, cx, fn.argv ? [...fn.argv, ...model] : fn.argv, this.emptyTab());
     } else if (fn?.act === "go") {
       const chats = this.chats();
       const n = Number(rest);
       const words = rest.toLowerCase();
       const chosen = Number.isInteger(n) && n >= 1 ? chats[n - 1] :
         chats.find((a) => this.title(a).toLowerCase().includes(words));
-      if (chosen) run("agent.focus", { terminal: chosen.address });
+      if (chosen) this.leave(() => run("agent.focus", { terminal: chosen.address }));
       else this.note = `no chat ${rest}`;
     } else if (fn?.act === "tabs" || fn?.act === "spaces") {
       this.show(fn.act, cx);
@@ -761,7 +785,7 @@ export default class Cosmic extends View {
     const all = agents();
     const titled = (a) => {
       const title = a.app === "cosmic" ? this.views[a.address]?.title : null;
-      return title && title !== "new" && !title.startsWith("#") ? title : null;
+      return title && title !== "New chat" && title !== "new" && !title.startsWith("#") ? title : null;
     };
     for (const tab of spaces().flatMap((sp) => sp.tabs)) {
       const mine = all.filter((a) => a.tab === tab.id);
@@ -895,7 +919,7 @@ export default class Cosmic extends View {
     } else if (fn.act === "close") {
       // Closing ends the tab's terminals, which cannot be undone: the line asks OK? first, as an ask does.
       const name = this.views[this.target()]?.title;
-      if (tab) this.confirm = { title: name ? `Close ${name}?` : "Close this tab?", about: "Its terminals end.",
+      if (tab) this.confirm = { title: name ? `Close “${name}”?` : "Close this tab?", about: "Its terminals end.",
         yes: "Close", run: () => run("tab.close", { id: tab, confirmed: true }) };
     } else if (fn.act === "theme") {
       // herdr keeps a light and a dark theme, and shows the one the system's appearance asks for.
@@ -923,7 +947,7 @@ export default class Cosmic extends View {
       this.act({ act: row.act }, row.call.slice(row.call.indexOf(" ") + 1), cx);
     } else if (row.go) {
       this.setLine("");
-      run("agent.focus", { terminal: row.go });
+      this.leave(() => run("agent.focus", { terminal: row.go }));
     } else if (row.herdr && !row.herdr.args.some((a) => a.required)) {
       this.setLine("");
       run(row.herdr.name, {});

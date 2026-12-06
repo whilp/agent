@@ -49,6 +49,10 @@ function Name.from_prompt(prompt: string): string?
     words[#words + 1] = word
   end
   if #words == 0 then return nil end
+  -- Words cut from a sentence end without its marks: "List the files here," is "List the files here".
+  local last = (table.remove(words) or ""):gsub("[,:;%-]+$", "")
+  if last ~= "" then words[#words + 1] = last end
+  if #words == 0 then return nil end
   local name = table.concat(words, " ")
   if #name > BYTES then
     name = name:sub(1, BYTES)
