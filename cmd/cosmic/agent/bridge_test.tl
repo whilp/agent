@@ -37,6 +37,36 @@ local function test_a_prompt_goes_to_claude_code_as_a_user_message()
   assert(#s.messages == 1 and s.ats[1] == 7 and #s.waiting == 0)
 end
 
+-- Will: cosmic's own functions never go through to Claude Code, typed bare or with blanks around them (a space
+-- before, a newline after, as the mod's line can send them).
+local function test_cosmic_functions_never_reach_claude_code()
+  local calls: mut {string} = {}
+  for _, f in ipairs(Json.array_of(ChatView.functions("cosmic", Kinds.BRIDGE, { asking = true })) or {}) do
+    local o = Json.object_of(f) or {}
+    local act = Json.string_of(o["act"])
+    if act == "send" or act == "stop" then calls[#calls + 1] = Json.string_of(o["call"]) or "" end
+  end
+  for _, f in ipairs(Kinds.BRIDGE.answers) do
+    calls[#calls + 1] = f.call
+  end
+  assert(#calls >= 8)
+  for _, call in ipairs(calls) do
+    for _, typed in ipairs({ call, " " .. call, call .. " \n", call .. " some words" }) do
+      local s = Bridge.new(ID)
+      for _, out in ipairs(Bridge.typed(s, typed, 1)) do
+        assert(decoded(out)["type"] ~= "user", typed .. " went to Claude Code")
+      end
+      assert(#s.waiting == 0, typed .. " waits as a prompt")
+    end
+  end
+  -- The loop's own (/exit, /upgrade) match with blanks around them too; Claude Code's own commands still go.
+  assert(Bridge.bare(" /exit\n") == "/exit" and Bridge.bare("/upgrade ") == "/upgrade")
+  assert(#Bridge.typed(Bridge.new(ID), "/compact", 1) == 1)
+  -- A key typed after a space stays out of Claude Code too.
+  local s = Bridge.new(ID)
+  assert(#Bridge.typed(s, " /login anthropic sk-ant-x", 1) == 0)
+end
+
 local function test_a_reply_written_a_block_at_a_time_is_one_message()
   local s = Bridge.new(ID)
   local _ = Bridge.typed(s, "hi", 1)

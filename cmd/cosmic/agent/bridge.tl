@@ -494,6 +494,31 @@ function Bridge.named_by(said: string): string?
   return line
 end
 
+--- `line` without the blanks around it where it calls a function ("/exit "), else as it is.
+---
+---     assert(Bridge.bare(" /exit \n") == "/exit" and Bridge.bare(" hi ") == " hi ")
+function Bridge.bare(line: string): string
+  return line:match("^%s*(/.-)%s*$") or line
+end
+
+--- Whether `word` (a line's first word, "/exit") calls one of cosmic's own functions in a bridge chat: those
+--- [`ChatView.functions`] lists for it and the answers to an ask. Claude Code's own commands (/compact) are not.
+---
+---     assert(Bridge.cosmic("/exit") and Bridge.cosmic("/rename") and Bridge.cosmic("/deny"))
+---     assert(not Bridge.cosmic("/compact") and not Bridge.cosmic(nil))
+function Bridge.cosmic(word?: string): boolean
+  if word == nil then return false end
+  local calls = Json.array_of(ChatView.functions("cosmic", Kinds.BRIDGE, { asking = true })) or {}
+  for _, f in ipairs(calls) do
+    local call = Json.string_of((Json.object_of(f) or {})["call"]) or ""
+    if call == word or call:match("^(/%S+)") == word then return true end
+  end
+  for _, f in ipairs(Kinds.BRIDGE.answers) do
+    if f.call == word then return true end
+  end
+  return false
+end
+
 --- Takes one line the person typed (the mod sends each with `hc send`): the lines to write to Claude Code. /allow,
 --- /always and /deny [why] answer the ask they number, or the oldest; /answer picks an option of a question; /stop
 --- interrupts the turn, denying each ask first. /login keeps a key (`s.login`) and never goes on. Any other line, a slash command for Claude Code too, answers the
@@ -501,6 +526,9 @@ end
 --- the reason, or answers a question with it. With no ask waiting, it is a prompt, and `read` reads the files it
 --- attaches ([`Attach.expand`]). /rename name names the chat (the view's title), here alone.
 function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read): {string}
+  -- cosmic's own functions are read with the blanks around them gone (a space before, a newline after): one
+  -- typed so never goes to Claude Code as a prompt.
+  line = Bridge.bare(line)
   -- A key typed must never reach Claude Code: not as a prompt, nor as the reason an ask is denied.
   if Login.is(line) or Defaults.is(line) then
     local keep = s.login
@@ -571,6 +599,12 @@ function Bridge.typed(s: State, line: string, at?: integer, read?: Attach.Read):
     s.next_request = s.next_request + 1
     out[#out + 1] = encoded({ type = "control_request", request_id = id, request = { subtype = "interrupt" } })
     return out
+  end
+  -- The rest of cosmic's own functions (/exit, /upgrade) the chat's loop takes before this; one that comes here
+  -- anyway is said, never sent (Will: cosmic's functions never go through to Claude Code).
+  if word ~= nil and Bridge.cosmic(word) then
+    s.note = word .. " is cosmic's: it did not run here"
+    return {}
   end
   local waiting = s.asks[1]
   -- A prompt with files or comments is a prompt, never an answer to what waits: it goes to the queue.
@@ -1096,10 +1130,10 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
           end)
           if upgrading then
             break
-          elseif input == nil or input == "/exit" then
+          elseif input == nil or Bridge.bare(input) == "/exit" then
             by_person = lost == nil
             break
-          elseif input == Upgrade.LINE then
+          elseif Bridge.bare(input) == Upgrade.LINE then
             if watch == nil then
               s.note = "cannot upgrade: no " .. program .. " found to start again"
               show(true)
@@ -1201,7 +1235,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
       end)
       if signalled or lost ~= nil then break end
       local line = again
-      if line == nil or line == "/exit" then
+      if line == nil or Bridge.bare(line) == "/exit" then
         by_person = true
         break
       end
