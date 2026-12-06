@@ -162,22 +162,26 @@ function Entries.took(seconds: integer): string
   return string.format("%dh %dm", seconds // 3600, seconds % 3600 // 60)
 end
 
---- "Ran 3 actions": the title of a group of runs.
+--- "Ran 3 actions": the title of a group of runs; "Running actions" while they run, with no count, which would
+--- change with each run (Will: jarring).
 local function runs_title(n: integer, running: boolean): string
-  local verb = if running then "Running " else "Ran " end
+  if running then return "Running actions" end
   local noun = if n == 1 then " action" else " actions" end
-  return verb .. tostring(n) .. noun
+  return "Ran " .. tostring(n) .. noun
 end
 
 --- `entries` with each stretch of runs side by side folded into one {kind = "runs", id, title, note, at, took, runs};
 --- `note` ("1 failed") is there when a run failed; `at` is when the first began and `took` ("4s") how long they all
 --- took, once none runs. `ended` gives when each run's result came.
-local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids: {string: Json.Value}): {Json.Value}
+--- Runs that end a turn still going (`going`) count as running: the model may run more beside them, and the line
+--- would flip between Ran and Running.
+local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids: {string: Json.Value},
+                          going: boolean): {Json.Value}
   local out: mut {Json.Value} = {}
   local group: mut {Json.Value} = {}
-  local function flush()
+  local function flush(at_end: boolean)
     if #group == 0 then return end
-    local running, failed, stopped = false, 0, 0
+    local running, failed, stopped = at_end and going, 0, 0
     local first, last = 0, 0
     for _, r in ipairs(group) do
       local run = Json.object_of(r) or {}
@@ -197,7 +201,8 @@ local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids
     local notes: mut {string} = {}
     if failed > 0 then notes[#notes + 1] = tostring(failed) .. " failed" end
     if stopped > 0 then notes[#notes + 1] = tostring(stopped) .. " stopped" end
-    if #notes > 0 then entry["note"] = table.concat(notes, ", ") end
+    if #notes > 0 and not running then entry["note"] = table.concat(notes, ", ") end
+    if running then entry["running"] = true end
     local answers: mut {string} = {}
     local seen: mut {string: boolean} = {}
     for _, r in ipairs(group) do
@@ -225,11 +230,11 @@ local function group_runs(entries: {Json.Value}, ended: {string: integer}, saids
     if e ~= nil and e["kind"] == "run" then
       group[#group + 1] = entry
     else
-      flush()
+      flush(false)
       out[#out + 1] = entry
     end
   end
-  flush()
+  flush(true)
   return out
 end
 
@@ -530,7 +535,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
       if call["status"] == "running" then call["status"] = "stopped" end
     end
   end
-  return Json.array(group_runs(out, ended, saids)), first > 1 or offset > 0
+  return Json.array(group_runs(out, ended, saids, settled == false)), first > 1 or offset > 0
 end
 
 --- A chat's title: the first words of its first prompt that make a name ([`Name.from_prompt`]), or nil.

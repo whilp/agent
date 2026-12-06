@@ -1509,7 +1509,10 @@ export default class Cosmic extends View {
   runs(t, e, terminal) {
     const key = `${terminal}:${e.id}`;
     const open = this.open[key] === true;
-    const cells = [div().child(e.title ?? "")];
+    // While they run, "Running actions" breathes softly in place of a count that would change with each run; it
+    // settles once, into "Ran 3 actions / 4s".
+    const cells = [e.running ? div().id(`breathe${key}`).child(div().loop("opacity", { from: 0.45, to: 1, period: 1800 })
+      .child(e.title ?? "")) : div().child(e.title ?? "")];
     if (e.note) cells.push(div().child(e.note));
     if (e.asked) cells.push(div().child(e.asked));
     const line = this.fold(t, terminal, key, open, cells, e);

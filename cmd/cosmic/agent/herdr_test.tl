@@ -113,7 +113,14 @@ local function test_runs_side_by_side_fold_into_one_titled_group()
   assert(first["at"] == 100 and first["took"] == "1m 5s")
   assert(said["kind"] == "said")
   assert(now["at"] == 170 and now["took"] == nil)
-  assert(now["title"] == "Running 1 action" and now["took"] == nil, tostring(now["title"]))
+  assert(now["title"] == "Running actions" and now["running"] == true and now["took"] == nil, tostring(now["title"]))
+  -- Runs that end a turn still going stay "Running actions", though each has its result: more may come.
+  local going = Entries.entries({
+    { role = "assistant", content = Json.array({ use("x") }) },
+    { role = "user", content = Json.array({ { type = "tool_result", tool_use_id = "x", content = "no", is_error = true } }) },
+  }, nil, nil, nil, false)
+  local held = Json.object_of(going[1]) or {}
+  assert(held["title"] == "Running actions" and held["note"] == nil and held["running"] == true, tostring(held["title"]))
   -- With no turn running, a call with no result was stopped: its process died.
   local settled = Entries.entries({ { role = "assistant", content = Json.array({ use("d") }) } }, nil, nil, nil, true)
   local stopped = Json.object_of(settled[1]) or {}

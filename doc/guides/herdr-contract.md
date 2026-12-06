@@ -677,10 +677,13 @@ person had typed it.
             "title",
             "runs"
           ],
-          "description": "Runs side by side, folded: \"Ran 3 actions\"; note \"1 failed\"; asked the answers given.",
+          "description": "Runs side by side, folded: \"Ran 3 actions\"; note \"1 failed\"; asked the answers given. While running (a run goes, or they are the last thing of a turn still going) the title is \"Running actions\", with no count, note or took, so it settles once.",
           "properties": {
             "kind": {
               "const": "runs"
+            },
+            "running": {
+              "type": "boolean"
             },
             "id": {
               "type": "string"
