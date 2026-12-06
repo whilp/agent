@@ -983,14 +983,15 @@ function artifact.host_of(bytes: string, name: string,
   return nil, "the prefix's manifest has no core for " .. name
 end
 
---- The portable program a host program made by [`artifact.host_of`] came
---- from: its kept prefix with the host core put back, `compress`ed as
---- [`artifact.Packing`]'s is where the kept manifest stores it compressed.
---- With `cores`, the systems ([`artifact.systems`]) whose cores to carry: each
---- other is a placeholder ([`artifact.placeholder`]), and the launcher is
---- written anew.
-function artifact.portable_of(bytes: string, compress: function(string): string?, string,
-                              cores?: {string}): artifact.Portable?, string
+--- What a host program's kept prefix gives back (`restore`).
+local record Restored
+  prefix: string
+  identical: boolean
+  database: string
+end
+
+local function restore(bytes: string, compress: function(string): string?, string,
+                       cores?: {string}): Restored?, string
   local host, trouble = artifact.host_parts(bytes)
   if host == nil then return nil, trouble end
   local blob = host.kept
@@ -1026,9 +1027,7 @@ function artifact.portable_of(bytes: string, compress: function(string): string?
   local frame_digest = sha256(frame)
   if cores == nil and frame_digest == hole.stored_digest then
     local prefix = blob:sub(1, hole.offset) .. frame .. blob:sub(hole.offset + 1)
-    local program, program_trouble = artifact.program(prefix, host.database)
-    if program == nil then return nil, program_trouble end
-    return { bytes = program, identical = true }, ""
+    return { prefix = prefix, identical = true, database = host.database }, ""
   end
   -- Lay the prefix out again from its parts.
   local function stored_at(entry: Entry): string
@@ -1107,9 +1106,47 @@ function artifact.portable_of(bytes: string, compress: function(string): string?
   end
   local prefix, assemble_trouble = assemble(targets, false)
   if prefix == nil then return nil, assemble_trouble end
-  local program, program_trouble = artifact.program(prefix, host.database)
+  return { prefix = prefix, identical = false, database = host.database }, ""
+end
+
+--- The portable program a host program made by [`artifact.host_of`] came
+--- from: its kept prefix with the host core put back, `compress`ed as
+--- [`artifact.Packing`]'s is where the kept manifest stores it compressed.
+--- With `cores`, the systems ([`artifact.systems`]) whose cores to carry: each
+--- other is a placeholder ([`artifact.placeholder`]), and the launcher is
+--- written anew.
+function artifact.portable_of(bytes: string, compress: function(string): string?, string,
+                              cores?: {string}): artifact.Portable?, string
+  local restored, trouble = restore(bytes, compress, cores)
+  if restored == nil then return nil, trouble end
+  local program, program_trouble = artifact.program(restored.prefix, restored.database)
   if program == nil then return nil, program_trouble end
-  return { bytes = program, identical = false }, ""
+  return { bytes = program, identical = restored.identical }, ""
+end
+
+--- The portable prefix a host program that `pack` wrote keeps
+--- ([`artifact.host_of`]), with its host core put back as
+--- [`artifact.portable_of`] puts it: what a program made portable from
+--- `bytes` starts with.
+function artifact.kept_prefix(bytes: string, compress: function(string): string?, string): string?, string
+  local restored, trouble = restore(bytes, compress)
+  if restored == nil then return nil, trouble end
+  return restored.prefix, ""
+end
+
+--- The prefix a portable program is made of: the one startup retained, or,
+--- for a host program that keeps one ([`artifact.host_of`]), that kept
+--- prefix with its host core put back ([`artifact.kept_prefix`]).
+function artifact.portable_prefix(compress: function(string): string?, string): string?, string
+  local prefix, trouble = artifact.trusted_prefix()
+  if prefix ~= nil then return prefix, "" end
+  local file, _ = artifact.trusted_file(true)
+  if file == nil then return nil, trouble end
+  local split, _ = artifact.split(file.bytes)
+  if split == nil or not split.host then return nil, trouble end
+  local kept, kept_trouble = artifact.kept_prefix(file.bytes, compress)
+  if kept == nil then return nil, trouble .. "; " .. kept_trouble end
+  return kept, ""
 end
 
 --- The launcher and cores of a program's bytes, portable or host, in
