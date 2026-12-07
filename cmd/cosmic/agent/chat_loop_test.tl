@@ -171,6 +171,18 @@ local function said(v: ChatView.View): string
   return table.concat(out, "\n")
 end
 
+-- The keys of the view an earlier run wrote (before an upgrade): a prompt sent again under one runs once.
+local function test_the_keys_of_the_last_view_carry_over()
+  local c = ChatState.new()
+  ChatLoop.keep_keys(c, '{"keys":["k1","k2"]}')
+  assert(#c.keys! == 2)
+  assert(ChatState.typed(c, Kinds.BRIDGE, "[key k1]\nagain").act == "none" and #c.waiting == 0)
+  assert(ChatState.typed(c, Kinds.BRIDGE, "[key k3]\nnew").act == "prompt")
+  -- A chat that has keys keeps its own.
+  ChatLoop.keep_keys(c, '{"keys":["k9"]}')
+  assert(#c.keys! == 3 and c.keys![1] == "k1")
+end
+
 local function test_a_prompt_is_answered_and_exit_ends_the_chat_for_good()
   local f = fake()
   local seen: Seen = { views = {}, states = {}, forgot = false }

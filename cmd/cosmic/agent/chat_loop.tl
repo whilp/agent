@@ -118,6 +118,24 @@ function ChatLoop.line_of(said: string, most: integer): string?
   return line:sub(1, most)
 end
 
+--- Takes into `c` the prompt keys of `view` (the text of a view file an earlier run wrote; nil for none), where `c`
+--- has none yet.
+---
+---     local c = ChatState.new()
+---     ChatLoop.keep_keys(c, '{"keys":["k1","k2"]}')
+---     assert(#c.keys! == 2 and ChatState.seen(c, "k1"))
+function ChatLoop.keep_keys(c: ChatState.Chat, view?: string)
+  if view == nil or (c.keys ~= nil and #c.keys! > 0) then return end
+  local o = Json.object_of((Json.decode(view)))
+  local keys: mut {string} = {}
+  local listed = if o ~= nil then o["keys"] else nil end
+  for _, one in ipairs(Json.array_of(listed) or {}) do
+    local key = Json.string_of(one)
+    if key ~= nil then keys[#keys + 1] = key end
+  end
+  if #keys > 0 then c.keys = keys end
+end
+
 --- Runs the chat of `b` for the frontend `chat` ([`Fronts.open`]) until it ends: OK. `again` is the command line
 --- that starts it again (an upgrade runs it on the newer cosmic).
 function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {string}, opts?: ChatLoop.Options): integer
@@ -127,6 +145,10 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   local typed_in = o.input
   local whole = o.process ~= false
   local s = b.state
+  -- The prompt keys an earlier run of this chat had (before an upgrade or a restart), from the view it wrote: a
+  -- prompt sent again under one still runs once.
+  local view_path = chat.path
+  if view_path ~= nil then ChatLoop.keep_keys(s, (Fs.read(view_path))) end
   local kind = b.kind
   local here = Base.cwd(r)
   local program = Base.tool_program()

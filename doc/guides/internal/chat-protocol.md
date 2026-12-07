@@ -111,7 +111,10 @@ line for each comment they make, in this order:
   carries it as `key`, the same while it waits and once taken (when its
   id changes), so a frontend keeps its rows by it. A prompt whose key
   came before does nothing: one sent twice (a send tried again) runs
-  once, and a cloud agent is sent it under that key too.
+  once, and a cloud agent is sent it under that key too. The chat keeps
+  the keys across a restart or an upgrade (from the view it wrote). A
+  first prompt given in the command line may carry its key the same way,
+  as its first line (herdr adds a new chat's task as one argument).
 
 - `[attach PATH]`: a file the prompt carries, PATH a file the chat can
   read.
