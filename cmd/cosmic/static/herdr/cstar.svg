@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 432 540">
-<!-- cosmic's c-star: IBM Plex Mono Regular "c" (OFL, IBMPlex-OFL.txt) with the send ring's star; main.js C_GLYPH, C_STAR. -->
+<!-- cosmic's c-star: IBM Plex Mono Regular "c" (OFL, IBMPlex-OFL.txt) with the send ring's star (main.js C_STAR, its star alone). -->
 <path d="M 234 540 Q 178 540 134.5 520.5 Q 91 501 61.0 466.0 Q 31 431 15.5 381.0 Q 0 331 0 270 Q 0 209 16.0 159.0 Q 32 109 62.0 73.5 Q 92 38 135.0 19.0 Q 178 0 233 0 Q 308 0 355.0 33.0 Q 402 66 424 119 L 360 153 Q 346 113 313.5 91.0 Q 281 69 233 69 Q 198 69 170.5 80.5 Q 143 92 124.0 113.0 Q 105 134 95.5 163.0 Q 86 192 86 226 L 86 314 Q 86 348 95.5 377.0 Q 105 406 124.0 427.0 Q 143 448 171.0 459.5 Q 199 471 235 471 Q 287 471 321.0 447.0 Q 355 423 375 381 L 432 420 Q 409 472 360.5 506.0 Q 312 540 234 540 Z " fill="currentColor"/>
 <path d="M234 155 L266 238 L349 270 L266 302 L234 385 L202 302 L119 270 L202 238 Z" fill="currentColor"/>
 </svg>

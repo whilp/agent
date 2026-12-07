@@ -120,7 +120,6 @@ const START = [{ call: "/tab new", act: "new", about: "Start an agent; the rest 
 // A name as one word of the line: "Open Code" -> "open-code".
 const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-// "Sat 3:27 PM", in this machine's zone: written out, as toLocaleString's options are not kept by every engine.
 // The lists' groups, most done first, by herdr's status: finished and not looked at, waiting for the next prompt,
 // waiting on an answer mid-turn, working, and no status yet (nothing reported, or no agent). One word each (Will).
 const GROUPS = [{ status: "done", name: "Ready" }, { status: "idle", name: "Idle" },
@@ -163,7 +162,6 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const fullDate = (d) => `${WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}, ` +
   `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 
-// `items` with a "/" between each two, as in the breadcrumb.
 // An ask's summary as words and paths: "Read /a/b.tl" -> [["Read", false], ["/a/b.tl", true]], so paths draw in mono.
 const asked_words = (summary) => {
   const m = /^(.*?)\s((?:~|\.{0,2})\/\S.*)$/.exec(summary);
@@ -181,8 +179,6 @@ const WORD_REVEAL = 750; // ms from the start: the word shows in the middle
 const WORD_DOWN = 2150; // ms from the start: it slides down
 const WORD_APART = 3250; // ms from the start: its stars drift apart and the box shows
 const BOX_CENTER_FROM_FOOT = 80; // px from the window's foot to the middle of the line's box
-// All of `rows`: the picker shows MOST_ROWS of them at a time, around the one picked ([`picker`]).
-const capped = (rows) => rows;
 // What a command does, in its first clause, cut near 50 characters at a word.
 const clause = (about) => {
   const first = String(about ?? "").split(/(?<=[.;:])\s|\s[(—-]\s?/)[0].replace(/[.;:]$/, "");
@@ -197,6 +193,7 @@ const fresh = (p) => p.sent === null || Date.now() - p.sent < PENDING_MS;
 // sits low in its line: a box of its own, centred on the words, lifts it to their middle.
 const foldMark = (t, open) => div().flex_none().h(12).flex().items_center().text_size(10).line_height(12).text_color(t.dim)
   .relative().top(1).child(open ? "▾" : "▸");
+// `items` with a "/" between each two, as in the breadcrumb.
 const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);
 
 const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%")
@@ -208,7 +205,6 @@ const shade = (angle, from, to) => window.paint_path(RECT(), Background.linear_g
 
 // A terminal's view file name, as Herdr.file_name makes it.
 const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
-// A chat on another machine has the address `<machine>/t3`; its files are on that machine, named by `t3`.
 // The chat's shell (/shell, ctrl-`): the lines it holds (history and screen) that fill its sky as a chat's context
 // target fills a chat's, and how often this counts them.
 const SHELL_TARGET = 2000;
@@ -221,6 +217,7 @@ const SHELL_WINDOW = "cosmic.shell.window";
 const SHELL_INSET = 6;
 // The last name of path `p`: "/usr/bin/cosmic" -> "cosmic".
 const baseName = (p) => String(p).slice(String(p).lastIndexOf("/") + 1);
+// A chat on another machine has the address `<machine>/t3`; its files are on that machine, named by `t3`.
 const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null;
 const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
 // A file's path as the chat reads it: an attached file's copy on the chat's machine (`line`), else its own.
@@ -257,72 +254,23 @@ const nearestIndex = (text, words, near) => {
   return best;
 };
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
-// Send-ring glyphs: each set draws send (idle, words typed), steer (a turn running, words typed), stop (a turn
-// running, nothing typed). c is the ring's centre; strokes 1.5 px as the + is.
-const S = 1.5;
-const up = (c) => PathBuilder.stroke(S).move_to(c, c + 5).line_to(c, c - 5).move_to(c - 4, c - 1).line_to(c, c - 5).line_to(c + 4, c - 1).build();
+// Send-ring glyphs (RING_GLYPHS): send (idle, words typed), steer (a turn running, words typed), stop (a turn
+// running, nothing typed). c is the ring's centre.
 const square = (c) => PathBuilder.fill().add_polygon([[c - 4, c - 4], [c + 4, c - 4], [c + 4, c + 4], [c - 4, c + 4]], true).build();
 const star4 = (c, r, k) => PathBuilder.fill().add_polygon([[c, c - r], [c + k, c - k], [c + r, c], [c + k, c + k], [c, c + r], [c - k, c + k], [c - r, c], [c - k, c - k]], true).build();
-// The c-star, cosmic's mark (Will): IBM Plex Mono Regular's "c" (its outline, traced from IBMPlexMono-Regular.ttf in
-// font units, y down, ink box C_W by C_H) with the send ring's star in its bowl. One shape, used wherever the mark
-// shows; cstar.svg beside this file is the same shape for anything outside the mod.
-const C_W = 432;
-const C_H = 540;
-const C_GLYPH = [["M",234,540],["Q",178,540,134.5,520.5],["Q",91,501,61.0,466.0],["Q",31,431,15.5,381.0],["Q",0,331,0,270],["Q",0,209,16.0,159.0],["Q",32,109,62.0,73.5],["Q",92,38,135.0,19.0],["Q",178,0,233,0],["Q",308,0,355.0,33.0],["Q",402,66,424,119],["L",360,153],["Q",346,113,313.5,91.0],["Q",281,69,233,69],["Q",198,69,170.5,80.5],["Q",143,92,124.0,113.0],["Q",105,134,95.5,163.0],["Q",86,192,86,226],["L",86,314],["Q",86,348,95.5,377.0],["Q",105,406,124.0,427.0],["Q",143,448,171.0,459.5],["Q",199,471,235,471],["Q",287,471,321.0,447.0],["Q",355,423,375,381],["L",432,420],["Q",409,472,360.5,506.0],["Q",312,540,234,540],["Z"]];
-// The star's centre and size in the same units: the c's own centre, as large as its bowl holds.
+// The star of the c-star, cosmic's mark (Will: cstar.svg beside this file is IBM Plex Mono's "c" with this star in
+// its bowl): its centre, radius and waist in the c's font units.
 const C_STAR = [234, 270, 115, 32];
-// The mark's paths in a box `size` px tall (and size wide: the ink is centred across it).
-const cstarPaths = (size) => {
-  const s = size / C_H, dx = (size - C_W * s) / 2;
-  const x = (u) => dx + u * s, y = (u) => u * s;
-  let b = PathBuilder.fill();
-  for (const [op, ...a] of C_GLYPH) {
-    if (op === "M") b = b.move_to(x(a[0]), y(a[1]));
-    else if (op === "L") b = b.line_to(x(a[0]), y(a[1]));
-    else if (op === "Q") b = b.curve_to(x(a[2]), y(a[3]), x(a[0]), y(a[1]));
-    else b = b.close();
-  }
-  const [cx, cy, r, k] = C_STAR;
-  const X = x(cx), Y = y(cy), R = r * s, K = k * s;
-  const star = PathBuilder.fill().add_polygon([[X, Y - R], [X + K, Y - K], [X + R, Y], [X + K, Y + K], [X, Y + R], [X - K, Y + K],
-    [X - R, Y], [X - K, Y - K]], true).build();
-  return [b.build(), star];
-};
 // The star alone (the c-star's, in a box `size` px square): the last-read rule's mark (Will: the star, no c).
 const starMark = (size, color) => div().relative().flex_none().size(size)
   .child(layer(star4(size / 2, size / 2, size / 2 * C_STAR[3] / C_STAR[2]), color));
-const cstar = (size, color) => div().relative().flex_none().size(size)
-  .children(cstarPaths(size).map((path) => layer(path, color)));
-// The set the ring draws (Will picks among them).
-const GLYPHS = "star";
 // Dots drawn on each side of the last-read rule: enough for the widest column.
 const RULE_DOTS = 160;
-const GLYPH_SETS = {
-  arrow: {
-    send: (c) => [up(c)],
-    // Bent: words that join the turn going on.
-    steer: (c) => [PathBuilder.stroke(S).move_to(c - 4, c + 5).line_to(c - 4, c + 1).cubic_bezier_to(c + 4, c - 4, c - 4, c - 3, c - 1, c - 4)
-      .build(), PathBuilder.stroke(S).move_to(c + 1, c - 7).line_to(c + 4, c - 4).line_to(c + 1, c - 1).build()],
-    stop: (c) => [square(c)],
-  },
-  star: {
-    send: (c) => [star4(c, 6, 1.6)],
-    // A small star beside the large one's place: words that join.
-    steer: (c) => [star4(c - 1.5, 4, 1.1), PathBuilder.fill().add_polygon([[c + 4.5, c - 6.5], [c + 5.2, c - 5.2], [c + 6.5, c - 4.5], [c + 5.2, c - 3.8], [c + 4.5, c - 2.5], [c + 3.8, c - 3.8], [c + 2.5, c - 4.5], [c + 3.8, c - 5.2]], true).build()],
-    stop: (c) => [square(c)],
-  },
-  comet: {
-    send: (c) => [up(c)],
-    // A comet: a head and its tail, crossing into the turn.
-    steer: (c) => [PathBuilder.fill().move_to(c + 3, c - 3).arc_to(2.5, 2.5, 0, false, true, c + 3, c + 2).arc_to(2.5, 2.5, 0, false, true, c + 3, c - 3).build(),
-      PathBuilder.stroke(S).move_to(c + 1, c + 1).line_to(c - 5, c + 6).move_to(c + 2, c - 2).line_to(c - 4, c + 1).build()],
-    stop: (c) => [square(c)],
-  },
-  rocket: {
-    send: (c) => [PathBuilder.stroke(2).move_to(c - 5, c + 2).line_to(c, c - 3).line_to(c + 5, c + 2).build()],
-    steer: (c) => [PathBuilder.stroke(2).move_to(c - 5, c + 4).line_to(c, c - 1).line_to(c + 5, c + 4).move_to(c - 5, c - 1).line_to(c, c - 6).line_to(c + 5, c - 1).build()],
-    stop: (c) => [PathBuilder.fill().add_polygon([[c - 4, c - 4], [c - 1, c - 4], [c - 1, c + 4], [c - 4, c + 4]], true).add_polygon([[c + 1, c - 4], [c + 4, c - 4], [c + 4, c + 4], [c + 1, c + 4]], true).build()],
-  },
+const RING_GLYPHS = {
+  send: (c) => [star4(c, 6, 1.6)],
+  // A small star beside the large one's place: words that join.
+  steer: (c) => [star4(c - 1.5, 4, 1.1), PathBuilder.fill().add_polygon([[c + 4.5, c - 6.5], [c + 5.2, c - 5.2], [c + 6.5, c - 4.5], [c + 5.2, c - 3.8], [c + 4.5, c - 2.5], [c + 3.8, c - 3.8], [c + 2.5, c - 4.5], [c + 3.8, c - 5.2]], true).build()],
+  stop: (c) => [square(c)],
 };
 const now = () => Date.now();
 
@@ -1088,7 +1036,6 @@ export default class Cosmic extends View {
     });
   }
 
-  // A new chat in a tab of the space shown, or in a space of its own where none is open.
   // The tab of the chat on screen where it is empty (cosmic says so) and alone in its tab, else null: an empty chat
   // left behind closes, so /go does not fill with chats that never began.
   emptyTab() {
@@ -1157,11 +1104,6 @@ export default class Cosmic extends View {
     exec(this.program(null), ["agent", "herdr", "seen", address], { timeout: 15000 })
       .catch(() => {})
       .finally(() => { delete this.sharingSeen[address]; });
-  }
-
-  // Whether a chat did something the person has not seen: herdr's "done", which every client shares (herdr.seen).
-  doneUnseen(status) {
-    return status === "done";
   }
 
   // One of the layout's commands (keys.json "layout:cosmic", Herdr.KEYS), from its key or handed on by the bar.
@@ -2078,7 +2020,8 @@ export default class Cosmic extends View {
     const open = mine.length === 1 && this.mine(mine[0]) ? { tab: tab.id, agent: mine[0].address } :
       mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
       mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
-    const unseen = mine.some((a) => this.mine(a) && this.doneUnseen((only ? only.status : null) ?? a.status ?? status));
+    // Unseen: herdr's "done", which every client shares (herdr.seen).
+    const unseen = mine.some((a) => this.mine(a) && ((only ? only.status : null) ?? a.status ?? status) === "done");
     const pinned = mine.some((a) => a.pinned);
     return { key: tab.id, name, status, since: since ?? null, done, unseen, pinned, agents: mine.map((a) => a.address),
       active: mine.some((a) => a.address === this.target()), open,
@@ -2147,7 +2090,6 @@ export default class Cosmic extends View {
       this.refocus(cx);
     } else if (row.open.argv) {
       // A session no pane holds: a new tab resumes it, and the chat shows it.
-
       this.start("", cx, row.open.argv, null);
       this.show("chat", cx);
     } else if (row.open.agent) {
@@ -2185,7 +2127,7 @@ export default class Cosmic extends View {
   rows(view) {
     if (this.form) {
       const a = this.form.fn.args[this.form.at];
-      return a?.choices || a?.more ? capped(this.choiceRows(this.form.fn, a, this.typed.trim(), null)) : [];
+      return a?.choices || a?.more ? this.choiceRows(this.form.fn, a, this.typed.trim(), null) : [];
     }
     const typed = this.typed;
     if (!typed.startsWith("/")) return [];
@@ -2199,7 +2141,7 @@ export default class Cosmic extends View {
       // An argument's choices as it is typed: /tab new cl lists claude.
       const given = named.rest.split(/\s+/);
       const a = named.fn.args[0];
-      if ((named.rest === "" || (given.length === 1 && !/\s$/.test(typed))) && (a?.choices || a?.more)) return capped(this.choiceRows(named.fn, a, given[0], named.fn.call));
+      if ((named.rest === "" || (given.length === 1 && !/\s$/.test(typed))) && (a?.choices || a?.more)) return this.choiceRows(named.fn, a, given[0], named.fn.call);
       return [];
     }
     if (word === "/agent" && typed.includes(" ") && named?.fn.call === "/agent") {
@@ -2218,10 +2160,10 @@ export default class Cosmic extends View {
     // A function that picks from a list (a theme, a space) lists it as the rest of the line is typed.
     const fn = named?.fn;
     if (fn && (fn.act === "theme" || fn.act === "spaces") && typed.includes(" ")) {
-      return capped([...under, ...this.picks(fn.act).filter((r) => !words || r.call.toLowerCase().includes(words) ||
-        r.about.toLowerCase().includes(words))]);
+      return [...under, ...this.picks(fn.act).filter((r) => !words || r.call.toLowerCase().includes(words) ||
+        r.about.toLowerCase().includes(words))];
     }
-    if (under.length > 0) return capped(under);
+    if (under.length > 0) return under;
     if (more.length > 0 && more.some((w) => w)) return [];
     const q = word.slice(1).toLowerCase();
     // Only what can be done now: /stop while a turn runs.
@@ -2232,7 +2174,7 @@ export default class Cosmic extends View {
       .filter((c) => c.name.startsWith(q) || c.name.split(".").some((part) => part.startsWith(q)) ||
         (q.length >= 4 && c.about.toLowerCase().split(/[^a-z0-9]+/).some((w) => w.startsWith(q))))
       .map((c, i) => ({ call: `/${c.name}`, about: clause(c.about), herdr: c, divider: i === 0 && own.length > 0 }));
-    return capped([...own, ...theirs]);
+    return [...own, ...theirs];
   }
 
   // The agents herdr's + menu (programs.json) can start, as choices {value, about, argv}: installed ones first, those
@@ -2583,7 +2525,9 @@ export default class Cosmic extends View {
             .child(shell ? div() : this.mode !== "chat" ? this.list(t, cx) : this.starting(terminal) ? this.log(t, { entries: [], state: "idle" }, "starting", cx)
               : view && !view.empty ? this.log(t, view, terminal, cx)
               : this.pendingFor(terminal, view).length > 0 ? this.log(t, view ?? { entries: [], state: "idle" }, terminal, cx)
-              : this.empty(t, view, cx)))
+              // No chat here, or a new one with nothing yet: empty sky ([`word`] spells cosmic in it); the line says
+              // how to begin ([`hint`]).
+              : div().flex_1()))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar. The
           // shell has none: nothing scrolls under them, and they would darken its box (Will).
           .when(!shell, (el) => el.child(this.edge(t, "top")).child(this.edge(t, "bottom")))
@@ -2603,7 +2547,6 @@ export default class Cosmic extends View {
       .rounded(RADIUS_BOX).border(1).border_color(t.input).bg(t.background);
   }
 
-  // The shooting star: a streak whose head leads, sliding from its start to its end and fading as it goes.
   // The sky's stars: each twinkle group's paths in a box that pulses natively (a path itself takes no motion), then
   // the waves. A wave is a strip that slides across the window and back (a native loop on `left` or `top`) and clips
   // the stars' glow; the glow inside slides the other way on the same clock, so the stars stay put and only the
@@ -2628,6 +2571,7 @@ export default class Cosmic extends View {
     return [...twinkles, ...waves];
   }
 
+  // The shooting star: a streak whose head leads, sliding from its start to its end and fading as it goes.
   shooting(t) {
     const m = this.meteor;
     const at = m.moved ? [m.x1, m.y1] : [m.x0, m.y0];
@@ -2742,7 +2686,6 @@ export default class Cosmic extends View {
       if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`), `x:${e.id}`, e.id]);
       if (e.id === ruleAfter) rows.push([null, this.readRule(t), `rule:${terminal}`, "rule"]);
     }
-    const turn = null;
     const later = w.all.length - w.to;
     if (later > 0) {
       rows.push([null, more("later", `Show ${later} newer ${later === 1 ? "entry" : "entries"}`, (cx) => this.drawLater(v, cx, true))]);
@@ -2761,14 +2704,14 @@ export default class Cosmic extends View {
     }
     // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
     const live = this.live(terminal, v);
-    if (live?.parts?.length) rows.push([turn, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
-    if (live?.holding) rows.push([turn, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
+    if (live?.parts?.length) rows.push([null, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
+    if (live?.holding) rows.push([null, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
     // Waiting on the model with nothing else moving: cosmic's word, breathing, and the seconds since it began.
-    if (!live && v.doing && v.state === "working" && later === 0) rows.push([turn, this.doing(t, v.doing, terminal, cx), "doing"]);
-    if (v.state === "error" && v.error) rows.push([turn, this.failed(t, v, terminal)]);
-    if (v.note) rows.push([turn, this.small(t, v.note)]);
-    if (v.link) rows.push([turn, this.small(t, v.link.said)]);
-    if (v.state === "ended") rows.push([turn, this.small(t, "This chat ended.")]);
+    if (!live && v.doing && v.state === "working" && later === 0) rows.push([null, this.doing(t, v.doing, terminal, cx), "doing"]);
+    if (v.state === "error" && v.error) rows.push([null, this.failed(t, v, terminal)]);
+    if (v.note) rows.push([null, this.small(t, v.note)]);
+    if (v.link) rows.push([null, this.small(t, v.link.said)]);
+    if (v.state === "ended") rows.push([null, this.small(t, "This chat ended.")]);
     this.follow_tail(terminal, v, live);
     // Hovering a block shows its time and Copy line; leaving its row (for a gap, the room under the end) hides them.
     // A row left clears only where it is still the row hovered: the pointer may be on the next one already.
@@ -3023,7 +2966,6 @@ export default class Cosmic extends View {
         .on_click((_e, cx) => { this.open[`${key}:all`] = !all; cx.notify(); })
         .child(all ? "Show fewer lines" : `Show all ${total} lines`));
   }
-
 
   // Copy: one look for every block; a click writes `text()` (plain text, or the Markdown it was written in) to the
   // clipboard, and it says Copied for a moment.
@@ -3396,9 +3338,6 @@ export default class Cosmic extends View {
     }));
   }
 
-
-
-
   // Opens the comment box at `at` (n: a kept comment's, to change it), with `text` in it; `at.ask` shows only a
   // "Comment" button, so words selected to copy keep the keys.
   mark(at, text, cx) {
@@ -3492,7 +3431,6 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
-
   // Shows `file` over the chat (an image, or a text file in the reader), or nothing: every way in or out goes here.
   // (Not `show`: that shows a mode, and a second method of one name replaces the first.)
   showFile(file, cx) {
@@ -3523,7 +3461,6 @@ export default class Cosmic extends View {
     return { data, error };
   }
 
-
   // The next prompt's comments on the file at `path`, moved to where `text` (it changed) now holds their words (the
   // place nearest the old one), so their paint follows them; cosmic finds the words again too, so one whose words
   // went stays as it was.
@@ -3536,8 +3473,6 @@ export default class Cosmic extends View {
       return { ...pt, from, to: from + pt.words.length, start, stop: start + utf8Bytes(pt.words) };
     });
   }
-
-
 
   // Sends comments now, alone, to the chat on screen; what popped out goes away, so the answer shows.
   sendPoints(points, cx) {
@@ -3620,7 +3555,7 @@ export default class Cosmic extends View {
     // The glyphs, drawn (fonts lack some, and fall back to color emoji). With nothing to send ("swap"), the ring
     // offers the file picker: a plus.
     const glyphs = kind === "plus" ? [PathBuilder.stroke(1.5).move_to(c - 5, c).line_to(c + 5, c).move_to(c, c - 5).line_to(c, c + 5).build()]
-      : GLYPH_SETS[GLYPHS][kind](c);
+      : RING_GLYPHS[kind](c);
     return div().id("send").relative().size(RING).flex_none().cursor_pointer()
       // What it does and how full the context is show in the line under the box while it is hovered ([`foot`]).
       .on_hover((over, cx) => { this.overSend = over; cx.notify(); })
@@ -3721,13 +3656,6 @@ export default class Cosmic extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(16).text_color(t.foreground).child(row.name)))
       .when(!!row.about, (el) => el.child(div().pl(TIME_COL + DOT_COL).truncate().text_size(14).text_color(t.muted)
         .child(row.about)));
-  }
-
-  // No chat here, or a new one that has nothing yet: what the line below does, in the middle of the sky.
-  // No chat here, or a new one with nothing yet: the log is empty sky ([`word`] spells cosmic in it); the line says
-  // how to begin ([`hint`]).
-  empty(_t, _view, _cx) {
-    return div().flex_1();
   }
 
   // Whether the box and the lines under it fade (true) or snap (false) to their opacity. A transition animates only

@@ -161,7 +161,7 @@ export function streak(m) {
 
 // "cosmic" in stars, for an empty chat: IBM Plex Mono Regular's glyphs (the kit's own font) drawn at 80 px and
 // sampled every 4 px, a star where the glyph covers 40% of the cell (traced by a script, not by hand). The first c is
-// the c-star (Will): five stars in its bowl draw the mark's star (main.js cstar), clear of the c's ends.
+// the c-star (Will): five stars in its bowl draw the mark's star (cstar.svg), clear of the c's ends.
 const WORD = [
   "                                                     #",
   "                                                    ##",
