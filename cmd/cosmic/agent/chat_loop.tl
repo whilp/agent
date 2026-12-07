@@ -1,4 +1,4 @@
---- The loop every bridge backend runs a chat in: whatever answers (a Claude Code child, a cloud service's stream),
+--- The loop every bridge backend runs a chat in: whatever answers (a Claude Code child, an exec program's events),
 --- the loop reads what the person types (a frontend's pastes, or keys where the chat draws in its own terminal),
 --- writes the chat's view and tells the frontend what it does, takes Ctrl-C, SIGTERM, /exit and /upgrade, upgrades
 --- onto a newer cosmic between turns, runs the kind's helpers (name, summarize), and starts the agent again where it
@@ -522,7 +522,15 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
     else
       local why = failed
       if by_person or signalled or term.lost ~= nil or why == nil then break end
-      s.state, s.error, s.note = "error", why, b.restart_note or ("type to start " .. kind.agent .. " again")
+      local again_note = b.restart_note or ("type to start " .. kind.agent .. " again")
+      s.state, s.error, s.note = "error", why, again_note
+      -- A link that never came up took no line: the one that started it is not sent again by itself, or a link
+      -- refused at once starts again at once, forever, and reads no /exit.
+      local unsent = if link == nil then first else nil end
+      if unsent ~= nil then
+        s.note = "not sent: " .. unsent .. "; " .. again_note
+        first = nil
+      end
       -- The prompts never taken stay, shown, and go to the next link first.
       s.asks, s.stopping, s.running, s.live = {}, false, false, {}
       status()

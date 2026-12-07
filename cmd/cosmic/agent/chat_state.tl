@@ -1,8 +1,8 @@
 --- One chat as a bridge holds it, whatever agent answers: the conversation as the Messages API has it, the words
 --- streaming in, the prompts sent and not yet taken, the asks waiting for the person and how they were answered,
 --- the title and the summary. Each backend translates its agent's own protocol into these steps
---- ([`cmd.cosmic.agent.bridge_state`] for Claude Code's JSON lines, [`cmd.cosmic.agent.cloud_state`] for a cloud
---- service's events) and its own wire from the [`ChatState.Intent`] that [`ChatState.typed`] makes of a typed line.
+--- ([`cmd.cosmic.agent.bridge_state`] for Claude Code's JSON lines, [`cmd.cosmic.agent.exec_state`] for an exec
+--- program's events) and its own wire from the [`ChatState.Intent`] that [`ChatState.typed`] makes of a typed line.
 --- The view is built from [`ChatState.shown`] and [`ChatState.ask_view`].
 ---
 ---     local c = ChatState.new()

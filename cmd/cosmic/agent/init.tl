@@ -100,7 +100,7 @@
 local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Bridge = require("cmd.cosmic.agent.bridge")
-local Cloud = require("cmd.cosmic.agent.cloud")
+local Exec = require("cmd.cosmic.agent.exec")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
 local Assets = require("cosmic.web.assets")
@@ -469,17 +469,7 @@ local KEPT <const>: {string: Kept} = {
     end
     return out, ""
   end },
-  cloud = { flag = "--resume", list = function(r: Run, _folder: string?): ({HerdrView.Session}?, string)
-    -- No service set up: none to list, and nothing wrong.
-    if (Base.env_of(r)("AGENTCLOUD_URL") or "") == "" then return {}, "" end
-    local list, why = Cloud.sessions(r)
-    if list == nil then return nil, why end
-    local out: mut {HerdrView.Session} = {}
-    for _, one in ipairs(list) do
-      out[#out + 1] = { id = one.id, title = one.title, state = one.state, at = one.updated_at_ms }
-    end
-    return out, ""
-  end },
+  -- TODO: list the sessions of exec kinds here once a kind's program is found on PATH, not only given by --program.
 }
 
 --- `cosmic agent herdr sessions [--folder F]`: each kind's kept sessions (for the space's folder F, where a kind
@@ -528,7 +518,7 @@ end
 
 -- What runs a chat of each kind ([`Kinds.ALL`]), by its name: the one line a new kind adds here, as the build follows
 -- a require by its literal name alone (doc/guides/chat-backends.md).
-local CHATS <const>: {string: function(Run, Flags.Parsed): integer} = { cosmic = chat, bridge = Bridge.chat, cloud = Cloud.chat }
+local CHATS <const>: {string: function(Run, Flags.Parsed): integer} = { cosmic = chat, bridge = Bridge.chat, exec = Exec.chat }
 
 local SUBCOMMANDS <const>: mut {string: function(Run, Flags.Parsed): integer} = {
   -- claude: bridge's first name, which herdr may still start again; TODO remove with it in help/agent.tl.

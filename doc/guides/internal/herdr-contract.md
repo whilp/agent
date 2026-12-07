@@ -57,7 +57,7 @@ to the schema first, or the doctest fails.
   a sessions hook, with the argv that opens each: cosmic's chats begun
   in the space's folder F (sessions.db, opened with `chat --session
   N`), Claude Code's transcripts for F (opened with `bridge --resume
-  ID`), and a service's (the cloud kind). herdr knows only the agents
+  ID`). herdr knows only the agents
   its panes hold, so "/agent " offers these after the agents, and opens one
   in a new tab. A terminal holds a session where its label
   `cosmic.session` or its command line names it.
@@ -277,8 +277,8 @@ What `cosmic agent herdr sessions` prints:
 ```teal file=contract/09-sessions.json
 {
   "sessions": [
-    { "kind": "cloud", "id": "s-7f2a", "title": "Fix login", "state": "idle", "at": 1796528000123,
-      "argv": ["cosmic", "agent", "cloud", "--resume", "s-7f2a"] }
+    { "kind": "bridge", "id": "s-7f2a", "title": "Fix login", "state": "idle", "at": 1796528000123,
+      "argv": ["cosmic", "agent", "bridge", "--resume", "s-7f2a"] }
   ],
   "errors": []
 }
@@ -426,7 +426,7 @@ local listed = '{"terminals":[{"address":"t9","state":"finished"},{"address":"t1
 assert(HerdrView.shell_label("t7") == "cosmic.shell=t7" and HerdrView.live_address(listed) == "t12")
 holds("shell", HerdrView.shell(HerdrView.live_address(listed), false), "shell")
 holds("shell", HerdrView.shell(nil, true, "core did not start"), "shell")
-holds("sessions", HerdrView.sessions({ { kind = "cloud", command = "cloud", sessions = {
+holds("sessions", HerdrView.sessions({ { kind = "bridge", command = "bridge", sessions = {
   { id = "s1", title = "Fix login", state = "idle", at = 5 } } },
   { kind = "other", command = "other", sessions = {}, error = "unreachable" } }, "cosmic"), "sessions")
 print("commands")

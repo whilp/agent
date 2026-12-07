@@ -57,7 +57,8 @@ for any kind. Keep it so: what differs goes into the record.
 ## 2. the process
 
 Write the command in its own module beside `bridge.tl` (Claude Code)
-and `cloud.tl` (a remote service). It takes the options `new` passes
+and `exec.tl` (a program that reaches a remote service,
+over [the exec wire](exec-wire.md)). It takes the options `new` passes
 it: `--model`, `--effort` and, after `--`, the first prompt's words. It
 runs unheld, as the bridge does: only cosmic's own chat runs in the
 sandbox, because its agent runs snippets in the same process.
@@ -70,8 +71,8 @@ The command does three things and leaves the rest to
    program first, that starts this chat again. It names the chat by
    something this process knows now: a session id the agent takes
    (`--resume <uuid>` for Claude Code), or a key of the chat's own that
-   the service makes its session by (`--key K`, sent as CreateSession's
-   `request_id`). Where [`Fronts.open`] gives nil, refuse, with the reason
+   the program makes its session by (`--key K`, sent as CreateSession's
+   `key`). Where [`Fronts.open`] gives nil, refuse, with the reason
    it gives.
 2. **Make the chat's state.** A record that `is ChatState.Chat`, plus
    what the agent's protocol needs (ids, a stream position). Translate
@@ -81,7 +82,7 @@ The command does three things and leaves the rest to
    own functions (`/rename`, `/login`, `/default`, trim) and says what
    the line asks of the agent: a prompt, an answer to an ask, or a
    stop. Keep these steps apart from the process ([`BridgeState`],
-   [`CloudState`]), so that a test drives them with plain lines.
+   [`ExecState`]), so that a test drives them with plain lines.
 3. **Give a [`ChatLoop.Backend`]** and call `ChatLoop.run(r, backend,
    chat, again, { first = first_words })`. The backend has the kind, the state, and
    `connect(io)`: start one link to the agent (a child, a stream), or
@@ -119,7 +120,7 @@ there stops `cosmic agent` at its start. `layers_test.tl` finds the new
 module by its require of [`cmd.cosmic.agent.fronts`], and holds it to the
 bridge's rules (no herdr module, no `HC_TERMINAL_ID`).
 
-A kind whose sessions a service keeps (the cloud kind) can list them
+A kind whose sessions are kept where no pane holds them can list them
 for herdr's /agent, which knows only the agents its panes hold: add a
 hook to `KEPT` in the same file, which gives the sessions newest first
 (`cosmic agent herdr sessions` prints them, with `<command> --resume
@@ -151,7 +152,6 @@ icon, if herdr should offer the kind there.
 [`ChatState.typed`]: ../../cmd/cosmic/agent/chat_state.tl
 [`ChatState`]: ../../cmd/cosmic/agent/chat_state.tl
 [`ChatView.view`]: ../../cmd/cosmic/agent/chat_view.tl
-[`CloudState`]: ../../cmd/cosmic/agent/cloud_state.tl
 [`cmd.cosmic.agent.fronts`]: ../../cmd/cosmic/agent/fronts.tl
 [`cmd/cosmic/agent/bridge.tl`]: ../../cmd/cosmic/agent/bridge.tl
 [`cmd/cosmic/agent/chat_entries.tl`]: ../../cmd/cosmic/agent/chat_entries.tl
@@ -161,6 +161,7 @@ icon, if herdr should offer the kind there.
 [`cmd/cosmic/agent/herdr.tl`]: ../../cmd/cosmic/agent/herdr.tl
 [`cmd/cosmic/agent/init.tl`]: ../../cmd/cosmic/agent/init.tl
 [`Entries.call`]: ../../cmd/cosmic/agent/chat_entries.tl
+[`ExecState`]: ../../cmd/cosmic/agent/exec_state.tl
 [`Flags.Command`]: ../../cosmic/flags.tl
 [`Fronts.open`]: ../../cmd/cosmic/agent/fronts.tl
 [`Herdr.programs`]: ../../cmd/cosmic/agent/herdr.tl

@@ -32,7 +32,7 @@ Four layers, top to bottom. `layers_test.tl` holds each to its rules.
 
 1. **Agent.** Who answers. Cosmic's own agent
    ([`cmd/cosmic/agent/session.tl`] and `cosmic/agent`), Claude Code (a
-   `claude -p` child), or a remote service (the cloud kind). The agent
+   `claude -p` child), or a session that another program reaches (the exec kind). The agent
    knows no frontend: no herdr module, no `HC_TERMINAL_ID`. That is a
    rule about code, not about the environment. The herdr variables do
    pass down: Claude Code inherits them, so its Bash can run `hc`, and
@@ -44,14 +44,14 @@ Four layers, top to bottom. `layers_test.tl` holds each to its rules.
 2. **Kind.** One `Kind` record for each agent, in
    `cmd/cosmic/agent/chat_kinds.tl`: its name, its command, how its tool
    calls and asks show, what the line offers. Today: `cosmic` (`agent
-   chat --new`), `bridge` (`agent bridge`, Claude Code) and `cloud`
+   chat --new`), `bridge` (`agent bridge`, Claude Code) and `exec`
    (experimental, left out of [`Kinds.OFFERED`]).
 3. **Bridge.** The process in the terminal. Each kind's command is a
    backend of one loop, [`ChatLoop.run`] in `chat_loop.tl`. The backend
    turns its agent's events into `ChatState`. The loop does the rest the
    same for every kind: input, views, status, Esc, `/stop`, `/exit`,
    upgrade, restart. Backends: `cosmic_link.tl` (cosmic's agent,
-   in-process), `bridge.tl` (Claude Code), `cloud.tl`. The bridge knows
+   in-process), `bridge.tl` (Claude Code), `exec.tl`. The bridge knows
    no herdr either: it asks [`Fronts.open`] for its frontend.
 4. **Frontend.** Who draws the chat. [`Fronts.open`] picks one from the
    environment: herdr where `HC_TERMINAL_ID` is set, else any reader that
@@ -88,9 +88,9 @@ long poll) and `readTextFile {on}`. Attachments go to a remote chat with
 
 Phone: connects to each machine's herdr-core over SSH. It reads no files.
 
-A remote service (the cloud kind, or any service behind an API) is not a
-herdr machine. Its chat is a local process, `cosmic agent cloud`, in a
-local terminal, which talks to the service. So it works like any other
+A remote service (an exec kind's program, or any service behind an API)
+is not a herdr machine. Its chat is a local process, `cosmic agent exec`,
+in a local terminal, which runs the program that talks to the service. So it works like any other
 chat: status, title, resume and the phone all go through that local
 terminal. Only a host that runs its own herdr-core is a machine.
 
@@ -138,7 +138,7 @@ working, blocked, idle, error. Idle after a turn shows as done until a
 person looks.
 
 Cosmic: every chat reports through [`Herdr.direct`], with its kind's
-app ([`Kind.app`]): `cosmic` for cosmic's own and the cloud kind,
+app ([`Kind.app`]): `cosmic` for cosmic's own and the exec kind,
 `claude-code` for the bridge, as Claude Code reports itself. So herdr
 shows a bridge chat with Claude Code's name and icon. Blocked says on what
 (`kind=permission` or `question`) and what it asks (`msg`). An error says
@@ -210,8 +210,8 @@ gets a shell. The core refuses 7577 when it runs as root.
 
 Cosmic: [`Front.resume`] and [`Front.again`] send the command: `cosmic agent
 chat --session <n>` for cosmic's chats, `cosmic agent bridge --resume
-<uuid>` for Claude Code, `cosmic agent cloud --resume <id>` for the
-cloud. [`Front.forget`] clears it when the person ends the chat.
+<uuid>` for Claude Code, `cosmic agent exec --program <path> --resume
+<id>` for an exec chat. [`Front.forget`] clears it when the person ends the chat.
 
 Once an agent names its session, herdr's front also sets the label
 `cosmic.session=<id>`. That is not a second resume: it is how `/agent`
@@ -351,8 +351,8 @@ Fixed in 09de706ca and 028a0edac (kit 80):
   text on the line goes on as the prompt. The mod's `[attach]` stays
   for files it copies.
 - `/agent`'s "Not open" lists closed cosmic chats (sessions.db) and
-  Claude Code chats (transcripts) of the space's folder, beside cloud
-  ones (`KEPT` in `init.tl`, `cosmic agent herdr sessions --folder`).
+  Claude Code chats (transcripts) of the space's folder (`KEPT` in
+  `init.tl`, `cosmic agent herdr sessions --folder`).
   Enter reopens one in a new tab. A reopened chat labels its terminal
   `cosmic.session`. The phone still cannot reopen them; that needs
   herdr.

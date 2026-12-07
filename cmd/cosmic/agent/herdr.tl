@@ -235,8 +235,8 @@ end
 
 --- The session id a chat's command line resumes (the word after `--resume`), or nil.
 ---
----     assert(Herdr.resumed({ "cosmic", "agent", "cloud", "--resume", "ses_1" }) == "ses_1")
----     assert(Herdr.resumed({ "cosmic", "agent", "cloud" }) == nil)
+---     assert(Herdr.resumed({ "cosmic", "agent", "exec", "--resume", "ses_1" }) == "ses_1")
+---     assert(Herdr.resumed({ "cosmic", "agent", "exec" }) == nil)
 function Herdr.resumed(argv: {string}): string?
   for i, w in ipairs(argv) do
     if w == "--resume" then return argv[i + 1] end

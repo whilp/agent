@@ -291,16 +291,6 @@ local function test_login_keeps_a_key_read_from_standard_input_and_never_shows_i
   assert(r.code == 0 and r.out == "let the Anthropic key go" and kept_setting("ANTHROPIC_API_KEY") == nil, r.out .. r.err)
 end
 
-local function test_login_keeps_the_secrets_a_kind_of_chat_declares()
-  -- The cloud kind reads AGENTCLOUD_TOKEN: login offers it by the kind's name for it, and keeps it as a setting.
-  home = scratch()
-  local r = cli({ "login", "agentcloud" }, {}, {})
-  assert(r.code == 0 and r.out == "kept the Cloud agent service token", r.out .. r.err)
-  assert(kept_setting("AGENTCLOUD_TOKEN") == "from stdin")
-  r = cli({ "login" }, {}, {})
-  assert(r.out:find("agentcloud: kept", 1, true) ~= nil, r.out)
-end
-
 local function test_a_chat_login_line_keeps_the_key_and_never_reaches_the_model()
   home = scratch()
   local r, a = cli({ "chat" }, KEYED, { text_reply("hi") }, { "/login openrouter sk-or-secret", "hello", "/exit" })

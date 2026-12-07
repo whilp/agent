@@ -166,7 +166,7 @@ end
 --- a service keeps, newest first, each with the argv that opens it in a new terminal (`program agent <command>
 --- --resume <id>`), and the kinds that could not say, with why. /agent lists those no pane holds.
 ---
----     local out = HerdrView.sessions({ { kind = "cloud", command = "cloud", sessions = {
+---     local out = HerdrView.sessions({ { kind = "bridge", command = "bridge", sessions = {
 ---       { id = "s1", title = "Fix login", state = "idle", at = 5 } } } }, "cosmic")
 ---     local one = Json.object_of(Json.array_of(out["sessions"])![1])!
 ---     assert(one["id"] == "s1" and Json.array_of(one["argv"])![4] == "--resume")

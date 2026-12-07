@@ -878,7 +878,7 @@ local function test_a_session_label_hc_refused_is_tried_again_at_the_next_report
       tries[#tries + 1] = key .. "=" .. value
       return works, if works then "" else "core down" end
     end })
-  front.again({ "c", "agent", "cloud", "--resume", "ses_9" })
+  front.again({ "c", "agent", "exec", "--resume", "ses_9" })
   assert(#tries == 1 and tries[1] == "cosmic.session=ses_9", table.concat(tries, " "))
   works = true
   front.status("idle")

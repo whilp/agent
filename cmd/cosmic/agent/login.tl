@@ -13,7 +13,6 @@ local Base = require("cmd.cosmic.agent.base")
 local Child = require("cosmic.child")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Settings = require("cosmic.agent.settings")
 local type Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -43,13 +42,6 @@ Login.SERVICES = {
   { name = "anthropic-admin", label = "Anthropic admin", about = "read the organization's cost (an Admin API key)", secret = "key",
     setting = "ANTHROPIC_ADMIN_KEY" },
 }
--- And the secrets each kind of chat reads (the cloud agent's token).
-for _, kind in ipairs(Kinds.ALL) do
-  for _, one in ipairs(kind.secrets or {}) do
-    Login.SERVICES[#Login.SERVICES + 1] = { name = one.name, label = one.label, about = one.about,
-      secret = one.secret, setting = one.setting }
-  end
-end
 
 local function service(name: string): Login.Service?
   for _, one in ipairs(Login.SERVICES) do

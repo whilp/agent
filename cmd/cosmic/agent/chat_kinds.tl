@@ -19,7 +19,6 @@ local Agent = require("cosmic.agent")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local type Flags = require("cosmic.flags")
 local Json = require("cosmic.json")
-local Settings = require("cosmic.agent.settings")
 local ShellLayout = require("cmd.cosmic.agent.shell_layout")
 
 local record Kinds
@@ -94,25 +93,6 @@ local record Kinds
     experimental?: boolean
     --- Whether the agent names its chats itself (a service's session title): the bridge's namer leaves them be.
     names_itself?: boolean
-    --- The keys and tokens the kind's process reads, kept as the person's other secrets: `cosmic agent login
-    --- <name>` and /login keep each in settings.db ([`Settings.name`] takes its setting), and the process reads it
-    --- from the environment or there (Base.env_of).
-    secrets?: {Secret}
-  end
-  --- A secret a kind reads, as login offers it ([`Login.Service`]'s shape).
-  record Secret
-    --- Its name, as login takes it.
-    name: string
-    --- Its name as people say it.
-    label: string
-    --- What it is for, in login's list.
-    about: string
-    --- What it is called: "token" or "key".
-    secret: string
-    --- The setting (and variable of the environment) it is kept as.
-    setting: string
-    --- What the setting is, for a person ([`Settings.NAMES`]).
-    means: string
   end
   --- What a kind's `once` is asked for, by name: the system prompt it is told and the most bytes of its answer.
   record Helper
@@ -124,8 +104,8 @@ local record Kinds
   HELPERS: {string: Helper}
   COSMIC: Kind
   BRIDGE: Kind
-  --- An agent on a remote service (the invented API of doc/guides/cloud-sessions.proto): `cosmic agent cloud`.
-  CLOUD: Kind
+  --- An agent that another program reaches, over doc/guides/exec-wire.md: `cosmic agent exec`.
+  EXEC: Kind
   --- Every kind, cosmic's own first.
   ALL: {Kind}
   --- The kinds a person is offered to pick: every kind but the experimental ones.
@@ -308,41 +288,35 @@ Kinds.BRIDGE = {
       args = { { name = "ask", ask = "Which ask?", required = true }, { name = "option", ask = "Which option?", required = true } } },
   },
 }
---- The cloud agent's ask: a permission, Allow or Deny. The API keeps no rule, so there is no Always.
-local function cloud_ask(tool: string, input: {string: Json.Value}, n: integer, _always: boolean, waiting: integer): Json.Value
-  local c = claude_call(tool, input)
-  local number = tostring(n)
-  local view: {string: Json.Value} = { n = n, tool = tool, summary = c.summary, code = { lang = c.lang, text = c.code },
-    choices = Json.array({ { label = "Allow", call = "/allow " .. number }, { label = "Deny", call = "/deny " .. number } }),
-    waiting = waiting, typing = "Or type what to do instead" }
-  return view
+--- The exec agent's ask: a question's options, else Allow or Deny. The wire keeps no rule, so there is no Always.
+local function exec_ask(tool: string, input: {string: Json.Value}, n: integer, _always: boolean, waiting: integer): Json.Value
+  return claude_ask(tool, input, n, false, waiting)
 end
 
-Kinds.CLOUD = {
-  name = "cloud", agent = "Cloud agent", app = "cosmic", command = "cloud", start = { "agent", "cloud" },
+Kinds.EXEC = {
+  name = "exec", agent = "Exec agent", app = "cosmic", command = "exec", start = { "agent", "exec" },
   routed_models = false, experimental = true, names_itself = true,
-  secrets = { { name = "agentcloud", label = "Cloud agent service", about = "the cloud agent's sessions", secret = "token",
-    setting = "AGENTCLOUD_TOKEN", means = "the token cosmic agent cloud signs its calls of the service (AGENTCLOUD_URL) with" } },
   help = {
-    about = "experimental: an agent on a remote service (AGENTCLOUD_URL; its token: cosmic agent login agentcloud, or AGENTCLOUD_TOKEN), drawn by a frontend; words given are the first prompt",
-    usage = "[options] [prompt...]",
-    spec = { ["--resume"] = { value = "id", about = "go on with this session of the service" },
-      ["--serve"] = { value = "port", about = "serve cosmic's own agent through this API on 127.0.0.1:port (0 picks one)" },
-      ["--fake"] = { value = "port", about = "serve a fake service on 127.0.0.1:port (0 picks one) to try the kind against" },
-      ["--list"] = { about = "list the service's sessions (what --resume takes), newest first, and start no chat" },
-      ["--key"] = { value = "key", about = "the chat's own key: its session is the one the service made for it" },
+    about = "experimental: an agent that another program reaches (a remote service's session), drawn by a frontend; cosmic runs the program and speaks doc/guides/exec-wire.md with it; words given are the first prompt",
+    usage = "--program path [options] [prompt...]",
+    spec = { ["--program"] = { value = "path", about = "the program that reaches the agent (doc/guides/exec-wire.md)" },
+      ["--resume"] = { value = "id", about = "go on with this session of the program's" },
+      ["--list"] = { about = "list the program's sessions (what --resume takes), newest first, and start no chat" },
+      ["--key"] = { value = "key", about = "the chat's own key: its session is the one the program made for it" },
       ["--model"] = { value = "model", about = "the model a new session uses" } } },
-  pick = { word = "cloud", about = "an agent on a remote service" },
-  -- Its tools are named as Claude Code's are (the fake's Bash), so their calls show the same way.
-  call = claude_call, ask = cloud_ask,
+  pick = { word = "exec", about = "an agent that another program reaches" },
+  -- Its tools are named as Claude Code's are, so their calls show the same way.
+  call = claude_call, ask = exec_ask,
   answers = {
     { call = "/allow", act = "send", about = "Allow the ask (or ask N)", word = "may" },
     { call = "/deny", act = "send", about = "Deny it; words after say why", word = "may",
       args = { { name = "why", ask = "Why? Enter for no reason", rest = true } } },
+    { call = "/answer", act = "send", about = "Answer a question: the ask's number, then an option", word = "must",
+      args = { { name = "ask", ask = "Which ask?", required = true }, { name = "option", ask = "Which option?", required = true } } },
   },
 }
 
-Kinds.ALL = { Kinds.COSMIC, Kinds.BRIDGE, Kinds.CLOUD }
+Kinds.ALL = { Kinds.COSMIC, Kinds.BRIDGE, Kinds.EXEC }
 Kinds.BY_NAME = {}
 Kinds.BY_COMMAND = {}
 local offered: mut {Kinds.Kind} = {}
@@ -350,9 +324,6 @@ for _, k in ipairs(Kinds.ALL) do
   Kinds.BY_NAME[k.name] = k
   Kinds.BY_COMMAND[k.command] = k
   if k.experimental ~= true then offered[#offered + 1] = k end
-  for _, secret in ipairs(k.secrets or {}) do
-    Settings.name(secret.setting, secret.means)
-  end
 end
 Kinds.OFFERED = offered
 

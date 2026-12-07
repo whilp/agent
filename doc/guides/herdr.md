@@ -170,7 +170,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   last prompt). Pinned agents (`/pin`, herdr's own pin, which every
   herdr client shows) come first, then by herdr's status, most done
   first, then agents of settled tabs, then the sessions a service keeps
-  that no tab holds (cosmic's, Claude Code's, the cloud kind's): Enter
+  that no tab holds (cosmic's and Claude Code's): Enter
   opens one in a new tab. One
   line under the box says where this is (cosmic / space / chat; cosmic
   and the space put `/space ` and `/agent ` in the line), the
