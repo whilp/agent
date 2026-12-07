@@ -12,7 +12,7 @@
       "content": { "mod": "cosmic", "props": { "role": "pad" } } },
     { "id": "main", "type": "block", "size": { "weight": 1 },
       "content": { "tab": "active",
-        "pane": { "gap": 8, "lone": false, "border": { "width": 1, "color": "border" }, "focus": { "width": 1, "color": "accent" },
+        "pane": { "gap": 8, "lone": true, "focus_lone": false, "border": { "width": 1, "color": "border" }, "focus": { "width": 1, "color": "accent" },
           "header": { "height": 100000, "position": "top", "reveal": "always",
             "content": { "mod": "cosmic", "props": { "dir": "@VIEWS@", "perf": "@PERF@", "app": "@APP@", "apps": "@APPS@",
               "argv": ["@PROGRAM@", "agent", "new"],

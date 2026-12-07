@@ -17,7 +17,7 @@
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, checking, nextCommand,
-  commands, settings, setShared, exec, themes, knownAgents,
+  commands, settings, setShared, exec, themes, knownAgents, panes as hostPanes,
   layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
@@ -1439,9 +1439,14 @@ export default class Cosmic extends View {
       if (!rest) this.note = "name it: /rename and the name";
       else if (tab) run("tab.rename", { id: tab, name: rest });
     } else if (fn.act === "close") {
-      // Closing ends the tab's terminals, which cannot be undone: the line asks OK? first, as an ask does.
+      // A chat is a pane (Will): /close closes its pane, and the tab only where it is the tab's last pane. Closing
+      // ends terminals, which cannot be undone: the line asks OK? first, as an ask does.
       const name = this.feed.views[this.target()]?.title;
-      if (tab) this.form.ask(name ? `Close “${name}”?` : "Close this tab?", "Its terminals end.", "Close",
+      const pane = this.paneView.on() ? this.paneView.pane : hostPanes().find((p) => p.terminal === this.target())?.pane;
+      const others = pane ? hostPanes().filter((p) => p.tab === tab && p.pane !== pane).length : 0;
+      if (pane && others > 0) this.form.ask(name ? `Close “${name}”?` : "Close this pane?", "Its terminal ends.", "Close",
+        () => run("pane.close", { pane }));
+      else if (tab) this.form.ask(name ? `Close “${name}”?` : "Close this tab?", "Its terminals end.", "Close",
         () => run("tab.close", { id: tab, confirmed: true }));
     } else if (fn.act === "theme") {
       // herdr keeps a light and a dark theme, and shows the one the system's appearance asks for.

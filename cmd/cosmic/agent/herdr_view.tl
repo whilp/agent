@@ -50,7 +50,7 @@ HerdrView.FUNCTIONS = {
     args = { { name = "folder", ask = "Which folder? Such as ~/src/api", required = true, rest = true } } },
   { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must",
     args = { { name = "name", ask = "Its new name", required = true, rest = true } } },
-  { call = "/close", act = "close", about = "Close this tab and end its terminals" },
+  { call = "/close", act = "close", about = "Close this chat's pane and end its terminal (the tab, where it is the last pane)" },
   { call = "/terminal", act = "terminal", about = "Show or hide this chat's own terminal, as the phone shows it (cmd-j)" },
   { call = "/pin", act = "pin", about = "Pin this chat, or unpin it: herdr's pin, which every herdr client shows" },
   { call = "/shell", act = "shell", about = "Switch to this chat's shell, in its folder, and back (ctrl-`)" },

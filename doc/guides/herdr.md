@@ -120,10 +120,10 @@ The line takes prompts, cosmic's functions and herdr's commands:
   `cosmic`, `claude` for Claude Code in bridge mode, or another agent
   herdr's + menu starts, such as `codex`, in a new tab; then its first
   prompt), `/space` (the spaces, below; `/space docs` shows one),
-  `/space new ~/src/api` (a new space in that folder), `/rename` and
-  `/close` (this tab; close asks OK? in the line first, as its
-  terminals end; in the space list or an agent list, `/rename` names
-  the space),
+  `/space new ~/src/api` (a new space in that folder), `/rename` (this
+  tab) and `/close` (this chat's pane, or the tab where it is the
+  tab's last pane; close asks OK? in the line first, as terminals
+  end),
   `/stop` (stop the turn, listed only while one runs), `/exit` (end the
   chat), `/login` (keep a key, as `cosmic agent login` does),
   `/default` (what new chats start with), `/theme` and `/zoom` (the
@@ -182,7 +182,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   (Ctrl+Shift+P) and Settings (Ctrl+,) at `/`, help at `/help `, the terminal picker
   (Ctrl+Shift+K) at `/agent `, a new tab or space asks which agent
   (`/tab new`), rename (F2)
-  at `/rename ` and close tab at `/close`. On macOS the same keys with
+  at `/rename ` and close (cmd-w) at `/close`. On macOS the same keys with
   Cmd do the same.
 
 ## attach files
