@@ -92,6 +92,11 @@ local function test_an_ask_told_again_is_the_same_ask()
   local s = ExecState.new("s1")
   ExecState.take(s, event(QUESTION))
   assert(ExecState.take(s, event(QUESTION)) == "" and #s.asks == 1, tostring(#s.asks))
+  -- Asks with no id are not told apart, so none is a repeat.
+  local t = ExecState.new("s2")
+  local nameless = '{"kind":"approval_request","tool":"Bash","input":{"command":"ls"}}'
+  ExecState.take(t, event(nameless))
+  assert(ExecState.take(t, event(nameless)) == "view" and #t.asks == 2, tostring(#t.asks))
 end
 
 local function test_a_denial_says_why_and_stop_interrupts()

@@ -82,10 +82,10 @@ local function absolute(r: Base.Run, program: string): string
 end
 
 --- The program's sessions, newest first, from `PATH sessions`, or nil and why: what `--list` prints and `--resume`
---- takes.
-function Exec.sessions(r: Base.Run, program: string): {Exec.Session}?, string
+--- takes. The program has `wait_ns` to say them, a minute where nil.
+function Exec.sessions(r: Base.Run, program: string, wait_ns?: integer): {Exec.Session}?, string
   local done, why = Child.run({ program, "sessions" }, { cwd = Base.cwd(r), stdin = "null", stdout = "capture",
-    stderr = "capture", timeout_ns = Clock.seconds(60) })
+    stderr = "capture", timeout_ns = wait_ns or Clock.seconds(60) })
   if done == nil then return nil, tostring(why) end
   if not done.ok then
     local said = (done.stderr or ""):gsub("%s+$", "")

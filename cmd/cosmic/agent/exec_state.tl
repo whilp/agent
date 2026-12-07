@@ -110,7 +110,7 @@ function ExecState.take(s: State, e: Object): string
     -- A new link's program tells of the asks still open again: one already open is the same ask.
     local id = text_of(e, "approval_id") or ""
     for _, ask in ipairs(s.asks) do
-      if ask.id == id then return "" end
+      if id ~= "" and ask.id == id then return "" end
     end
     ChatState.asking(s, id, text_of(e, "tool") or "tool", Json.object_of(e["input"]) or {}, text_of(e, "call_id"))
     return "view"

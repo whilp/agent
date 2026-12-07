@@ -485,8 +485,9 @@ local function herdr_sessions(r: Run, folder: string?): integer
     end
   end
   -- Each exec agent's sessions, by its name: its program keeps them, not by folder, so each space lists them all.
+  -- herdr waits for the whole list, so a program that hangs holds it up 10 s, not Exec's minute.
   for _, a in ipairs(ExecAgents.found()) do
-    local list, why = Exec.sessions(r, a.program)
+    local list, why = Exec.sessions(r, a.program, Clock.seconds(10))
     local out: mut {HerdrView.Session} = {}
     for i, one in ipairs(list or {}) do
       if i > KEPT_MOST then break end
