@@ -510,6 +510,8 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
   local ended: mut {string: integer} = {}
   -- How each call's result reads, where its kind says it, by tool call id.
   local endings: mut {string: function(string, boolean): Entries.Ending} = {}
+  -- The newest call: words Claude Code adds after a call's result (a skill's instructions) are its output.
+  local last_call: mut {string: Json.Value}? = nil
   local first = math.max(1, #messages - Entries.MOST_MESSAGES + 1)
   local function id_of(call: {string: Json.Value}): string
     return Json.string_of(call["id"]) or ""
@@ -591,7 +593,25 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
       return true
     end
     local has_files = false
-    if role == "user" and content is string then
+    if role == "user" and message ~= nil and message["meta"] == true then
+      -- Claude Code's own words in a user turn (a skill's instructions, after its call): not the person's, so they
+      -- show under the call that brought them, as its output; with no call before them, not at all.
+      local words: mut {string} = {}
+      if content is string then
+        words[1] = content
+      else
+        for _, one in ipairs(Json.array_of(content) or {}) do
+          local text = Json.string_of((Json.object_of(one) or {})["text"])
+          if text ~= nil then table.insert(words, text) end
+        end
+      end
+      local text = table.concat(words, "\n\n")
+      if last_call ~= nil and text:match("^%s*$") == nil then
+        local was = Json.string_of(last_call["output"])
+        local joined = if was ~= nil and was ~= "" then was .. "\n\n" .. text else text end
+        last_call["output"] = (Entries.cut(joined, Entries.MOST_OUTPUT):gsub("\n+$", ""))
+      end
+    elseif role == "user" and content is string then
       local _ = prompt(tostring(i + offset), content)
     elseif role == "user" or role == "assistant" then
       -- Short words beside a call that is only a reply (its kind says it is quiet: cosmic's run with no code) are the
@@ -662,6 +682,7 @@ function Entries.entries(messages: {Json.Value}, ats?: {integer}, asked?: {strin
           local use = Json.string_of(block["id"])
           if use ~= nil then
             calls[use] = call
+            last_call = call
             local read = if name == "Read" then Json.string_of(input["file_path"]) else nil end
             if read ~= nil then read_of[use] = read end
             local reads = described.ended

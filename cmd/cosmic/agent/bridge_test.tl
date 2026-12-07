@@ -519,3 +519,31 @@ local function test_the_sessions_of_a_folder_come_from_its_transcripts(tmp: stri
   assert(titles[a] == "fix the flaky test" and titles[b] == "Greeting chat", titles[a])
   assert(#Bridge.sessions(env, nil, "/home/me/other", 10) == 0)
 end
+
+--- A skill's instructions, which Claude Code adds as a user message after the Skill call, are the call's output, not a
+--- prompt the person typed: live, and from a transcript.
+local function test_a_skills_instructions_are_its_calls_output_not_a_prompt()
+  local use = line({ type = "assistant", message = { id = "m1", role = "assistant", content = {
+    { type = "tool_use", id = "toolu_1", name = "Skill", input = { skill = "ship" } } } } })
+  local result = line({ type = "user", message = { role = "user", content = {
+    { type = "tool_result", tool_use_id = "toolu_1", content = "Launching skill: ship" } } } })
+  local function check(s: BridgeState.State)
+    local e = Entries.entries(s.messages, s.ats, nil, nil, nil, nil, Kinds.BRIDGE.call)
+    local text = Json.encode(e) or ""
+    for _, one in ipairs(e) do
+      assert((Json.object_of(one) or {})["kind"] ~= "you", text)
+    end
+    assert(text:find("Base directory for this skill", 1, true) ~= nil, text)
+  end
+  local live = BridgeState.new(ID)
+  local _, _ = BridgeState.take(live, use)
+  local _, _ = BridgeState.take(live, result)
+  local _, _ = BridgeState.take(live, line({ type = "user", isSynthetic = true, message = { role = "user", content = {
+    { type = "text", text = "Base directory for this skill: /x" } } } }))
+  check(live)
+  local loaded = BridgeState.new(ID)
+  BridgeState.load_history(loaded, table.concat({ use, result,
+    line({ type = "user", isMeta = true, sourceToolUseID = "toolu_1", message = { role = "user", content = {
+      { type = "text", text = "Base directory for this skill: /x" } } } }) }, "\n"))
+  check(loaded)
+end
