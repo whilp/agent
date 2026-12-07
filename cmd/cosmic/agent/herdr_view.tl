@@ -1,7 +1,7 @@
 --- The herdr kit's own parts of what cosmic gives it, beside the chat protocol ([`cmd.cosmic.agent.chat_view`]): the
 --- line's herdr functions ([`HerdrView.functions`]), the layout's props ([`HerdrView.layout`]), and what the kit's
 --- commands print (`cosmic agent herdr wait`, `attach`, `fetch`, `folder`, `shell`, `doc`). [`cmd.cosmic.agent.herdr_schema`]
---- is its schema, and doc/guides/herdr-contract.md's doctest builds each of these here and holds it to that schema. Pure: it reads and writes
+--- is its schema, and doc/guides/internal/herdr-contract.md's doctest builds each of these here and holds it to that schema. Pure: it reads and writes
 --- nothing. `cmd.cosmic.agent.herdr` writes the views' frontend glue, reports to herdr-core and installs the kit.
 ---
 ---     local fs = Json.array_of(HerdrView.functions("cosmic"))!
@@ -144,7 +144,7 @@ function HerdrView.layout(text: string, views: string, program: string): string
   return out
 end
 
---- What `cosmic agent herdr folder PATH` prints (doc/guides/herdr-contract.md, `folder`): `path` as an absolute
+--- What `cosmic agent herdr folder PATH` prints (doc/guides/internal/herdr-contract.md, `folder`): `path` as an absolute
 --- folder, ~ being `home` and a relative path under it, where `is_dir` finds one; else why not.
 function HerdrView.folder(path: string, home: string, is_dir: function(path: string): boolean): {string: Json.Value}
   local p = path:gsub("^%s+", ""):gsub("%s+$", "")
@@ -162,7 +162,7 @@ function HerdrView.folder(path: string, home: string, is_dir: function(path: str
   return { folder = p }
 end
 
---- What `cosmic agent herdr sessions` prints (doc/guides/herdr-contract.md, `sessions`): each kind's sessions that
+--- What `cosmic agent herdr sessions` prints (doc/guides/internal/herdr-contract.md, `sessions`): each kind's sessions that
 --- a service keeps, newest first, each with the argv that opens it in a new terminal (`program agent <command>
 --- --resume <id>`), and the kinds that could not say, with why. /agent lists those no pane holds.
 ---
@@ -202,14 +202,14 @@ function HerdrView.live_address(listed: string): string?
   return nil
 end
 
---- What `cosmic agent herdr shell CHAT` prints (doc/guides/herdr-contract.md, `shell`): the address of the chat's
+--- What `cosmic agent herdr shell CHAT` prints (doc/guides/internal/herdr-contract.md, `shell`): the address of the chat's
 --- shell and whether it was started now, or why there is none.
 function HerdrView.shell(address: string?, started: boolean, why?: string): {string: Json.Value}
   if address == nil then return { error = why or "no shell" } end
   return { shell = address, started = started }
 end
 
---- What `cosmic agent herdr doc PATH` prints (doc/guides/herdr-contract.md, `doc`): the text file at `path`, its
+--- What `cosmic agent herdr doc PATH` prints (doc/guides/internal/herdr-contract.md, `doc`): the text file at `path`, its
 --- `text` (nil and `why` where it could not be read), changed at `mtime` (ms), as the reader opens it: {path, name,
 --- kind = "markdown" (drawn as Markdown), "code" (with `lang`, highlighted) or "text", text, lines, mtime}; else
 --- {path, error}.

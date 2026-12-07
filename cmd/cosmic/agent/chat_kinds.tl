@@ -23,7 +23,7 @@ local Settings = require("cosmic.agent.settings")
 local ShellLayout = require("cmd.cosmic.agent.shell_layout")
 
 local record Kinds
-  --- One of the line's functions a kind adds: what to type, what a frontend does (doc/guides/chat-protocol.md), what
+  --- One of the line's functions a kind adds: what to type, what a frontend does (doc/guides/internal/chat-protocol.md), what
   --- it does for a person, and whether words follow ("must", "may", nil).
   record Answer
     call: string

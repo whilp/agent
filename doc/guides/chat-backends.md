@@ -1,7 +1,7 @@
 # adding an agent under the bridge
 
 The bridge hosts one agent per chat and writes that chat in [the chat
-protocol](chat-protocol.md). Two agents run under it today: cosmic's own
+protocol](internal/chat-protocol.md). Two agents run under it today: cosmic's own
 (`cosmic agent chat`, in-process, [`cmd/cosmic/agent/cosmic_chat.tl`]) and
 Claude Code (`cosmic agent bridge`, a `claude -p` child process,
 [`cmd/cosmic/agent/bridge.tl`]). This page says how to add a third. No
@@ -138,7 +138,7 @@ icon, if herdr should offer the kind there.
 
 - `bin/cosmic test cmd/cosmic/agent/layers_test.tl`: the new module
   names no frontend.
-- `bin/cosmic test --all doc/guides/chat-protocol.md`: the views it
+- `bin/cosmic test --all doc/guides/internal/chat-protocol.md`: the views it
   writes fit the schema. A field the view does not have goes into that
   page's schema first.
 - A live check: start a chat with `COSMIC_CHAT_DIR` (an absolute

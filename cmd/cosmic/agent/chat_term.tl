@@ -1,4 +1,4 @@
---- A chat drawn in its own terminal from the views the bridge writes (doc/guides/chat-protocol.md): one more frontend
+--- A chat drawn in its own terminal from the views the bridge writes (doc/guides/internal/chat-protocol.md): one more frontend
 --- beside herdr's mod, for where only the terminal shows (herdr's phone app, herdr's other layouts, ssh). What is
 --- done scrolls up as text, as `cosmic agent chat` prints it ([`cmd.cosmic.agent.term`]): the model's words, a line
 --- for each run, a line after each turn. The live area holds the line streaming in, what the turn does, and an ask

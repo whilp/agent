@@ -1,5 +1,5 @@
 -- The layers of a chat: the agent knows no frontend, the bridge knows no herdr, and only herdr's own modules do.
--- doc/guides/chat-protocol.md is what the bridge writes; doc/guides/herdr-contract.md the herdr kit's own parts.
+-- doc/guides/internal/chat-protocol.md is what the bridge writes; doc/guides/internal/herdr-contract.md the herdr kit's own parts.
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")

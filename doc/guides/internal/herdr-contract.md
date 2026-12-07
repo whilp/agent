@@ -452,8 +452,8 @@ layout
 commands
 ```
 
-[`cmd.cosmic.agent.herdr_schema`]: ../../cmd/cosmic/agent/herdr_schema.tl
-[`cmd.cosmic.agent.herdr_view`]: ../../cmd/cosmic/agent/herdr_view.tl
-[`cosmic.jsonschema.build`]: ../../cosmic/jsonschema/build.tl
-[`Herdr.KIT_VERSION`]: ../../cmd/cosmic/agent/herdr.tl
-[`HerdrSchema.DEFS`]: ../../cmd/cosmic/agent/herdr_schema.tl
+[`cmd.cosmic.agent.herdr_schema`]: ../../../cmd/cosmic/agent/herdr_schema.tl
+[`cmd.cosmic.agent.herdr_view`]: ../../../cmd/cosmic/agent/herdr_view.tl
+[`cosmic.jsonschema.build`]: ../../../cosmic/jsonschema/build.tl
+[`Herdr.KIT_VERSION`]: ../../../cmd/cosmic/agent/herdr.tl
+[`HerdrSchema.DEFS`]: ../../../cmd/cosmic/agent/herdr_schema.tl

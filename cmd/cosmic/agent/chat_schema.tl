@@ -1,4 +1,4 @@
---- The chat protocol's schema, in Teal: what the cosmic bridge writes for any frontend (doc/guides/chat-protocol.md
+--- The chat protocol's schema, in Teal: what the cosmic bridge writes for any frontend (doc/guides/internal/chat-protocol.md
 --- says what each part is for). Each part is written with [`cosmic.jsonschema.build`]'s builders, closed: a field
 --- the bridge writes goes here first, or the guide's doctest, which holds what [`cmd.cosmic.agent.chat_view`] makes
 --- to these parts, fails. A frontend in another language reads it as JSON (`Json.encode(ChatSchema.SCHEMA)`).
@@ -19,7 +19,7 @@ local record ChatSchema
 end
 
 ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for a frontend",
-  "The chat protocol between the cosmic bridge and any frontend: see doc/guides/chat-protocol.md.", {
+  "The chat protocol between the cosmic bridge and any frontend: see doc/guides/internal/chat-protocol.md.", {
     S.part("argv", S.list(S.text(), 1)),
     S.part("choice", S.doc(
       "One value an argument takes: value what the line types for it, about what it is for a person. A " ..

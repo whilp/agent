@@ -3,8 +3,8 @@
 This page maps cosmic's chat parts onto herdr's parts, on the desktop and
 on the phone. It says where cosmic follows herdr's defaults, where it
 keeps state of its own, and what to change. The other pages say how each
-part works: [the chat protocol](chat-protocol.md) (what the bridge
-writes), [the herdr contract](herdr-contract.md) (what only the herdr kit
+part works: [the chat protocol](internal/chat-protocol.md) (what the bridge
+writes), [the herdr contract](internal/herdr-contract.md) (what only the herdr kit
 reads), [adding an agent](chat-backends.md) and [cosmic in
 herdr](herdr.md) (for a person).
 

@@ -12,7 +12,7 @@ bridge's. The bridge names no frontend; a frontend names no kind of
 agent.
 
 To put another agent under the bridge, see [adding an agent under the
-bridge](chat-backends.md).
+bridge](../chat-backends.md).
 
 This page enforces itself. Its schema is Teal,
 [`cmd.cosmic.agent.chat_schema`], and its examples are files of one
@@ -660,7 +660,7 @@ bridge views
 input
 ```
 
-[`ChatView.input`]: ../../cmd/cosmic/agent/chat_view.tl
-[`cmd.cosmic.agent.chat_schema`]: ../../cmd/cosmic/agent/chat_schema.tl
-[`cmd.cosmic.agent.chat_view`]: ../../cmd/cosmic/agent/chat_view.tl
-[`cosmic.jsonschema.build`]: ../../cosmic/jsonschema/build.tl
+[`ChatView.input`]: ../../../cmd/cosmic/agent/chat_view.tl
+[`cmd.cosmic.agent.chat_schema`]: ../../../cmd/cosmic/agent/chat_schema.tl
+[`cmd.cosmic.agent.chat_view`]: ../../../cmd/cosmic/agent/chat_view.tl
+[`cosmic.jsonschema.build`]: ../../../cosmic/jsonschema/build.tl

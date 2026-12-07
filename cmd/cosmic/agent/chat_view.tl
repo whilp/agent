@@ -1,7 +1,7 @@
 --- What the cosmic bridge writes for any frontend, all of it: the view of a chat ([`ChatView.view`]), the words
 --- streaming in ([`ChatView.live`]), a long chat's pages ([`ChatView.next_page`]), the chat's own functions
 --- ([`ChatView.functions`]), an ask waiting (an agent kind's `ask`, [`ChatView.Kind`]), and what the chat reads of a
---- prompt a frontend types ([`ChatView.input`]). [`cmd.cosmic.agent.chat_schema`] is its schema, and doc/guides/chat-protocol.md's doctest builds each
+--- prompt a frontend types ([`ChatView.input`]). [`cmd.cosmic.agent.chat_schema`] is its schema, and doc/guides/internal/chat-protocol.md's doctest builds each
 --- of these here and holds it to that schema. It names no frontend: the herdr kit's own parts are
 --- [`cmd.cosmic.agent.herdr_view`]'s. Pure: it reads and writes nothing.
 ---
@@ -607,7 +607,7 @@ function ChatView.live_name(terminal: string): string
   return ChatView.base_name(terminal) .. ".live.json"
 end
 
---- What a chat reads of a prompt a frontend types (doc/guides/chat-protocol.md, "what a frontend types"): {attach = the
+--- What a chat reads of a prompt a frontend types (doc/guides/internal/chat-protocol.md, "what a frontend types"): {attach = the
 --- paths of its `[attach /path]` lines, comments = its comment lines in order, text = the rest, the person's own
 --- words}. A comment is {kind = "point", path, x, y, text} (`[point /path x y] words`, on an image), {kind = "note",
 --- path, start, stop, quote, text} (`[note /path start stop "words"] words`, on a text file's bytes) or {kind =

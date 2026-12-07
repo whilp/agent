@@ -1,6 +1,6 @@
 --- The herdr contract's schema, in Teal: what cosmic gives the herdr kit beyond the chat protocol
 --- ([`cmd.cosmic.agent.chat_schema`]): the layout's props, herdr's functions, and what each `cosmic agent herdr`
---- command the mod runs prints (doc/guides/herdr-contract.md says what each is for). A part names the chat
+--- command the mod runs prints (doc/guides/internal/herdr-contract.md says what each is for). A part names the chat
 --- protocol's parts by `$ref` too: [`HerdrSchema.DEFS`] holds both. A field cosmic gives the kit goes here first, or
 --- the guide's doctest fails.
 --- @public
@@ -16,8 +16,8 @@ local record HerdrSchema
   DEFS: {string: Json.Value}
 end
 
-HerdrSchema.SCHEMA = S.schema("cosmic-herdr/13", "What cosmic gives the herdr mod and layout, beside the chat protocol", "The herdr kit's own parts: see doc/guides/herdr-contract.md. A $ref to a part " ..
-    "it does not define is the chat protocol's (doc/guides/chat-protocol.md).", {
+HerdrSchema.SCHEMA = S.schema("cosmic-herdr/13", "What cosmic gives the herdr mod and layout, beside the chat protocol", "The herdr kit's own parts: see doc/guides/internal/herdr-contract.md. A $ref to a part " ..
+    "it does not define is the chat protocol's (doc/guides/internal/chat-protocol.md).", {
       S.part("layout_props", S.object({
         S.must("dir", S.text(nil, "The folder of the views (this machine).")),
         S.must("app", S.text(nil, "The app name every chat cosmic writes a view of reports to herdr (OSC 7501), " ..

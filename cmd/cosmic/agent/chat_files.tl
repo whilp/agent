@@ -1,4 +1,4 @@
---- A chat's files as the chat protocol (doc/guides/chat-protocol.md) has them: its view, written whole, the words
+--- A chat's files as the chat protocol (doc/guides/internal/chat-protocol.md) has them: its view, written whole, the words
 --- streaming in, written alone at most every [`ChatFiles.EVERY_NS`], and the pages of its older turns, all in one
 --- folder a frontend reads, named after the chat ([`ChatView.file_name`]). With them goes the chat's front
 --- ([`Front`]), which hears what the chat does. Whatever agent answers and whatever frontend reads, the bridge writes

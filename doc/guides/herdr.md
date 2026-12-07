@@ -603,5 +603,5 @@ every 10 seconds, so the lag from write to screen can be read.
   checks it, and the mod's `console.log` goes to herdr-app's log.
 
 [`Host.terminals()`]: ../../cosmic/agent/host.tl
-[The herdr contract]: herdr-contract.md
-[The chat protocol]: chat-protocol.md
+[The herdr contract]: internal/herdr-contract.md
+[The chat protocol]: internal/chat-protocol.md

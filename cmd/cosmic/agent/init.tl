@@ -270,7 +270,7 @@ end
 
 --- `cosmic agent herdr attach [--to CHAT] PATH...`: for the mod's + glyph and drops. Copies the files into
 --- <data>/agent/herdr-files ([`Attach.stage`]), where a chat held in its sandbox can read them, and prints
---- [`HerdrView.attached`] as JSON (doc/guides/herdr-contract.md, `attach`). A link in herdr-app's home ([`Attach.LINK`])
+--- [`HerdrView.attached`] as JSON (doc/guides/internal/herdr-contract.md, `attach`). A link in herdr-app's home ([`Attach.LINK`])
 --- points at the copies, so the mod can draw an image. Where CHAT is on another machine (`box/t3`), each copy also
 --- goes there (`hc put`), and cosmic there stages it as this does (`hc exec`): the paths the prompt names are those.
 local function herdr_attach(r: Run, paths: {string}, to?: string): integer

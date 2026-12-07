@@ -1,7 +1,7 @@
 // Cosmic: the whole chat with a cosmic agent (or Claude Code in bridge mode), as one view and one line. The agent
 // runs in a herdr-core terminal that nothing shows: it writes its session as a view in the folder the layout names
 // (props.dir), which this draws, and this sends what is typed with `hc send` (a bracketed paste the chat reads as one
-// prompt). All this knows of cosmic is doc/guides/herdr-contract.md.
+// prompt). All this knows of cosmic is doc/guides/internal/herdr-contract.md.
 //
 // Layers: cosmic decides what a chat says and offers (entries as Markdown, run summaries, the context's share,
 // the place, the line's functions: Herdr.view in cosmic). This draws it and does what only
@@ -225,7 +225,7 @@ const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, termi
 const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
 // A file's path as the chat reads it: an attached file's copy on the chat's machine (`line`), else its own.
 const sentPath = (file) => file.line ?? file.path;
-// Comments as the prompt's lines (doc/guides/herdr-contract.md, what the mod types): on an image, a file's words or
+// Comments as the prompt's lines (doc/guides/internal/herdr-contract.md, what the mod types): on an image, a file's words or
 // the chat's own words; cosmic tells the model what each is on (Attach.expand). One line each: its words end at the
 // line's end.
 // A note's words go only up to NOTE_WORDS_MOST bytes (else none: cosmic reads the bytes), a quote's up to QUOTE_MOST
@@ -339,7 +339,7 @@ export default class Cosmic extends View {
     if (p.role === "bar") return this.initBar(cx);
     // The margins beside the terminal under the line (props.role "pad"), which keep it the width of the chat's box.
     if (p.role === "pad") { this.pad = true; return; }
-    // The layout's props are all the mod knows of cosmic (doc/guides/herdr-contract.md): `cosmic agent herdr`
+    // The layout's props are all the mod knows of cosmic (doc/guides/internal/herdr-contract.md): `cosmic agent herdr`
     // writes them. Without them there is nothing to read, and the line says how to get them.
     this.dir = typeof p.dir === "string" ? p.dir : null;
     this.perfDir = typeof p.perf === "string" ? p.perf : null;
@@ -534,7 +534,7 @@ export default class Cosmic extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        // cosmic finds the chat's shell, or starts one in its folder (doc/guides/herdr-contract.md, shell).
+        // cosmic finds the chat's shell, or starts one in its folder (doc/guides/internal/herdr-contract.md, shell).
         const r = await exec(this.program(on), ["agent", "herdr", "shell", on ? chat.slice(on.length + 1) : chat], { on });
         const out = JSON.parse(r.stdout || "{}");
         if (!out.shell) throw new Error(out.error ?? (r.stderr || "no shell").trim());
