@@ -42,6 +42,27 @@ local function test_a_prompt_goes_to_claude_code_as_a_user_message()
   assert(#s.messages == 1 and s.ats[1] == 7 and #s.waiting == 0)
 end
 
+-- A frontend's key: the prompt's entry carries it while it waits and once Claude Code takes it, and the same
+-- prompt sent twice goes once.
+local function test_a_keyed_prompt_keeps_its_key_from_waiting_to_taken_and_goes_once()
+  local s = BridgeState.new(ID)
+  local out = BridgeState.typed(s, "[key k1]\nfix the build", 7)
+  assert(#out == 1 and (Json.object_of(decoded(out[1])["message"]) or {})["content"] == "fix the build")
+  assert(#BridgeState.typed(s, "[key k1]\nfix the build", 8) == 0 and #s.waiting == 1)
+  local function key_shown(): string?
+    local shown, ats = ChatState.shown(s)
+    local view = Json.decode_object(ChatView.view({ terminal = "t1", cwd = "/", state = s.state, messages = shown,
+      ats = ats, keys = s.keys, places = ChatState.places(s), kind = Kinds.BRIDGE }, 9))!
+    local entries = Json.array_of(view["entries"]) or {}
+    local keys = Json.array_of(view["keys"]) or {}
+    assert(keys[1] == "k1")
+    return Json.string_of((Json.object_of(entries[#entries]) or {})["key"])
+  end
+  assert(key_shown() == "k1")
+  replay(s, "fix the build")
+  assert(#s.waiting == 0 and key_shown() == "k1")
+end
+
 -- Will: cosmic's own functions never go through to Claude Code, typed bare or with blanks around them (a space
 -- before, a newline after, as the mod's line can send them).
 local function test_cosmic_functions_never_reach_claude_code()

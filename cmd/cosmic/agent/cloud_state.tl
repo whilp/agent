@@ -155,7 +155,8 @@ function CloudState.typed(s: State, line: string, at?: integer, read?: Attach.Re
   local intent = ChatState.typed(s, Kinds.CLOUD, line, at, read, key)
   if intent.act == "prompt" then
     s.next_client = s.next_client + 1
-    return { { method = "SendMessage", request = { session_id = s.session, client_message_id = key,
+    -- The frontend's key where it gave one: the service then takes a prompt sent twice once.
+    return { { method = "SendMessage", request = { session_id = s.session, client_message_id = intent.key or key,
       content = blocks_of((if intent.content == nil then "" else intent.content end)) } } }
   elseif intent.act == "answer" then
     local ask = assert(intent.ask)

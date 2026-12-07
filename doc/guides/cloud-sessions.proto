@@ -23,6 +23,8 @@ service Sessions {
   // Every event of the session after after_seq, then each new one as it happens, until the client goes. A
   // client that loses the stream calls it again with the last seq it saw; from 0 it gets the whole session.
   rpc Watch(WatchRequest) returns (stream Event);
+  // Idempotent by approval_id: the same decision again (a retry after a lost reply) is OK and changes nothing;
+  // another decision for one already resolved is FAILED_PRECONDITION.
   rpc ResolveApproval(ResolveApprovalRequest) returns (ResolveApprovalResponse);
   rpc Interrupt(InterruptRequest) returns (InterruptResponse);
 }

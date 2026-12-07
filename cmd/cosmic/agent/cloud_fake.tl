@@ -31,6 +31,8 @@ local record CloudFake
     mut queue: mut {string}
     --- The client message ids taken, so a retry adds nothing.
     mut seen: mut {string: boolean}
+    --- How each approval was resolved, by its id, so a retry of the same answer adds nothing.
+    mut resolved: mut {string: string}
     mut approval?: Approval
     mut running: boolean
     mut turns: integer
@@ -107,7 +109,7 @@ function CloudFake.create(f: Fake, model?: string, title?: string): string
   local sid = id(f, "ses")
   local at = now_ms(f)
   f.sessions[sid] = { session = { id = sid, title = title or "", model = model or "fake-1", state = "idle",
-    created_at_ms = at, updated_at_ms = at, last_seq = 0 }, events = {}, queue = {}, seen = {}, running = false,
+    created_at_ms = at, updated_at_ms = at, last_seq = 0 }, events = {}, queue = {}, seen = {}, resolved = {}, running = false,
     turns = 0 }
   f.order[#f.order + 1] = sid
   return sid
@@ -180,12 +182,14 @@ function CloudFake.prompt(f: Fake, sid: string, text: string, client: string): b
   return true
 end
 
---- Answers the ask waiting in `sid`: false where none has that id.
+--- Answers the ask waiting in `sid`: false where none has that id. The same answer again (a retry after a lost
+--- reply) is true and adds nothing.
 function CloudFake.resolve(f: Fake, sid: string, approval: string, decision: string, message?: string, by?: string): boolean
   local h = assert(f.sessions[sid])
   local waiting = h.approval
-  if waiting == nil or waiting.id ~= approval then return false end
+  if waiting == nil or waiting.id ~= approval then return h.resolved[approval] == decision end
   h.approval = nil
+  h.resolved[approval] = decision
   set_state(h, "running")
   push(f, h, { seq = 0, at_ms = 0, kind = "approval_resolved", approval_id = approval, decision = decision,
     message = message, by = by or "client" })

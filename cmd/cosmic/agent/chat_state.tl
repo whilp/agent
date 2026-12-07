@@ -95,6 +95,11 @@ local record ChatState
     mut summing: boolean
     --- The link to the agent where it is not up (a stream that broke): the view's `link`.
     mut link?: ChatView.Link
+    --- The keys of the prompts typed lately, oldest first, at most [`ChatState.MOST_KEYS`]: the view's `keys`, by
+    --- which a frontend knows its prompt arrived, and by which a prompt typed twice runs once.
+    mut keys?: mut {string}
+    --- The key of each prompt taken, by its message's number (counting those let go, from 1): its entry's `key`.
+    mut placed?: mut {integer: string}
   end
 
   --- A chat with no backend fields: for tests, and backends that need none.
@@ -122,7 +127,11 @@ local record ChatState
   end
 
   WORDS: {string: string}
+  --- How many prompt keys a chat keeps ([`ChatState.Chat`] `keys`).
+  MOST_KEYS: integer
 end
+
+ChatState.MOST_KEYS = 32
 
 --- The word an answer's record keeps, by its decision.
 ChatState.WORDS = { allow = "allowed", always = "always allowed", deny = "denied", answer = "answered" }
@@ -170,6 +179,12 @@ function ChatState.trim(c: Chat)
   end
   c.messages, c.ats = messages, ats
   c.dropped = c.dropped + gone
+  local placed = c.placed
+  if placed ~= nil then
+    for n in pairs(placed) do
+      if n <= c.dropped then placed[n] = nil end
+    end
+  end
 end
 
 --- Adds `message` ({role, content, id?}) that came at `at`. A reply that comes a block at a time (the same id as
@@ -207,6 +222,47 @@ function ChatState.add(c: Chat, message: {string: Json.Value}, at: integer)
   ChatState.trim(c)
 end
 
+--- Whether `message` is the person's words: a user message of text (a string, or a text block beside its tool
+--- results).
+local function words_of_person(message: Json.Value): boolean
+  local m = Json.object_of(message) or {}
+  if m["role"] ~= "user" then return false end
+  local content = m["content"]
+  if content is string then return true end
+  for _, one in ipairs(Json.array_of(content) or {}) do
+    if (Json.object_of(one) or {})["type"] == "text" then return true end
+  end
+  return false
+end
+
+--- Keeps `keys`, in order, as the keys of the prompts among `c`'s messages from place `from` on.
+function ChatState.place(c: Chat, from: integer, keys: {string})
+  local placed = c.placed or {}
+  c.placed = placed
+  local k = 1
+  for i = math.max(from, 1), #c.messages do
+    if keys[k] == nil then return end
+    if words_of_person(c.messages[i]!) then
+      placed[c.dropped + i] = keys[k]!
+      k = k + 1
+    end
+  end
+end
+
+--- The key of each prompt the view shows, by its message's number ([`ChatState.shown`]'s, counting those let go):
+--- those taken, then those waiting.
+function ChatState.places(c: Chat): {integer: string}
+  local out: mut {integer: string} = {}
+  for n, key in pairs(c.placed or {}) do
+    out[n] = key
+  end
+  for i, sent in ipairs(c.waiting) do
+    local key = sent.key
+    if key ~= nil then out[c.dropped + #c.messages + i] = key end
+  end
+  return out
+end
+
 --- Words of the reply under way, streamed.
 function ChatState.delta(c: Chat, text: string)
   c.live[#c.live + 1] = text
@@ -227,6 +283,8 @@ function ChatState.taken(c: Chat, message: {string: Json.Value}, at: integer, ke
   end
   local sent = if place > 0 then table.remove(c.waiting, place) else nil end
   ChatState.add(c, message, if sent ~= nil then sent.at else at end)
+  local sent_key = if sent ~= nil then sent.key else nil end
+  if sent_key ~= nil then ChatState.place(c, #c.messages, { sent_key }) end
   if c.state ~= "blocked" then c.state = "working" end
   c.running = true
   -- The turn a stop ended said so; the next one starting puts the word away.
@@ -353,6 +411,21 @@ function ChatState.load_asked(c: Chat, text: string)
   end
 end
 
+--- Whether `key` came to `c` before (a prompt typed twice: the second does nothing); else keeps it.
+---
+---     local c = ChatState.new()
+---     assert(not ChatState.seen(c, "k1") and ChatState.seen(c, "k1"))
+function ChatState.seen(c: Chat, key: string): boolean
+  local keys = c.keys or {}
+  c.keys = keys
+  for _, k in ipairs(keys) do
+    if k == key then return true end
+  end
+  keys[#keys + 1] = key
+  if #keys > ChatState.MOST_KEYS then table.remove(keys, 1) end
+  return false
+end
+
 --- `line` without the blanks around it where it calls a function ("/exit "), else as it is.
 ---
 ---     assert(ChatState.bare(" /exit \n") == "/exit" and ChatState.bare(" hi ") == " hi ")
@@ -405,7 +478,8 @@ function ChatState.own_line(line: string): boolean
   return Login.is(line) or Defaults.is(line) or Name.rename(line) ~= nil
 end
 
---- Takes one line the person typed in a chat of `kind`: what it asks of the agent. /login and /default keep keys
+--- Takes one line the person typed in a chat of `kind`: what it asks of the agent. A line a frontend keyed
+--- ([`ChatView.key_of`]) is kept under its key, and one whose key came before does nothing. /login and /default keep keys
 --- (never sent on); /rename names the chat here; /allow, /always and /deny [why] answer the ask they number, or
 --- the oldest; /answer picks an option of a question; /stop stops the turn, denying each ask. Any other line
 --- answers the oldest waiting ask (a question's answer, else a denial with the line as its reason), or else is a
@@ -413,6 +487,12 @@ end
 --- backend's to keep ([`ChatState.answered`]): at once, or when the agent says it took it.
 function ChatState.typed(c: Chat, kind: Kinds.Kind, line: string, at?: integer, read?: Attach.Read,
                          key?: string): ChatState.Intent
+  -- A frontend's key: the prompt's for good (the backend's own gives way), and a line typed twice runs once.
+  local given = ChatView.key_of(line)
+  if given ~= nil then
+    if ChatState.seen(c, given) then return NONE end
+    line, key = ChatView.unkeyed(line), given
+  end
   line = ChatState.bare(line)
   -- A key typed must never reach the agent: not as a prompt, nor as the reason an ask is denied.
   if Login.is(line) or Defaults.is(line) then
@@ -513,9 +593,13 @@ function ChatState.typed(c: Chat, kind: Kinds.Kind, line: string, at?: integer, 
   return { act = "prompt", content = content, key = key }
 end
 
---- Takes back the prompt [`ChatState.typed`] just added, which could not be sent.
+--- Takes back the prompt [`ChatState.typed`] just added, which could not be sent: its key may come again.
 function ChatState.take_back(c: Chat)
-  table.remove(c.waiting)
+  local sent = table.remove(c.waiting)
+  local keys = c.keys
+  if sent ~= nil and sent.key ~= nil and keys ~= nil and keys[#keys] == sent.key then
+    table.remove(keys)
+  end
   if #c.waiting == 0 and c.state == "working" then c.state = "idle" end
 end
 

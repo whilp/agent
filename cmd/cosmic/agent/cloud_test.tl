@@ -109,6 +109,37 @@ local function test_a_prompt_is_echoed_streamed_and_answered()
   assert(s.title == "hello there" and s.context == 4200)
 end
 
+local function test_a_keyed_prompt_goes_under_its_key_and_sent_twice_runs_once()
+  local fake = CloudFake.new()
+  local sid = CloudFake.create(fake)
+  local s = CloudState.new(sid, "n")
+  local calls = CloudState.typed(s, "[key k7]\nhello there")
+  assert(#calls == 1 and calls[1]!.request.client_message_id == "k7")
+  local shown, _ = ChatState.shown(s)
+  assert(#shown == 1 and Json.object_of(shown[1])!["content"] == "hello there")
+  assert(s.keys ~= nil and s.keys![1] == "k7")
+  -- The same prompt again (a send tried again): nothing more goes, and nothing more waits.
+  assert(#CloudState.typed(s, "[key k7]\nhello there") == 0 and #s.waiting == 1)
+  -- One the service could not take is taken back, key and all: sent again, it goes.
+  ChatState.take_back(s)
+  assert(#s.keys! == 0 and #CloudState.typed(s, "[key k7]\nhello there") == 1)
+end
+
+local function test_an_approval_answered_again_is_ok_and_adds_nothing()
+  local fake = CloudFake.new()
+  local sid = CloudFake.create(fake)
+  CloudFake.prompt(fake, sid, "run ls", "c1")
+  local approval = ""
+  for _, e in ipairs(events_of(fake, sid)) do
+    if e.kind == "approval_request" then approval = e.approval_id or "" end
+  end
+  assert(approval ~= "" and CloudFake.resolve(fake, sid, approval, "allow"))
+  local count = #events_of(fake, sid)
+  -- A retry of the same answer: OK, nothing more happens; another answer is refused.
+  assert(CloudFake.resolve(fake, sid, approval, "allow") and #events_of(fake, sid) == count)
+  assert(not CloudFake.resolve(fake, sid, approval, "deny"))
+end
+
 local function test_the_stream_seen_again_changes_nothing()
   local fake = CloudFake.new()
   local sid = CloudFake.create(fake)

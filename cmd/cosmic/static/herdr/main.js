@@ -186,8 +186,10 @@ const clause = (about) => {
   if (first.length <= 52) return first;
   return first.slice(0, 50).replace(/\s+\S*$/, "") + "…";
 };
-// `text` as letters and digits alone, to know a prompt sent in the entry that shows it.
-const bare = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+// A prompt's key, unique to it: this mod's start in ms and a count.
+const STARTED_AT = Date.now();
+let promptKeys = 0;
+const promptKey = () => `${STARTED_AT.toString(36)}-${(promptKeys++).toString(36)}`;
 // Whether prompt `p`, sent, still shows: until PENDING_MS after hc gave it to the terminal.
 const fresh = (p) => p.sent === null || Date.now() - p.sent < PENDING_MS;
 // The mark that folds or opens what is under a line: after its words, at the right, as every fold has it (Will). The glyph
@@ -605,7 +607,8 @@ export default class Cosmic extends View {
     // While the chat asks, a line typed answers it (cosmic says what it does): it is no prompt to show.
     const shown = text.startsWith("/") || this.feed.views[terminal]?.ask ? null : this.pend(terminal, text);
     if (shown) { this.toEnd(); cx.notify(); }
-    const r = await this.sendTo(terminal, taken.text);
+    // A prompt drawn until the chat has it goes with its key, first ([`ChatView.key_of`]).
+    const r = await this.sendTo(terminal, shown?.key ? `[key ${shown.key}]\n${taken.text}` : taken.text);
     if (shown) shown.sent = Date.now();
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
     if (r.code !== 0 && shown) {
@@ -859,34 +862,21 @@ export default class Cosmic extends View {
     const words = text.trim();
     if (!words) return null;
     // `sent`: when hc gave it to the terminal (a chat starting: at once); hc waits while the chat reads nothing.
-    const p = { terminal, text: words, at: Date.now(), sent: terminal === null ? Date.now() : null };
+    // `key`: what the chat lists in its view's `keys` once it has the prompt (none for a chat starting).
+    const p = { terminal, text: words, at: Date.now(), sent: terminal === null ? Date.now() : null,
+      key: terminal === null ? null : promptKey() };
     this.pending.push(p);
     return p;
   }
 
-  // Drops the prompts sent that `view` of `terminal` now shows (taken or waiting). Each prompt shown answers one
-  // sent, oldest first, and only one that came since it was sent: the same words sent twice are two. Their words are
-  // compared as letters and digits (the entry's parts drop fences and breaks), the words of a prompt taken with files
-  // or comments ending the entry's; a prompt of no letters or digits (emoji) compares as typed.
+  // Drops the prompts sent that `view` of `terminal` now has. Each goes with a key, which the view's `keys` lists once
+  // the chat has it (an entry, waiting or taken, or a function or an answer it ran): no words or clocks compared. A
+  // new chat's first prompt goes in its command line, with no key: the first prompt its view shows is that one.
   shownPending(terminal, view) {
     if (!view) return;
-    this.pending = this.pending.filter(fresh);
-    const mine = this.pending.filter((p) => this.owns(terminal, p));
-    if (mine.length === 0) return;
-    const skew = this.feed.skew(terminal);
-    const said = (view.entries ?? []).filter((e) => e.kind === "you").map((e) => {
-      const text = (e.parts ?? []).map((part) => part.text ?? "").join(" ");
-      return { at: e.at ?? 0, words: bare(text), text: text.trim(), used: false };
-    });
-    const taken = new Set();
-    for (const p of mine) {
-      const words = bare(p.text);
-      const since = Math.floor((p.at + skew) / 1000) - 2;
-      const e = said.find((e) => !e.used && e.at >= since &&
-        (words ? e.words === words || e.words.endsWith(words) : e.text === p.text));
-      if (e) { e.used = true; taken.add(p); }
-    }
-    if (taken.size > 0) this.pending = this.pending.filter((p) => !taken.has(p));
+    const keys = new Set(view.keys ?? []);
+    const said = (view.entries ?? []).some((e) => e.kind === "you");
+    this.pending = this.pending.filter((p) => fresh(p) && !(this.owns(terminal, p) && (p.key ? keys.has(p.key) : said)));
   }
 
   // The prompts sent to `terminal` that its view `v` does not show yet; a chat starting shows its own where it has none.
@@ -1717,26 +1707,6 @@ export default class Cosmic extends View {
     return at === "top" ? row.top(0) : row.bottom(0);
   }
 
-  // Each prompt entry of `all` (a chat's entries, its read pages' first) -> its rows' key: its words and which time
-  // they come, counted over the whole chat, so a window moving or a prompt being taken keeps every key. Kept while
-  // the entries are the same.
-  youKeys(all) {
-    const kept = this.keyed;
-    if (kept && kept.all.length === all.length && kept.all[0] === all[0] && kept.all[all.length - 1] === all[all.length - 1]) {
-      return kept.keys;
-    }
-    const keys = new Map();
-    const count = {};
-    for (const e of all) {
-      if (e.kind !== "you") continue;
-      const words = bare((e.parts ?? []).map((part) => part.text ?? "").join(" ")).slice(0, 80);
-      count[words] = (count[words] ?? 0) + 1;
-      keys.set(e, `you:${words}#${count[words]}`);
-    }
-    this.keyed = { all, keys };
-    return keys;
-  }
-
   // A column of the measure's width; the log and the foot centre it.
   measure() {
     return v_flex().w_full().max_w(MEASURE);
@@ -1802,11 +1772,10 @@ export default class Cosmic extends View {
       rows.push([null, more("earlier", `Show ${earlier} earlier ${earlier === 1 ? "entry" : "entries"}`,
         (cx) => this.drawEarlier(v, cx, true))]);
     } else if (w.lost) rows.push([null, this.small(t, "Earlier entries not shown")]);
-    // A prompt's rows are keyed by its words (and which time they come), not its id: a prompt waiting has another id
-    // once the turn takes it, and its rows stay as they are.
-    const keys = this.youKeys(w.all);
+    // A prompt's rows are keyed by its key (the chat's, from the one sent with it), not its id: a prompt waiting has
+    // another id once the turn takes it, and its rows stay as they are.
     for (const e of w.drawn) {
-      const key = keys.get(e) ?? e.id;
+      const key = e.kind === "you" && e.key ? `you:${e.key}` : e.id;
       const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${key}` : null;
       // Each row keyed by its entry, so rows keep their ids as earlier entries come in above them.
       if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${key}`), `s:${key}`, e.id]);

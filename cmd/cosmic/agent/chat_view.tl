@@ -65,6 +65,10 @@ local record ChatView
     program?: string
     --- The kind of agent that answers ([`Kinds.ALL`]; cosmic's own where nil).
     kind?: ChatView.Kind
+    --- The keys of the prompts a frontend typed lately, oldest first ([`ChatState.Chat`] `keys`).
+    keys?: {string}
+    --- The key of each prompt, by its message's number (counting those let go): its entry's `key`.
+    places?: {integer: string}
   end
 
   --- A chat's link to its agent where it is not up: "reconnecting" (cosmic tries again) or "down" (it waits for
@@ -502,6 +506,8 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
     out["link"] = o
   end
   if ask ~= nil then out["ask"] = ask end
+  local keys = v.keys
+  if keys ~= nil and #keys > 0 then out["keys"] = Json.array(keys) end
   local context, target = v.context, v.target
   if session ~= nil then out["session"] = session end
   if context ~= nil and context > 0 and target ~= nil and target > 0 then
@@ -514,6 +520,26 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
   local pages = v.pages or {}
   local entries, earlier = Entries.entries(from(v.messages, sealed + 1), from(v.ats or {}, sealed + 1), v.asked,
     (v.dropped or 0) + sealed, v.state ~= "working" and v.state ~= "blocked", pictures, kind.call, v.cwd)
+  -- A prompt's entry carries its key, waiting or taken: a frontend keeps its rows by it.
+  local places = v.places
+  if places ~= nil and next(places) ~= nil then
+    local keyed: mut {Json.Value} = {}
+    for i, one in ipairs(entries) do
+      keyed[i] = one
+      local entry = Json.object_of(one)
+      local id = if entry ~= nil and entry["kind"] == "you" then Json.string_of(entry["id"]) else nil end
+      local n = if id ~= nil then math.tointeger(tonumber(id:match("^(%d+)"))) else nil end
+      local key = if n ~= nil then places[n] else nil end
+      if entry ~= nil and key ~= nil then
+        local copy: mut {string: Json.Value} = { key = key }
+        for k, value in pairs(entry) do
+          copy[k] = value
+        end
+        keyed[i] = copy
+      end
+    end
+    entries = Json.array(keyed)
+  end
   if #pages > 0 then
     out["pages"] = Json.array(pages)
     earlier = #v.messages - sealed > Entries.MOST_MESSAGES
@@ -607,6 +633,23 @@ function ChatView.live_name(terminal: string): string
   return ChatView.base_name(terminal) .. ".live.json"
 end
 
+--- The key a frontend gave prompt `line` (its first line, `[key K]`, K at most 64 of `[A-Za-z0-9_-]`), or nil.
+---
+---     assert(ChatView.key_of("[key k1]\nhello") == "k1" and ChatView.key_of("hello") == nil)
+function ChatView.key_of(line: string): string?
+  local key = line:match("^%[key ([%w_-]+)%]\r?\n") or line:match("^%[key ([%w_-]+)%]%s*$")
+  if key == nil or #key > 64 then return nil end
+  return key
+end
+
+--- Prompt `line` without the key a frontend gave it ([`ChatView.key_of`]).
+---
+---     assert(ChatView.unkeyed("[key k1]\nhello") == "hello" and ChatView.unkeyed("hello") == "hello")
+function ChatView.unkeyed(line: string): string
+  if ChatView.key_of(line) == nil then return line end
+  return line:match("^[^\n]*\n(.*)$") or ""
+end
+
 --- What a chat reads of a prompt a frontend types (doc/guides/internal/chat-protocol.md, "what a frontend types"): {attach = the
 --- paths of its `[attach /path]` lines, comments = its comment lines in order, text = the rest, the person's own
 --- words}. A comment is {kind = "point", path, x, y, text} (`[point /path x y] words`, on an image), {kind = "note",
@@ -616,7 +659,8 @@ end
 ---     local got = ChatView.input("[attach /a.png]\n[point /a.png 3 4] here\nfix it")
 ---     assert(got["text"] == "fix it" and #Json.array_of(got["comments"])! == 1)
 function ChatView.input(line: string): {string: Json.Value}
-  local paths, after = Attach.split(line)
+  local key = ChatView.key_of(line)
+  local paths, after = Attach.split(ChatView.unkeyed(line))
   local points, rest = Attach.split_points(after)
   local attach: mut {Json.Value} = {}
   for _, path in ipairs(paths) do
@@ -633,7 +677,9 @@ function ChatView.input(line: string): {string: Json.Value}
       comments[#comments + 1] = { kind = "point", path = pt.path, x = pt.x, y = pt.y, text = pt.text }
     end
   end
-  return { attach = Json.array(attach), comments = Json.array(comments), text = rest }
+  local out: mut {string: Json.Value} = { attach = Json.array(attach), comments = Json.array(comments), text = rest }
+  if key ~= nil then out["key"] = key end
+  return out
 end
 
 return ChatView

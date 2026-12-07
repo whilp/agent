@@ -92,6 +92,7 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
           }),
         }))),
         S.must("text", S.text()),
+        S.may("key", S.text("^[A-Za-z0-9_-]{1,64}$", "The key the frontend gave the prompt, its `[key K]` line.")),
       }))),
     S.part("view", S.doc(
       "<name>.json: one chat, all a frontend draws of it. Written whole, atomically, under 900 KB.",
@@ -141,6 +142,9 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
             "a frontend draws word at the log's end, softly breathing, with the seconds since at counting " ..
             "up.")),
         S.may("ask", S.ref("ask")),
+        S.may("keys", S.list(S.text("^[A-Za-z0-9_-]{1,64}$"), nil,
+          "The keys of the prompts typed lately, oldest first, at most 32: a frontend's prompt has come to " ..
+            "the chat (it shows as an entry, or ran as a function or an ask's answer) once its key is here.")),
         S.may("context", S.ref("context")),
         S.must("functions", S.list(S.ref("function"))),
         S.may("perf", S.ref("perf")),
@@ -314,9 +318,11 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
             "The prompt's comments on images, text files and the chat's own words, in order: chips that " ..
               "open their image (with its pins) or file, or are the chat's words.")),
           S.may("asked", S.text()),
+          S.may("key", S.text("^[A-Za-z0-9_-]{1,64}$")),
         },
           "The person's prompt; asked: the run whose ask these words answer; steered: sent during a turn, " ..
-            "it came beside a tool result and steered the turn; waiting: sent, not yet taken by the turn."),
+            "it came beside a tool result and steered the turn; waiting: sent, not yet taken by the turn; " ..
+            "key: the key its frontend gave it, the same while it waits and once taken (its id changes)."),
         S.object({
           S.must("kind", S.is("said")),
           S.must("id", S.text()),
