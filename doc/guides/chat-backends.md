@@ -123,7 +123,9 @@ hook to `KEPT` in the same file, which gives the sessions newest first
 <id>` to open each). Once the agent names its session, the chat calls
 its frontend's `again` with a command line holding `--resume <id>`;
 herdr's frontend then labels the terminal `cosmic.session=<id>`, so
-/agent leaves an open session out.
+/agent leaves an open session out. A held chat (one cosmic runs in a
+sandbox) gets no label; /agent still knows a chat started with
+`--resume <id>` by its command line.
 
 A + menu entry in herdr is herdr's, not the kind's: add one to
 [`Herdr.programs`] in [`cmd/cosmic/agent/herdr.tl`], with its own name and

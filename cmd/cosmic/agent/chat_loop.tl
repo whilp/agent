@@ -137,9 +137,11 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
     keys_saved = Term.keys_at_once(Fs.stdin)
     if keys_saved ~= nil then
       local io = Term.standard(r.io.env)
-      -- The chat prints all it holds at its first view: a screen an earlier run of it filled (before an upgrade or
-      -- a restart) goes first, so the terminal holds the chat once.
-      io.write("\27[H\27[2J\27[3J")
+      -- The chat prints all it holds at its first view: in herdr, the screen an earlier run of it filled (before an
+      -- upgrade or a restart) goes first, so its terminal holds the chat once. Elsewhere, and for a new chat, the
+      -- screen and its scrollback are the person's.
+      local herdr_terminal = r.io.env("HC_TERMINAL_ID")
+      if herdr_terminal ~= nil and herdr_terminal ~= "" and #s.messages > 0 then io.write("\27[H\27[2J\27[3J") end
       tty = ChatTerm.new(Term.new(io, Term.prompts(s.messages)), kind)
     end
   end

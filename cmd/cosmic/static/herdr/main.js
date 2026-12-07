@@ -18,7 +18,7 @@ import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Popup, ScrollHandle, TextareaState, Textarea, InputState, Input, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles, openOverlay, closeOverlay,
-  terminalRows, setShared, layoutOptions } from "herdr";
+  terminalRows, setShared, layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
 let frame = null;
@@ -57,6 +57,7 @@ const VIEW_CHAT = "chat";
 const VIEW_TERMINAL = "term";
 const VIEW_BELOW = "below";
 const VIEW_BACK = "cosmic.view.back";
+const VIEW_COMMAND = "cosmic.view.command";
 // How often /agent asks cosmic again for the sessions services keep (cosmic agent herdr sessions).
 const KEPT_EVERY_MS = 15000;
 // The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
@@ -498,28 +499,14 @@ export default class Cosmic extends View {
     });
     // herdr's palette and picker keys, in the cosmic layout (keys.json "layout:cosmic"), open the line instead.
     cx.spawn(async (cx) => {
-      for (;;) {
-        const c = await nextCommand();
-        // cmd-n: a new chat as cosmic's defaults say (the layout's argv, `cosmic agent new`).
-        if (c === "start") { this.mode = "chat"; this.start("", cx, this.argv, this.emptyTab()); continue; }
-        // cmd-t and cmd-l: the space's agents, the spaces; again, back to the chat.
-        if (c === "agents" || c === "spaces") { this.show(this.mode === c ? "chat" : c, cx); continue; }
-        if (c === "back" || c === "forward") { this.travel(c === "back" ? -1 : 1, cx); continue; }
-        // ctrl-`: the chat's shell, and back.
-        if (c === "shell") { this.toggleShell(cx); continue; }
-        // cmd-j: the chat's own terminal in place of the chat (the layout's stack), and back (the bar's copy).
-        if (c === "view") { this.toTerminal(cx); continue; }
-        // cmd-shift-i: the empty chat's intro once more, to look at it.
-        if (c === "intro") { this.replays += 1; this.replaying = true; cx.notify(); continue; }
-        // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
-        const at = { palette: "/", help: "/help ", picker: "/agent ", rename: "/rename ", close: "/close" }[c];
-        if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.begin(fn, [], true, cx); }
-        else if (at !== undefined) this.setLine(at);
-        else if (c !== "focus") continue; // focus: the line takes the keys
-        this.focusLine();
-        cx.notify();
-      }
+      for (;;) this.layoutCommand(await nextCommand(), cx);
     });
+    // A command the bar handed on (it took the key while the chat's terminal showed in place of the chat); one from
+    // before this copy started is old.
+    this.handedAt = shared(VIEW_COMMAND)?.at ?? 0;
+    this.backAt = shared(VIEW_BACK);
+    // The sessions services keep (/agent's Not open), asked for while /agent shows ([`keptRows`]).
+    cx.timer.every(KEPT_EVERY_MS, (cx) => { if (this.mode === "agents") this.fetchKept(cx); });
     cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.writePerf()));
     // The reader's file, again: a change (the model edited it) shows.
     cx.timer.every(READER_EVERY_MS, (cx) => {
@@ -704,6 +691,7 @@ export default class Cosmic extends View {
   }
 
   close() {
+    if (this.bar) return;
     this.closed = true;
     for (const kept of this.editors.values()) kept.state.release();
     this.editors.clear();
@@ -1177,23 +1165,56 @@ export default class Cosmic extends View {
     return last !== null && last > (this.seen[address] ?? 0) + 1000;
   }
 
+  // One of the layout's commands (keys.json "layout:cosmic", Herdr.KEYS), from its key or handed on by the bar.
+  layoutCommand(c, cx) {
+    // cmd-n: a new chat as cosmic's defaults say (the layout's argv, `cosmic agent new`).
+    if (c === "start") { this.mode = "chat"; this.start("", cx, this.argv, this.emptyTab()); return; }
+    // cmd-t and cmd-l: the space's agents, the spaces; again, back to the chat.
+    if (c === "agents" || c === "spaces") { this.show(this.mode === c ? "chat" : c, cx); return; }
+    if (c === "back" || c === "forward") { this.travel(c === "back" ? -1 : 1, cx); return; }
+    // ctrl-`: the chat's shell, and back.
+    if (c === "shell") { this.toggleShell(cx); return; }
+    // cmd-j: the chat's own terminal, under the line or in place of the chat, and back.
+    if (c === "view") { this.toTerminal(cx); return; }
+    // cmd-shift-i: the empty chat's intro once more, to look at it.
+    if (c === "intro") { this.replays += 1; this.replaying = true; cx.notify(); return; }
+    // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
+    const at = { palette: "/", help: "/help ", picker: "/agent ", rename: "/rename ", close: "/close" }[c];
+    if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.begin(fn, [], true, cx); }
+    else if (at !== undefined) this.setLine(at);
+    else if (c !== "focus") return; // focus: the line takes the keys
+    this.focusLine();
+    cx.notify();
+  }
+
   // The chat's own terminal (herdr's agent block, which shows the agent herdr focuses: the chat on screen), where
   // the layout's option "terminal" puts it: under the chat's line (the block "below", shown or hidden; the line keeps
   // the keys, a click gives them to the terminal), or in place of the chat (the stack's other child, with its bar).
   // herdr counts that terminal seen and focused itself while it shows.
   toTerminal(cx) {
-    const terminal = this.target();
-    if (!terminal || this.mode !== "chat") return;
+    const below = (layoutOptions().terminal ?? "below") === "below";
     try {
-      run("agent.focus", { terminal });
-      if ((layoutOptions().terminal ?? "below") === "below") {
-        run("layout.toggle", { id: VIEW_BELOW });
+      // Under the line: cmd-j hides it from anywhere (a list too); it shows the chat on screen's terminal.
+      if (below && this.belowShown()) { run("layout.hide", { id: VIEW_BELOW }); this.refocus(cx); return; }
+      const terminal = this.target();
+      if (!terminal || this.mode !== "chat") { this.note = "No chat on screen to show the terminal of"; cx.notify(); return; }
+      if (below) {
+        run("agent.focus", { terminal });
+        run("layout.show", { id: VIEW_BELOW });
         this.refocus(cx);
       } else {
-        run("layout.hide", { id: VIEW_BELOW });
+        // The stack's child first, so the keys go to a terminal that shows.
         run("layout.select", { stack: VIEW_STACK, child: VIEW_TERMINAL });
+        run("agent.focus", { terminal });
       }
-    } catch (e) { this.note = `cosmic could not show the terminal: ${e.message ?? e}`; }
+    } catch (e) { this.note = `cosmic could not show the terminal: ${e.message ?? e}`; cx.notify(); }
+  }
+
+  // Whether the terminal under the line shows (layout() has the layout as written, with the person's clicks).
+  belowShown() {
+    const find = (n) => n?.id === VIEW_BELOW ? n : (n?.children ?? []).map(find).find(Boolean) ?? null;
+    const node = find(hostLayout());
+    return !!node && node.hidden !== true;
   }
 
   initBar(cx) {
@@ -1202,11 +1223,12 @@ export default class Cosmic extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        if (c === "view" || c === "shell") this.toChat();
+        // Every layout command goes back to the chat; the chat's copy does any but cmd-j itself.
+        this.toChat();
+        if (c !== "view") setShared(VIEW_COMMAND, { c, at: Date.now() });
         cx.notify();
       }
     });
-    cx.timer.every(1000, (cx) => cx.notify());
   }
 
   // Back to the chat: the stack's chat child, and the chat's line takes the keys (it watches VIEW_BACK).
@@ -1228,7 +1250,8 @@ export default class Cosmic extends View {
       .child(h_flex().gap(6).min_w(0).truncate().children(slashed(["cosmic", ...where].map((w, i, all) =>
         i === all.length - 1 ? div().text_color(t.foreground).child(w) : div().child(w)))))
       .child(div().id("to-chat").flex_none().cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .on_click((_e, cx) => { this.toChat(); cx.notify(); }).child("Chat  ⌘J"));
+        .on_click((_e, cx) => { this.toChat(); cx.notify(); })
+        .child(shown_window()?.platform === "macos" ? "Chat  ⌘J" : "Chat  Ctrl+Shift+J"));
   }
 
   // herdr focuses the terminal of a chat it shows (agent.focus, tab.new, space.select); the keys come back to the
@@ -1907,6 +1930,7 @@ export default class Cosmic extends View {
   // Shows `mode`: "chat", "agents" (of the shown space) or "spaces". The line stays, and in a list filters it.
   show(mode, cx) {
     if (this.shell) this.shellOff(cx);
+    if (mode === "agents") this.fetchKept(cx);
     // Leaving the chat for a list: coming back opens it anew (its rule, its window), as another chat would.
     if (mode !== "chat") this.shown = {};
     this.mode = mode;
@@ -1966,15 +1990,9 @@ export default class Cosmic extends View {
   // (cosmic.session, which the chat sets once its agent names the session) or its command line resumes it. Read
   // with `cosmic agent herdr sessions` now and then, never in a draw.
   keptRows() {
-    const now = Date.now();
-    if (!this.keptAt || now - this.keptAt > KEPT_EVERY_MS) {
-      this.keptAt = now;
-      if (this.argv && !checking()) exec(this.program(null), ["agent", "herdr", "sessions"], { timeout: 20000 })
-        .then((r) => { this.kept = JSON.parse(r.stdout || "{}").sessions ?? []; })
-        .catch((e) => { console.log(`cosmic: sessions: ${e}`); });
-    }
     const held = new Set();
     for (const x of terminals()) {
+      if (x.state === "finished") continue;
       if (x.labels?.["cosmic.session"]) held.add(x.labels["cosmic.session"]);
       const argv = x.argv ?? [];
       const at = argv.indexOf("--resume");
@@ -1983,6 +2001,27 @@ export default class Cosmic extends View {
     return (this.kept ?? []).filter((k) => !held.has(k.id)).map((k) => ({ key: `kept:${k.kind}:${k.id}`,
       name: k.title || "Untitled", about: `${k.kind} · ${k.state}`, status: null, since: k.at, done: k.at,
       unseen: false, agents: [], active: false, open: { argv: k.argv } }));
+  }
+
+  // Asks cosmic for the sessions services keep (`cosmic agent herdr sessions`), one ask at a time; the list draws
+  // again with them. A kind that could not say shows in the line's note.
+  fetchKept(cx) {
+    if (this.keptAsking || !this.argv || checking()) return;
+    this.keptAsking = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(this.program(null), ["agent", "herdr", "sessions"], { timeout: 20000 });
+        const out = JSON.parse(r.stdout || "{}");
+        this.kept = out.sessions ?? [];
+        const trouble = (out.errors ?? [])[0];
+        if (trouble && this.mode === "agents") this.note = `${trouble.kind} sessions: ${trouble.error}`;
+      } catch (e) {
+        console.log(`cosmic: sessions: ${e}`);
+      } finally {
+        this.keptAsking = false;
+        cx.notify();
+      }
+    });
   }
 
   // A tab's one row: its name (else its agents' names), how long it has been in its status, and what its latest
@@ -2095,7 +2134,7 @@ export default class Cosmic extends View {
       this.refocus(cx);
     } else if (row.open.argv) {
       // A session no pane holds: a new tab resumes it, and the chat shows it.
-      this.keptAt = 0;
+
       this.start("", cx, row.open.argv, null);
       this.show("chat", cx);
     } else if (row.open.agent) {
@@ -2253,8 +2292,11 @@ export default class Cosmic extends View {
       // herdr's pin (Will: use herdr's state): every herdr client shows it, the phone's list too.
       const terminal = this.target();
       const pinned = !agents().find((a) => a.address === terminal)?.pinned;
-      if (terminal) run("terminal.pin", { terminal, pinned });
-      this.note = this.okNote = pinned ? "Pinned: it leads /agent and herdr's lists" : "Unpinned";
+      if (!terminal) this.note = "No chat on screen to pin";
+      else {
+        run("terminal.pin", { terminal, pinned });
+        this.note = this.okNote = pinned ? "Pinned: it leads /agent and herdr's lists" : "Unpinned";
+      }
     } else if (fn.act === "rename") {
       if (!rest) this.note = "name it: /rename and the name";
       else if (tab) run("tab.rename", { id: tab, name: rest });
@@ -2335,6 +2377,9 @@ export default class Cosmic extends View {
     // Back from the chat's terminal (the bar): the line takes the keys again.
     const back = shared(VIEW_BACK);
     if (back && back !== this.backAt) { this.backAt = back; this.refocus(cx); }
+    // A command the bar handed on: done here once.
+    const handed = shared(VIEW_COMMAND);
+    if (handed?.at && handed.at !== this.handedAt) { this.handedAt = handed.at; cx.spawn(async (cx) => this.layoutCommand(handed.c, cx)); }
     const t = theme();
     const terminal = this.target();
     this.remember(terminal);

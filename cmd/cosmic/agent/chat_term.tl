@@ -134,10 +134,12 @@ function ChatTerm.new(term: Term.Chat, kind: Kinds.Kind): ChatTerm.Chat
   term.echo = function(text: string): string
     local n = math.tointeger(tonumber(text:match("^%s*(%d+)%s*$") or ""))
     local label = if n ~= nil then c.labels[n] else nil end
+    local trimmed = text:match("^%s*(.-)%s*$") or text
     for i, call in ipairs(c.choices) do
-      if label == nil and call == text then label = c.labels[i] end
+      if label == nil and call == trimmed then label = c.labels[i] end
     end
-    return label or text
+    if label == nil or label == "" then return text end
+    return label
   end
   return c
 end

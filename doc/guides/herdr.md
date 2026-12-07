@@ -362,7 +362,9 @@ string), and the chat turns them into:
 Every chat also draws itself in its own terminal, as text: what herdr's
 phone app and its other layouts show. cmd-j (ctrl-shift-j, or
 `/terminal`) shows that terminal under the chat's line; cmd-j again
-hides it. The line keeps the keys; click the terminal to type in it.
+hides it, from a list too. The line keeps the keys; click the terminal
+to type in it. In the cosmic layout ctrl-shift-j is cosmic's, so a
+program in the terminal never gets it.
 Drag its top edge to size it. In Settings > Look, "The chat's terminal"
 can show it in place of the chat instead, with a bar under it; there
 cmd-j, or "Chat" on the bar, comes back. Both are the same chat: type
