@@ -16,7 +16,7 @@
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
-import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
+import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents,
   layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
@@ -33,6 +33,7 @@ import { Bar, Pad, VIEW_STACK, VIEW_BACK, VIEW_COMMAND } from "./bar.js";
 import { Line } from "./line.js";
 import { Form } from "./form.js";
 import { Draft } from "./draft.js";
+import { Feed, PERF_EVERY_MS, baseName, machineOf } from "./feed.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -133,8 +134,6 @@ function wrapped(line, cols) {
   return n;
 }
 
-// How often this writes what it measured, at most.
-const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
 const MOST_ROWS = 8;
 // The most places back and forward keep.
@@ -216,13 +215,6 @@ const clear = (color) => color.slice(0, 7) + "00";
 const shade = (angle, from, to) => window.paint_path(RECT(), Background.linear_gradient(angle, from, to))
   .absolute().top(0).left(0).size_full();
 
-// A terminal's view file name, as Herdr.file_name makes it.
-const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
-// The last name of path `p`: "/usr/bin/cosmic" -> "cosmic".
-const baseName = (p) => String(p).slice(String(p).lastIndexOf("/") + 1);
-// A chat on another machine has the address `<machine>/t3`; its files are on that machine, named by `t3`.
-const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null;
-const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
 // What a comment is on, for its box shown whole: the image and pixel, the file's lines and words, or whose words.
 const describe = (pt, name) => pt.kind === "chat" ? `${whose(pt.who)}, on "${pt.quote}"`
   : pt.kind === "text" ? `${name}${pt.line > 0 ? ` line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}` : ""}, on "${pt.quote}"`
@@ -250,10 +242,6 @@ const RING_GLYPHS = {
 };
 const now = () => Date.now();
 
-// A tally of milliseconds: how many, their sum and the most.
-const tally = () => ({ n: 0, ms: 0, most: 0 });
-const count = (t, ms) => { t.n += 1; t.ms += ms; t.most = Math.max(t.most, ms); };
-const summed = (t) => ({ n: t.n, avg_ms: t.n ? +(t.ms / t.n).toFixed(2) : 0, most_ms: +t.most.toFixed(2) });
 
 export default class Cosmic extends View {
   init(_props, cx) {
@@ -266,30 +254,25 @@ export default class Cosmic extends View {
     }
     // The layout's props are all the mod knows of cosmic (doc/guides/internal/herdr-contract.md): `cosmic agent herdr`
     // writes them. Without them there is nothing to read, and the line says how to get them.
-    this.dir = typeof p.dir === "string" ? p.dir : null;
-    this.perfDir = typeof p.perf === "string" ? p.perf : null;
-    this.argv = Array.isArray(p.argv) && p.argv.length > 0 ? p.argv : null;
-    // The app name the chats cosmic writes views of report to herdr (OSC 7501), whatever agent answers in them.
-    this.app = typeof p.app === "string" ? p.app : null;
-    // Every app name a chat of any kind reports (bridge mode: claude-code, as Claude Code alone does too).
-    this.apps = Array.isArray(p.apps) ? p.apps.filter((x) => typeof x === "string") : [];
-    this.views = {}; // terminal -> its view, null while none is read
-    this.dirs = {}; // machine -> its views folder, as its cosmic says (`cosmic agent herdr wait`)
-    this.polling = new Set(); // the machines whose views a long poll follows
+    // What cosmic writes, read as it writes it (feed.js).
+    this.feed = new Feed({
+      target: () => this.target(),
+      need: (terminal) => terminal === this.target() ? this.tail + this.skip : 0,
+      changed: (terminal, view) => {
+        this.shownPending(terminal, view);
+        this.sky.passed(terminal, view, terminal === this.target());
+        this.keepEditors(terminal, view);
+      },
+      streamed: (terminal) => this.keepEditors(terminal, this.feed.views[terminal]),
+      forget: (terminal) => this.sky.forget(terminal),
+      notify: (cx) => { cx.notify(); this.sky.shootIfDue(cx); },
+    }, p);
     this.editors = new Map(); // key -> { text, state }: the code views, made outside render and freed when gone
-    this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
-    this.seqs = {}; // terminal -> the perf.seq of the view last read
     // Prompts sent that no view shows yet, drawn at once at the log's end ({terminal, text, at}; terminal null: the
     // first prompt of a chat starting), so Enter shows its words before hc and the chat answer.
     this.pending = [];
-    // terminal -> the number of the newest view read begun, and of the newest one drawn.
-    this.loads = {};
-    this.loaded = {};
-    this.skews = {}; // terminal on another machine -> ms its clock is ahead of this one's
     this.sends = {}; // terminal -> the hc send to it going on, which the next waits for
 
-    this.lives = {}; // terminal -> the words streaming in (its .live.json), null when none
-    this.liveTexts = {}; // terminal -> the live text last parsed
     this.renamed = {}; // tab id -> "" once looked at (unnameTabs)
     this.open = {}; // terminal:entry id -> a run group or run shown open; also folds in the lists
     this.paged = {}; // a list group's key -> how many of its rows show (LIST_PAGE more at each "Show more")
@@ -303,17 +286,14 @@ export default class Cosmic extends View {
     this.tail = LOG_TAIL; // how many entries the log draws (grows on a scroll to its top, up to MOST_DRAWN)
     this.skip = 0; // how many of the newest entries the log does not draw, scrolled back past MOST_DRAWN
     this.grown = null; // the id of an entry drawn before the window moved, to show it again after
-    this.pages = {}; // terminal -> file -> {bytes, entries, earlier}: the pages read (a page never changes)
-    this.paging = false; // a page is being read
-    this.unreadable = new Set(); // terminal:file of pages that could not be read, not tried again on their own
-    this.note = this.dir && this.argv ? "" : "this layout lacks the contract's props: run cosmic agent herdr to install it";
+    this.note = this.feed.dir && this.feed.argv ? "" : "this layout lacks the contract's props: run cosmic agent herdr to install it";
     this.okNote = null; // a note that tells what was done (drawn dim), not what went wrong
     this.reveal = null; // the entry id of a row whose fold just opened: the log shows what opened
     // Where the person last read each chat (Will): address -> the id of the newest entry they had on screen, kept
     // beside the views. A chat opened again draws a rule after that entry and starts there ([`log`]).
     this.readTo = {};
     this.placeText = null;
-    if (this.dir && !checking()) readTextFile(`${this.dir}/chats.place`).then((text) => {
+    if (this.feed.dir && !checking()) readTextFile(`${this.feed.dir}/chats.place`).then((text) => {
       this.placeText = text;
       try { this.readTo = { ...(text ? JSON.parse(text) : {}), ...this.readTo }; } catch (_e) { /* kept as is */ }
     }).catch(() => {});
@@ -328,7 +308,7 @@ export default class Cosmic extends View {
     this.draft = new Draft({
       target: () => this.target(),
       chat: () => this.mode === "chat" ? this.target() : null,
-      program: (on) => this.program(on),
+      program: (on) => this.feed.program(on),
       say: (note) => { this.note = note; },
       focusLine: () => this.line.focus(),
       focusRoot: () => this.handle.focus(),
@@ -362,7 +342,6 @@ export default class Cosmic extends View {
       chat: () => this.mode === "chat",
       quiet: () => this.mode !== "chat" || !!this.line.typed,
     }, Number(p.sky) || null);
-    this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
     // Each chat keeps its own scroll handle, so a chat opened again draws where it was at its first frame, with no
     // scroll to see (Will): spots holds terminal -> {scroll, first, drawn, newest, count, used}, the oldest giving
     // its handle up past SPOTS chats.
@@ -391,7 +370,7 @@ export default class Cosmic extends View {
     const keys = p.line_keys && typeof p.line_keys === "object" ? p.line_keys : {};
     this.line = new Line({
       // A note answers what was last done: typing something else ends it (Will: it stayed).
-      onTyped: () => { if (this.dir) this.note = ""; },
+      onTyped: () => { if (this.feed.dir) this.note = ""; },
       onSubmit: (cx) => this.submit(cx),
       onSecret: (value, cx) => this.form.answer(value, cx),
       secretAsked: () => this.form.secretAsked(),
@@ -408,7 +387,7 @@ export default class Cosmic extends View {
     // The chat's shell (/shell, ctrl-`), in a window over the column (shell.js).
     this.shell = new Shell({
       chat: () => this.mode === "chat" ? this.target() : null,
-      program: (on) => this.program(on),
+      program: (on) => this.feed.program(on),
       rect: () => this.size.w > 0 ? this.boxRect() : null,
       say: (note) => { this.note = note; },
       clearLine: () => this.setLine(""),
@@ -418,13 +397,13 @@ export default class Cosmic extends View {
     if (checking()) return;
     this.shell.dropLeft();
     this.line.bind(cx);
-    cx.spawn(async (cx) => this.follow(cx));
+    cx.spawn(async (cx) => this.feed.follow(cx));
     // Draws again `ms` from now (a notification's end).
     this.later = (ms) => cx.spawn(async (cx) => { await cx.sleep(ms); cx.notify(); });
     // A note goes after TOAST_MS, as a toast does, unless another took its place (the layout's own trouble stays).
     this.expire = (note) => cx.spawn(async (cx) => {
       await cx.sleep(TOAST_MS);
-      if (this.note === note && this.dir) { this.note = ""; cx.notify(); }
+      if (this.note === note && this.feed.dir) { this.note = ""; cx.notify(); }
     });
     // herdr's palette and picker keys, in the cosmic layout (keys.json "layout:cosmic"), open the line instead.
     cx.spawn(async (cx) => {
@@ -436,7 +415,7 @@ export default class Cosmic extends View {
     this.backAt = shared(VIEW_BACK);
     // The sessions services keep (/agent's Not open), asked for while /agent shows ([`keptRows`]).
     cx.timer.every(KEPT_EVERY_MS, (cx) => { if (this.mode === "agents") this.fetchKept(cx); });
-    cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.writePerf()));
+    cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.feed.writePerf()));
     // The reader's file, again: a change (the model edited it) shows.
     cx.timer.every(READER_EVERY_MS, (cx) => {
       this.reader.again(cx);
@@ -471,7 +450,7 @@ export default class Cosmic extends View {
   keepEditors(terminal, view) {
     const used = new Set();
     const keep = (key, lang, text) => { this.editor(key, lang, text); used.add(key); };
-    const live = this.live(terminal, view);
+    const live = this.feed.live(terminal, view);
     // Only the entries the log draws have code views: a long chat would keep hundreds.
     const drawn = view ? this.windowed(terminal, view).drawn : [];
     const entries = live ? [...drawn, { id: "live", parts: live.parts }] : drawn;
@@ -541,222 +520,7 @@ export default class Cosmic extends View {
     for (const kept of this.editors.values()) kept.state.release();
     this.editors.clear();
     this.line.release();
-    this.watch?.cancel();
-  }
-
-  // Reads what the chats write as they write it. A watch reads only the files it names; a new watch, a
-  // batch naming the folder, and a released watch read them all (watches can be reclaimed). Where there
-  // is no watch (no folder yet, or no room), it looks again every two seconds.
-  async follow(cx) {
-    let all = true;
-    while (!this.closed) {
-      let watch = null;
-      try {
-        watch = this.dir ? watchFolder(this.dir) : null;
-      } catch (_e) {
-        watch = null;
-      }
-      this.watch = watch;
-      if (all) {
-        this.prune();
-        await this.reload(Object.keys(this.views));
-        cx.notify();
-      }
-      if (!watch) {
-        await cx.sleep(2000);
-        all = true;
-        continue;
-      }
-      let paths = [];
-      try {
-        paths = await watch;
-      } catch (_e) {
-        paths = [];
-      }
-      all = paths.length === 0 || paths.includes(this.dir);
-      if (!all) {
-        const named = new Set(paths.map((path) => path.split("/").pop()));
-        const changed = Object.keys(this.views).filter((t) => named.has(`${fileOf(t)}.json`));
-        const streamed = Object.keys(this.views).filter((t) => named.has(`${fileOf(t)}.live.json`));
-        for (const t of streamed) await this.loadLive(t);
-        if (changed.length > 0) await this.reload(changed);
-        if (changed.length + streamed.length > 0) {
-          cx.notify();
-          this.sky.shootIfDue(cx);
-        }
-      }
-    }
-  }
-
-  // Lets go of what it holds for chats herdr no longer has (it reads a chat's view again when one shows up).
-  prune() {
-    const live = new Set(agents().map((a) => a.address));
-    const target = this.target();
-    for (const t of Object.keys(this.views)) {
-      if (live.has(t) || t === target) continue;
-      for (const map of [this.views, this.texts, this.seqs, this.lives, this.liveTexts]) delete map[t];
-      this.sky.forget(t);
-    }
-  }
-
-  // Where `terminal`'s file ending in `suffix` is: {path, on}; null for a chat on a machine whose folder is not
-  // known yet (its long poll reads the views once it knows).
-  where(terminal, suffix) {
-    const on = machineOf(terminal);
-    if (!on) return this.dir ? { path: `${this.dir}/${fileOf(terminal)}${suffix}`, on: undefined } : null;
-    const dir = this.dirs[on];
-    if (!dir) return null;
-    return { path: `${dir}/${fileOf(localOf(terminal))}${suffix}`, on };
-  }
-
-  // Follows the views on another machine, where watchFolder cannot: its cosmic answers when one changed (or after
-  // 50 s), naming the files, and those are read with readTextFile there. The first answer gives the folder. Where
-  // cosmic there cannot answer (missing, or too old for `herdr wait`), it asks again every 5 s.
-  poll(on, cx) {
-    if (this.polling.has(on)) return;
-    this.polling.add(on);
-    cx.spawn(async (cx) => {
-      let since = null;
-      // It ends once no chat is left on that machine; a new one starts it again.
-      while (!this.closed && agents().some((a) => this.maybeMine(a) && machineOf(a.address) === on)) {
-        let r = null;
-        try {
-          const args = ["agent", "herdr", "wait", ...(since === null ? [] : ["--since", String(since)])];
-          const out = await exec(this.program(on), args, { on, timeout: 70000 });
-          r = out.code === 0 ? JSON.parse(out.stdout) : null;
-        } catch (_e) {
-          r = null;
-        }
-        if (!r?.dir) { await cx.sleep(5000); continue; }
-        const first = !this.dirs[on];
-        this.dirs[on] = r.dir;
-        since = r.now;
-        const mine = Object.keys(this.views).filter((t) => machineOf(t) === on);
-        const named = new Set(r.changed ?? []);
-        const changed = first ? mine : mine.filter((t) => named.has(`${fileOf(localOf(t))}.json`));
-        const streamed = first ? mine : mine.filter((t) => named.has(`${fileOf(localOf(t))}.live.json`));
-        for (const t of streamed) await this.loadLive(t);
-        if (changed.length > 0) await this.reload(changed);
-        if (changed.length + streamed.length > 0) cx.notify();
-      }
-      this.polling.delete(on);
-      delete this.dirs[on];
-    });
-  }
-
-  async reload(terminals) {
-    for (const t of terminals) {
-      await this.load(t);
-      await this.loadLive(t);
-    }
-  }
-
-  // The words a chat streams go to a small file beside its view ({seq, at_ms, parts, holding}), so a stream never
-  // rewrites the view; an empty file is no stream.
-  async loadLive(terminal) {
-    const at = this.where(terminal, ".live.json");
-    if (!at) return;
-    const text = await readTextFile(at.path, { on: at.on }).catch(() => null);
-    if (text === this.liveTexts[terminal]) return;
-    this.liveTexts[terminal] = text;
-    try {
-      const live = text ? JSON.parse(text) : null;
-      const seq = live?.seq ?? 0;
-      if (live?.at_ms && seq > (this.seqs[terminal] ?? 0)) count(this.perf.lag, now() - live.at_ms);
-      if (seq > (this.seqs[terminal] ?? 0)) this.seqs[terminal] = seq;
-      this.lives[terminal] = live;
-      this.keepEditors(terminal, this.views[terminal]);
-    } catch (_e) {
-      // A bad file keeps the last good words.
-    }
-  }
-
-  // The words streaming in now for `terminal`'s view `v`, or null: only words newer than the view count.
-  live(terminal, v) {
-    const live = this.lives[terminal];
-    if (!live || v?.state !== "working" || (live.seq ?? 0) <= (v.perf?.seq ?? 0)) return null;
-    return live;
-  }
-
-  async load(terminal) {
-    let text = null;
-    const at = this.where(terminal, ".json");
-    if (!at) return;
-    // Reads may overlap (the watch, a chat starting, a slow read on another machine): numbered as they begin, one
-    // that began earlier never replaces one that began later.
-    const gen = (this.loads[terminal] = (this.loads[terminal] ?? 0) + 1);
-    const started = now();
-    try {
-      text = await readTextFile(at.path, { on: at.on });
-    } catch (_e) {
-      text = null;
-    }
-    count(this.perf.read, now() - started);
-    if (text === this.texts[terminal] && this.views[terminal] !== undefined) return;
-    const parsing = now();
-    try {
-      const view = text ? JSON.parse(text) : null;
-      count(this.perf.parse, now() - parsing);
-      // The pages first, so the log never draws the view without the turns it just moved to one.
-      await this.catchUp(terminal, view);
-      if ((this.loaded[terminal] ?? 0) > gen) return;
-      this.loaded[terminal] = gen;
-      this.texts[terminal] = text;
-      this.views[terminal] = view;
-      // How far the clock of a chat on another machine is ahead of this one: a view is read after it was written,
-      // so each reading is at most the skew, and the largest is kept. A chat here shares this clock.
-      if (view?.perf?.at_ms && machineOf(terminal)) {
-        this.skews[terminal] = Math.max(this.skews[terminal] ?? -Infinity, view.perf.at_ms - Date.now());
-      }
-      this.shownPending(terminal, view);
-      this.sky.passed(terminal, view, terminal === this.target());
-      this.keepEditors(terminal, view);
-      // Lag only for a view newer than the last one read: a reread of an old file is not lag.
-      const seq = view?.perf?.seq ?? 0;
-      if (view?.perf?.at_ms && seq > (this.seqs[terminal] ?? 0)) count(this.perf.lag, now() - view.perf.at_ms);
-      if (seq > (this.seqs[terminal] ?? 0)) this.seqs[terminal] = seq;
-    } catch (_e) {
-      // The chat replaces the file whole, so a read is never torn; a bad file keeps the last good view.
-    }
-  }
-
-  // What this measured since it last wrote, for the chat shown; nothing where nothing happened.
-  async writePerf() {
-    const p = this.perf;
-    const terminal = this.target();
-    if (!terminal || !this.perfDir || p.read.n + p.render.n === 0) return;
-    const text = JSON.stringify({ v: 1, terminal, from_ms: p.since, to_ms: now(), read: summed(p.read),
-      parse: summed(p.parse), lag: summed(p.lag), render: summed(p.render),
-      entries: this.views[terminal]?.entries?.length ?? 0, bytes: this.texts[terminal]?.length ?? 0 });
-    const path = `${this.perfDir}/${fileOf(terminal)}.ui.json`;
-    try {
-      await writeTextFile(path, text, p.written[path] ?? null);
-      p.written[path] = text;
-    } catch (_e) {
-      // Another copy wrote it, or there is no folder yet: take what is there as the snapshot to replace next.
-      p.written[path] = await readTextFile(path).catch(() => null);
-    }
-    Object.assign(p, { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally() });
-  }
-
-  // Whether herdr's agent `a` is a chat cosmic writes a view of: it reports cosmic's app, or a view was read. One
-  // that reports another kind's app (claude-code) is ours only once its view is read, as Claude Code alone reports
-  // the same: until a read is tried, it may be.
-  mine(a) {
-    return (!!this.app && a.app === this.app) || !!this.views[a.address] ||
-      (this.apps.includes(a.app) && this.views[a.address] === undefined);
-  }
-
-  // Whether `a` may be a chat cosmic writes a view of, on a machine whose views are followed by asking cosmic there.
-  maybeMine(a) {
-    return (!!this.app && a.app === this.app) || this.apps.includes(a.app) || !!this.views[a.address];
-  }
-
-  // The program that answers the contract's commands (`agent herdr wait` and the rest) on machine `on`: the layout's,
-  // by its path here; on another machine, by its name, as that machine's PATH finds it.
-  program(on) {
-    const p = this.argv?.[0] ?? "";
-    return on ? baseName(p) : p;
+    this.feed.close();
   }
 
   // Where image() finds the picture of `file`, an image of the chat on screen: the view's asset, for a chat on this
@@ -777,7 +541,7 @@ export default class Cosmic extends View {
       const path = key.slice(on.length + 1);
       cx.spawn(async (cx) => {
         try {
-          const r = await exec(this.program(null), ["agent", "herdr", "fetch", "--on", on, path], { timeout: 80000 });
+          const r = await exec(this.feed.program(null), ["agent", "herdr", "fetch", "--on", on, path], { timeout: 80000 });
           this.fetched[key] = JSON.parse(r.stdout || "{}").asset ?? "";
         } catch (_e) {
           this.fetched[key] = "";
@@ -789,7 +553,7 @@ export default class Cosmic extends View {
 
   // The chats cosmic writes views of, in herdr's agent order.
   chats() {
-    return agents().filter((a) => this.mine(a));
+    return agents().filter((a) => this.feed.mine(a));
   }
 
   // The space this is in: the shown chat's, else the one herdr has active.
@@ -838,7 +602,7 @@ export default class Cosmic extends View {
   // which the mod keeps as the chat's title.
   title(agent) {
     const tab = spaces().flatMap((sp) => sp.tabs).find((x) => x.id === agent.tab);
-    return this.views[agent.address]?.title ?? (tab?.named ? tab.name : null) ?? "New chat";
+    return this.feed.views[agent.address]?.title ?? (tab?.named ? tab.name : null) ?? "New chat";
   }
 
   async send(text, cx) {
@@ -851,7 +615,7 @@ export default class Cosmic extends View {
     if (taken === null) { if (text && !this.line.value()) this.setLine(text); return cx.notify(); }
     // What the person sends, they want to see answered: the log goes to its end, wherever they had scrolled.
     // While the chat asks, a line typed answers it (cosmic says what it does): it is no prompt to show.
-    const shown = text.startsWith("/") || this.views[terminal]?.ask ? null : this.pend(terminal, text);
+    const shown = text.startsWith("/") || this.feed.views[terminal]?.ask ? null : this.pend(terminal, text);
     if (shown) { this.toEnd(); cx.notify(); }
     const r = await this.sendTo(terminal, taken.text);
     if (shown) shown.sent = Date.now();
@@ -885,7 +649,7 @@ export default class Cosmic extends View {
   // left behind closes, so /go does not fill with chats that never began.
   emptyTab() {
     const terminal = this.target();
-    if (!terminal || !this.views[terminal]?.empty) return null;
+    if (!terminal || !this.feed.views[terminal]?.empty) return null;
     const tab = agents().find((a) => a.address === terminal)?.tab;
     if (!tab || agents().filter((a) => a.tab === tab).length !== 1) return null;
     return tab;
@@ -904,7 +668,7 @@ export default class Cosmic extends View {
     const on = spaces().find((sp) => sp.active)?.machine ?? null;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec(this.program(on), ["agent", "herdr", "folder", path], { on });
+        const r = await exec(this.feed.program(on), ["agent", "herdr", "folder", path], { on });
         const out = JSON.parse(r.stdout || "{}");
         // The callback's cx is this one: the caller's is gone by the time cosmic answers.
         if (out.folder) then(out.folder, cx);
@@ -922,7 +686,7 @@ export default class Cosmic extends View {
     if (!address) return;
     const now = Date.now();
     this.shareSeen(address);
-    if (!this.dir) return;
+    if (!this.feed.dir) return;
     if (this.seenKept && now - this.seenKept < SEEN_KEEP_MS) {
       // Kept again once the wait is over, so the last place read is kept too (a restart starts from it), not only
       // one drawn after another wait.
@@ -936,7 +700,7 @@ export default class Cosmic extends View {
     this.seenKept = now;
     const places = JSON.stringify(this.readTo);
     if (places !== this.placeText) {
-      writeTextFile(`${this.dir}/chats.place`, places, this.placeText).then(() => { this.placeText = places; }).catch(() => {});
+      writeTextFile(`${this.feed.dir}/chats.place`, places, this.placeText).then(() => { this.placeText = places; }).catch(() => {});
     }
   }
 
@@ -946,7 +710,7 @@ export default class Cosmic extends View {
     if (checking() || this.sharingSeen?.[address]) return;
     if (agents().find((a) => a.address === address)?.status !== "done") return;
     this.sharingSeen = { ...(this.sharingSeen ?? {}), [address]: true };
-    exec(this.program(null), ["agent", "herdr", "seen", address], { timeout: 15000 })
+    exec(this.feed.program(null), ["agent", "herdr", "seen", address], { timeout: 15000 })
       .catch(() => {})
       .finally(() => { delete this.sharingSeen[address]; });
   }
@@ -954,7 +718,7 @@ export default class Cosmic extends View {
   // One of the layout's commands (keys.json "layout:cosmic", Herdr.KEYS), from its key or handed on by the bar.
   layoutCommand(c, cx) {
     // cmd-n: a new chat as cosmic's defaults say (the layout's argv, `cosmic agent new`).
-    if (c === "start") { this.mode = "chat"; this.start("", cx, this.argv, this.emptyTab()); return; }
+    if (c === "start") { this.mode = "chat"; this.start("", cx, this.feed.argv, this.emptyTab()); return; }
     // cmd-t and cmd-l: the space's agents, the spaces; again, back to the chat.
     if (c === "agents" || c === "spaces") { this.show(this.mode === c ? "chat" : c, cx); return; }
     if (c === "back" || c === "forward") { this.travel(c === "back" ? -1 : 1, cx); return; }
@@ -966,7 +730,7 @@ export default class Cosmic extends View {
     if (c === "intro") { this.sky.replay(); cx.notify(); return; }
     // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
     const at = { palette: "/", help: "/help ", picker: "/agent ", rename: "/rename ", close: "/close" }[c];
-    if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.form.begin(fn, [], true, cx); }
+    if (c === "new") { const fn = this.functions(this.feed.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.form.begin(fn, [], true, cx); }
     else if (at !== undefined) this.setLine(at);
     else if (c !== "focus") return; // focus: the line takes the keys
     this.line.focus();
@@ -1026,9 +790,9 @@ export default class Cosmic extends View {
   // Whether a chat can't start in `folder` (empty: the home folder) on this machine: a cosmic chat refuses a folder
   // that holds where cosmic keeps its files (props.dir, under the home folder), the home folder itself above all.
   holdsCosmic(folder) {
-    if (!this.dir) return false;
+    if (!this.feed.dir) return false;
     const f = (folder ?? "").replace(/\/+$/, "");
-    return f === "" || (this.dir + "/").startsWith(f + "/");
+    return f === "" || (this.feed.dir + "/").startsWith(f + "/");
   }
 
   // The folder herdr starts a new chat of the shown space in: where its focused terminal is, else the space's own
@@ -1058,7 +822,7 @@ export default class Cosmic extends View {
       if (taken === null) return cx.notify();
       task = taken.text;
     }
-    let using = argv ?? this.argv;
+    let using = argv ?? this.feed.argv;
     if (!using) { this.note = "this layout names nothing to start: run cosmic agent herdr to install it"; return cx.notify(); }
     // On another machine the tool is the one its PATH finds, not this machine's path to it.
     const machine = spaces().find((sp) => sp.active)?.machine;
@@ -1082,7 +846,7 @@ export default class Cosmic extends View {
           came = true;
           // The prompt is the new chat's now: its view takes it from there.
           first.terminal = t;
-          if (!this.views[t]?.entries?.length) { await this.load(t); cx.notify(); }
+          if (!this.feed.views[t]?.entries?.length) { await this.feed.load(t); cx.notify(); }
         }
         // A later /new has its own; one that never came gives its words back to the line, and says so.
         if (this.startedFrom === starting) this.startedFrom = null;
@@ -1121,7 +885,7 @@ export default class Cosmic extends View {
     this.pending = this.pending.filter(fresh);
     const mine = this.pending.filter((p) => this.owns(terminal, p));
     if (mine.length === 0) return;
-    const skew = this.skews[terminal] ?? 0;
+    const skew = this.feed.skew(terminal);
     const said = (view.entries ?? []).filter((e) => e.kind === "you").map((e) => {
       const text = (e.parts ?? []).map((part) => part.text ?? "").join(" ");
       return { at: e.at ?? 0, words: bare(text), text: text.trim(), used: false };
@@ -1178,72 +942,22 @@ export default class Cosmic extends View {
   // draws (`drawn`, from `from`), how many earlier ones wait in pages not read (`unread`, the newest of those pages
   // `next`), and whether entries before the first are left out.
   windowed(terminal, v) {
-    const listed = v.pages ?? [];
-    const read = this.pages[terminal] ?? {};
-    const older = [];
-    let i = listed.length - 1;
-    // Pages count from the newest back, only while each is read, so the entries run on without a gap.
-    for (; i >= 0; i--) {
-      const page = read[listed[i].file];
-      if (!page || page.bytes !== listed[i].bytes) break;
-      older.unshift(...page.entries);
-    }
-    const all = older.length ? [...older, ...(v.entries ?? [])] : v.entries ?? [];
+    const { all, unread, next, lost } = this.feed.entries(terminal, v);
     const to = Math.max(0, all.length - this.skip);
     const from = Math.max(0, to - this.tail);
-    let unread = 0;
-    for (let j = 0; j <= i; j++) unread += listed[j].entries;
-    const lost = listed.length ? (read[listed[0].file]?.earlier ?? false) : !!v.earlier;
-    return { all, from, to, drawn: all.slice(from, to), unread, next: i >= 0 ? listed[i] : null, lost };
+    return { all, from, to, drawn: all.slice(from, to), unread, next, lost };
   }
 
-  // Reads page `ref` of `terminal`'s chat, once.
-  async readPage(terminal, ref) {
-    const at = this.where(terminal, ref.file.slice(ref.file.lastIndexOf(".p")));
-    if (!at) return false;
-    const text = await readTextFile(at.path, { on: at.on }).catch(() => null);
-    try {
-      const page = text ? JSON.parse(text) : null;
-      if (!page) { this.unreadable.add(`${terminal}:${ref.file}`); return false; }
-      (this.pages[terminal] ??= {})[ref.file] = { bytes: ref.bytes, entries: page.entries ?? [], earlier: !!page.earlier };
-      return true;
-    } catch (_e) {
-      this.unreadable.add(`${terminal}:${ref.file}`);
-      return false;
-    }
-  }
-
-  // Reads the pages of `terminal`'s view `v` its window needs: those newer than a page read already (a view moves its
-  // older turns to a new page as it grows, so the log keeps drawing what it drew) and, for the chat shown, enough to
-  // fill the window.
-  async catchUp(terminal, v) {
-    const listed = v?.pages ?? [];
-    if (!listed.length) return;
-    const read = this.pages[terminal] ?? {};
-    const has = (ref) => read[ref.file]?.bytes === ref.bytes;
-    const oldest = listed.findIndex(has);
-    let need = terminal === this.target() ? this.tail + this.skip - (v.entries?.length ?? 0) : 0;
-    for (let i = listed.length - 1; i >= 0; i--) {
-      if (!has(listed[i]) && !((oldest >= 0 && i > oldest) || need > 0)) break;
-      if (!has(listed[i]) && !(await this.readPage(terminal, listed[i]))) break;
-      need -= listed[i].entries;
-    }
-  }
 
   // Near the log's top, draws LOG_TAIL more of the chat's earlier entries, reading a page for them where its view
   // has no more; past MOST_DRAWN it stops drawing as many of the newest.
   drawEarlier(v, cx, asked) {
     const terminal = this.target();
-    if (!terminal || this.grown !== null || this.paging) return;
+    if (!terminal || this.grown !== null || this.feed.paging) return;
     if (!asked && this.scroll.offset().y > NEAR_TOP) return;
     const w = this.windowed(terminal, v);
     if (w.from === 0 && w.next) {
-      this.paging = true;
-      cx.spawn(async (cx) => {
-        const read = await this.readPage(terminal, w.next);
-        this.paging = false;
-        if (read) this.drawEarlier(this.views[terminal] ?? v, cx, true);
-      });
+      this.feed.page(terminal, w.next, cx, (read, cx) => { if (read) this.drawEarlier(this.feed.views[terminal] ?? v, cx, true); });
       return;
     }
     if (w.from === 0) return;
@@ -1311,14 +1025,14 @@ export default class Cosmic extends View {
   // so herdr's own stop key, a lone Esc, would wait for Enter); bridge mode takes it as Esc.
   interrupt(cx) {
     const terminal = this.target();
-    const state = this.views[terminal]?.state;
+    const state = this.feed.views[terminal]?.state;
     // Right after Enter the view may not say working yet: a prompt sent and not yet shown is a turn starting.
-    const starting = terminal && this.pendingFor(terminal, this.views[terminal]).length > 0;
+    const starting = terminal && this.pendingFor(terminal, this.feed.views[terminal]).length > 0;
     if (!(terminal && (state === "working" || state === "blocked" || starting))) return;
     // Stop stops what waits too (the chat drops the prompts typed during the turn): their words come back to the
     // line, to send again or put away, rather than run as a turn of their own the moment this one stops.
-    const pend = this.pendingFor(terminal, this.views[terminal]);
-    const waiting = (this.views[terminal]?.entries ?? []).filter((e) => e.kind === "you" && e.waiting)
+    const pend = this.pendingFor(terminal, this.feed.views[terminal]);
+    const waiting = (this.feed.views[terminal]?.entries ?? []).filter((e) => e.kind === "you" && e.waiting)
       .map((e) => (e.parts ?? []).filter((p) => p.kind === "text").map((p) => p.text).join("").trim());
     const words = [...waiting, ...pend.map((p) => p.text.trim())].filter((w, i, all) => w && all.indexOf(w) === i);
     if (state === "working" && words.length > 0) {
@@ -1390,7 +1104,7 @@ export default class Cosmic extends View {
     if (this.form.confirmed(text, cx)) return;
     // The line asks for a function's argument (a form): what is typed, or the choice picked, answers it.
     if (this.form.open) {
-      const row = this.rows(this.views[this.target()] ?? null)[this.pick];
+      const row = this.rows(this.feed.views[this.target()] ?? null)[this.pick];
       return this.form.answer(row?.choice ?? text, cx);
     }
     // /splash: the intro again, as cmd-shift-i plays it; for looking at it, so no list or guide names it.
@@ -1409,7 +1123,7 @@ export default class Cosmic extends View {
       cx.notify();
       return;
     }
-    const asking = this.views[this.target()]?.ask;
+    const asking = this.feed.views[this.target()]?.ask;
     if (!text.trim() && asking?.choices?.[0]) {
       cx.spawn(async (cx) => this.send(asking.choices[0].call, cx));
       return;
@@ -1420,14 +1134,14 @@ export default class Cosmic extends View {
       return;
     }
     // Enter on a row the line names only in part takes that row, as a click does.
-    const rows = this.rows(this.views[this.target()] ?? null);
+    const rows = this.rows(this.feed.views[this.target()] ?? null);
     const row = rows[this.pick];
     if (row && !text.includes(" ") && row.call !== text) return this.take(row, cx);
     if (row?.go || row?.pick || row?.choice || (row?.act && row.call !== text.trim())) return this.take(row, cx);
     this.setLine("");
     const herdr = text.match(/^\/([a-z]+\.[a-z_.]+)\s*(.*)$/s);
     if (herdr) return this.command(herdr[1], herdr[2].trim(), cx);
-    const view = this.views[this.target()] ?? null;
+    const view = this.feed.views[this.target()] ?? null;
     const named = this.named(text, view);
     if (named?.fn.args) return this.form.begin(named.fn, this.argsOf(named.fn, named.rest), false, cx);
     if (named) this.runFn(named.fn, named.rest, text, cx);
@@ -1438,7 +1152,7 @@ export default class Cosmic extends View {
   // Runs function `fn` on the words after its call (`rest`); `text` is the whole line, which the chat takes where
   // the function is the chat's own.
   runFn(fn, rest, text, cx) {
-    const view = this.views[this.target()] ?? null;
+    const view = this.feed.views[this.target()] ?? null;
     if (fn.call === "/rename" && this.mode !== "chat") {
       // In a list, /rename names a space (Will): the one picked in the spaces, else the space whose agents show.
       const row = this.mode === "spaces" ? this.listRows()[this.at] : null;
@@ -1502,7 +1216,7 @@ export default class Cosmic extends View {
 
   // Tab: the row picked goes into the line, with a space after where its function takes words.
   complete(cx) {
-    const row = this.rows(this.views[this.target()] ?? null)[this.pick];
+    const row = this.rows(this.feed.views[this.target()] ?? null)[this.pick];
     if (!row) return;
     if (this.form.open && row.choice) this.setLine(row.choice);
     else if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
@@ -1534,7 +1248,7 @@ export default class Cosmic extends View {
     if (name === "complete") { this.complete(cx); return true; }
     if (name === "back" || name === "forward") { this.travel(name === "back" ? -1 : 1, cx); return true; }
     const key = name === "previous-history" ? "up" : name === "next-history" ? "down" : name;
-    const rows = this.rows(this.views[this.target()] ?? null);
+    const rows = this.rows(this.feed.views[this.target()] ?? null);
     const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
     if (key === name && rows.length === 0 && !list) return false;
     this.step(key, rows, list);
@@ -1683,7 +1397,7 @@ export default class Cosmic extends View {
   // ask at a time; the list draws again with them. Their argv is that machine's, as a new tab there starts it. A
   // kind that could not say shows in the line's note.
   fetchKept(cx) {
-    if (this.keptAsking || !this.argv || checking()) return;
+    if (this.keptAsking || !this.feed.argv || checking()) return;
     this.keptAsking = true;
     const space = spaces().find((sp) => sp.active);
     const on = space?.machine ?? null;
@@ -1691,7 +1405,7 @@ export default class Cosmic extends View {
     const folder = space?.folder ? ["--folder", space.folder] : [];
     cx.spawn(async (cx) => {
       try {
-        const r = await exec(this.program(on), ["agent", "herdr", "sessions", ...folder], { on, timeout: 20000 });
+        const r = await exec(this.feed.program(on), ["agent", "herdr", "sessions", ...folder], { on, timeout: 20000 });
         const out = JSON.parse(r.stdout || "{}");
         // An answer for a machine no longer shown is dropped.
         const now = spaces().find((sp) => sp.active);
@@ -1715,7 +1429,7 @@ export default class Cosmic extends View {
     const helped = new Set(all.filter((x) => x.parent).map((x) => x.address));
     const mine = only ? [only] : agents().filter((a) => a.tab === tab.id && !helped.has(a.address));
     const pane = panes().find((p) => p.tab === tab.id && p.terminal);
-    const named = (a) => this.mine(a) ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
+    const named = (a) => this.feed.mine(a) ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
     // When a terminal last changed: its status, else when it ended or began (herdr's own times start only at the
     // app's start, or at an agent's first report).
     const changed = (address) => {
@@ -1723,24 +1437,24 @@ export default class Cosmic extends View {
       return x ? x.status_ms ?? x.finished_ms ?? x.created_ms ?? null : null;
     };
     const lead = mine.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
-    const about = (a) => this.mine(a) ? this.views[a.address]?.about ?? "" :
+    const about = (a) => this.feed.mine(a) ? this.feed.views[a.address]?.about ?? "" :
       a.title && a.title !== named(a) ? a.title : a.program?.name ?? "";
     const folder = (cwd) => (cwd ?? "").replace(/\/+$/, "").split("/").pop() || "~";
     // An agent's own name first (a cosmic chat's title): a tab's name may lag behind it, or be another's.
-    const name = mine.length === 1 && this.mine(mine[0]) ? named(mine[0]) : tab.named && !only ? tab.name : mine.length > 0 ? mine.map(named).join(" / ") : pane?.program?.name ?? tab.name;
+    const name = mine.length === 1 && this.feed.mine(mine[0]) ? named(mine[0]) : tab.named && !only ? tab.name : mine.length > 0 ? mine.map(named).join(" / ") : pane?.program?.name ?? tab.name;
     // The time the list shows (Will): since the last action finished. A cosmic chat writes when its last turn ended
     // (view.done); another agent's is herdr's, when its status last changed. Working, it is "now" (null).
     const status = (only ? only.status : null) ?? tab.status ?? null;
-    const doneOf = (a) => this.mine(a) && this.views[a.address]?.done ? this.views[a.address].done * 1000 : null;
+    const doneOf = (a) => this.feed.mine(a) && this.feed.views[a.address]?.done ? this.feed.views[a.address].done * 1000 : null;
     const done = status === "working" ? null : (lead ? doneOf(lead) : null) ??
       (lead ? lead.since ?? changed(lead.address) : tab.changed_at ?? changed(pane?.terminal)) ?? null;
     const since = tab.status === "working" ? tab.working_since ?? lead?.since :
       lead ? lead.since ?? changed(lead.address) : tab.changed_at ?? changed(pane?.terminal);
-    const open = mine.length === 1 && this.mine(mine[0]) ? { tab: tab.id, agent: mine[0].address } :
+    const open = mine.length === 1 && this.feed.mine(mine[0]) ? { tab: tab.id, agent: mine[0].address } :
       mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
       mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
     // Unseen: herdr's "done", which every client shares (herdr.seen).
-    const unseen = mine.some((a) => this.mine(a) && ((only ? only.status : null) ?? a.status ?? status) === "done");
+    const unseen = mine.some((a) => this.feed.mine(a) && ((only ? only.status : null) ?? a.status ?? status) === "done");
     const pinned = mine.some((a) => a.pinned);
     return { key: tab.id, name, status, since: since ?? null, done, unseen, pinned, agents: mine.map((a) => a.address),
       active: mine.some((a) => a.address === this.target()), open,
@@ -1776,7 +1490,7 @@ export default class Cosmic extends View {
     for (const tab of spaces().flatMap((sp) => sp.tabs)) {
       if (!tab.named || this.renamed[tab.id] !== undefined) continue;
       const mine = all.filter((a) => a.tab === tab.id);
-      const title = mine.length === 1 && this.mine(mine[0]) ? this.views[mine[0].address]?.title : null;
+      const title = mine.length === 1 && this.feed.mine(mine[0]) ? this.feed.views[mine[0].address]?.title : null;
       if (!title) continue;
       this.renamed[tab.id] = "";
       if (tab.name === title) run("tab.rename", { id: tab.id, name: "" });
@@ -1866,10 +1580,7 @@ export default class Cosmic extends View {
     if (word === "/agent" && typed.includes(" ") && named?.fn.call === "/agent") {
       // Chats are named by their views: read those not read yet, and draw again once read.
       for (const a of this.chats()) {
-        if (this.mine(a) && this.views[a.address] === undefined) {
-          this.views[a.address] = null;
-          this.load(a.address).then(() => this.later?.(0));
-        }
+        if (this.feed.mine(a)) this.feed.want(a.address)?.then(() => this.later?.(0));
       }
       // The agents first, so the first row, the one picked, is the one active last (t4z).
       return [...this.goRows().map((r, i) => ({ call: `/agent ${i + 1}`, about: r.name, status: r.status,
@@ -1956,7 +1667,7 @@ export default class Cosmic extends View {
           this.note = `chats can't start in ${folder}, where cosmic keeps its files: pick a project folder`;
           return;
         }
-        if (this.argv) run("space.new", { folder, argv: this.argv });
+        if (this.feed.argv) run("space.new", { folder, argv: this.feed.argv });
         this.mode = "chat";
         this.refocus(cx);
       });
@@ -1976,7 +1687,7 @@ export default class Cosmic extends View {
       else if (tab) run("tab.rename", { id: tab, name: rest });
     } else if (fn.act === "close") {
       // Closing ends the tab's terminals, which cannot be undone: the line asks OK? first, as an ask does.
-      const name = this.views[this.target()]?.title;
+      const name = this.feed.views[this.target()]?.title;
       if (tab) this.form.ask(name ? `Close “${name}”?` : "Close this tab?", "Its terminals end.", "Close",
         () => run("tab.close", { id: tab, confirmed: true }));
     } else if (fn.act === "theme") {
@@ -2006,7 +1717,7 @@ export default class Cosmic extends View {
       return this.form.answer(row.choice, cx);
     } else if (row.choice) {
       // A choice picked as its word is typed (/tab new cl): the line asks for the rest.
-      const named = this.named(row.call, this.views[this.target()] ?? null);
+      const named = this.named(row.call, this.feed.views[this.target()] ?? null);
       if (named) return this.form.begin(named.fn, this.argsOf(named.fn, named.rest), true, cx);
     } else if (row.act && row.args) {
       // A function that takes arguments asks for each in turn.
@@ -2069,15 +1780,12 @@ export default class Cosmic extends View {
     this.remember(terminal);
     // The chat on screen is seen (Will: the lists' unseen dot).
     if (this.mode === "chat" && terminal) this.markSeen(terminal);
-    if (terminal && this.views[terminal] === undefined) {
-      this.views[terminal] = null;
-      cx.spawn(async (cx) => { await this.load(terminal); cx.notify(); });
-    }
-    const view = terminal ? this.views[terminal] : null;
+    if (terminal) this.feed.want(terminal)?.then(() => this.later?.(0));
+    const view = terminal ? this.feed.views[terminal] : null;
     // Chats on other machines: a long poll each follows their views.
     for (const a of agents()) {
-      const on = this.maybeMine(a) ? machineOf(a.address) : null;
-      if (on) this.poll(on, cx);
+      const on = this.feed.maybeMine(a) ? machineOf(a.address) : null;
+      if (on) this.feed.poll(on, cx);
     }
     this.unnameTabs();
     // The shell is the chat's: another chat, or a list, takes the column back.
@@ -2146,7 +1854,7 @@ export default class Cosmic extends View {
         } else if (e.key === "backspace" && !this.line.typed && this.mode === "chat" && this.draft.droppable(!this.popped)) {
           // Backspace on an empty line takes back the last comment (not while a file pops out), then the files.
           this.draft.dropLast(!this.popped);
-        } else if (e.key === "escape" && this.note && this.dir) {
+        } else if (e.key === "escape" && this.note && this.feed.dir) {
           // Esc puts a note away first.
           this.note = "";
           cx.stop_propagation();
@@ -2209,7 +1917,7 @@ export default class Cosmic extends View {
         .child(this.foot(t, view, terminal, rows)))
       .when(!!this.popped, (el) => el.child(this.reader.render(t)))
       .when(!this.popped && this.draft.marking?.kind === "chat", (el) => el.child(this.draft.noteAt(t, this.draft.marking, null, this.size.w, this.size.h)));
-    count(this.perf.render, now() - started);
+    this.feed.rendered(now() - started);
     return tree;
   }
 
@@ -2299,12 +2007,9 @@ export default class Cosmic extends View {
     if (this.toRule && !ruleAfter && newest) this.rule = null;
     if (this.toRule && !ruleAfter) this.toRule = false;
     // A window not full while pages wait (a chat shown anew, its view short since its last page): read the next.
-    if (w.from === 0 && w.next && w.drawn.length < this.tail && !this.paging && !this.unreadable.has(`${terminal}:${w.next.file}`)) {
-      this.paging = true;
-      cx.spawn(async (cx) => {
-        await this.readPage(terminal, w.next);
-        this.paging = false;
-        this.keepEditors(terminal, this.views[terminal] ?? v);
+    if (w.from === 0 && w.next && w.drawn.length < this.tail && !this.feed.unreadable.has(`${terminal}:${w.next.file}`)) {
+      this.feed.page(terminal, w.next, cx, (_read, cx) => {
+        this.keepEditors(terminal, this.feed.views[terminal] ?? v);
         // The page's entries come in above what shows, so a chat just opened would slide off its end (or its rule):
         // until the person scrolls, it shows that place again (t4z).
         if (this.landing === terminal && this.target() === terminal) {
@@ -2352,7 +2057,7 @@ export default class Cosmic extends View {
       }
     }
     // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
-    const live = this.live(terminal, v);
+    const live = this.feed.live(terminal, v);
     if (live?.parts?.length) rows.push([null, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
     if (live?.holding) rows.push([null, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
     // Waiting on the model with nothing else moving: cosmic's word, breathing, and the seconds since it began.
@@ -2554,15 +2259,15 @@ export default class Cosmic extends View {
   // "Thinking 4s": what the turn does while nothing else moves, breathing as "Running actions" does; the seconds
   // count up, so the draw comes again each second while it shows.
   doing(t, doing, terminal, cx) {
-    const seconds = Math.max(0, Math.floor((Date.now() + (this.skews[terminal] ?? 0)) / 1000) - (doing.at ?? 0));
+    const seconds = Math.max(0, Math.floor((Date.now() + (this.feed.skew(terminal))) / 1000) - (doing.at ?? 0));
     const since = seconds < 1 ? "" : seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
     if (!this.ticking) {
       this.ticking = true;
       cx.spawn(async (cx) => {
         const showing = () => {
           const t = this.target();
-          const v = this.views[t];
-          return !this.closed && this.mode === "chat" && this.skip === 0 && v?.doing && v.state === "working" && !this.live(t, v);
+          const v = this.feed.views[t];
+          return !this.closed && this.mode === "chat" && this.skip === 0 && v?.doing && v.state === "working" && !this.feed.live(t, v);
         };
         do { await cx.sleep(1000); cx.notify(); } while (showing());
         this.ticking = false;
@@ -2846,7 +2551,7 @@ export default class Cosmic extends View {
         this.open[key] = !open;
         // What opens shows: the log moves the least that shows its end (the row after it).
         if (!open) this.reveal = row ?? null;
-        this.keepEditors(terminal, this.views[terminal]);
+        this.keepEditors(terminal, this.feed.views[terminal]);
         cx.notify();
       })
       // The words start at the column's edge; the mark follows them, at the right (Will).
@@ -3069,7 +2774,7 @@ export default class Cosmic extends View {
     const after = since !== null ? ["--since", String(since)] : [];
     let data = null, error = "";
     try {
-      const r = await exec(this.program(on), ["agent", "herdr", "doc", ...after, path],
+      const r = await exec(this.feed.program(on), ["agent", "herdr", "doc", ...after, path],
         on ? { on, timeout: DOC_WAIT } : { timeout: DOC_WAIT });
       if (r.code !== 0) error = (r.stderr || r.stdout || "cosmic agent herdr doc failed").trim();
       else data = JSON.parse(r.stdout);
@@ -3210,10 +2915,7 @@ export default class Cosmic extends View {
   list(t, cx) {
     // The chats listed are named by their views: read those not read yet.
     for (const a of agents()) {
-      if (this.mine(a) && this.views[a.address] === undefined) {
-        this.views[a.address] = null;
-        cx.spawn(async (cx) => { await this.load(a.address); cx.notify(); });
-      }
+      if (this.feed.mine(a)) this.feed.want(a.address)?.then(() => this.later?.(0));
     }
     const rows = this.listRows();
     this.at = Math.min(this.at, Math.max(0, rows.length - 1));
