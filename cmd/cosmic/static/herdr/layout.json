@@ -15,15 +15,15 @@
       "set": { "switch": { "below": { "hidden": true } } } }
   },
   "children": [
-    { "id": "top", "type": "block", "size": { "px": 36 }, "window_drag": true,
-      "content": { "mod": "cosmic", "props": { "role": "pad" } } },
     { "id": "main", "type": "stack", "active": "chat", "size": { "weight": 1 },
       "children": [
-        { "id": "chat", "type": "block", "size": { "weight": 1 },
+        { "id": "chat", "type": "block", "size": { "weight": 1 }, "window_drag": true,
           "content": { "mod": "cosmic", "props": { "dir": "@VIEWS@", "perf": "@PERF@", "app": "@APP@", "apps": "@APPS@",
             "argv": ["@PROGRAM@", "agent", "new"],
             "functions": "@FUNCTIONS@", "line_keys": "@LINE_KEYS@" } } },
         { "id": "term", "type": "column", "children": [
+          { "id": "term-top", "type": "block", "size": { "px": 36 }, "window_drag": true,
+            "content": { "mod": "cosmic", "props": { "role": "pad" } } },
           { "id": "term-body", "type": "block", "size": { "weight": 1 }, "content": { "agent": "focused" } },
           { "id": "term-bar", "type": "block", "size": { "px": 28 }, "content": { "mod": "cosmic", "props": { "role": "bar" } } }
         ] }

@@ -80,6 +80,9 @@ const SKY_FADE = 2400; // ms a sky takes to fade to its new level after a jump (
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
 // frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
 const LOG_TAIL = 60;
+// The window's top strip, under the macOS buttons, where the layout draws no system title bar: the sky goes up into
+// it and dragging it moves the window (layout.json).
+const TOP_BAR = 36;
 // How near the log's top (px) a scroll draws the earlier entries.
 const NEAR_TOP = 200;
 // The most entries the log draws, however far back the person scrolls: past ~1000 a render outruns herdr's deadline.
@@ -395,6 +398,7 @@ export default class Cosmic extends View {
     }).catch(() => {});
     this.rule = null; // {terminal, entry}: the place the chat on screen was read to when it opened
     this.toRule = false; // the next draw shows the rule, not the end
+    this.landing = null; // the chat just opened, until the person scrolls: pages read for it keep its place in sight
     this.typed = "";
     this.fetched = {}; // machine:path -> where herdr finds a copy here of an image of a chat there; null while asked, "" for none
     this.toFetch = new Set(); // machine:path of the images to fetch at the next draw
@@ -1410,6 +1414,11 @@ export default class Cosmic extends View {
       this.pending.some((p) => p.terminal === null && p.at >= s.at);
   }
 
+  // The room the top strip takes: none under a system title bar.
+  topBar() {
+    return shown_window()?.titlebar === "none" ? TOP_BAR : 0;
+  }
+
   // Shows the log's end at the next draw, and drops the mark that new words wait below.
   toEnd() {
     // The end is the newest entries: a window slid back comes home.
@@ -1895,6 +1904,8 @@ export default class Cosmic extends View {
     const rows = this.rows(this.views[this.target()] ?? null);
     const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
     if (rows.length > 0 || list) { this.step(key, rows, list); cx.notify(); return; }
+    // With no rows, the box's own Up and Down: they move by the lines it draws, a long line's wrapped ones too (t4z).
+    if (typeof cx.propagate === "function") { cx.propagate(); return; }
     const text = this.line.value();
     const at = Math.min(this.line.selected_range().end, text.length);
     const start = text.lastIndexOf("\n", at - 1) + 1;
@@ -2388,6 +2399,10 @@ export default class Cosmic extends View {
     // a log that showed its end shows it still, as the scroll keeps its offset from the top.
     const tall = this.scroll?.viewport_size?.().height ?? 0;
     if (tall !== this.logTall) { if (this.following && this.logTall) this.toEnd(); this.logTall = tall; }
+    // The log's rows grew (a page read above, a reply's markdown or picture taking its height late): a log that
+    // follows shows its end again, or a chat opened again stops part way up its history (t4z).
+    const grew = this.scroll?.content_size?.().height ?? 0;
+    if (grew !== this.logGrew) { if (this.following && this.logGrew) this.toEnd(); this.logGrew = grew; }
     // Back from the chat's terminal (the bar): the line takes the keys again.
     const back = shared(VIEW_BACK);
     if (back && back !== this.backAt) { this.backAt = back; this.refocus(cx); }
@@ -2467,7 +2482,12 @@ export default class Cosmic extends View {
       .track_focus(this.handle)
       // Files dropped anywhere on the window are attached to the next prompt.
       .on_drop((e, cx) => this.attach(e.paths, cx))
-      .on_mouse_down("left", () => { if (!this.handle.is_focused()) this.handle.focus(); })
+      .on_mouse_down("left", (e, cx) => {
+        if (!this.handle.is_focused()) this.handle.focus();
+        // The block drags the window (window_drag): only from the top strip, so a press on the chat stays the chat's.
+        const zoom = Number(settings()?.zoom) || 1;
+        if ((e.position?.y ?? Infinity) / zoom > this.topBar()) cx.stop_propagation();
+      })
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
         const atRoot = this.handle.is_focused();
@@ -2575,7 +2595,7 @@ export default class Cosmic extends View {
       .children(this.word(t, view, terminal))
       // The shell's box, the line's grown to the column's top, under the window that holds the terminal.
       .when(!!shell, (el) => el.child(this.shellBox(t)))
-      .child(v_flex().absolute().top(0).left(0).size_full()
+      .child(v_flex().absolute().top(0).left(0).size_full().pt(this.topBar())
         .child(v_flex().relative().flex_1().min_h(0)
           // Through the intro the chat waits unseen, and fades in with the box.
           .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.boxHidden(terminal) ? 0 : 1)
@@ -2696,6 +2716,7 @@ export default class Cosmic extends View {
       this.skip = 0;
       this.rule = this.readTo[terminal] ? { terminal, entry: this.readTo[terminal] } : null;
       this.toRule = !!this.rule;
+      this.landing = terminal;
     }
     const w = this.windowed(terminal, v);
     // The newest entry on screen is where the person has read to (only with the newest entries drawn).
@@ -2720,6 +2741,12 @@ export default class Cosmic extends View {
         await this.readPage(terminal, w.next);
         this.paging = false;
         this.keepEditors(terminal, this.views[terminal] ?? v);
+        // The page's entries come in above what shows, so a chat just opened would slide off its end (or its rule):
+        // until the person scrolls, it shows that place again (t4z).
+        if (this.landing === terminal && this.target() === terminal) {
+          if (this.rule?.terminal === terminal && !this.following) this.toRule = true;
+          else this.toEnd();
+        }
         cx.notify();
       });
     }
@@ -2831,6 +2858,7 @@ export default class Cosmic extends View {
       // The person scrolling decides whether the log follows: it does again once they reach the end. The offset moves
       // after the event, so it is read a moment later.
       .on_scroll_wheel((_e, cx) => cx.spawn(async (cx) => {
+        this.landing = null;
         await cx.sleep(30);
         this.following = this.skip === 0 && this.atEnd();
         this.drawEarlier(v, cx);
