@@ -1,5 +1,5 @@
 --- The chat protocol's schema, in Teal: what the cosmic bridge writes for any frontend (doc/guides/chat-protocol.md
---- says what each part is for). Each part is written with [`cmd.cosmic.agent.schema`]'s builders, closed: a field
+--- says what each part is for). Each part is written with [`cosmic.jsonschema.build`]'s builders, closed: a field
 --- the bridge writes goes here first, or the guide's doctest, which holds what [`cmd.cosmic.agent.chat_view`] makes
 --- to these parts, fails. A frontend in another language reads it as JSON (`Json.encode(ChatSchema.SCHEMA)`).
 ---
@@ -9,7 +9,7 @@
 --- @public
 
 local Json = require("cosmic.json")
-local S = require("cmd.cosmic.agent.schema")
+local S = require("cosmic.jsonschema.build")
 
 local record ChatSchema
   --- The whole schema: JSON Schema draft 2020-12, its `$id` cosmic-chat/N.

@@ -118,12 +118,13 @@ local record Terminal
   --- is written whole, between the program's writes, with the bytes a
   --- terminal could act on shown as "?" ([`TermRelay.note_lines`]).
   notes?: integer
-  --- Called at each turn of the loop, at most `TICK_MS` apart: what it returns is written to the caller's terminal
-  --- as it is, beside the program's output and in order with it, with no filter (nil for none). It is the caller's
-  --- own, trusted as the caller is: a terminal protocol the program may not speak itself (cosmic agent's herdr
-  --- reports, made from what its held session asks for).
+  --- Called at each turn of the relay's loop while the caller's terminal has room for more (each turn waits up to
+  --- `TICK_MS` for the program), and once more after the program's last output: what it returns is written to the
+  --- caller's terminal as it is, in order with the program's output, with no filter (nil for none). It is the
+  --- caller's own, trusted as the caller is: a terminal protocol the program may not speak itself, such as reports
+  --- the caller makes from what the program asked for by other means.
   tick?: function(): string
-  --- False to start the program's pty with no line discipline ([`Child.PtyOptions`] `cooked`).
+  --- False to start the program's pty with canonical input and echo off ([`Child.PtyOptions`] `cooked`).
   cooked?: boolean
 end
 
@@ -248,7 +249,7 @@ end
 --- that is a terminal, and returns its [`Child.Result`] once it has
 --- ended, as [`Child.run`] does; nil and why where the relay cannot be
 --- set up (none of the streams a terminal, no pty, or the start failed). Raises as
---- [`Child.start_on_pty`] does for `opts`.
+--- [`Child.start_on_pty`] does for `opts`. See [`Terminal`] for `tick` and `cooked`.
 function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal): Child.Result?, string
   local input = if terminal ~= nil then terminal.input else 0 end
   local output = if terminal ~= nil then terminal.output else 1 end
@@ -476,7 +477,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
         local _, _ = sys.setwinsize(master, now_rows, now_columns)
       end
     end
-    if tick ~= nil then
+    -- Asked only while the terminal has room: what the caller would say waits with it, as the program's output
+    -- waits on its pty.
+    if tick ~= nil and relay.queued < MOST_QUEUED then
       local said = tick()
       if said ~= "" then enqueue(shown, said, false) end
     end
@@ -486,11 +489,6 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
       break
     elseif status.finished then
       result = status.result
-      -- What the program asked for last, before it ended.
-      if tick ~= nil then
-        local said = tick()
-        if said ~= "" then enqueue(shown, said, false) end
-      end
       break
     end
     local keys_fd = if keys_open and #relay.pending < MOST_PENDING then input else -1 end
@@ -547,6 +545,8 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     -- last is in the notes pipe, which the caller's end of keeps open.
     local notes_budget = if drain and result ~= nil and relay.notes_open then MOST_AFTER_EXIT else 0 end
     local stalled = 0
+    -- The caller's last word, once the program's last output and notes are read: in order after them.
+    local last_tick = if drain and result ~= nil then tick else nil end
     while true do
       if guard:take() ~= 0 then break end
       if relay.failure == nil and relay.queued < MOST_QUEUED then
@@ -559,6 +559,11 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
         end
       end
       local reading = out_budget > 0 or notes_budget > 0
+      if not reading and last_tick ~= nil and relay.failure == nil then
+        local said = last_tick()
+        last_tick = nil
+        if said ~= "" then enqueue(shown, said, false) end
+      end
       if relay.queue[1] == nil and not reading then break end
       if relay.failure ~= nil and relay.queue[1] == nil then break end
       local flushed = flush_queue()

@@ -628,7 +628,6 @@ written before it is shown.
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
 [`cosmic.child`]: ../../cosmic/child/init.tl
-[`cosmic.regex`]: ../../cosmic/regex.tl
 [`Fetch.request`]: ../../cosmic/fetch.tl
 [`Host.bash`]: ../../cosmic/agent/host.tl
 [`Host.edit`]: ../../cosmic/agent/host.tl

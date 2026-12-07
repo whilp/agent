@@ -683,8 +683,8 @@ end
 --- function literal of one parameter, dot, which the checker takes the type of from where it stands, returning the
 --- text. Its requires and helpers are locals of its body, and line N of the template is line N of the source, as in
 --- [`Codegen.generate`]. An `html` template's text is its markup, each slot escaped for its place; the function
---- returns it as a string, which [`cosmic.template.html`]'s `fill` makes the `SafeHtml` (the return type cannot name a local of
---- the body).
+--- returns it as a string, which [`cosmic.template.html`]'s `fill` makes the `SafeHtml` (the return type cannot name
+--- a local of the body).
 --- @param template types.Template The tree of a template with no header and no `{{define}}`, its slots' places set
 --- @return string A function literal, `function(d): string ... end`
 function Codegen.inline(template: types.Template): string

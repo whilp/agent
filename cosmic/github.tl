@@ -1,8 +1,8 @@
---- GitHub's REST API, as much of it as a program that pushes a branch,
---- opens a pull request, reads how it stands and talks on it needs. A token is one of two kinds: a
---- fine-grained personal token the caller holds, or a GitHub App's
---- installation token, which [`Github.installation_token`] makes and
---- narrows to one repository.
+--- GitHub's REST API, as much of it as a program needs that pushes a
+--- branch, opens a pull request, reads how it stands and comments on it.
+--- A token is one of two kinds: a fine-grained personal token the
+--- caller holds, or a GitHub App's installation token, which
+--- [`Github.installation_token`] makes and narrows to one repository.
 ---
 ---     local repo = assert(Github.repository("https://github.com/owner/name.git"))
 ---     local opts = { timeout_ns = Clock.seconds(30) }
@@ -93,7 +93,8 @@ local record Github
   record Comment
     --- GitHub's id of it.
     id: integer
-    --- Who wrote it: a login, `octocat`, or `app[bot]`.
+    --- Who wrote it: a login, `octocat`, or `app[bot]`; empty when
+    --- GitHub names no one.
     author: string
     --- Its text, in Markdown.
     body: string
@@ -109,7 +110,8 @@ local record Github
     name: string
     --- `queued`, `in_progress` or `completed`.
     status: string
-    --- Once completed: `success`, `failure`, `neutral`, `cancelled`, `skipped`, `timed_out` or `action_required`.
+    --- Once completed: `success`, `failure`, `neutral`, `cancelled`,
+    --- `skipped`, `timed_out` or `action_required`.
     conclusion?: string
   end
 
@@ -135,9 +137,10 @@ local record Github
     base: string
     --- Its page: `https://github.com/owner/name/pull/1`.
     url: string
-    --- The check runs on its head commit; nil when GitHub would not list them (a token without `checks: read`).
+    --- The check runs on its head commit, the first 100; nil when their
+    --- request failed, as it does for a token without `checks: read`.
     checks?: {Check}
-    --- Why the checks are nil.
+    --- Why `checks` is nil.
     checks_why?: string
   end
 end
@@ -219,6 +222,12 @@ local function scrub(text: string, secret: string): string
   return table.concat(parts)
 end
 
+local function repo_path(repo: Github.Repository): string
+  return "/repos/" .. repo.owner .. "/" .. repo.name
+end
+
+--- What GitHub returned for `method` on `path`, any JSON value, or a
+--- failure when its status is not `want`.
 local function call_value(method: string, path: string, authorization: string, body: Json.Value?, want: integer,
                           opts: Github.Options): (Json.Value) | (nil, Failure)
   local send: Github.Request = opts.request or Http.request
@@ -243,8 +252,10 @@ local function call_value(method: string, path: string, authorization: string, b
     return refuse(method .. " " .. path .. ": " .. scrub(tostring(trouble), secret))
   end
   if response.status ~= want then return refuse(method .. " " .. path .. ": " .. said(response)) end
-  local value, _ = Json.decode(response.body)
-  if value == nil then return refuse(method .. " " .. path .. ": the reply is not JSON") end
+  local value, bad = Json.decode(response.body)
+  if value == nil then
+    return refuse(method .. " " .. path .. ": the reply is not JSON: " .. tostring(bad))
+  end
   return value
 end
 
@@ -267,8 +278,7 @@ function Github.installation_token(app: Github.App, repo: Github.Repository, per
   local jwt, jtrouble = Github.app_jwt(app)
   if jwt == nil then return nil, jtrouble end
   local bearer = "Bearer " .. jwt
-  local found, ftrouble = call("GET", "/repos/" .. repo.owner .. "/" .. repo.name .. "/installation", bearer, nil,
-    200, opts)
+  local found, ftrouble = call("GET", repo_path(repo) .. "/installation", bearer, nil, 200, opts)
   if found == nil then return nil, ftrouble end
   local id = Json.integer_of(found["id"])
   if id == nil then
@@ -297,8 +307,7 @@ function Github.create_pull(token: string, repo: Github.Repository, pull: Github
   local request: mut {string: Json.Value} = { title = pull.title, head = pull.head, base = pull.base,
     draft = pull.draft == true }
   if pull.body ~= nil then request["body"] = pull.body end
-  local made, trouble = call("POST", "/repos/" .. repo.owner .. "/" .. repo.name .. "/pulls", "Bearer " .. token,
-    request, 201, opts)
+  local made, trouble = call("POST", repo_path(repo) .. "/pulls", "Bearer " .. token, request, 201, opts)
   if made == nil then return nil, trouble end
   local number, url = Json.integer_of(made["number"]), Json.string_of(made["html_url"])
   if number == nil or url == nil then
@@ -318,11 +327,8 @@ local function comment_of(value: Json.Value): Github.Comment?
   return { id = id, author = Json.string_of(user["login"]) or "", body = body, created_at = at, url = url }
 end
 
-local function repo_path(repo: Github.Repository): string
-  return "/repos/" .. repo.owner .. "/" .. repo.name
-end
-
---- Adds a comment to the conversation of issue or pull request `number` of `repo`.
+--- Adds a comment with `body` to the conversation of issue or pull
+--- request `number` of `repo`, and returns it as GitHub stored it.
 function Github.comment(token: string, repo: Github.Repository, number: integer, body: string,
                         opts: Github.Options): (Github.Comment) | (nil, Failure)
   local made, trouble = call("POST", repo_path(repo) .. "/issues/" .. tostring(number) .. "/comments",
@@ -335,7 +341,9 @@ function Github.comment(token: string, repo: Github.Repository, number: integer,
   return comment
 end
 
---- The comments on the conversation of issue or pull request `number` of `repo`, oldest first: the first 100.
+--- The comments on the conversation of issue or pull request `number`
+--- of `repo`, oldest first: the first 100.
+-- TODO: follow the Link header past 100 once a caller needs a long conversation whole.
 function Github.comments(token: string, repo: Github.Repository, number: integer,
                          opts: Github.Options): ({Github.Comment}) | (nil, Failure)
   local got, trouble = call_value("GET", repo_path(repo) .. "/issues/" .. tostring(number) .. "/comments?per_page=100",
@@ -352,7 +360,8 @@ function Github.comments(token: string, repo: Github.Repository, number: integer
   return out
 end
 
---- How pull request `number` of `repo` stands, and the check runs on its head commit.
+--- How pull request `number` of `repo` stands, and the check runs on
+--- its head commit. It fails only when the pull request cannot be read.
 function Github.pull_state(token: string, repo: Github.Repository, number: integer,
                            opts: Github.Options): (Github.PullState) | (nil, Failure)
   local got, trouble = call("GET", repo_path(repo) .. "/pulls/" .. tostring(number), "Bearer " .. token, nil, 200, opts)
@@ -368,9 +377,13 @@ function Github.pull_state(token: string, repo: Github.Repository, number: integ
   local runs, rtrouble = call("GET", repo_path(repo) .. "/commits/" .. head_sha .. "/check-runs?per_page=100",
     "Bearer " .. token, nil, 200, opts)
   local checks: mut {Github.Check}? = nil
-  if runs ~= nil then
+  local listed = if runs ~= nil then Json.array_of(runs["check_runs"]) else nil end
+  if runs ~= nil and listed == nil then
+    rtrouble = Failure.new("the check runs reply lacks check_runs")
+  end
+  if listed ~= nil then
     local found: mut {Github.Check} = {}
-    for _, value in ipairs(Json.array_of(runs["check_runs"]) or {}) do
+    for _, value in ipairs(listed) do
       local run = Json.object_of(value) or {}
       local name, status = Json.string_of(run["name"]), Json.string_of(run["status"])
       if name ~= nil and status ~= nil then
@@ -383,7 +396,7 @@ function Github.pull_state(token: string, repo: Github.Repository, number: integ
     number = number, title = title, state = state, url = url, head = head_ref, head_sha = head_sha, base = base_ref,
     draft = Json.boolean_of(got["draft"]) == true, merged = Json.boolean_of(got["merged"]) == true,
     mergeable = Json.boolean_of(got["mergeable"]), checks = checks,
-    checks_why = if runs == nil then tostring(rtrouble) else nil end,
+    checks_why = if checks == nil then tostring(rtrouble) else nil end,
   }
 end
 

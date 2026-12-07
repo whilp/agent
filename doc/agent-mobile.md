@@ -1,6 +1,6 @@
 # The agent page on an iPhone
 
-`test/agent_ui/mobile.mjs` runs after the main playtest (`test/agent_ui/run.sh [shotdir]`). It uses
+[`test/agent_ui/mobile.mjs`] runs after the main playtest (`test/agent_ui/run.sh [shotdir]`). It uses
 Chromium with the iPhone SE, 13 and 15 Pro Max screens (and SE and 13 in landscape): touch, pixel
 ratio, real touch swipes. Playwright's WebKit does not install in the cloud (its host is blocked).
 
@@ -30,3 +30,5 @@ What only a real iPhone shows:
   `apple-touch-startup-image` set), momentum and rubber-band scroll, long-press callouts, text
   selection handles, a woken PWA's dead event stream (the page reloads if the stream is not up 3 s
   after it is visible again).
+
+[`test/agent_ui/mobile.mjs`]: ../test/agent_ui/mobile.mjs

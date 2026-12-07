@@ -113,7 +113,7 @@ PATH]` lines name what `cosmic agent herdr attach` printed (its
 
 The schema is [`cmd.cosmic.agent.herdr_schema`]: JSON Schema (draft
 2020-12, `$id` `cosmic-herdr/N`) written in Teal with the builders of
-[`cmd.cosmic.agent.schema`], a part to each `$defs` entry, each object
+[`cosmic.jsonschema.build`], a part to each `$defs` entry, each object
 closed. Its words say what each field holds. [`HerdrSchema.DEFS`] holds
 its parts and the chat protocol's.
 
@@ -454,6 +454,6 @@ commands
 
 [`cmd.cosmic.agent.herdr_schema`]: ../../cmd/cosmic/agent/herdr_schema.tl
 [`cmd.cosmic.agent.herdr_view`]: ../../cmd/cosmic/agent/herdr_view.tl
-[`cmd.cosmic.agent.schema`]: ../../cmd/cosmic/agent/schema.tl
+[`cosmic.jsonschema.build`]: ../../cosmic/jsonschema/build.tl
 [`Herdr.KIT_VERSION`]: ../../cmd/cosmic/agent/herdr.tl
 [`HerdrSchema.DEFS`]: ../../cmd/cosmic/agent/herdr_schema.tl

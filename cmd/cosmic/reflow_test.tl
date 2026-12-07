@@ -7,6 +7,13 @@ local Test = require("cosmic.test")
 --- The program itself, which the check of every verb's help starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
+local function test_a_code_span_is_not_broken()
+  local got = Reflow.wrapped("run `cosmic fetch <url> | cosmic json '$.items'` to list them", 30)
+  assert(got == "run `cosmic fetch <url> |\ncosmic json '$.items'` to list\nthem", got)
+  local fits = Reflow.wrapped("run `cosmic fetch <url>` to list them", 20)
+  assert(fits == "run\n`cosmic fetch <url>`\nto list them", fits)
+end
+
 local function test_a_paragraph_is_joined_and_wrapped_again()
   local text = "one two three four five six\nseven\neight nine ten"
   local laid = Reflow.text(text, 14)

@@ -45,9 +45,8 @@
 ---   cores instead of its own, so a program built by another cosmic runs on
 ---   this one's runtime. With `--without launcher` it writes a host
 ---   program of this cosmic's core (or `--arch`'s) that keeps the rest, as
----   any host program pack writes, so it is larger than `cosmic build
----   --host --from` wrote; add `--without` for the cores it need not keep.
----   This was `cosmic build --host --from`.
+---   any host program pack writes; add `--without` for the cores it need
+---   not keep.
 --- - `--refresh all` (or a list: `cacert`, `onecrl`, `tzdata`) replaces the
 ---   data the file carries with each dataset's newest release, fetched
 ---   upstream; `--cacert`, `--onecrl` and `--tzdata` read one from a file

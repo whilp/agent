@@ -10,7 +10,8 @@
 --- line ([`Json.decode_lines`]); `.csv` and `.tsv` records each as wide as the header ([`Csv.table`]), where a header
 --- alone or no text passes. A `.tl` file is for the checker of whoever calls: this library holds none, so it is
 --- checked by the function [`Check.Options`] gives as `teal`, and fails without one. Any other type is refused before
---- it is read.
+--- it is read. [`Check.Options`] can name the type as `kind`, in place of the extension, for a file whose name
+--- does not give it; [`Check.has`] says whether a path, or a type, has a check.
 
 local Csv = require("cosmic.csv")
 local Failure = require("cosmic.failure")
@@ -54,7 +55,8 @@ local readers: {string: function(text: string): (true) | (nil, Failure)} = {
   end,
 }
 
---- Whether `path` has a check, by its extension or by `kind` as [`Check.file`] takes it: a type of `readers`, or tl.
+--- Whether `path` has a check, by its extension or by `kind` as [`Check.file`] takes it (a leading dot and case
+--- ignored): true for tl, json, jsonl, ndjson, csv and tsv. Nothing is read; a tl file still needs the caller's checker.
 function Check.has(path: string, kind?: string): boolean
   local k = (path:match("%.([%w]+)$") or ""):lower()
   if kind ~= nil then k = kind:lower():gsub("^%.", "") end
@@ -62,8 +64,9 @@ function Check.has(path: string, kind?: string): boolean
 end
 
 --- true where `path` passes the check of its type, as its module says; else nil and why: the one reason the module
---- gives, with `path`, or the checker's lines for a `.tl` path. It fails too where the type has no check (before any
---- bytes are taken), where `path` cannot be opened, or for `.tl` where `options` give no checker.
+--- gives, with `path`, or the checker's lines for a `.tl` path. It fails too where the type has no check, or where
+--- `options` give a `kind` that names none (before any bytes are taken), where `path` cannot be opened, or for `.tl`
+--- where `options` give no checker.
 function Check.file(path: string, options?: Check.Options): (true) | (nil, Failure)
   local kind = (path:match("%.([%w]+)$") or ""):lower()
   local teal: Check.Teal? = nil
@@ -73,14 +76,14 @@ function Check.file(path: string, options?: Check.Options): (true) | (nil, Failu
     if given ~= nil then
       kind = given:lower():gsub("^%.", "")
       if kind ~= "tl" and readers[kind] == nil then
-        return nil, Failure.new("check: no type " .. given .. "; the types are tl, json, jsonl, ndjson, csv and tsv")
+        return nil, Failure.new("check: " .. path .. ": no type " .. given .. "; the types are tl, json, jsonl, ndjson, csv and tsv")
       end
     end
   end
   local read = readers[kind]
   if kind ~= "tl" and read == nil then
     return nil, Failure.new("check: " .. path .. ": no check for this type; it checks .tl, .json, .jsonl, .ndjson, .csv " ..
-        "and .tsv files, or name the type: check(path, \"json\")")
+        "and .tsv files, or name the type: Check.file(path, { kind = \"json\" })")
   end
   if kind == "tl" and teal == nil then
     return nil, Failure.new("check: " .. path .. ": no checker answers here: a .tl file is checked by the checker its " ..

@@ -278,8 +278,8 @@ function Template.fill<T>(render: function(d: T): string, data: T): Template.Fil
 end
 
 --- The source of a function literal, `function(d): string ... end`, that makes what `src`, a template given to
---- [`Template.text`] (`mode` `text`, the default) or [`cosmic.template.html`]'s `html` (`mode` `html`), makes of its dot, with line N
---- of the template on line N of the source. An `html` template is checked as a `.tmpl` is, its slots placed by the
+--- [`Template.text`] (`mode` `text`, the default) or [`cosmic.template.html`]'s `html` (`mode` `html`), makes of its
+--- dot, with line N of the template on line N of the source. An `html` template is checked as a `.tmpl` is, its slots placed by the
 --- markup around them, with the attributes of htmx read.
 --- @param src string The template
 --- @param name string What its reasons are headed with: the file and the line of the call

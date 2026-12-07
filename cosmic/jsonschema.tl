@@ -42,6 +42,8 @@
 --- A value is checked as it is in Lua: a JSON `null` is a value only where it was decoded with `null_value =
 --- Json.null`. Decoded without it, a member that is `null` is absent, and is checked so, as the code that reads the
 --- value then sees it.
+---
+--- [`cosmic.jsonschema.build`] writes a schema in Teal, as the value [`JsonSchema.compile`] takes.
 --- @public
 
 local Failure = require("cosmic.failure")
@@ -246,6 +248,8 @@ local function ecmascript(source: string): string?, string
   -- That the last member of the class is a set (`\d`, `\w`, `\s` and the rest): a `-` after it is a member in
   -- ECMAScript, but would make a range of the set's last character in cosmic.regex.
   local after_set = false
+  -- Where the open class's first member is, past its `[` and any `^`: a `-` there is a member, not a range.
+  local class_first = 0
   while i <= n do
     local c = source:sub(i, i)
     local was_set = after_set
@@ -256,7 +260,12 @@ local function ecmascript(source: string): string?, string
       local step = 2
       if in_class and e:match("^[dDwWs]$") ~= nil then
         after_set = true
-        if source:sub(i - 1, i - 1) == "-" and source:sub(i - 2, i - 2) ~= "[" and source:sub(i - 2, i - 2) ~= "\\" then
+        -- A - escaped by an odd run of backslashes is a member; an even run is backslashes, and the - a range.
+        local slashes = 0
+        while i - 2 - slashes >= 1 and source:sub(i - 2 - slashes, i - 2 - slashes) == "\\" do
+          slashes = slashes + 1
+        end
+        if source:sub(i - 1, i - 1) == "-" and i - 1 ~= class_first and slashes % 2 == 0 then
           return nil, "a range to \\" .. e .. " reads otherwise in cosmic.regex"
         end
       end
@@ -332,6 +341,7 @@ local function ecmascript(source: string): string?, string
         return nil, "an empty class ([] or [^]) reads otherwise in cosmic.regex"
       end
       i = i + 1
+      class_first = i
     elseif c == "." then
       out[#out + 1] = "[^\\n\\r\\x{2028}\\x{2029}]"
       i = i + 1

@@ -4,7 +4,7 @@
 local Html = require("cosmic.html")
 local Markup = require("cosmic.template.html")
 
-local Example = {} -- checked: literal_needs_type
+local record Example end
 
 --- Each slot is escaped for its place: text, an attribute value, a URL.
 function Example.slots()
@@ -37,4 +37,4 @@ function Example.range()
   assert(Html.raw(list) == '<ul><li title="kin">a</li><li title="kin">&lt;b&gt;</li></ul>', Html.raw(list))
 end
 
-return Example -- checked: export_not_declared
+return Example

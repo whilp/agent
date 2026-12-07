@@ -7,7 +7,7 @@
 
 local ChatSchema = require("cmd.cosmic.agent.chat_schema")
 local Json = require("cosmic.json")
-local S = require("cmd.cosmic.agent.schema")
+local S = require("cosmic.jsonschema.build")
 
 local record HerdrSchema
   --- The herdr parts alone: JSON Schema draft 2020-12, its `$id` cosmic-herdr/N.

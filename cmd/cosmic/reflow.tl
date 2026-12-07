@@ -27,8 +27,8 @@ local record Reflow
 end
 
 --- `text`'s words broken into lines of at most `width` characters at
---- its spaces (a word longer than that keeps its own line), with no line
---- ending.
+--- its spaces, inside a `code` span only where the span is longer than
+--- that (a longer word keeps its own line), with no line ending.
 --- @param text the words, split at any run of white space
 --- @param width the columns a line may reach
 --- @param indent what starts each line after the first, counted in its width
@@ -36,7 +36,26 @@ function Reflow.wrapped(text: string, width: integer, indent?: string): string
   local lines: mut {string} = {}
   local line = ""
   local lead = ""
-  for word in text:gmatch("%S+") do
+  local words: mut {string} = {}
+  local span = ""
+  for piece in text:gmatch("%S+") do
+    span = if span == "" then piece else span .. " " .. piece end
+    local _, ticks = span:gsub("`", "")
+    if ticks % 2 == 0 or #span > width then
+      if #span > width then
+        for each in span:gmatch("%S+") do
+          words[#words + 1] = each
+        end
+      else
+        words[#words + 1] = span
+      end
+      span = ""
+    end
+  end
+  for each in span:gmatch("%S+") do
+    words[#words + 1] = each
+  end
+  for _, word in ipairs(words) do
     if line == "" then
       line = lead .. word
     elseif #line + 1 + #word <= width then

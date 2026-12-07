@@ -124,7 +124,7 @@ what the chat reads of one.
 
 The schema is [`cmd.cosmic.agent.chat_schema`]: JSON Schema (draft
 2020-12, `$id` `cosmic-chat/1`) written in Teal with the builders of
-[`cmd.cosmic.agent.schema`], a part to each `$defs` entry, each
+[`cosmic.jsonschema.build`], a part to each `$defs` entry, each
 object closed. Its words say what each field holds; this page says
 how the parts fit together. A frontend in another language reads it
 as JSON: `Json.encode(ChatSchema.SCHEMA)`.
@@ -663,4 +663,4 @@ input
 [`ChatView.input`]: ../../cmd/cosmic/agent/chat_view.tl
 [`cmd.cosmic.agent.chat_schema`]: ../../cmd/cosmic/agent/chat_schema.tl
 [`cmd.cosmic.agent.chat_view`]: ../../cmd/cosmic/agent/chat_view.tl
-[`cmd.cosmic.agent.schema`]: ../../cmd/cosmic/agent/schema.tl
+[`cosmic.jsonschema.build`]: ../../cosmic/jsonschema/build.tl

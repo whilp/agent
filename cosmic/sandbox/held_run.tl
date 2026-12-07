@@ -40,11 +40,11 @@ local record HeldRun
     cwd?: string
     --- Its environment, exactly; this process's where nil.
     env?: {string: string}
-    --- Called at each turn of the run's loop, some milliseconds apart: where a standard stream is a terminal, what it
-    --- returns is written to the terminal beside the program's output ([`TermRelay.Terminal`] `tick`); where none is,
-    --- it is called the same and what it returns is dropped, there being no terminal to speak to. Nil for none.
+    --- Called at each turn of the run's loop: where a standard stream is a terminal, what it returns is written to the
+    --- terminal beside the program's output ([`TermRelay.Terminal`] `tick`); where none is, it is called every 20 ms
+    --- while the program runs, and what it returns is dropped, there being no terminal to speak to. Nil for none.
     tick?: function(): string
-    --- False to start the program's pty with no line discipline, keys reaching it at once
+    --- False to start the program's pty with canonical input and echo off, keys reaching it at once
     --- ([`TermRelay.Terminal`] `cooked`); a terminal's run only.
     cooked?: boolean
   end

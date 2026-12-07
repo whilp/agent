@@ -182,4 +182,7 @@ local function test_pull_state_reads_the_pull_and_its_checks()
   local bare = assert(Github.pull_state("t", repo, 7, fake({ { status = 200, body = pull },
     { status = 403, body = '{"message": "Resource not accessible by integration"}' } }, {})))
   assert(bare.checks == nil and tostring(bare.checks_why):find("not accessible", 1, true) ~= nil, bare.checks_why)
+  local odd = assert(Github.pull_state("t", repo, 7, fake({ { status = 200, body = pull },
+    { status = 200, body = '{"total_count": 0}' } }, {})))
+  assert(odd.checks == nil and tostring(odd.checks_why):find("lacks check_runs", 1, true) ~= nil, odd.checks_why)
 end

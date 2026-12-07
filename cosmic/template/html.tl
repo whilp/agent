@@ -19,8 +19,9 @@
 --- plain text.
 ---
 --- A build refuses a call given anything but a string literal, since only a literal can be checked; called where no
---- build lowered it, [`Markup.html`] raises. [`Markup.fill`] is what a lowered call is given, and it vouches for the
---- text of the function it is handed as [`cosmic.html`]'s `trust` does: a review searches for it as for that.
+--- build lowered it (a call of three or more arguments, or through a local alias), [`Markup.html`] raises.
+--- [`Markup.fill`] is what a lowered call is given, and it vouches for the text of the function it is handed as
+--- [`cosmic.html`]'s `trust` does: a review searches for it as for that.
 ---
 --- It is a module apart from [`cosmic.template`], which the build's own template compiler is, so that compiler does not
 --- reach [`cosmic.html`].
