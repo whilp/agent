@@ -2112,7 +2112,8 @@ export default class Cosmic extends View {
       .children(this.sky.render(t, share, skyId, view?.session ?? terminal ?? "cosmic"))
       // The shell's box, the line's grown to the column's top, under the window that holds the terminal.
       .when(!!shell, (el) => el.child(this.shell.box(t)))
-      .child(v_flex().absolute().top(0).left(0).size_full().pt(this.topBar())
+      // A chat's log runs up under the top strip, its top shade fading it there (t4z); a list starts below it.
+      .child(v_flex().absolute().top(0).left(0).size_full().pt(this.mode === "chat" && !shell ? 0 : this.topBar())
         .child(v_flex().relative().flex_1().min_h(0)
           // Through the intro the chat waits unseen, and fades in with the box.
           .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.sky.boxHidden() ? 0 : 1)
@@ -2339,7 +2340,7 @@ export default class Cosmic extends View {
         if (this.following && this.unseen) { this.unseen = false; cx.notify(); }
       }))
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
-      .items_center().px(this.side()).pt(SHADE).pb(SHADE).gap(16).children(children);
+      .items_center().px(this.side()).pt(SHADE + this.topBar()).pb(SHADE).gap(16).children(children);
   }
 
   // The line where the person last stopped reading (Will): what follows is new to them.
@@ -2737,7 +2738,8 @@ export default class Cosmic extends View {
           .child(h_flex().px(this.hang() - 1).py(6).gap(8).items_end()
             // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
             .child(this.line.render(t, !this.overSend ? this.hint(v) : this.plusing(v) ? "Attach files"
-              : this.ringKind(v) === "stop" ? this.functions(v).find((f) => f.act === "stop")?.about ?? this.hint(v) : this.hint(v)))
+              : this.ringKind(v) === "stop" ? this.functions(v).find((f) => f.act === "stop")?.about ?? this.hint(v) : this.hint(v),
+              rows.length > 0 || this.mode !== "chat"))
             .child(this.form.confirm ? this.choices(t, this.form.choices())
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.ringKind(v)))))
         // The lines under the box come last: hidden through the intro, in once the box is in.

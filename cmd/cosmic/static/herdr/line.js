@@ -14,7 +14,11 @@ import { TextareaState, Textarea, InputState, Input } from "gpui-base";
 const LINE_ROWS = 10;
 // The key context of the line's box: the line's keys are bound in it, over the input's own.
 const LINE_BOX = "CosmicLine";
+// The line's context while Up and Down move through rows ("/" lists them, or a list shows): only there are they
+// cosmic's. Elsewhere the box keeps them, and moves by the lines it draws, a wrapped line's too (t4z).
+const LINE_PICK = "CosmicLinePick";
 const LINE_CONTEXT = `${LINE_BOX} > Input`;
+const PICK_CONTEXT = `${LINE_PICK} > Input`;
 
 // Edit `name` (a readline edit's name) of `text` with the cursor at `at` (UTF-16, as JS strings and the input count:
 // a character outside the BMP is two), `cut` what the last kill cut: {text, at, cut} after it. Words end at spaces,
@@ -119,14 +123,15 @@ export class Line {
   // the layout (keys.json), and not indent; cmd-[ and cmd-] stay herdr's (agent.prev, agent.next on macOS).
   bind(cx) {
     try {
-      cx.bind_keys([...Object.entries(this.keys).map(([keystroke, edit]) => ({ keystroke, action: `cosmic-line.${edit}`, context: LINE_CONTEXT })),
+      cx.bind_keys([...[LINE_CONTEXT, PICK_CONTEXT].flatMap((context) => [
+        ...Object.entries(this.keys).map(([keystroke, edit]) => ({ keystroke, action: `cosmic-line.${edit}`, context })),
         // Tab completes the row picked (the input's own Tab indents).
-        { keystroke: "tab", action: "cosmic-line.complete", context: LINE_CONTEXT },
-        { keystroke: "alt-[", action: "cosmic-line.back", context: LINE_CONTEXT },
-        { keystroke: "alt-]", action: "cosmic-line.forward", context: LINE_CONTEXT },
-        // Up and Down move through the rows "/" lists, else from line to line in the box (the box keeps them).
-        { keystroke: "up", action: "cosmic-line.up", context: LINE_CONTEXT },
-        { keystroke: "down", action: "cosmic-line.down", context: LINE_CONTEXT }]);
+        { keystroke: "tab", action: "cosmic-line.complete", context },
+        { keystroke: "alt-[", action: "cosmic-line.back", context },
+        { keystroke: "alt-]", action: "cosmic-line.forward", context }]),
+        // Up and Down move through the rows "/" lists or the list shown; with none, they are the box's own.
+        { keystroke: "up", action: "cosmic-line.up", context: PICK_CONTEXT },
+        { keystroke: "down", action: "cosmic-line.down", context: PICK_CONTEXT }]);
     } catch (e) {
       console.log(`cosmic: the line's keys: ${e}`);
     }
@@ -175,11 +180,9 @@ export class Line {
     cx.notify();
   }
 
-  // Up or Down: the view's first (its rows), else the box's own: they move by the lines it draws, a long line's
-  // wrapped ones too (t4z). Where the box cannot take them on (no cx.propagate), to the line above or below.
+  // Up or Down, bound only while rows show: the view's first (its rows), else to the line above or below.
   upDown(key, cx) {
     if (this.host.onKey(key, cx)) return;
-    if (typeof cx.propagate === "function") { cx.propagate(); return; }
     const text = this.box.value();
     const to = lineMove(key, text, this.box.selected_range().end);
     this.box.set_selected_range({ start: to, end: to });
@@ -188,10 +191,10 @@ export class Line {
 
   // The line in the view: the box (or the masked box), its keys, and, while nothing is typed, `words` under it in
   // theme `t`'s muted color, so a click on them is the line's.
-  render(t, words) {
+  render(t, words, picking) {
     const key = (name) => (_e, cx) => this.host.onKey(name, cx);
     return this.edits.reduce((el, name) => el.on_action(`cosmic-line.${name}`, (_e, cx) => this.edit(name, cx)),
-      div().relative().flex_1().text_size(16).key_context(LINE_BOX)
+      div().relative().flex_1().text_size(16).key_context(picking ? LINE_PICK : LINE_BOX)
         .on_action("cosmic-line.complete", key("complete"))
         .on_action("cosmic-line.up", (_e, cx) => this.upDown("up", cx))
         .on_action("cosmic-line.down", (_e, cx) => this.upDown("down", cx))
