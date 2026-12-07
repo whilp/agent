@@ -274,7 +274,8 @@ Seen and pins.
 Pictures.
 - Desktop: + or a drop. `cosmic agent herdr attach` copies the file to
   `<data>/agent/herdr-files` and sends `[attach <path>]`.
-- Phone: compose uploads a photo and types its path. See difference 4.
+- Phone: compose uploads a photo and types its path; cosmic attaches a
+  line that is only file paths.
 
 ## where cosmic differs from herdr, and what to do
 
@@ -291,6 +292,22 @@ Fixed in 564e8697a (kit 79), after review:
 - The herdr guide says how to give the + menu's Claude Code entry back
   to plain `claude`.
 
+Fixed in 09de706ca and 028a0edac (kit 80):
+
+- Pictures arrive as paths, herdr's own way: a dropped or pasted file
+  is pasted as its path (`terminal.paste`, `terminal.paste_image`), and
+  the phone's compose types a photo's path. A line whose words are all
+  paths of files that exist (shell-quoted, or `file://`) now attaches
+  them ([`Attach.pasted`]), in the cosmic chat and the bridge. Other
+  text on the line goes on as the prompt. The mod's `[attach]` stays
+  for files it copies.
+- `/agent`'s "Not open" lists closed cosmic chats (sessions.db) and
+  Claude Code chats (transcripts) of the space's folder, beside cloud
+  ones (`KEPT` in `init.tl`, `cosmic agent herdr sessions --folder`).
+  Enter reopens one in a new tab. A reopened chat labels its terminal
+  `cosmic.session`. The phone still cannot reopen them; that needs
+  herdr.
+
 Still open:
 
 1. **Seen goes through a process.** The mod runs `cosmic agent herdr
@@ -304,22 +321,7 @@ Still open:
    because the terminal draws the chat.
 3. **Claude Code's + menu entry runs the bridge,** in every layout.
    Will chose this. Recommend: keep.
-4. **Pictures arrive as paths.** herdr's own way: a file dropped or
-   pasted on a terminal is pasted as its path (`terminal.paste`); on
-   another machine herdr copies it there first (`terminal.paste_image`).
-   The phone's compose does the same with a photo. The program reads the
-   path itself, as Claude Code does. Cosmic takes files only from
-   `[attach <path>]` lines ([`Attach.split`]), so a bare path reaches the
-   model as text. Recommend: let [`Attach.split`] take a pasted line that
-   is only the path of a file that exists (shell-quoted or not), so the
-   terminal, herdr's drops and the phone all work as herdr means. The
-   mod's `[attach]` can stay for files it copies.
-5. **Closed chats leave herdr.** `/agent`'s "Not open" lists only
-   sessions a service keeps (`KEPT` in `init.tl`, the cloud kind
-   today). Recommend: add `KEPT` hooks for cosmic's sessions
-   (sessions.db) and Claude Code's transcripts, each for the space's
-   folder. The phone still cannot reopen them; that needs herdr.
-6. **The cosmic layout rebinds herdr's dialog keys** (cmd-n, cmd-t,
+4. **The cosmic layout rebinds herdr's dialog keys** (cmd-n, cmd-t,
    cmd-p, cmd-w, cmd-j and the rest). Only in the cosmic layout, and only
    in a `keys.json` that exists. Recommend: keep.
 
@@ -340,7 +342,7 @@ Haiku and Claude Code:
 Not yet checked: any of this on a real phone. The terminal face was
 checked in a 46 by 40 pty with Claude Code and a mock API.
 
-[`Attach.split`]: ../../cmd/cosmic/agent/attach.tl
+[`Attach.pasted`]: ../../cmd/cosmic/agent/attach.tl
 [`ChatLoop.run`]: ../../cmd/cosmic/agent/chat_loop.tl
 [`cmd/cosmic/agent/session.tl`]: ../../cmd/cosmic/agent/session.tl
 [`Front.again`]: ../../cmd/cosmic/agent/front.tl
