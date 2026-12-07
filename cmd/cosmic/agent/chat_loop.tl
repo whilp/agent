@@ -60,6 +60,14 @@ local record ChatLoop
     input?: function(still: function(): boolean): string?
     --- False: no upgrade onto a newer cosmic, and no signals taken (a test).
     process?: boolean
+    --- A held chat's upgrade: the process outside the sandbox starts it again ([`Upgrade.handoff`]), by the
+    --- session's number. The loop asks it once the chat is settled, and returns its code where it says go.
+    handoff?: Upgrade.Handoff
+    handoff_id?: integer
+    --- True: an upgrade ends the loop with [`Upgrade.CODE`], the command line to run left in `restarted`, for the
+    --- caller to run once what it holds is closed (an in-process agent's session), rather than run here.
+    defer_restart?: boolean
+    mut restarted?: {string}
   end
 
   --- A backend: one kind of agent under the bridge.
@@ -84,6 +92,9 @@ local record ChatLoop
     ended?: function(by_person: boolean)
     --- Where the backend's agent itself takes /rename or a model: the loop calls it after the state took it.
     rename?: function(title: string)
+    --- The session's number, where the agent keeps numbered sessions (cosmic's own): the view's `session`, and
+    --- what the frontend's resume names.
+    session?: integer
   end
 end
 
@@ -140,7 +151,8 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
     local save = b.save
     if now and save ~= nil then save() end
     local messages, ats = ChatState.shown(s)
-    local shown: ChatView.View = { terminal = chat.name, cwd = here, model = s.model, effort = b.effort,
+    local shown: ChatView.View = { terminal = chat.name, session = b.session, cwd = here, model = s.model,
+      effort = b.effort, writing = if s.writing == true and s.state == "working" then true else nil end,
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note, link = s.link,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, summary = s.summary, context = s.context, target = b.target,
@@ -165,7 +177,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
       chat.front.status(state, msg, waits)
     end
   end
-  chat.front.resume(0)
+  chat.front.resume(b.session or 0)
   -- Drawn in the terminal, the chat reads keys itself (Term.read); else lines, as a frontend pastes them.
   local term: TermInput.Reader = if typed_in ~= nil then { tty = false, held = "", pasting = {} } elseif tty == nil then
     TermInput.open() else { tty = true, held = "", pasting = {} } end
@@ -217,9 +229,15 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   local first = o.first
   local by_person = false
   local signalled = false
-  -- A newer cosmic, or /upgrade: between turns, the link ends and the chat starts again on it ([`Upgrade`]).
-  local watch = if whole then Upgrade.watch(program) else nil end
+  -- A newer cosmic, or /upgrade: between turns, the link ends and the chat starts again on it ([`Upgrade`]). Held,
+  -- the process outside answers a handoff instead, as the sandbox can neither see the new file nor replace that
+  -- process (cmd.cosmic.agent.held).
+  local handoff, handoff_id = o.handoff, o.handoff_id
+  local watch = if whole and handoff == nil then Upgrade.watch(program) else nil end
   local upgrading = false
+  -- Held: /upgrade asked for it, and the code the process outside said go with.
+  local handoff_wanted = false
+  local handoff_code: integer? = nil
   -- The new cosmic as checked: the file run is the file checked.
   local upgrade_path = program
   -- The helpers (namer, summarize) at work: an upgrade waits for them, so what they say is kept.
@@ -346,6 +364,19 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
         end
         while not ended do
           local input = next_input(function(): boolean
+            local h = handoff
+            if not ended and h ~= nil and handoff_id ~= nil and settled() and
+                (handoff_wanted or Upgrade.answered(h)) then
+              handoff_wanted = false
+              local code, not_yet = Upgrade.ask(h, handoff_id)
+              if code ~= nil then
+                handoff_code = code
+              elseif not_yet ~= "" then
+                s.note = "could not upgrade: " .. not_yet
+                show(true)
+              end
+            end
+            if handoff_code ~= nil then return false end
             local w = watch
             if not ended and w ~= nil and settled() and Upgrade.due(w) then
               -- The new cosmic is checked before the link ends for it: one that does not start costs nothing.
@@ -360,13 +391,15 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
             end
             return not ended and not upgrading
           end)
-          if upgrading then
+          if upgrading or handoff_code ~= nil then
             break
           elseif input == nil or ChatState.bare(input) == "/exit" then
             by_person = term.lost == nil
             break
           elseif ChatState.bare(input) == Upgrade.LINE then
-            if watch == nil then
+            if handoff ~= nil then
+              handoff_wanted = true
+            elseif watch == nil then
               s.note = "cannot upgrade: no " .. program .. " found to start again"
               show(true)
             else
@@ -392,10 +425,34 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
           local _, _ = task:join()
         end
         local _, _ = signals:join()
-        if not by_person and not signalled and not upgrading and term.lost == nil and failed == nil then
+        if not by_person and not signalled and not upgrading and handoff_code == nil and term.lost == nil and
+            failed == nil then
           failed = why_ended or (kind.agent .. " ended")
         end
       end)
+    end
+    local code = handoff_code
+    if code ~= nil then
+      -- Held, the process outside starts the chat again once this one exits with the code it said go with: the
+      -- terminal as /exit leaves it.
+      local c = tty
+      if c ~= nil then Term.close(c.term) end
+      raw(false)
+      return code
+    end
+    if upgrading and not by_person and not signalled and term.lost == nil and o.defer_restart == true then
+      -- The caller runs it, once what it holds is closed.
+      local run: mut {string} = { upgrade_path }
+      for i = 2, #restart do
+        run[#run + 1] = restart[i]
+      end
+      o.restarted = run
+      s.note = "upgrading cosmic"
+      show(true)
+      local c = tty
+      if c ~= nil then Term.close(c.term) end
+      raw(false)
+      return Upgrade.CODE
     end
     if upgrading and not by_person and not signalled and term.lost == nil then
       -- The link has ended: this process becomes the newer cosmic's, which resumes the chat. Where it cannot, the

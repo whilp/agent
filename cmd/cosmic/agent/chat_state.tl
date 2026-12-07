@@ -58,6 +58,9 @@ local record ChatState
     mut ats: mut {integer}
     --- The words of the message under way.
     mut live: mut {string}
+    --- Whether the model writes an action now (a tool call's input streams in, to come whole): the view says so
+    --- rather than Thinking. Nil where the agent does not say.
+    mut writing?: boolean
     --- The asks waiting, oldest first.
     mut asks: mut {Ask}
     mut next_ask: integer
