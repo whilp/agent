@@ -817,3 +817,73 @@ local function test_a_snippet_reads_usage_and_budget()
   assert(out:find("api key\\ttrue\\ttrue\\t1\\tanthropic\\tfalse", 1, true) ~= nil, out)
   assert(out:find("anthropic reads /v1/organizations/", 1, true) ~= nil, out)
 end
+
+--- The chat a frontend reads (COSMIC_CHAT_DIR): the view `name` wrote there, decoded.
+local function front_view(dir: string, name: string): {string: Json.Value}
+  return Json.decode_object(assert(Fs.read(dir .. "/" .. name .. ".json")))!
+end
+
+--- The kinds and first words of a view's entries, one "kind: words" a line.
+local function entry_lines(view: {string: Json.Value}): string
+  local lines: mut {string} = {}
+  for _, e in ipairs(Json.array_of(view["entries"]) or {}) do
+    local entry = Json.object_of(e) or {}
+    local words = ""
+    for _, p in ipairs(Json.array_of(entry["parts"]) or {}) do
+      local part = Json.object_of(p) or {}
+      local text = part["text"]
+      if text is string and words == "" then words = text end
+    end
+    lines[#lines + 1] = tostring(entry["kind"]) .. ": " .. words
+  end
+  return table.concat(lines, "\n")
+end
+
+--- A chat a frontend draws writes its view: the prompt and the reply, the name the namer gave after the first turn,
+--- the line that sums up what it does, and "ended" once the person ends it.
+local function test_a_chat_for_a_frontend_writes_its_turns_name_and_end()
+  home = scratch()
+  local dir = scratch()
+  local env: {string: string} = { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "https://api.test",
+    COSMIC_CHAT_DIR = dir, COSMIC_CHAT_NAME = "c1" }
+  local r, a = cli({ "chat", "--new" }, env, { text_reply("one"), text_reply("Fix the build"),
+    text_reply("fixing the build"), text_reply("two") }, { "first", "second", "/exit" })
+  assert(r.code == 0, r.out .. r.err)
+  local view = front_view(dir, "c1")
+  local lines = entry_lines(view)
+  assert(lines == "you: first\nsaid: one\nyou: second\nsaid: two", lines)
+  assert(view["title"] == "Fix the build", tostring(view["title"]))
+  assert(view["state"] == "ended", tostring(view["state"]))
+  assert(#a.sent >= 4, tostring(#a.sent))
+end
+
+--- In a chat a frontend draws, a line typed while the model works steers the turn, /stop stops it and drops what
+--- waits, /rename names the chat without the model, and a failed turn leaves its error in the view.
+local function test_a_chat_for_a_frontend_steers_stops_renames_and_fails()
+  home = scratch()
+  local dir = scratch()
+  local env: {string: string} = { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "https://api.test",
+    COSMIC_CHAT_DIR = dir, COSMIC_CHAT_NAME = "c2" }
+  local call = { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" }
+  local r, a = cli({ "chat", "--new" }, env, { call, text_reply("one") }, { "/rename my chat", "first", "/exit" },
+    { "steer it" })
+  assert(r.code == 0, r.out .. r.err)
+  assert(said(a, 2):find('"steer it"', 1, true) ~= nil, said(a, 2))
+  local view = front_view(dir, "c2")
+  assert(view["title"] == "My chat", tostring(view["title"]))
+  -- /rename never reached the model.
+  assert(said(a, 1):find("/rename", 1, true) == nil, said(a, 1))
+  -- /stop: the turn ends at its next look; what waits is not sent.
+  r, a = cli({ "chat", "--new" }, env, { call, text_reply("never") }, { "first", "/exit" }, { "/stop", "dropped" })
+  assert(r.code == 0, r.out .. r.err)
+  for i = 1, #a.sent do
+    assert(said(a, i):find("dropped", 1, true) == nil, said(a, i))
+  end
+  view = front_view(dir, "c2")
+  assert(entry_lines(view):find("dropped", 1, true) == nil, entry_lines(view))
+  -- A failed turn: the view keeps why.
+  r = cli({ "chat", "--new" }, env, { "down" }, { "first" })
+  view = front_view(dir, "c2")
+  local failed = view["error"]
+  assert(failed is string and failed:find("500", 1, true) ~= nil, tostring(failed) .. r.err)
+end
