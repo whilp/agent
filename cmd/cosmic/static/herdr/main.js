@@ -616,9 +616,11 @@ export default class Cosmic extends View {
     if (shown) shown.sent = Date.now();
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
     if (r.code !== 0 && shown) {
-      // It never went: its words come back to the line, where nothing else was typed meanwhile.
+      // It never went: its words come back to the line, where nothing else was typed meanwhile. They keep its key:
+      // hc may have typed it after all (a timeout), and the same prompt sent again then runs once.
       this.pending = this.pending.filter((p) => p !== shown);
       if (!this.line.typed) this.setLine(text.replace(/\n$/, ""));
+      this.unsent = { terminal, text: shown.text, key: shown.key };
     }
     // A failed send gives back the files and comments it took.
     if (r.code !== 0) this.draft.giveBack(taken);
@@ -823,8 +825,11 @@ export default class Cosmic extends View {
     const machine = spaces().find((sp) => sp.active)?.machine;
     if (machine) using = [baseName(using[0]), ...using.slice(1)];
     // herdr starts it in the space's folder (where the focused terminal is).
-    run(focused()?.space ? "tab.new" : "space.new", { argv: using, ...(task ? { task } : {}) });
+    // The first prompt goes with its key too: herdr adds the task to the command line as one argument, whose first
+    // line the chat reads as the key.
     const first = words && !words.startsWith("/") ? this.pend(null, words) : null;
+    if (first && task) task = `[key ${first.key}]\n${task}`;
+    run(focused()?.space ? "tab.new" : "space.new", { argv: using, ...(task ? { task } : {}) });
     if (first) {
       // Until the new chat shows, the log shows the prompt alone, not the chat it was started from; herdr's watch
       // can take half a second to name a new file, so its first view is read as soon as it is there.
@@ -866,21 +871,22 @@ export default class Cosmic extends View {
     const words = text.trim();
     if (!words) return null;
     // `sent`: when hc gave it to the terminal (a chat starting: at once); hc waits while the chat reads nothing.
-    // `key`: what the chat lists in its view's `keys` once it has the prompt (none for a chat starting).
+    // `key`: what the chat lists in its view's `keys` once it has the prompt.
+    // A prompt whose send failed, sent again unchanged, goes under the key it had.
+    const again = this.unsent?.terminal === terminal && this.unsent.text === words ? this.unsent.key : null;
+    this.unsent = null;
     const p = { terminal, text: words, at: Date.now(), sent: terminal === null ? Date.now() : null,
-      key: terminal === null ? null : promptKey() };
+      key: again ?? promptKey() };
     this.pending.push(p);
     return p;
   }
 
   // Drops the prompts sent that `view` of `terminal` now has. Each goes with a key, which the view's `keys` lists once
-  // the chat has it (an entry, waiting or taken, or a function or an answer it ran): no words or clocks compared. A
-  // new chat's first prompt goes in its command line, with no key: the first prompt its view shows is that one.
+  // the chat has it (an entry, waiting or taken, or a function or an answer it ran): no words or clocks compared.
   shownPending(terminal, view) {
     if (!view) return;
     const keys = new Set(view.keys ?? []);
-    const said = (view.entries ?? []).some((e) => e.kind === "you");
-    this.pending = this.pending.filter((p) => fresh(p) && !(this.owns(terminal, p) && (p.key ? keys.has(p.key) : said)));
+    this.pending = this.pending.filter((p) => fresh(p) && !(this.owns(terminal, p) && keys.has(p.key)));
   }
 
   // The prompts sent to `terminal` that its view `v` does not show yet; a chat starting shows its own where it has none.
