@@ -31,6 +31,7 @@ import { Sky, WORD_DRIFT } from "./sky.js";
 import { Shell, SHELL_EVERY_MS } from "./shell.js";
 import { Bar, Pad, VIEW_STACK, VIEW_BACK, VIEW_COMMAND } from "./bar.js";
 import { Line } from "./line.js";
+import { Form } from "./form.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -344,14 +345,22 @@ export default class Cosmic extends View {
     }, Number(p.sky) || null);
     this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
     this.scroll = ScrollHandle.new();
+    // The line as a form, and its OK? (form.js).
+    this.form = new Form({
+      run: (fn, rest, text, cx) => this.runFn(fn, rest, text, cx),
+      setLine: (text) => this.setLine(text),
+      focusLine: () => this.line.focus(),
+      clearSecret: () => this.line.clearSecret(),
+      say: (note) => { this.note = note; },
+    });
     // The line (line.js), which edits as readline does by cosmic's table of keys (props.line_keys).
     const keys = p.line_keys && typeof p.line_keys === "object" ? p.line_keys : {};
     this.line = new Line({
       // A note answers what was last done: typing something else ends it (Will: it stayed).
       onTyped: () => { if (this.dir) this.note = ""; },
       onSubmit: (cx) => this.submit(cx),
-      onSecret: (value, cx) => this.answer(value, cx),
-      secretAsked: () => this.secretAsked(),
+      onSecret: (value, cx) => this.form.answer(value, cx),
+      secretAsked: () => this.form.secretAsked(),
       onKey: (name, cx) => this.lineKey(name, cx),
     }, keys);
     // A comment on the popped image: Enter keeps it for the next prompt (a chip in the line), cmd-Enter sends it now.
@@ -980,7 +989,7 @@ export default class Cosmic extends View {
     if (c === "intro") { this.sky.replay(); cx.notify(); return; }
     // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
     const at = { palette: "/", help: "/help ", picker: "/agent ", rename: "/rename ", close: "/close" }[c];
-    if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.begin(fn, [], true, cx); }
+    if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.form.begin(fn, [], true, cx); }
     else if (at !== undefined) this.setLine(at);
     else if (c !== "focus") return; // focus: the line takes the keys
     this.line.focus();
@@ -1343,52 +1352,6 @@ export default class Cosmic extends View {
     return values;
   }
 
-  // Runs `fn` with argument values `given`, else asks for those missing one at a time in the line (Will: the line
-  // works as a form). `ask`: ask for every argument after those given, the ones it may go without too (a row taken
-  // from the list); else only where one it needs is missing.
-  begin(fn, given, ask, cx) {
-    const args = fn.args ?? [];
-    const missing = args.findIndex((a, i) => a.required && !given[i]);
-    if (args.length === 0 || (missing < 0 && (!ask || given.length >= args.length))) {
-      this.form = null;
-      this.runFn(fn, given.filter(Boolean).join(" "), `${fn.call} ${given.join(" ")}`.trim(), cx);
-      return cx.notify();
-    }
-    this.form = { fn, values: [...given], at: given.length };
-    this.setLine("");
-    this.line.focus();
-    cx.notify();
-  }
-
-  // Whether the form asks for a secret now, so the masked box stands in for the line.
-  secretAsked() {
-    return !!this.form?.fn.args[this.form.at]?.secret;
-  }
-
-  // The form's answer to the argument it asks (typed, or a choice picked): the next is asked, or after the last the
-  // function runs.
-  answer(value, cx) {
-    const f = this.form;
-    const a = f.fn.args[f.at];
-    const v = String(value ?? "").trim();
-    if (a.required && !v) { this.note = a.ask; return cx.notify(); }
-    // A choice it must be one of, unless a frontend may add its own (more) and knows it.
-    if (v && a.choices && !a.more && !a.choices.some((c) => c.value === v)) {
-      this.note = `${a.name}: one of ${a.choices.map((c) => c.value).join(", ")}`;
-      return cx.notify();
-    }
-    f.values[f.at] = v;
-    f.at += 1;
-    this.setLine("");
-    this.line.clearSecret();
-    if (f.at >= f.fn.args.length) {
-      this.form = null;
-      this.runFn(f.fn, f.values.filter(Boolean).join(" "), `${f.fn.call} ${f.values.join(" ")}`.trim(), cx);
-    }
-    this.line.focus();
-    cx.notify();
-  }
-
   // The choices of `fn`'s argument `a` as rows, those `words` match: cosmic's, then, where it has `more`, herdr's
   // own (/theme: its themes, the one in use marked; else the agents its + menu starts that cosmic does not).
   choiceRows(fn, a, words, call) {
@@ -1411,15 +1374,11 @@ export default class Cosmic extends View {
   submit(cx) {
     const text = this.line.value();
     // Enter on an empty line says yes to what the line asks; anything typed instead puts the question away.
-    if (this.confirm) {
-      const c = this.confirm;
-      this.confirm = null;
-      if (!text.trim()) { c.run(); cx.notify(); return; }
-    }
+    if (this.form.confirmed(text, cx)) return;
     // The line asks for a function's argument (a form): what is typed, or the choice picked, answers it.
-    if (this.form) {
+    if (this.form.open) {
       const row = this.rows(this.views[this.target()] ?? null)[this.pick];
-      return this.answer(row?.choice ?? text, cx);
+      return this.form.answer(row?.choice ?? text, cx);
     }
     // /splash: the intro again, as cmd-shift-i plays it; for looking at it, so no list or guide names it.
     if (text.trim() === "/splash") {
@@ -1457,7 +1416,7 @@ export default class Cosmic extends View {
     if (herdr) return this.command(herdr[1], herdr[2].trim(), cx);
     const view = this.views[this.target()] ?? null;
     const named = this.named(text, view);
-    if (named?.fn.args) return this.begin(named.fn, this.argsOf(named.fn, named.rest), false, cx);
+    if (named?.fn.args) return this.form.begin(named.fn, this.argsOf(named.fn, named.rest), false, cx);
     if (named) this.runFn(named.fn, named.rest, text, cx);
     else cx.spawn(async (cx) => this.send(text, cx));
     cx.notify();
@@ -1532,7 +1491,7 @@ export default class Cosmic extends View {
   complete(cx) {
     const row = this.rows(this.views[this.target()] ?? null)[this.pick];
     if (!row) return;
-    if (this.form && row.choice) this.setLine(row.choice);
+    if (this.form.open && row.choice) this.setLine(row.choice);
     else if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
     else this.setLine(`${row.call} `);
     this.line.focus();
@@ -1641,7 +1600,7 @@ export default class Cosmic extends View {
   // A row: {key, name, about (the line under it), since (ms), agents (addresses), active, open: what Enter does},
   // or a heading {key, heading, name, fold?: the key it folds}.
   listRows() {
-    const words = this.line.typed.startsWith("/") || this.form ? "" : this.line.typed.trim().toLowerCase();
+    const words = this.line.typed.startsWith("/") || this.form.open ? "" : this.line.typed.trim().toLowerCase();
     const space = spaces().find((sp) => sp.active) ?? spaces()[0];
     let rows = [];
     let settled = [];
@@ -1872,9 +1831,9 @@ export default class Cosmic extends View {
   // functions under it and this space's agents; for "/space ", those and the spaces; a function's argument's choices
   // as its word is typed; else cosmic's functions, then herdr's commands (its palette), whose name or words match.
   rows(view) {
-    if (this.form) {
-      const a = this.form.fn.args[this.form.at];
-      return a?.choices || a?.more ? this.choiceRows(this.form.fn, a, this.line.typed.trim(), null) : [];
+    if (this.form.open) {
+      const a = this.form.asked();
+      return a?.choices || a?.more ? this.choiceRows(this.form.open.fn, a, this.line.typed.trim(), null) : [];
     }
     const typed = this.line.typed;
     if (!typed.startsWith("/")) return [];
@@ -2005,8 +1964,8 @@ export default class Cosmic extends View {
     } else if (fn.act === "close") {
       // Closing ends the tab's terminals, which cannot be undone: the line asks OK? first, as an ask does.
       const name = this.views[this.target()]?.title;
-      if (tab) this.confirm = { title: name ? `Close “${name}”?` : "Close this tab?", about: "Its terminals end.",
-        yes: "Close", run: () => run("tab.close", { id: tab, confirmed: true }) };
+      if (tab) this.form.ask(name ? `Close “${name}”?` : "Close this tab?", "Its terminals end.", "Close",
+        () => run("tab.close", { id: tab, confirmed: true }));
     } else if (fn.act === "theme") {
       // herdr keeps a light and a dark theme, and shows the one the system's appearance asks for.
       const light = themes().find((th) => th.name === rest)?.light;
@@ -2030,15 +1989,15 @@ export default class Cosmic extends View {
   // A row taken: a chat is shown; a pick runs its function; a command with nothing to ask runs; else its call waits
   // in the line for the rest.
   take(row, cx) {
-    if (row.choice && this.form) {
-      return this.answer(row.choice, cx);
+    if (row.choice && this.form.open) {
+      return this.form.answer(row.choice, cx);
     } else if (row.choice) {
       // A choice picked as its word is typed (/tab new cl): the line asks for the rest.
       const named = this.named(row.call, this.views[this.target()] ?? null);
-      if (named) return this.begin(named.fn, this.argsOf(named.fn, named.rest), true, cx);
+      if (named) return this.form.begin(named.fn, this.argsOf(named.fn, named.rest), true, cx);
     } else if (row.act && row.args) {
       // A function that takes arguments asks for each in turn.
-      return this.begin(row, [], true, cx);
+      return this.form.begin(row, [], true, cx);
     } else if (row.pick) {
       this.setLine("");
       if (row.act === "spaces") this.goSpace(row.label, cx);
@@ -2175,22 +2134,12 @@ export default class Cosmic extends View {
           cx.notify();
         } else if (e.key === "escape" && this.popped) {
           this.showFile(null, cx);
-        } else if (e.key === "escape" && this.confirm) {
-          this.confirm = null;
-        } else if (e.key === "escape" && this.form) {
-          // Esc puts the form away, whatever it has asked so far.
-          this.form = null;
-          this.line.clearSecret();
-          this.setLine("");
-        } else if (e.key === "backspace" && !this.line.typed && this.form) {
-          // Backspace on an empty line goes back to the argument before (the first: the form goes).
-          // A secret given before is asked again from empty: it never goes back into the line.
-          if (this.form.at > 0) {
-            this.form.at -= 1;
-            this.setLine(this.secretAsked() ? "" : this.form.values[this.form.at] ?? "");
-            this.form.values.length = this.form.at;
-          }
-          else this.form = null;
+        } else if (e.key === "escape" && this.form.confirm) {
+          this.form.keep();
+        } else if (e.key === "escape" && this.form.open) {
+          this.form.cancel();
+        } else if (e.key === "backspace" && !this.line.typed && this.form.open) {
+          this.form.back();
         } else if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
         } else if (e.key === "escape" && list) {
@@ -2830,7 +2779,7 @@ export default class Cosmic extends View {
           .opacity(this.sky.boxHidden() || this.shell.on ? 0 : 1)
           // Gone at once when a new chat opens; back slowly as the word's stars drift apart.
           .when(this.sky.fading(), (el) => el.transition("opacity", { duration: 700, delay: 250, easing: "ease-out" }))
-          .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
+          .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.form.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
           .when(this.points.length > 0, (el) => el.child(this.pointChips(t).pl(this.hang() - 1).pr(16).pt(8)))
@@ -2839,7 +2788,7 @@ export default class Cosmic extends View {
             // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
             .child(this.line.render(t, !this.overSend ? this.hint(v) : this.plusing(v) ? "Attach files"
               : this.ringKind(v) === "stop" ? this.functions(v).find((f) => f.act === "stop")?.about ?? this.hint(v) : this.hint(v)))
-            .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
+            .child(this.form.confirm ? this.choices(t, this.form.choices())
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.ringKind(v)))))
         // The lines under the box come last: hidden through the intro, in once the box is in.
         .child(v_flex().id("foot").gap(2).opacity(this.sky.boxHidden() ? 0 : 1)
@@ -2881,10 +2830,10 @@ export default class Cosmic extends View {
 
   // What the empty line says Enter does: answer an ask, filter a list, or message whoever answers here.
   hint(v) {
-    if (this.form) return this.form.fn.args[this.form.at]?.ask ?? "";
+    if (this.form.open) return this.form.hint();
     if (this.mode === "agents") return "Filter agents, or / for functions";
     if (this.mode === "spaces") return "Filter spaces, or / for functions";
-    if (this.confirm) return `Enter: ${this.confirm.yes.toLowerCase()} / Esc: keep it`;
+    if (this.form.confirm) return this.form.confirmHint();
     if (v?.ask) return v.ask.typing ?? "Or type what to do instead";
     // An empty window says how to begin, where you type (Will: not in the middle).
     if (!v) return "Type a prompt to start a chat, or / for functions";
@@ -2894,26 +2843,9 @@ export default class Cosmic extends View {
   // What waits for the person (a permission Claude Code asks for), at the top of the line's own box: its summary
   // and its code. Its choices stand where the send ring does ([`choices`]).
   asked(t, v) {
-    if (this.form) {
-      // A form (Will): the function, what is answered so far, and the argument asked now, above the line.
-      const f = this.form;
-      return h_flex().pl(this.hang() - 1).pr(16).pt(10).pb(8).gap(8).items_center().text_size(14).border_b(1)
-        .border_color(t.input)
-        .child(div().flex_none().font_family(MONO).text_color(t.accent).child(f.fn.call))
-        .children(f.values.slice(0, f.at).map((v, i) => div().flex_none().font_family(MONO)
-          .child(!v ? "–" : f.fn.args[i]?.secret ? "•".repeat(8) : v)))
-        // As a usage line writes it: <name> where the function needs it, [name] where it may go without.
-        .child(div().min_w(0).truncate().font_family(MONO).text_color(t.muted)
-          .child(!f.fn.args[f.at] ? "" : f.fn.args[f.at].required ? `<${f.fn.args[f.at].name}>` : `[${f.fn.args[f.at].name}]`))
-        .child(div().ml_auto().flex_none().text_size(12).text_color(t.dim).child(`${f.at + 1} of ${f.fn.args.length} / Esc: cancel`));
-    }
-    if (this.confirm) {
-      return h_flex().pl(this.hang() - 1).pr(16).pt(10).pb(8).gap(8).items_center().text_size(14).border_b(1)
-        .border_color(t.input)
-        .child(div().flex_none().text_color(t.blocked).child("OK?"))
-        .child(div().min_w(0).truncate().child(this.confirm.title))
-        .child(div().flex_none().text_color(t.dim).child(this.confirm.about));
-    }
+    // A form or the line's own OK? (form.js).
+    const header = this.form.header(t, this.hang() - 1);
+    if (header) return header;
     const ask = v?.ask;
     if (!ask) return div();
     const code = (ask.code?.text ?? "").split("\n");
@@ -2942,10 +2874,8 @@ export default class Cosmic extends View {
       .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(c.call ? (i === 0 ? `${c.call} (Enter)` : c.call) : i === 0 ? "Enter" : "Esc")
       .on_click((_e, cx) => {
         // The line's own OK? (/close): its first choice says yes, the other puts it away.
-        if (this.confirm) {
-          const yes = i === 0 ? this.confirm.run : null;
-          this.confirm = null;
-          yes?.();
+        if (this.form.confirm) {
+          this.form.choose(i);
           return cx.notify();
         }
         cx.spawn(async (cx) => this.send(c.call, cx));
@@ -3263,7 +3193,7 @@ export default class Cosmic extends View {
     return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(this.side()).pt(SHADE).pb(SHADE)
       .child(this.measure()
         // While the line offers rows of its own (a form, "/"), the pick is there: the list shows none.
-        .children(rows.map((row, i) => this.listRow(t, row, i === this.at && !this.form && !this.line.typed.startsWith("/")))));
+        .children(rows.map((row, i) => this.listRow(t, row, i === this.at && !this.form.open && !this.line.typed.startsWith("/")))));
   }
 
   // One list row (Will): how long since its last action finished ("now", "3m"), a tab, the title; under the title,

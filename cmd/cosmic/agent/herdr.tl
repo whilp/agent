@@ -675,13 +675,14 @@ end
 local KIT <const>: {Herdr.File} = {
   { text = "main.js", path = "mods/cosmic/main.js" },
   -- Its parts: the reader (a file popped out over the chat), the sky, the chat's shell, the layout's bar and pads,
-  -- the line, and what the parts share.
+  -- the line and the form it asks, and what the parts share.
   { text = "reader.js", path = "mods/cosmic/reader.js" },
   { text = "ui.js", path = "mods/cosmic/ui.js" },
   { text = "sky.js", path = "mods/cosmic/sky.js" },
   { text = "shell.js", path = "mods/cosmic/shell.js" },
   { text = "bar.js", path = "mods/cosmic/bar.js" },
   { text = "line.js", path = "mods/cosmic/line.js" },
+  { text = "form.js", path = "mods/cosmic/form.js" },
   { text = "mod.json", path = "mods/cosmic/mod.json" },
   { text = "icon.svg", path = "mods/cosmic/icon.svg" },
   -- The layout's notifications go to the mod's line ("toast": "cosmic-toast").
