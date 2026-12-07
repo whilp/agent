@@ -1,9 +1,11 @@
-// What the cosmic mod's parts share: its type, corners and measure, and the readonly code view.
+// What the cosmic mod's parts share: its type, corners and measure, the readonly code view, and the breadcrumb's "/".
 
+import { div } from "gpui-kit";
 import { EditorState } from "gpui-base";
 import { theme } from "herdr";
 
 export const MONO = "IBM Plex Mono";
+export const SANS = "IBM Plex Sans";
 // Two corners: RADIUS for rows, code, buttons and chips; the line's box, which holds them, takes RADIUS_BOX.
 export const RADIUS = 8;
 export const RADIUS_BOX = 12;
@@ -37,3 +39,6 @@ export function selected(sel, kind, extra = {}) {
   const range = sel?.range ? { from: Math.min(sel.range.start, sel.range.end), to: Math.max(sel.range.start, sel.range.end) } : null;
   return { kind, ...range, ...extra, x: sel?.position?.x, y: sel?.position?.y };
 }
+
+// `items` with a "/" between each two, as in the breadcrumb.
+export const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);

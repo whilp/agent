@@ -18,7 +18,7 @@ import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Popup, ScrollHandle, TextareaState, Textarea, InputState, Input, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles,
-  setShared, layoutOptions, layout as hostLayout } from "herdr";
+  layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
 let frame = null;
@@ -26,9 +26,10 @@ const agents = () => (frame ? (frame.agents ??= hostAgents()) : hostAgents());
 const spaces = () => (frame ? (frame.spaces ??= hostSpaces()) : hostSpaces());
 const focused = () => (frame ? (frame.focused === undefined ? (frame.focused = hostFocused()) : frame.focused) : hostFocused());
 import { Reader, PIN, NOTE_W, DOC_WAIT, READER_EVERY_MS, utf8Bytes } from "./reader.js";
-import { MONO, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected } from "./ui.js";
+import { MONO, SANS, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected, slashed } from "./ui.js";
 import { Sky, WORD_DRIFT } from "./sky.js";
 import { Shell, SHELL_EVERY_MS } from "./shell.js";
+import { Bar, Pad, VIEW_STACK, VIEW_BACK, VIEW_COMMAND } from "./bar.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -50,16 +51,11 @@ const HOME_NOTE = "chats can't start in your home folder: make a space for a pro
 const STARTING_MS = 4000;
 // The height of the line under the input box, which a notification's bar stands in for.
 const FOOT_LINE = 18;
-const SANS = "IBM Plex Sans";
-// The layout's stack that shows the chat or its own terminal (layout.json), its two children, and the shared state
-// the bar sets when it goes back to the chat.
-const VIEW_STACK = "main";
-const VIEW_CHAT = "chat";
+// The chat's own terminal in the layout (layout.json): the layout's stack's other child (VIEW_STACK, bar.js), or
+// the block under the line and its body.
 const VIEW_TERMINAL = "term";
 const VIEW_BELOW = "below";
 const VIEW_BELOW_BODY = "below-body";
-const VIEW_BACK = "cosmic.view.back";
-const VIEW_COMMAND = "cosmic.view.command";
 // How often /agent asks cosmic again for the sessions services keep (cosmic agent herdr sessions).
 const KEPT_EVERY_MS = 15000;
 // The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
@@ -180,8 +176,6 @@ const fresh = (p) => p.sent === null || Date.now() - p.sent < PENDING_MS;
 // sits low in its line: a box of its own, centred on the words, lifts it to their middle.
 const foldMark = (t, open) => div().flex_none().h(12).flex().items_center().text_size(10).line_height(12).text_color(t.dim)
   .relative().top(1).child(open ? "▾" : "▸");
-// `items` with a "/" between each two, as in the breadcrumb.
-const slashed = (items) => items.flatMap((item, i) => i === 0 ? [item] : [div().child("/"), item]);
 
 const RECT = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%")
   .close().build();
@@ -259,11 +253,12 @@ const summed = (t) => ({ n: t.n, avg_ms: t.n ? +(t.ms / t.n).toFixed(2) : 0, mos
 export default class Cosmic extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    // The terminal's bar (props.role "bar", under the chat's own terminal in the layout's stack): it draws one line
-    // and takes the layout's commands while the terminal shows, as the chat's copy is hidden then.
-    if (p.role === "bar") return this.initBar(cx);
-    // The margins beside the terminal under the line (props.role "pad"), which keep it the width of the chat's box.
-    if (p.role === "pad") { this.pad = true; return; }
+    // The layout's other views (bar.js): the bar under the chat's own terminal, the margins beside the one under
+    // the line. This view only hands itself to them.
+    if (p.role === "bar" || p.role === "pad") {
+      this.part = p.role === "bar" ? new Bar() : new Pad();
+      return this.part.start(cx);
+    }
     // The layout's props are all the mod knows of cosmic (doc/guides/internal/herdr-contract.md): `cosmic agent herdr`
     // writes them. Without them there is nothing to read, and the line says how to get them.
     this.dir = typeof p.dir === "string" ? p.dir : null;
@@ -539,7 +534,7 @@ export default class Cosmic extends View {
   }
 
   close() {
-    if (this.bar || this.pad) return;
+    if (this.part) return;
     this.closed = true;
     for (const kept of this.editors.values()) kept.state.release();
     this.editors.clear();
@@ -1063,43 +1058,6 @@ export default class Cosmic extends View {
     const find = (n) => n?.id === VIEW_BELOW ? n : (n?.children ?? []).map(find).find(Boolean) ?? null;
     const node = find(hostLayout());
     return !!node && node.hidden !== true;
-  }
-
-  initBar(cx) {
-    this.bar = true;
-    if (checking()) return;
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const c = await nextCommand();
-        // Every layout command goes back to the chat; the chat's copy does any but cmd-j itself.
-        this.toChat();
-        if (c !== "view") setShared(VIEW_COMMAND, { c, at: Date.now() });
-        cx.notify();
-      }
-    });
-  }
-
-  // Back to the chat: the stack's chat child, and the chat's line takes the keys (it watches VIEW_BACK).
-  toChat() {
-    try {
-      run("layout.select", { stack: VIEW_STACK, child: VIEW_CHAT });
-      setShared(VIEW_BACK, Date.now());
-    } catch (e) { console.log(`cosmic bar: ${e}`); }
-  }
-
-  // One line under the terminal, as the chat has under its box: where it is, and the way back.
-  drawBar(_cx) {
-    const t = theme();
-    const f = hostFocused();
-    const a = f?.agent ? hostAgents().find((x) => x.address === f.agent) : null;
-    const where = [a?.space_name, a?.title].filter((x) => !!x);
-    return h_flex().id("bar").size_full().px(12).gap(6).items_center().justify_between().bg(t.canvas).font_family(SANS)
-      .text_size(12).text_color(t.dim)
-      .child(h_flex().gap(6).min_w(0).truncate().children(slashed(["cosmic", ...where].map((w, i, all) =>
-        i === all.length - 1 ? div().text_color(t.foreground).child(w) : div().child(w)))))
-      .child(div().id("to-chat").flex_none().cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .on_click((_e, cx) => { this.toChat(); cx.notify(); })
-        .child(shown_window()?.platform === "macos" ? "Chat  ⌘J" : "Chat  Ctrl+Shift+J"));
   }
 
   // herdr focuses the terminal of a chat it shows (agent.focus, tab.new, space.select); the keys come back to the
@@ -2216,8 +2174,7 @@ export default class Cosmic extends View {
   }
 
   render(cx) {
-    if (this.bar) return this.drawBar(cx);
-    if (this.pad) return div().size_full().bg(theme().canvas);
+    if (this.part) return this.part.render();
     frame = {};
     // The images the draw asked for go after it ([`asset`]).
     try { return this.drawn(cx); } finally { frame = null; this.fetchAssets(cx); }

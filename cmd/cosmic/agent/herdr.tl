@@ -674,11 +674,13 @@ end
 --- The kit's files: each file the tool carries under `herdr/` (cmd/cosmic/static/herdr), and its path in herdr-app's home.
 local KIT <const>: {Herdr.File} = {
   { text = "main.js", path = "mods/cosmic/main.js" },
-  -- Its parts: the reader (a file popped out over the chat), the sky, the chat's shell, and what the parts share.
+  -- Its parts: the reader (a file popped out over the chat), the sky, the chat's shell, the layout's bar and pads,
+  -- and what the parts share.
   { text = "reader.js", path = "mods/cosmic/reader.js" },
   { text = "ui.js", path = "mods/cosmic/ui.js" },
   { text = "sky.js", path = "mods/cosmic/sky.js" },
   { text = "shell.js", path = "mods/cosmic/shell.js" },
+  { text = "bar.js", path = "mods/cosmic/bar.js" },
   { text = "mod.json", path = "mods/cosmic/mod.json" },
   { text = "icon.svg", path = "mods/cosmic/icon.svg" },
   -- The layout's notifications go to the mod's line ("toast": "cosmic-toast").
