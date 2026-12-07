@@ -2136,8 +2136,8 @@ export default class Cosmic extends View {
   // The table whose head has scrolled past the log's top while its last rows still show, or null.
   stickyNow() {
     if (this.mode !== "chat" || this.tables.length === 0) return null;
-    // The head pins under the top strip, where the log's padding puts its first row's top.
-    const y = this.scroll.offset().y + this.topBar();
+    // The head pins at the window's very top, over the top strip (Will); the log's padding holds the strip.
+    const y = this.scroll.offset().y;
     const tops = new Map();
     let top = SHADE + this.topBar();
     for (const id of this.logIds) { tops.set(id, top); top += (this.sizes.get(id) ?? 0) + 16; }
@@ -2159,7 +2159,7 @@ export default class Cosmic extends View {
     const s = this.stickyNow();
     this.pinned = s?.id ?? null;
     if (!s) return null;
-    return h_flex().absolute().top(this.topBar()).left(0).w_full().justify_center().px(this.side())
+    return h_flex().absolute().top(0).left(0).w_full().justify_center().px(this.side())
       .child(this.measure().h(s.height).overflow_hidden().bg(t.canvas)
         .child(TextView.markdown(`${s.id}:pin`, keptBreaks(s.md)).text_size(16).line_height(LEADING)));
   }
