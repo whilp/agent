@@ -2120,12 +2120,17 @@ export default class Cosmic extends View {
     return (size) => this.sizes.set(id, size.height / (Number(settings()?.zoom) || 1));
   }
 
-  // A table in a reply, and under it, taking no room, its head alone, measured: how much of it a sticky head shows.
+  // A table in a reply, and under it, taking no room, two tables measured: its head alone, and its head with the
+  // head's words again as a row. The second is taller by one row and its rule: the head row's height, without the
+  // room TextView leaves under a table (Will: no strip of the first row under a pinned head).
   tablePart(k, md, who) {
-    const head = md.split("\n").slice(0, 2).join("\n");
+    const [first, rule] = md.split("\n");
+    const measured = (id, text) => div().id(id).on_size_change(this.sized(id))
+      .child(TextView.markdown(`${id}md`, keptBreaks(text)).text_size(16).line_height(LEADING));
     return div().child(this.prose(k, md, who))
-      .child(div().h(0).overflow_hidden().child(div().id(`${k}:head`).on_size_change(this.sized(`${k}:head`))
-        .child(TextView.markdown(`${k}:headonly`, keptBreaks(head)).text_size(16).line_height(LEADING))));
+      .child(div().h(0).overflow_hidden()
+        .child(measured(`${k}:head`, `${first}\n${rule}`))
+        .child(measured(`${k}:head2`, `${first}\n${rule}\n${first}`)));
   }
 
   // The table whose head has scrolled past the log's top while its last rows still show, or null.
@@ -2140,8 +2145,10 @@ export default class Cosmic extends View {
       let at = tops.get(tb.row);
       if (at === undefined) continue;
       for (const b of tb.before) at += (this.sizes.get(b) ?? 0) + 12;
-      const tall = this.sizes.get(tb.id), head = this.sizes.get(tb.head);
-      if (!tall || !head) continue;
+      const tall = this.sizes.get(tb.id);
+      // The head row and the table's top border.
+      const head = (this.sizes.get(`${tb.head}2`) ?? 0) - (this.sizes.get(tb.head) ?? 0) + 1;
+      if (!tall || head <= 1) continue;
       if (at < y && at + tall - 2 * head > y) return { ...tb, height: head };
     }
     return null;
