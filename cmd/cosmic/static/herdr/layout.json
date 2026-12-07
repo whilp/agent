@@ -7,35 +7,15 @@
   "toast": "cosmic-toast",
   "titlebar": "none",
   "traffic_lights": [16, 18],
-  "options": {
-    "terminal": { "kind": "choice", "label": "The chat's terminal",
-      "description": "Where cmd-j shows the chat's own terminal: under the chat's line, or in place of the chat.",
-      "default": "below",
-      "choices": [{ "value": "below", "label": "Under the chat" }, { "value": "switch", "label": "In place of the chat" }],
-      "set": { "switch": { "below": { "hidden": true } } } }
-  },
   "children": [
-    { "id": "main", "type": "stack", "active": "chat", "size": { "weight": 1 },
-      "children": [
-        { "id": "chat", "type": "column", "size": { "weight": 1 }, "children": [
-          { "id": "chat-top", "type": "block", "size": { "px": 36 }, "window_drag": true,
-            "content": { "mod": "cosmic", "props": { "role": "top" } } },
-          { "id": "chat-body", "type": "block", "size": { "weight": 1 },
+    { "id": "chat-top", "type": "block", "size": { "px": 36 }, "window_drag": true,
+      "content": { "mod": "cosmic", "props": { "role": "pad" } } },
+    { "id": "main", "type": "block", "size": { "weight": 1 },
+      "content": { "tab": "active",
+        "pane": { "gap": 8, "lone": false, "border": { "width": 1, "color": "border" }, "focus": { "width": 1, "color": "accent" },
+          "header": { "height": 100000, "position": "top", "reveal": "always",
             "content": { "mod": "cosmic", "props": { "dir": "@VIEWS@", "perf": "@PERF@", "app": "@APP@", "apps": "@APPS@",
               "argv": ["@PROGRAM@", "agent", "new"],
-              "functions": "@FUNCTIONS@", "line_keys": "@LINE_KEYS@" } } }
-        ] },
-        { "id": "term", "type": "column", "children": [
-          { "id": "term-top", "type": "block", "size": { "px": 36 }, "window_drag": true,
-            "content": { "mod": "cosmic", "props": { "role": "pad" } } },
-          { "id": "term-body", "type": "block", "size": { "weight": 1 }, "content": { "agent": "focused" } },
-          { "id": "term-bar", "type": "block", "size": { "px": 28 }, "content": { "mod": "cosmic", "props": { "role": "bar" } } }
-        ] }
-      ] },
-    { "id": "below", "type": "row", "hidden": true, "size": { "px": 280 }, "min": 120, "children": [
-      { "id": "below-left", "type": "block", "size": { "weight": 1 }, "content": { "mod": "cosmic", "props": { "role": "pad" } } },
-      { "id": "below-body", "type": "block", "size": { "px": 634 }, "content": { "agent": "focused" } },
-      { "id": "below-right", "type": "block", "size": { "weight": 1 }, "content": { "mod": "cosmic", "props": { "role": "pad" } } }
-    ] }
+              "functions": "@FUNCTIONS@", "line_keys": "@LINE_KEYS@" } } } } } }
   ]
 }

@@ -66,7 +66,7 @@ cosmic agent herdr
 
 This writes cosmic's kit into herdr-app's home:
 
-- `mods/cosmic/`: the mod (`main.js` and its parts `reader.js`, `ui.js`, `sky.js`, `shell.js`, `bar.js`, `line.js`, `form.js`, `draft.js`, `feed.js`, `lists.js`; `mod.json`, `icon.svg`),
+- `mods/cosmic/`: the mod (`main.js` and its parts `reader.js`, `ui.js`, `sky.js`, `shell.js`, `bar.js`, `line.js`, `form.js`, `draft.js`, `feed.js`, `lists.js`, `panes.js`; `mod.json`, `icon.svg`),
   and its type in `fonts/`: IBM Plex Sans and Mono, as IBM publishes them,
   with their license (SIL Open Font License 1.1). herdr loads them at
   start, so the look does not depend on the fonts the machine has.
@@ -347,24 +347,26 @@ string), and the chat turns them into:
   (a chat done, an agent that needs you) takes the model's line for six
   seconds, with a dot in its color; click it to go there. News of the
   chat on screen shows no notification: it is on screen already.
-- In a narrow window (under 560 px, such as a split or a phone-sized
-  window) the column fills the width, and the lists leave out their
-  facts column.
+- In a narrow window or pane (under 560 px, such as a split or a
+  phone-sized window) the column fills the width.
+
+## one chat per pane
+
+A chat is a terminal, and in the cosmic layout each pane of the tab
+shows its own chat, drawn in full. Split a tab (herdr's split keys, or
+`pane.split`) and both chats show side by side; each has its own line.
+Click in a chat to type there: it becomes herdr's focused pane, so cmd-w
+and cmd-j act on it.
 
 ## the chat's own terminal
 
 Every chat also draws itself in its own terminal, as text: what herdr's
 phone app and its other layouts show. cmd-j (ctrl-shift-j, or
-`/terminal`) shows that terminal under the chat's line; cmd-j again
-hides it, from a list too. The line keeps the keys; click the terminal
-to type in it. In the cosmic layout ctrl-shift-j is cosmic's, so a
-program in the terminal never gets it.
-Drag its top edge to size it. In Settings > Look, "The chat's terminal"
-can show it in place of the chat instead, with a bar under it; there
-cmd-j, or "Chat" on the bar, comes back. Both are the same chat: type
-or answer an ask in either one and the other follows. While the
-terminal shows, herdr counts the chat read and focused, as it does for
-any terminal.
+`/terminal`) switches the pane to that terminal, and cmd-j again back to
+the drawn chat; the other panes stay as they are. The terminal has the
+keys while it shows. In the cosmic layout ctrl-shift-j is cosmic's, so a
+program in the terminal never gets it. Both are the same chat: type or
+answer an ask in either one and the other follows.
 
 ## the chat's shell
 

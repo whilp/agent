@@ -8,16 +8,23 @@ writes), [the herdr contract](internal/herdr-contract.md) (what only the herdr k
 reads), [adding an agent](chat-backends.md) and [cosmic in
 herdr](herdr.md) (for a person).
 
-Checked against `cosmic-agent/main` at 564e8697a (kit 79) and herdr-app
+Checked against `cosmic-agent/main` at 564e8697a (kit 79); one chat per
+pane and no list pages since kit 95 and herdr-app
 a5b0c75 (its `defaults/AGENTS.md` and `docs/labels.md`).
 
 ## the one rule
 
 **The terminal is the chat.** A chat is one process in one herdr-core
-terminal. Everything herdr shares between its clients hangs off that
-terminal: its status, its title, its labels, its parent, its resume
-command. The desktop mod is a richer way to look at the same terminal.
-The phone shows the terminal itself. Neither one holds the chat.
+terminal, and on the desktop one pane. Everything herdr shares between
+its clients hangs off that terminal: its status, its title, its labels,
+its parent, its resume command. The desktop mod is a richer way to look
+at the same terminal, drawn over its pane. The phone shows the terminal
+itself. Neither one holds the chat.
+
+So herdr's hierarchy is cosmic's: a machine holds spaces, a space holds
+tabs, a tab holds panes, and a pane is a terminal, which is a chat. The
+mod keeps no list of chats and no place of its own: herdr's tabs, splits,
+sidebar and agents list are where the chats are.
 
 ## the layers
 
@@ -116,9 +123,10 @@ herdr: every pane that runs a program is a core terminal. herdr-app
 keeps it (`keep`). Closing the pane ends the terminal.
 
 Cosmic: the chat process is the terminal's program. In herdr's own
-layouts the pane shows `ChatTerm`. In the cosmic layout the stack shows
-the mod in front, and the same terminal sits behind it (`agent:
-focused`): cmd-j shows it under the line, or in place of the chat.
+layouts the pane shows `ChatTerm`. In the cosmic layout every pane of the
+shown tab shows its chat drawn by the mod ([one chat per pane](#one-chat-per-pane)),
+so two chats split side by side are both drawn. cmd-j switches one pane
+to its terminal (`ChatTerm`) and back; the other panes stay as they are.
 
 Phone: shows the terminal, about 46 columns wide in portrait. `ChatTerm`
 cuts run lines to the width.
@@ -179,10 +187,10 @@ Phone: reads and writes the same label (swipe right pins).
 herdr: mods publish the agent order with `setAgentOrder`, and
 `agent.next`, `agent.prev` and `agent.select` follow it.
 
-Cosmic: `/agent` publishes its rows' order. herdr's keys walk it:
-alt-up and alt-down on Linux, cmd-[ and cmd-] on macOS. The cosmic
-layout leaves both alone; alt-[ and alt-] go back and forward in the
-mod.
+Cosmic: publishes no order (it has no list of agents), so herdr's keys
+walk herdr's own order: alt-up and alt-down on Linux, cmd-[ and cmd-] on
+macOS. The cosmic layout leaves both alone; alt-[ and alt-] go back and
+forward in the mod.
 
 ### helpers
 
@@ -244,8 +252,8 @@ Starting a chat.
 - Phone: not from cosmic. A chat started on the desktop shows up.
 
 Reading a chat.
-- Desktop, cosmic layout: the mod draws the view. cmd-j shows the
-  terminal.
+- Desktop, cosmic layout: each pane's mod draws its chat. cmd-j shows
+  that pane's terminal over it, and back.
 - Desktop, herdr's layouts: the terminal shows `ChatTerm`.
 - Phone: the terminal shows `ChatTerm`.
 
@@ -264,8 +272,9 @@ Stopping a turn.
 - Phone: swipe left sends Esc.
 
 Lists.
-- Desktop: `/agent` and `/space` in the mod, from herdr's `agents()` and
-  `spaces()`. herdr's own sidebar shows the same agents.
+- Desktop: herdr's own tab bar, sidebar and agents list. The mod has no
+  list pages: `/agent` (cmd-t) and `/space` (cmd-l) offer rows to pick in
+  the line, as a palette, from herdr's `agents()` and `spaces()`.
 - Phone: the Inbox, from status, title and labels.
 
 Seen and pins.
@@ -276,6 +285,46 @@ Pictures.
   `<data>/agent/herdr-files` and sends `[attach <path>]`.
 - Phone: compose uploads a photo and types its path; cosmic attaches a
   line that is only file paths.
+
+## one chat per pane
+
+herdr draws a terminal in each pane and lets a layout put a mod on each
+pane as its header (`pane.header`), one copy per pane, with
+`props().pane` and `props().terminal`. A mod cannot draw in place of a
+terminal, and a mod pane has no terminal, so a chat in a mod pane would
+drop out of `agents()`, the tab's status and the phone. The cosmic
+layout ([`layout.json`]) uses the header instead:
+
+- The tab block's header is the cosmic mod, `HEADER_PX` (100000 px)
+  tall, so it covers the whole pane. The terminal under it keeps one row
+  on the desktop; the phone sizes it for itself.
+- herdr gives a header a fixed height, so the copy works out its pane's
+  rect from the tab's split tree, which herdr keeps in the machine's core
+  document `herdr-app` (`doc.get` through `hc connect`), and draws in that
+  height ([`panes.js`]). The geometry assumes the cosmic layout: the tab
+  block fills the window under the 36 px strip, 8 px between panes, 1 px
+  borders where the tab is split.
+- cmd-j opens a window over the pane with the pane's own terminal in it
+  (`openOverlay` with a `{terminal}` block), at the pane's rect. The
+  terminal takes the window's size, so `ChatTerm` draws at full size.
+  cmd-j again (the window has the keys) closes it.
+- Every copy hears the layout's commands (cmd-n, cmd-j, cmd-w): only the
+  copy whose pane has the keyboard acts. A click in a pane's chat makes
+  it herdr's focused pane (`pane.focus`).
+
+Gaps (POC, 2026-12-07):
+
+1. **The height is worked out, not given.** A divider drag shows within
+   1.5 s (the tree is read again on a timer). Recommend: ask herdr for a
+   header that fills its pane (`"height": "fill"`), or a pane `cover`
+   mod; then [`panes.js`] reads nothing.
+2. **Windows outlive a mod reload.** A window open when the mod reloads
+   (a kit upgrade) stays until herdr-app restarts.
+3. **The shell and the reader place windows in window px** as if the
+   chat filled the window: in a split pane they land off by the pane's
+   left edge.
+4. **The tree comes from `sh -c 'printf ... | hc connect'`.** Recommend:
+   a `cosmic agent herdr` command, or a herdr mod call for the layout.
 
 ## where cosmic differs from herdr, and what to do
 
@@ -343,6 +392,8 @@ Not yet checked: any of this on a real phone. The terminal face was
 checked in a 46 by 40 pty with Claude Code and a mock API.
 
 [`Attach.pasted`]: ../../cmd/cosmic/agent/attach.tl
+[`layout.json`]: ../../cmd/cosmic/static/herdr/layout.json
+[`panes.js`]: ../../cmd/cosmic/static/herdr/panes.js
 [`ChatLoop.run`]: ../../cmd/cosmic/agent/chat_loop.tl
 [`cmd/cosmic/agent/session.tl`]: ../../cmd/cosmic/agent/session.tl
 [`Front.again`]: ../../cmd/cosmic/agent/front.tl

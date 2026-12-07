@@ -35,6 +35,7 @@ import { Form } from "./form.js";
 import { Draft } from "./draft.js";
 import { Feed, PERF_EVERY_MS, baseName, machineOf } from "./feed.js";
 import { Lists, GROUPS, KEPT_EVERY_MS } from "./lists.js";
+import { PaneView } from "./panes.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -70,6 +71,8 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
+// The gap between panes in the cosmic layout's tab block (layout.json "pane.gap").
+const PANE_GAP = 8;
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
 // frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
 const LOG_TAIL = 60;
@@ -343,7 +346,8 @@ export default class Cosmic extends View {
       visible: () => !!shown_window()?.visible,
       chat: () => true,
       quiet: () => !!this.line.typed,
-      above: () => STRIP,
+      // A pane's header has no sky strip above it (layout.json: the strip there is a plain pad).
+      above: () => this.paneView?.on() ? 0 : STRIP,
     }, Number(p.sky) || null);
     // Each chat keeps its own scroll handle, so a chat opened again draws where it was at its first frame, with no
     // scroll to see (Will): spots holds terminal -> {scroll, first, drawn, newest, count, used}, the oldest giving
@@ -389,6 +393,8 @@ export default class Cosmic extends View {
     // so it acts only while the root itself holds them: InputState sends no focus or blur events (herdr-app 0.1.20),
     // so ask the root's handle.
     this.handle = cx.focus_handle();
+    // In a pane's header (the cosmic layout): this copy is that pane's chat (panes.js).
+    this.paneView = new PaneView({ above: () => STRIP, gap: () => PANE_GAP, border: () => 1 });
     this.places = []; // the chats the mod showed, in order ("chat:<terminal>"), for back and forward
     this.placeAt = -1;
     this.going = null; // the place back or forward goes to, until it shows: {place, at}
@@ -405,6 +411,7 @@ export default class Cosmic extends View {
     if (checking()) return;
     this.shell.dropLeft();
     this.line.bind(cx);
+    this.paneView.start(cx);
     cx.spawn(async (cx) => this.feed.follow(cx));
     // Draws again `ms` from now (a notification's end).
     this.later = (ms) => cx.spawn(async (cx) => { await cx.sleep(ms); cx.notify(); });
@@ -524,6 +531,7 @@ export default class Cosmic extends View {
   // How far below the window's top this view starts (px): positions given in window pixels (a selection's end)
   // are this much lower than in the view.
   rootTop() {
+    if (this.paneRect) return this.paneRect.y;
     const zoom = Number(settings()?.zoom) || 1;
     const h = window.viewport_size?.()?.height;
     return h > 0 && this.size.h > 0 ? Math.max(0, h / zoom - this.size.h) : 0;
@@ -578,6 +586,8 @@ export default class Cosmic extends View {
 
   // The chat shown: the agent herdr shows (agent.focus, agent.next), where it is cosmic's; else the first chat.
   target() {
+    // A pane's header shows the pane's own chat, whatever herdr focuses.
+    if (this.paneView?.on()) return this.paneView.terminal;
     const chats = this.chats();
     const shown = focused()?.agent;
     // Else a chat of the space herdr shows (after /space), else the first.
@@ -708,6 +718,10 @@ export default class Cosmic extends View {
 
   // One of the layout's commands (keys.json "layout:cosmic", Herdr.KEYS), from its key or handed on by the bar.
   layoutCommand(c, cx) {
+    // Every copy hears a layout command: in panes, only the one whose pane has the keyboard acts.
+    if (this.paneView.on() && !this.paneView.focused()) return;
+    // cmd-j in a pane: its own terminal over it, and back.
+    if (c === "view" && this.paneView.on()) { this.paneView.toggle(this.paneRect, cx); return; }
     // cmd-n: a new chat as cosmic's defaults say (the layout's argv, `cosmic agent new`).
     if (c === "start") { this.start("", cx, this.feed.argv, this.emptyTab()); return; }
     // cmd-t and cmd-l: the line, at the space's agents or the spaces to pick from; again, the line empty.
@@ -1410,7 +1424,8 @@ export default class Cosmic extends View {
         this.refocus(cx);
       });
     } else if (fn.act === "terminal") {
-      this.toTerminal(cx);
+      if (this.paneView.on()) this.paneView.toggle(this.paneRect, cx);
+      else this.toTerminal(cx);
     } else if (fn.act === "pin") {
       // herdr's pin (Will: use herdr's state): every herdr client shows it, the phone's list too.
       const terminal = this.target();
@@ -1517,7 +1532,8 @@ export default class Cosmic extends View {
     if (back && back !== this.backAt) { this.backAt = back; this.refocus(cx); }
     // The terminal under the line is as wide as the line's box, centered (layout.json's pads share what it leaves):
     // a layout cannot say "at most 634, else the window less margins", so the mod sizes it as the window changes.
-    const box = this.size.w > 0 ? this.boxRect().width : 0;
+    // (A pane's header has no such block: each pane shows its terminal over itself, panes.js.)
+    const box = this.size.w > 0 && !this.paneView.on() ? this.boxRect().width : 0;
     if (box > 0 && box !== this.belowWide) { this.belowWide = box; run("layout.resize", { id: VIEW_BELOW_BODY, px: box }); }
     // /agent shows another machine's space: its sessions are asked for after this draw.
     this.lists.fetchKeptIfWanted(cx);
@@ -1557,10 +1573,15 @@ export default class Cosmic extends View {
     const share = shell ? Math.max(SKY_FLOOR, this.shell.share()) : Math.max(SKY_FLOOR, view?.context?.share ?? 0);
     // Each screen its own sky (Will): a chat's seeded by its session, else its terminal.
     const skyId = shell ? `${view?.session ?? terminal}:shell` : view?.session ?? terminal ?? "cosmic";
-    const tree = div().id("root").relative().size_full().bg(t.canvas).font_family(SANS).text_color(t.foreground)
+    // A pane's header is taller than its pane: it draws in the pane's own height (panes.js).
+    this.paneRect = this.paneView.on() ? this.paneView.rect(window.viewport_size?.()) : null;
+    const paneH = this.paneRect?.h ?? null;
+    if (paneH && paneH !== this.size.h) { this.size = { ...this.size, h: paneH }; this.shell.place(); }
+    if (paneH) this.paneView.place(this.paneRect, cx);
+    const tree = div().id("root").relative().w_full().when(!paneH, (el) => el.h_full()).when(!!paneH, (el) => el.h(paneH).overflow_hidden()).bg(t.canvas).font_family(SANS).text_color(t.foreground)
       .on_size_change((size, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
-        const w = size.width / zoom, h = size.height / zoom;
+        const w = size.width / zoom, h = this.paneView.on() ? this.size.h || 0 : size.height / zoom;
         if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; this.shell.place(); cx.notify(); }
       })
       .track_focus(this.handle)
@@ -1568,7 +1589,11 @@ export default class Cosmic extends View {
       .on_drop((e, cx) => this.draft.attach(e.paths, cx))
       // The window drags from the layout's strip above this block, not from here: a press stopped here would also stop
       // the log's word selection, which takes the press after this view's handlers.
-      .on_mouse_down("left", () => { if (!this.handle.is_focused()) this.handle.focus(); })
+      .on_mouse_down("left", () => {
+        if (!this.handle.is_focused()) this.handle.focus();
+        // A click in a pane's chat makes it herdr's focused pane, so its keys (cmd-j, cmd-w) act on it.
+        if (this.paneView.on() && !this.paneView.focused()) run("pane.focus", { pane: this.paneView.pane });
+      })
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
         const atRoot = this.handle.is_focused();

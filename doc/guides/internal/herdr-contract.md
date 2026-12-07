@@ -331,32 +331,26 @@ for _, file in ipairs(names) do
 end
 ```
 
-The layout `cosmic agent herdr` installs is a column: a stack (`main`)
-over a block (`below`). The stack has two children: the chat (`chat`,
-the mod's block), shown first, and the chat's own terminal in its place
-(`term`): herdr's agent block, which shows the agent herdr focuses, over
-a bar, a second copy of the mod with props `{"role": "bar"}` and none of
-the contract's. `below` is a row, hidden at first: the chat's terminal
-under the chat's line (`below-body`, another agent block), 634 px at first; the mod resizes
-it (`layout.resize`) to the width of the chat's box as the window changes, between two margins (copies of the mod with
-props `{"role": "pad"}`, which draw only the background). The strip over
-the chat (`chat-top`, props `{"role": "top"}`) drags the window and draws
-the top of the chat's sky (shared as `cosmic.view.sky`) and of a pinned
-table head (shared as `cosmic.pin`). cmd-j (ctrl-shift-j, `/terminal`)
-shows the terminal where the layout's option `terminal` says: `below`
-(the default) shows or hides the block under the line; `switch` shows
-the stack's other child, and cmd-j there comes back (the shown copy
-takes the key, as herdr gives a hidden copy no commands). While the
-terminal shows, herdr counts it seen and focused itself. The layout gives the mod the contract's
-props, and the mod's source names no path of cosmic's, no words herdr
-meant for the model, and no kind of agent:
+The layout `cosmic agent herdr` installs is a column: a strip
+(`chat-top`, a copy of the mod with props `{"role": "pad"}`, which draws
+only the background and drags the window) over herdr's tab block
+(`main`, `{"tab": "active"}`). The tab block puts the mod on every pane
+as its header (`pane.header`), taller than any pane (100000 px), so each
+pane's copy covers the pane's terminal and draws that pane's chat: herdr
+adds `pane` and `terminal` to the copy's props. The copy works out its
+pane's height from the tab's split tree (herdr-core's document
+`herdr-app`), and cmd-j (ctrl-shift-j, `/terminal`) lays the pane's own
+terminal over the pane in a window, and back
+([the chat model](../herdr-model.md#one-chat-per-pane)). The layout
+gives the mod the contract's props, and the mod's source names no path
+of cosmic's, no words herdr meant for the model, and no kind of agent:
 
 ```teal continue
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local kit = "cmd/cosmic/static/herdr"
 local layout = Json.decode_object(HerdrView.layout(assert(Fs.read(kit .. "/layout.json")),
   "/home/me/.local/share/cosmic/agent/herdr", "cosmic"))!
--- The layout's blocks by id: the stack "main" holds the chat and the chat's own terminal with its bar.
+-- The layout's blocks by id: the strip, then herdr's tab block.
 local blocks: mut {string: {string: Json.Value}} = {}
 local function walk(node: {string: Json.Value})
   local id = Json.string_of(node["id"])
@@ -368,26 +362,19 @@ end
 walk(layout)
 local function block(id: string): {string: Json.Value} return (assert(blocks[id], id)) end
 local function inside(id: string): {string: Json.Value} return (assert(Json.object_of(block(id)["content"]))) end
-assert(block("main")["type"] == "stack" and block("main")["active"] == "chat")
--- The chat is a column: a strip that drags the window over the block the mod draws, so a press on the chat stays the chat's.
-assert(block("chat")["type"] == "column" and block("chat-top")["window_drag"] == true)
-assert(assert(Json.object_of(inside("chat-top")["props"]))["role"] == "top")
-assert(block("chat-body")["window_drag"] == nil)
-local content = inside("chat-body")
+-- The strip drags the window; the chats under it have no window_drag, so a press on a chat stays the chat's.
+assert(block("chat-top")["window_drag"] == true)
+assert(assert(Json.object_of(inside("chat-top")["props"]))["role"] == "pad")
+assert(block("main")["window_drag"] == nil and inside("main")["tab"] == "active")
+-- Each pane's header is the mod, taller than any pane, over the pane's terminal.
+local header = assert(Json.object_of(assert(Json.object_of(inside("main")["pane"]))["header"]))
+assert(header["reveal"] == "always" and math.tointeger(header["height"]) == 100000)
+local content = assert(Json.object_of(header["content"]))
 assert(content["mod"] == "cosmic")
 holds("layout_props", content["props"]!, "the layout's props")
-assert(inside("term-body")["agent"] == "focused")
-local bar = inside("term-bar")
-assert(bar["mod"] == "cosmic" and assert(Json.object_of(bar["props"]))["role"] == "bar")
-assert(inside("below-body")["agent"] == "focused" and block("below")["hidden"] == true)
--- The terminal under the line starts at the width of the chat's box (the mod's MEASURE 600 and its hang, 17 a side), between two margins.
-assert(math.tointeger(assert(Json.object_of(block("below-body")["size"]))["px"]) == 634)
-for _, side in ipairs({ "below-left", "below-right" }) do
-  assert(assert(Json.object_of(inside(side)["props"]))["role"] == "pad")
-end
 -- The mod is main.js and the parts it imports, read as one.
 local main = ""
-for _, name in ipairs({ "main.js", "reader.js", "ui.js", "sky.js", "shell.js", "bar.js", "line.js", "form.js", "draft.js", "feed.js", "lists.js" }) do
+for _, name in ipairs({ "main.js", "reader.js", "ui.js", "sky.js", "shell.js", "bar.js", "line.js", "form.js", "draft.js", "feed.js", "lists.js", "panes.js" }) do
   main = main .. assert(Fs.read(kit .. "/" .. name))
 end
 for _, below in ipairs({ "/agent/", ".local/share", "hc read" }) do

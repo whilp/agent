@@ -128,7 +128,7 @@ end
 Herdr.TITLE_MOST = 60
 Herdr.SESSION_LABEL = "cosmic.session"
 
-Herdr.KIT_VERSION = 94
+Herdr.KIT_VERSION = 95
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -537,8 +537,8 @@ function Herdr.terminals_brief(terminal: string, hc: boolean): string
 end
 
 --- The one line a chat in a herdr terminal says at its start, after its install, for a person who sees the terminal
---- (in the cosmic layout nobody does): from the kit's stamp in herdr-app's home (`<home>/mods/cosmic/.installed`), nil
---- where there is no home or no kit, how to add the kit, how to update an older one, else how to see the full view.
+--- (the cosmic layout shows it only where a pane is switched to its terminal, cmd-j): from the kit's stamp in
+--- herdr-app's home (`<home>/mods/cosmic/.installed`), nil where there is no home or no kit, how to add the kit, how to update an older one, else how to see the full view.
 ---
 ---     assert(Herdr.hint(nil) == "Run `cosmic agent herdr` to add the cosmic layout.")
 ---     assert(Herdr.hint('{"@version": 1}') == "The cosmic kit is out of date: run `cosmic agent herdr`.")
@@ -549,7 +549,7 @@ function Herdr.hint(stamp?: string): string
   if not (version is number) or version < Herdr.KIT_VERSION then
     return "The cosmic kit is out of date: run `cosmic agent herdr`."
   end
-  return "Switch to the Cosmic layout (palette) for the full view."
+  return "In the Cosmic layout, cmd-j shows this chat drawn in full, and back."
 end
 
 --- Installs `files` (paths under `home`) as cosmic's own: a file is written where it is not there, or where it holds
@@ -687,6 +687,7 @@ local KIT <const>: {Herdr.File} = {
   { text = "draft.js", path = "mods/cosmic/draft.js" },
   { text = "feed.js", path = "mods/cosmic/feed.js" },
   { text = "lists.js", path = "mods/cosmic/lists.js" },
+  { text = "panes.js", path = "mods/cosmic/panes.js" },
   { text = "mod.json", path = "mods/cosmic/mod.json" },
   { text = "icon.svg", path = "mods/cosmic/icon.svg" },
   -- The layout's notifications go to the mod's line ("toast": "cosmic-toast").
