@@ -86,6 +86,7 @@ const MOST_DRAWN = 480;
 // How many chats keep their scroll place (a handle each, made in init: none can be made while drawing).
 const SPOTS = 12;
 const SETTLE_MS = 400;
+const SETTLE_FRAMES = 2;
 const CODE_LINE = 23; // the editor's line height at CODE_SIZE (measured)
 const CODE_LINES = 30;
 const RING_LEAST = 0.05; // the least context share the send ring draws
@@ -372,7 +373,8 @@ export default class Cosmic extends View {
     this.scroll = this.scrolls[0];
     this.spots = new Map();
     this.restored = null; // {end, fresh}: the chat just opened draws at its kept place
-    this.settling = 0; // when a chat opened anew began: its log is hidden until it shows its end or rule (scroll
+    this.settleTo = null; // {scroll, first?, index}: the row a chat being opened lands on, asked again each frame
+    this.settling = 0; // when the chat shown began to open: its log is hidden until it lands and holds still (scroll
     // requests land a frame after the draw, so its first frame would show its top)
     // Sticky table heads (Will): herdr has no sticky style, so the head of a table scrolled past the log's top is
     // drawn again over it. Where a table is comes from sizes: each log row's, and each part's before it in a reply.
@@ -1289,6 +1291,31 @@ export default class Cosmic extends View {
   atEnd(scroll = this.scroll) {
     const o = scroll.offset();
     return o.y + scroll.viewport_size().height >= scroll.content_size().height - 48;
+  }
+
+  // Keeps the log of `terminal`, the chat just switched to, hidden while it lands: drawn, its rows take their
+  // heights (pages read, markdown, pictures), it scrolls to its end or rule (settleTo, asked again each frame: a row's
+  // height can come late), and only once its offset and height hold still for SETTLE_FRAMES does it show (Will:
+  // draw it, get to the place, then switch). At most SETTLE_MS, so a chat whose view never comes still shows.
+  settle(terminal, cx) {
+    const at = this.settling = Date.now();
+    this.settleTo = null;
+    cx.spawn(async (cx) => {
+      let last = null;
+      let same = 0;
+      for (let n = 0; this.settling === at; n++) {
+        await cx.sleep(16);
+        if (this.settling !== at) return;
+        const to = this.settleTo;
+        if (to && to.scroll === this.scroll) to.scroll.scroll_to_item(n < 2 && to.first !== undefined ? to.first : to.index);
+        // What it asks for is part of what must hold: a new ask is a scroll still to come.
+        const seen = `${this.scroll.offset().y}:${this.scroll.content_size().height}:${to?.index}:${n < 2 ? 0 : 1}`;
+        same = this.views[terminal] && seen === last && !this.paging ? same + 1 : 0;
+        last = seen;
+        if (same >= SETTLE_FRAMES || Date.now() - at > SETTLE_MS) { this.settling = 0; this.settleTo = null; }
+        cx.notify();
+      }
+    });
   }
 
   // Opens `terminal` at the place it was last drawn (its handle keeps the offset; the window starts at the same
@@ -2285,17 +2312,14 @@ export default class Cosmic extends View {
       this.rule = this.readTo[terminal] ? { terminal, entry: this.readTo[terminal] } : null;
       this.restored = null;
       this.toRule = false;
-      this.settling = 0;
       if (!this.restore(terminal, v)) {
         this.tail = LOG_TAIL;
         this.skip = 0;
         this.toRule = !!this.rule;
         this.scroll = this.freshScroll(terminal);
         this.landing = terminal;
-        // Hidden at most SETTLE_MS: a chat whose view never comes still shows.
-        const at = this.settling = Date.now();
-        cx.spawn(async (cx) => { await cx.sleep(SETTLE_MS); if (this.settling === at) { this.settling = 0; cx.notify(); } });
       }
+      this.settle(terminal, cx);
     }
     const w = this.windowed(terminal, v);
     // The newest entry on screen is where the person has read to (only with the newest entries drawn).
@@ -2400,10 +2424,9 @@ export default class Cosmic extends View {
       const mark = children.length - 1;
       const scroll = this.scroll;
       scroll.scroll_to_item(mark);
-      const settle = w.drawn.length ? this.settling : 0;
-      cx.spawn(async (cx) => {
-        // Shown once the end is on screen.
-        if (settle) { await cx.sleep(40); if (this.settling === settle) { this.settling = 0; cx.notify(); } }
+      // A chat being opened lands there while hidden ([`settle`]).
+      if (this.settling) this.settleTo = { scroll, index: mark };
+      else cx.spawn(async (cx) => {
         // Only the chat it was for: another chat opened since keeps its own place.
         for (const wait of [120, 280]) { await cx.sleep(wait); if (this.scroll !== scroll) return; scroll.scroll_to_item(mark); cx.notify(); }
       });
@@ -2415,23 +2438,13 @@ export default class Cosmic extends View {
       if (at >= 0) {
         this.end = false;
         this.following = false;
-        // A reveal scrolls the least it can: from the end, revealing the rule brings it to the top edge. The log
-        // stays hidden until the rule is there, so no scroll shows.
-        const settle = this.settling = this.settling || Date.now();
+        // A reveal scrolls the least it can: from the end, revealing the rule brings it to the top edge. A chat
+        // being opened does it while hidden ([`settle`]), so no scroll shows.
         const scroll = this.scroll;
         scroll.scroll_to_item(children.length - 1);
-        cx.spawn(async (cx) => {
-          await cx.sleep(40);
-          if (this.scroll !== scroll) return;
-          scroll.scroll_to_item(at);
-          cx.notify();
-          await cx.sleep(32);
-          if (this.settling === settle) { this.settling = 0; cx.notify(); }
-          // Again later: a markdown row can take its height frames later.
-          await cx.sleep(150);
-          if (this.scroll !== scroll) return;
-          scroll.scroll_to_item(at);
-          cx.notify();
+        if (this.settling) this.settleTo = { scroll, first: children.length - 1, index: at };
+        else cx.spawn(async (cx) => {
+          for (const wait of [40, 150]) { await cx.sleep(wait); if (this.scroll !== scroll) return; scroll.scroll_to_item(at); cx.notify(); }
         });
       }
     }
