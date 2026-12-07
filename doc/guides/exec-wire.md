@@ -1,7 +1,10 @@
 # the exec wire
 
 `cosmic agent exec --program PATH` runs a chat whose agent is a
-session that another program reaches: a remote service, say. Cosmic
+session that another program reaches: a remote service, say. A program
+named `cosmic-agent-NAME` on PATH is the exec agent NAME: `cosmic agent
+exec --agent NAME` finds it as a shell does, /tab new offers each one,
+and `cosmic agent herdr sessions` lists each one's sessions. Cosmic
 starts `PATH` as a child and speaks JSON lines with it on its standard
 input and output. The program owns the network: its address, its
 sign-in, its retries. Cosmic owns the chat: the view, the asks, the
@@ -16,7 +19,8 @@ frontend. This page is the contract between the two.
 - `PATH sessions`: prints one line, `{"sessions":[...]}`, and exits 0.
   Each session is `{"id", "title", "state", "updated_at_ms"}`, newest
   first. On a failure it exits non-zero and says why on standard error.
-  `cosmic agent exec --program PATH --list` prints them.
+  `cosmic agent exec --program PATH --list` prints them. A session is
+  not kept by folder: herdr lists an agent's sessions in each space.
 
 Standard error is for a person: cosmic keeps its last 20 lines, and
 shows them where the link ends.

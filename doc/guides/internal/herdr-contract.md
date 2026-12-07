@@ -57,6 +57,8 @@ to the schema first, or the doctest fails.
   a sessions hook, with the argv that opens each: cosmic's chats begun
   in the space's folder F (sessions.db, opened with `chat --session
   N`), Claude Code's transcripts for F (opened with `bridge --resume
+  ID`) and each exec agent's sessions, whatever the folder, with the
+  agent's name as their `kind` (opened with `exec --agent NAME --resume
   ID`). herdr knows only the agents
   its panes hold, so "/agent " offers these after the agents, and opens one
   in a new tab. A terminal holds a session where its label

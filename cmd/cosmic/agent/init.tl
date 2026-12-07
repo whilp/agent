@@ -101,6 +101,7 @@ local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local Bridge = require("cmd.cosmic.agent.bridge")
 local Exec = require("cmd.cosmic.agent.exec")
+local ExecAgents = require("cmd.cosmic.agent.exec_agents")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
 local Assets = require("cosmic.web.assets")
@@ -469,7 +470,6 @@ local KEPT <const>: {string: Kept} = {
     end
     return out, ""
   end },
-  -- TODO: list the sessions of exec kinds here once a kind's program is found on PATH, not only given by --program.
 }
 
 --- `cosmic agent herdr sessions [--folder F]`: each kind's kept sessions (for the space's folder F, where a kind
@@ -483,6 +483,17 @@ local function herdr_sessions(r: Run, folder: string?): integer
       kept[#kept + 1] = { kind = k.name, command = k.command, flag = hook.flag, sessions = list or {},
         error = if list == nil then why else nil end }
     end
+  end
+  -- Each exec agent's sessions, by its name: its program keeps them, not by folder, so each space lists them all.
+  for _, a in ipairs(ExecAgents.found()) do
+    local list, why = Exec.sessions(r, a.program)
+    local out: mut {HerdrView.Session} = {}
+    for i, one in ipairs(list or {}) do
+      if i > KEPT_MOST then break end
+      out[#out + 1] = { id = one.id, title = one.title, state = one.state, at = one.updated_at_ms }
+    end
+    kept[#kept + 1] = { kind = a.name, command = Kinds.EXEC.command, opens = { Kinds.EXEC.command, "--agent", a.name,
+      "--resume" }, sessions = out, error = if list == nil then why else nil end }
   end
   local text, _ = Json.encode(HerdrView.sessions(kept, Base.tool_program()))
   r.io.out(text or "{}")

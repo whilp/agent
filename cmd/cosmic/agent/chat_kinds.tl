@@ -298,8 +298,9 @@ Kinds.EXEC = {
   routed_models = false, experimental = true, names_itself = true,
   help = {
     about = "experimental: an agent that another program reaches (a remote service's session), drawn by a frontend; cosmic runs the program and speaks doc/guides/exec-wire.md with it; words given are the first prompt",
-    usage = "--program path [options] [prompt...]",
-    spec = { ["--program"] = { value = "path", about = "the program that reaches the agent (doc/guides/exec-wire.md)" },
+    usage = "--agent name | --program path [options] [prompt...]",
+    spec = { ["--agent"] = { value = "name", about = "the agent whose program is cosmic-agent-NAME on PATH" },
+      ["--program"] = { value = "path", about = "the program that reaches the agent (doc/guides/exec-wire.md)" },
       ["--resume"] = { value = "id", about = "go on with this session of the program's" },
       ["--list"] = { about = "list the program's sessions (what --resume takes), newest first, and start no chat" },
       ["--key"] = { value = "key", about = "the chat's own key: its session is the one the program made for it" },

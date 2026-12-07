@@ -3,10 +3,13 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local ChatView = require("cmd.cosmic.agent.chat_view")
 local Exec = require("cmd.cosmic.agent.exec")
+local ExecAgents = require("cmd.cosmic.agent.exec_agents")
 local ExecState = require("cmd.cosmic.agent.exec_state")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
@@ -243,7 +246,7 @@ local function view_shows(path: string, want: string): boolean
   return false
 end
 
-local function env_of(tmp: string, name: string): {string: string}
+local function env_of(tmp: string, name: string): mut {string: string}
   local env = Test.environment()
   env["COSMIC_CHAT_DIR"] = tmp .. "/chats"
   env["COSMIC_CHAT_NAME"] = name
@@ -330,4 +333,100 @@ local function test_a_missing_program_is_refused(tmp: string)
     cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(20) })
   local done = assert(Child.run(started.argv, started.options))
   assert(not done.ok and (done.stderr or ""):find("no program at", 1, true) ~= nil, done.stderr)
+end
+
+local function test_the_agents_on_path_are_the_first_runnable_program_of_each_name(tmp: string)
+  local one, two = tmp .. "/one", tmp .. "/two"
+  assert(Fs.mkdirs(one, 0x1c0) and Fs.mkdirs(two, 0x1c0))
+  assert(Fs.write(one .. "/cosmic-agent-a", "#!/bin/sh\n", 0x1ed))
+  assert(Fs.write(one .. "/cosmic-agent-b", "#!/bin/sh\n", 0x1a4))
+  assert(Fs.write(one .. "/cosmic-agent-.x", "#!/bin/sh\n", 0x1ed))
+  assert(Fs.write(one .. "/other", "#!/bin/sh\n", 0x1ed))
+  assert(Fs.write(two .. "/cosmic-agent-a", "#!/bin/sh\n", 0x1ed))
+  assert(Fs.write(two .. "/cosmic-agent-b", "#!/bin/sh\n", 0x1ed))
+  local found = ExecAgents.found(one .. ":" .. two .. ":" .. tmp .. "/none")
+  local said: mut {string} = {}
+  for _, a in ipairs(found) do
+    said[#said + 1] = a.name .. "=" .. a.program
+  end
+  local got = table.concat(said, " ")
+  assert(got == "a=" .. one .. "/cosmic-agent-a b=" .. two .. "/cosmic-agent-b", got)
+  assert(ExecAgents.program("b", one .. ":" .. two) == two .. "/cosmic-agent-b")
+  assert(ExecAgents.program("../a", one) == nil)
+end
+
+--- The /tab new choices of a chat of `kind` where `agents` are on PATH: each one's value and argv.
+local function new_choices(kind: Kinds.Kind, agents: {ExecAgents.Agent}): string
+  local fs = Json.array_of(ChatView.functions("cosmic", kind, { agents = agents }))!
+  local new = Json.object_of(fs[1])!
+  local first = Json.object_of(Json.array_of(new["args"])![1])!
+  local out: mut {string} = {}
+  for _, c in ipairs(Json.array_of(first["choices"])!) do
+    local o = Json.object_of(c)!
+    local argv: mut {string} = {}
+    for _, w in ipairs(Json.array_of(o["argv"])!) do
+      argv[#argv + 1] = Json.string_of(w)!
+    end
+    out[#out + 1] = Json.string_of(o["value"])! .. "=" .. table.concat(argv, " ", 2)
+  end
+  return table.concat(out, "|")
+end
+
+local function test_tab_new_offers_each_agent_and_an_exec_chat_its_agents_first()
+  local agents: {ExecAgents.Agent} = { { name = "orbital", program = "/x/cosmic-agent-orbital" },
+    { name = "claude", program = "/x/cosmic-agent-claude" } }
+  local exec = new_choices(Kinds.EXEC, agents)
+  -- `agent new --kind exec` is refused: the exec kind is started by its agents. A name an offered kind holds is
+  -- that kind's.
+  assert(exec:find("^orbital=agent exec %-%-agent orbital|") ~= nil and exec:find("--kind exec", 1, true) == nil, exec)
+  assert(exec:find("claude=agent exec", 1, true) == nil, exec)
+  local bridge = new_choices(Kinds.BRIDGE, agents)
+  assert(bridge:find("^claude=agent new %-%-kind bridge") ~= nil and bridge:sub(-#"|orbital=agent exec --agent orbital") ==
+      "|orbital=agent exec --agent orbital", bridge)
+end
+
+--- The environment of a cosmic whose PATH has `tmp`'s bin first, holding the fake program as the agent `fake`.
+local function agent_env(tmp: string, name: string): {string: string}
+  assert(Fs.mkdirs(tmp .. "/bin", 0x1c0))
+  assert(Fs.symlink(fake(tmp, 1), tmp .. "/bin/cosmic-agent-fake"))
+  local env = env_of(tmp, name)
+  env["PATH"] = tmp .. "/bin:" .. (env["PATH"] or "/usr/bin:/bin")
+  return env
+end
+
+local function test_an_agent_is_named_on_path_and_herdr_lists_its_sessions(tmp: string)
+  local env = agent_env(tmp, "a1")
+  local listed = Test.cosmic({ "agent", "exec", "--agent", "fake", "--list" }, { env = env, cwd = tmp,
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(20) })
+  local done = assert(Child.run(listed.argv, listed.options))
+  assert(done.ok and (done.stdout or ""):find("s2  idle  newer one", 1, true) ~= nil, done.stderr)
+  local herdr = Test.cosmic({ "agent", "herdr", "sessions" }, { env = env, cwd = tmp, stdout = "capture",
+    stderr = "capture", timeout_ns = Clock.seconds(20) })
+  done = assert(Child.run(herdr.argv, herdr.options))
+  assert(done.ok, done.stderr)
+  local rows = Json.array_of((Json.object_of((Json.decode(done.stdout or ""))) or {})["sessions"]) or {}
+  local row = Json.object_of(rows[1]) or {}
+  local argv: mut {string} = {}
+  for _, w in ipairs(Json.array_of(row["argv"]) or {}) do
+    argv[#argv + 1] = Json.string_of(w) or "?"
+  end
+  assert(row["kind"] == "fake" and row["id"] == "s2" and row["at"] == 2000, done.stdout)
+  assert(table.concat(argv, " ", 2) == "agent exec --agent fake --resume s2", table.concat(argv, " "))
+end
+
+local function test_an_agent_not_on_path_and_two_programs_are_refused(tmp: string)
+  local env = agent_env(tmp, "r1")
+  local cases: {{string}} = { { "--agent", "nobody" }, { "--agent", "fake", "--program", tmp .. "/fake-agent" }, {} }
+  for _, args in ipairs(cases) do
+    local argv: mut {string} = { "agent", "exec" }
+    for _, a in ipairs(args) do
+      argv[#argv + 1] = a
+    end
+    local started = Test.cosmic(argv, { env = env, cwd = tmp, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(20) })
+    local done = assert(Child.run(started.argv, started.options))
+    local said = done.stderr or ""
+    assert(not done.ok and (said:find("no cosmic-agent-nobody on PATH", 1, true) ~= nil or
+      said:find("one of them", 1, true) ~= nil), said)
+  end
 end

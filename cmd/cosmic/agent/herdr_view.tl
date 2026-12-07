@@ -33,10 +33,14 @@ local record HerdrView
   end
   --- A kind's sessions, as its hook gave them, or why it could not.
   record Kept
+    --- The kind's name, or an exec agent's ([`cmd.cosmic.agent.exec_agents`]), which herdr shows by each session.
     kind: string
     command: string
     --- The flag its command takes a session's id by: --resume, --session for cosmic's chat.
     flag?: string
+    --- The words after `program agent` that open a session, before its id, where `command` and `flag` are not
+    --- enough: an exec agent's `exec --agent NAME --resume`.
+    opens?: {string}
     sessions: {Session}
     error?: string
   end
@@ -164,7 +168,7 @@ end
 
 --- What `cosmic agent herdr sessions` prints (doc/guides/internal/herdr-contract.md, `sessions`): each kind's sessions that
 --- a service keeps, newest first, each with the argv that opens it in a new terminal (`program agent <command>
---- --resume <id>`), and the kinds that could not say, with why. /agent lists those no pane holds.
+--- --resume <id>`, or the kind's `opens` and the id), and the kinds that could not say, with why. /agent lists those no pane holds.
 ---
 ---     local out = HerdrView.sessions({ { kind = "bridge", command = "bridge", sessions = {
 ---       { id = "s1", title = "Fix login", state = "idle", at = 5 } } } }, "cosmic")
@@ -176,8 +180,13 @@ function HerdrView.sessions(kept: {HerdrView.Kept}, program: string): {string: J
   for _, k in ipairs(kept) do
     if k.error ~= nil then trouble[#trouble + 1] = { kind = k.kind, error = k.error } end
     for _, one in ipairs(k.sessions) do
+      local argv: mut {Json.Value} = { program, "agent" }
+      for _, w in ipairs(k.opens or { k.command, k.flag or "--resume" }) do
+        argv[#argv + 1] = w
+      end
+      argv[#argv + 1] = one.id
       rows[#rows + 1] = { kind = k.kind, id = one.id, title = one.title, state = one.state, at = one.at,
-        argv = Json.array({ program, "agent", k.command, k.flag or "--resume", one.id }) }
+        argv = Json.array(argv) }
     end
   end
   table.sort(rows, function(a: Json.Value, b: Json.Value): boolean

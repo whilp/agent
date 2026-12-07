@@ -1,5 +1,6 @@
---- `cosmic agent exec --program PATH`: an agent that another program reaches (a remote service's session), drawn by a
---- frontend as the bridge's chats are. Cosmic runs `PATH link` as a child for each link and speaks JSON lines with
+--- `cosmic agent exec --agent NAME` (or `--program PATH`): an agent that another program reaches (a remote service's
+--- session), drawn by a frontend as the bridge's chats are. The program is `cosmic-agent-NAME` on PATH
+--- ([`ExecAgents`]), or PATH. Cosmic runs `PATH link` as a child for each link and speaks JSON lines with
 --- it (doc/guides/exec-wire.md): the program owns the network, its sign-in and its retries; cosmic owns the chat. It
 --- watches the session's events from the last cursor it took, turns each into the chat's messages
 --- ([`ExecState.take`]) and writes the view; each line the person types becomes calls of the program
@@ -12,6 +13,7 @@ local Clock = require("cosmic.clock")
 local ChatState = require("cmd.cosmic.agent.chat_state")
 local ChatLoop = require("cmd.cosmic.agent.chat_loop")
 local Attach = require("cmd.cosmic.agent.attach")
+local ExecAgents = require("cmd.cosmic.agent.exec_agents")
 local ExecState = require("cmd.cosmic.agent.exec_state")
 local Defaults = require("cmd.cosmic.agent.defaults")
 local Flags = require("cosmic.flags")
@@ -104,14 +106,31 @@ function Exec.sessions(r: Base.Run, program: string): {Exec.Session}?, string
   return out, ""
 end
 
---- `cosmic agent exec --program PATH [--resume id | --key key] [--model m] [--list] [prompt...]`.
+--- `cosmic agent exec --agent NAME | --program PATH [--resume id | --key key] [--model m] [--list] [prompt...]`.
 function Exec.chat(r: Base.Run, got: Flags.Parsed): integer
+  local agent = got.values["--agent"]
   local given = got.values["--program"]
-  if given == nil or given == "" then
-    r.complain("exec: --program names the program that reaches the agent (doc/guides/exec-wire.md)")
+  if (agent == nil) == (given == nil) then
+    r.complain("exec: --agent names an agent on PATH (cosmic-agent-NAME), or --program names its program;" ..
+        " one of them (doc/guides/exec-wire.md)")
     return REFUSED
   end
-  local program = absolute(r, given)
+  local program: string
+  -- How the chat names its program again: by the agent's name where it has one, so a program moved on PATH is
+  -- still found.
+  local by, by_what: string, string
+  if agent ~= nil then
+    local found, why = ExecAgents.program(agent)
+    if found == nil then
+      r.complain("exec: " .. why)
+      return REFUSED
+    end
+    program = absolute(r, found)
+    by, by_what = "--agent", agent
+  else
+    program = absolute(r, given or "")
+    by, by_what = "--program", program
+  end
   local there, _ = Fs.stat(program)
   if there == nil or there.kind ~= "file" then
     r.complain("exec: no program at " .. program)
@@ -143,7 +162,7 @@ function Exec.chat(r: Base.Run, got: Flags.Parsed): integer
     key = made
   end
   local model = got.values["--model"]
-  local again_argv: mut {string} = { Base.tool_program(), "agent", "exec", "--program", program }
+  local again_argv: mut {string} = { Base.tool_program(), "agent", "exec", by, by_what }
   if resume ~= nil then
     again_argv[#again_argv + 1] = "--resume"
     again_argv[#again_argv + 1] = resume
@@ -263,7 +282,7 @@ function Exec.chat(r: Base.Run, got: Flags.Parsed): integer
     -- The session is the program's now: the chat starts again by it, so its key need not outlive the program's
     -- memory of keys.
     if made then
-      io.again({ Base.tool_program(), "agent", "exec", "--program", program, "--resume", sid })
+      io.again({ Base.tool_program(), "agent", "exec", by, by_what, "--resume", sid })
     end
     local does: mut {string: boolean} = {}
     for _, one in ipairs(Json.array_of((hello or {})["does"]) or {}) do

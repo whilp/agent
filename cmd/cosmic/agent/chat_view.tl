@@ -12,6 +12,7 @@
 
 local Attach = require("cmd.cosmic.agent.attach")
 local Entries = require("cmd.cosmic.agent.chat_entries")
+local ExecAgents = require("cmd.cosmic.agent.exec_agents")
 local Json = require("cosmic.json")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Login = require("cmd.cosmic.agent.login")
@@ -117,6 +118,8 @@ local record ChatView
     ask?: Json.Value
     --- Whether the chat has nothing to show yet.
     empty?: boolean
+    --- The exec agents /tab new offers; PATH's ([`ExecAgents.found`]) where nil.
+    agents?: {ExecAgents.Agent}
   end
 
   --- A file a chip shows, and where a view's images no prompt attached become chips ([`ChatView.view`]).
@@ -273,11 +276,11 @@ function ChatView.function_json(f: ChatView.Function): Json.Value
 end
 
 --- The chat's own functions as a frontend takes them: [`ChatView.FUNCTIONS`] and /rename, starting chats with
---- `program`. /tab new's first argument chooses the kind, one choice per kind ([`Kinds.ALL`], by its `pick`), each
---- with the `argv` that starts it. Without `kind` (a frontend's list before any chat says) /rename is left to the
+--- `program`. /tab new's first argument chooses the kind, one choice per offered kind ([`Kinds.OFFERED`], by its
+--- `pick`) and one per exec agent (`agents`, by its name), each with the `argv` that starts it. Without `kind` (a frontend's list before any chat says) /rename is left to the
 --- frontend. In a chat's view (`kind`), the chat's own kind comes first and starts a chat like it (its `model` and
 --- `effort`), /rename names the chat, the kind's answers follow where an ask waits (`asking`), and the choice of the
---- chat's own kind is `reuse` where the chat is `empty`.
+--- chat's own kind is `reuse` where the chat is `empty`. An exec chat's kind is offered by its agents, first.
 ---
 ---     local fs = Json.array_of(ChatView.functions("cosmic", Kinds.BRIDGE, { model = "opus", empty = true }))!
 ---     local new = Json.object_of(fs[1])!
@@ -300,11 +303,29 @@ function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.
   -- The kinds as /tab new's choices: the chat's own first, a chat like it.
   local function choices(): Json.Value
     local kinds: mut {ChatView.Kind} = {}
-    if kind ~= nil then kinds[1] = kind end
+    -- `agent new` starts only an offered kind: the exec kind is started by its agents.
+    if kind ~= nil and kind ~= Kinds.EXEC then kinds[1] = kind end
     for _, k in ipairs(Kinds.OFFERED) do
       if k ~= kind then kinds[#kinds + 1] = k end
     end
     local list: mut {Json.Value} = {}
+    local taken: mut {string: boolean} = {}
+    for _, k in ipairs(kinds) do
+      taken[k.pick.word] = true
+    end
+    local agents: mut {Json.Value} = {}
+    for _, a in ipairs(shown.agents or ExecAgents.found()) do
+      if taken[a.name] == nil then
+        taken[a.name] = true
+        agents[#agents + 1] = { value = a.name, about = "the exec agent " .. ExecAgents.PREFIX .. a.name,
+          argv = Json.array({ program, "agent", "exec", "--agent", a.name }) }
+      end
+    end
+    if kind == Kinds.EXEC then
+      for _, one in ipairs(agents) do
+        list[#list + 1] = one
+      end
+    end
     for _, k in ipairs(kinds) do
       local line: mut {Json.Value} = { program, "agent", "new", "--kind", k.name }
       if k == kind then
@@ -315,6 +336,11 @@ function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.
       local one: mut {string: Json.Value} = { value = k.pick.word, about = k.pick.about, argv = Json.array(line) }
       if kind ~= nil and shown.empty == true and k == kind then one["reuse"] = true end
       list[#list + 1] = one
+    end
+    if kind ~= Kinds.EXEC then
+      for _, one in ipairs(agents) do
+        list[#list + 1] = one
+      end
     end
     return Json.array(list)
   end

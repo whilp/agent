@@ -210,8 +210,8 @@ gets a shell. The core refuses 7577 when it runs as root.
 
 Cosmic: [`Front.resume`] and [`Front.again`] send the command: `cosmic agent
 chat --session <n>` for cosmic's chats, `cosmic agent bridge --resume
-<uuid>` for Claude Code, `cosmic agent exec --program <path> --resume
-<id>` for an exec chat. [`Front.forget`] clears it when the person ends the chat.
+<uuid>` for Claude Code, `cosmic agent exec --agent <name> --resume
+<id>` (or `--program <path>`) for an exec chat. [`Front.forget`] clears it when the person ends the chat.
 
 Once an agent names its session, herdr's front also sets the label
 `cosmic.session=<id>`. That is not a second resume: it is how `/agent`
