@@ -432,7 +432,7 @@ function AgentGithub.comment(forge: AgentGithub.Forge, repo: Git.Repo, number: i
   return Github.comment(token, remote, number, body, forge.github)
 end
 
---- The conversation of pull request (or issue) `number` on the origin of `repo`, oldest first.
+--- [`Github.comments`] on the origin of `repo`, with the forge's token for that remote.
 function AgentGithub.comments(forge: AgentGithub.Forge, repo: Git.Repo, number: integer): ({Github.Comment}) | (nil, Failure)
   local remote, remote_why = origin(repo)
   if remote == nil then return nil, remote_why end
