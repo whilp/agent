@@ -27,7 +27,7 @@ const spaces = () => (frame ? (frame.spaces ??= hostSpaces()) : hostSpaces());
 const focused = () => (frame ? (frame.focused === undefined ? (frame.focused = hostFocused()) : frame.focused) : hostFocused());
 import { Reader, PIN, NOTE_W, DOC_WAIT, READER_EVERY_MS, utf8Bytes } from "./reader.js";
 import { MONO, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected } from "./ui.js";
-import { sky, seedOf, TWINKLE, WAVES, BANDS, meteor, streak, TAIL, spelled, drift, scattered } from "./sky.js";
+import { Sky, WORD_DRIFT } from "./sky.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -72,11 +72,8 @@ const STROKE = 2;
 const SHADE = 40;
 // The most rows the line's box grows to before it scrolls.
 const LINE_ROWS = 10;
-// A list's sky, as a share of a chat's context (a chat's grows with it), and how long a new screen's sky fades in.
+// A list's sky, as a share of a chat's context (a chat's grows with it).
 const LIST_SKY = 0.35;
-const SKY_IN = 700;
-const SKY_BURST = 450; // ms a dropped sky's stars take to flare before it fades to its new level
-const SKY_FADE = 2400; // ms a sky takes to fade to its new level after a jump (a compacted chat)
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
 // frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
 const LOG_TAIL = 60;
@@ -168,17 +165,6 @@ const asked_words = (summary) => {
   return m ? [[m[1], false], [m[2], true]].filter(([w]) => w) : [[summary, false]];
 };
 const SKY_FLOOR = 0.05;
-const WORD_PITCH = 4; // px between the stars that spell cosmic (sampled from Plex Mono at 80 px every 4 px)
-const WORD_SKY = 320; // stars in the full sky the word comes out of
-const WORD_IN = 450; // ms the full sky takes to fade in
-const WORD_FADE = 1200; // ms the rest of that sky takes to fade as the word shows
-const WORD_SHOWS = 700; // ms the word takes to show in the middle
-const WORD_SLIDE = 900; // ms it takes to slide down to the box
-const WORD_DRIFT = 2400; // ms its stars take to drift apart to the sides
-const WORD_REVEAL = 750; // ms from the start: the word shows in the middle
-const WORD_DOWN = 2150; // ms from the start: it slides down
-const WORD_APART = 3250; // ms from the start: its stars drift apart and the box shows
-const BOX_CENTER_FROM_FOOT = 80; // px from the window's foot to the middle of the line's box
 // What a command does, in its first clause, cut near 50 characters at a word.
 const clause = (about) => {
   const first = String(about ?? "").split(/(?<=[.;:])\s|\s[(—-]\s?/)[0].replace(/[.;:]$/, "");
@@ -299,7 +285,6 @@ export default class Cosmic extends View {
     this.views = {}; // terminal -> its view, null while none is read
     this.dirs = {}; // machine -> its views folder, as its cosmic says (`cosmic agent herdr wait`)
     this.polling = new Set(); // the machines whose views a long poll follows
-    this.steps = {}; // terminal -> the tenths of its context target passed, for the shooting stars
     this.editors = new Map(); // key -> { text, state }: the code views, made outside render and freed when gone
     this.texts = {}; // terminal -> the text last parsed, to skip parsing an unchanged file
     this.seqs = {}; // terminal -> the perf.seq of the view last read
@@ -367,7 +352,15 @@ export default class Cosmic extends View {
     this.mode = "chat"; // what the log shows: the chat, the agents of the shown space ("agents"), or the spaces
     this.at = 0; // the list row Enter opens
     this.size = { w: 0, h: 0 };
-    this.sky = Number(p.sky) || null; // a share to draw the sky at, in place of the chat's (to look at it)
+    // The sky behind it all, the shooting stars and the intro (sky.js); props.sky draws every sky at that share.
+    this.sky = new Sky({
+      size: () => this.size,
+      column: () => this.column(),
+      later: (ms) => this.later?.(ms),
+      visible: () => !!shown_window()?.visible,
+      chat: () => this.mode === "chat",
+      quiet: () => this.mode !== "chat" || !!this.typed,
+    }, Number(p.sky) || null);
     this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
     this.scroll = ScrollHandle.new();
     // The line draws its own placeholder ([`hint`]), which says what Enter does here.
@@ -413,7 +406,6 @@ export default class Cosmic extends View {
     this.places = []; // what the mod showed, in order ("chat:<terminal>", "agents", "spaces"), for back and forward
     this.placeAt = -1;
     this.going = null; // the place back or forward goes to, until it shows: {place, at}
-    this.replays = 0; // how many times the intro was asked for again (cmd-shift-i)
     this.shell = null; // the chat's shell on screen: {chat, address, lines, since, window}
     if (checking()) return;
     // A shell window a reload of this mod left behind goes.
@@ -534,20 +526,6 @@ export default class Cosmic extends View {
     setShared(SHELL_WINDOW, id);
   }
 
-  // A shooting star each time the shown chat's context passes another tenth of its target: drawn at its start, then
-  // moved to its end by a native transition, so the script draws twice for each. None while the window is hidden.
-  async shoot(cx) {
-    if (this.meteor || !shown_window()?.visible || this.size.w === 0) return;
-    this.meteor = { ...meteor(this.size.w, this.size.h, this.column(), Date.now()), moved: false };
-    cx.notify();
-    await cx.sleep(50);
-    this.meteor.moved = true;
-    cx.notify();
-    await cx.sleep(2800);
-    this.meteor = null;
-    cx.notify();
-  }
-
   // A readonly code view of `text` in `lang`, colored from the theme: made once per key and text (an EditorState
   // can't be made in render), freed when its text changes.
   editor(key, lang, text) {
@@ -587,14 +565,6 @@ export default class Cosmic extends View {
         this.editors.delete(key);
       }
     }
-  }
-
-  // Whether `terminal`'s context passed another tenth since the last view read; the first read only takes note.
-  passed(terminal, view) {
-    const step = Math.floor((view?.context?.share ?? 0) * 10);
-    const was = this.steps[terminal];
-    this.steps[terminal] = Math.max(step, was ?? 0);
-    return was !== undefined && step > was;
   }
 
   // Whether the window is narrow (NARROW).
@@ -683,10 +653,7 @@ export default class Cosmic extends View {
         if (changed.length > 0) await this.reload(changed);
         if (changed.length + streamed.length > 0) {
           cx.notify();
-          if (this.shooting_due) {
-            this.shooting_due = false;
-            cx.spawn(async (cx) => this.shoot(cx));
-          }
+          this.sky.shootIfDue(cx);
         }
       }
     }
@@ -698,7 +665,8 @@ export default class Cosmic extends View {
     const target = this.target();
     for (const t of Object.keys(this.views)) {
       if (live.has(t) || t === target) continue;
-      for (const map of [this.views, this.texts, this.seqs, this.lives, this.liveTexts, this.steps]) delete map[t];
+      for (const map of [this.views, this.texts, this.seqs, this.lives, this.liveTexts]) delete map[t];
+      this.sky.forget(t);
     }
   }
 
@@ -812,7 +780,7 @@ export default class Cosmic extends View {
         this.skews[terminal] = Math.max(this.skews[terminal] ?? -Infinity, view.perf.at_ms - Date.now());
       }
       this.shownPending(terminal, view);
-      if (this.passed(terminal, view) && terminal === this.target()) this.shooting_due = true;
+      this.sky.passed(terminal, view, terminal === this.target());
       this.keepEditors(terminal, view);
       // Lag only for a view newer than the last one read: a reread of an old file is not lag.
       const seq = view?.perf?.seq ?? 0;
@@ -1118,7 +1086,7 @@ export default class Cosmic extends View {
     // cmd-j: the chat's own terminal, under the line or in place of the chat, and back.
     if (c === "view") { this.toTerminal(cx); return; }
     // cmd-shift-i: the empty chat's intro once more, to look at it.
-    if (c === "intro") { this.replays += 1; this.replaying = true; cx.notify(); return; }
+    if (c === "intro") { this.sky.replay(); cx.notify(); return; }
     // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
     const at = { palette: "/", help: "/help ", picker: "/agent ", rename: "/rename ", close: "/close" }[c];
     if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.begin(fn, [], true, cx); }
@@ -1607,8 +1575,7 @@ export default class Cosmic extends View {
     // /splash: the intro again, as cmd-shift-i plays it; for looking at it, so no list or guide names it.
     if (text.trim() === "/splash") {
       this.setLine("");
-      this.replays += 1;
-      this.replaying = true;
+      this.sky.replay();
       cx.notify();
       return;
     }
@@ -2374,32 +2341,12 @@ export default class Cosmic extends View {
     // A few stars from the start, so an empty chat has its sky too.
     // A chat's sky shows how much of its context it uses; a list's is a quiet one of its own (Will).
     // The shell's sky fills as it prints, as a chat's does as its context fills (Will).
-    const share = this.sky ?? (shell ? Math.max(SKY_FLOOR, shell.lines / SHELL_TARGET)
-      : this.mode === "chat" ? Math.max(SKY_FLOOR, view?.context?.share ?? 0) : LIST_SKY);
+    const share = shell ? Math.max(SKY_FLOOR, shell.lines / SHELL_TARGET)
+      : this.mode === "chat" ? Math.max(SKY_FLOOR, view?.context?.share ?? 0) : LIST_SKY;
     // Each screen its own sky (Will): a chat's seeded by its session, else its terminal; a space's agents by the
-    // space; the spaces by their own. A new screen's stars fade in.
+    // space; the spaces by their own.
     const skyId = shell ? `${view?.session ?? terminal}:shell` : this.mode === "chat" ? view?.session ?? terminal ?? "cosmic"
       : this.mode === "agents" ? `agents:${spaces().find((sp) => sp.active)?.id ?? ""}` : "spaces";
-    if (skyId !== this.skyId) {
-      this.skyId = skyId;
-      this.skySince = Date.now();
-      this.later?.(40);
-    }
-    const skyIn = Date.now() - (this.skySince ?? 0) >= 30;
-    // A jump in the same sky (a compacted chat's share drops at once) crossfades from the old level to the new one
-    // over SKY_FADE, instead of the stars blinking out; the share's small steps as a chat grows draw in place.
-    const level = Math.round(Math.min(1.2, share) / 0.02);
-    // A drop first flares: the old stars burst bright for SKY_BURST, then fade.
-    if (this.skyLevel?.id === skyId && Math.abs(level - this.skyLevel.level) > 2) {
-      const burst = level < this.skyLevel.level ? SKY_BURST : 0;
-      this.skyFade = { share: this.skyLevel.share, at: Date.now(), burst };
-      for (const ms of [40, burst, burst + 40, burst + SKY_FADE + 50]) if (ms > 0) this.later?.(ms);
-    }
-    this.skyLevel = { id: skyId, level, share };
-    const since = this.skyFade ? Date.now() - this.skyFade.at : Infinity;
-    const fade = this.skyFade && since < this.skyFade.burst + SKY_FADE ? this.skyFade : null;
-    const flaring = !!fade && since >= 30 && since < fade.burst;
-    const faded = !!fade && since >= fade.burst + 30;
     const tree = div().id("root").relative().size_full().bg(t.canvas).font_family(SANS).text_color(t.foreground)
       .on_size_change((size, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
@@ -2497,35 +2444,18 @@ export default class Cosmic extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(div().id(`sky${skyId}`).absolute().top(0).left(0).size_full().opacity(skyIn ? 1 : 0)
-        .transition("opacity", { duration: SKY_IN, easing: "ease-out" })
-        .when(!!fade, (el) => {
-          const old = sky(this.size.w, this.size.h, fade.share, t, this.column(), seedOf(skyId));
-          return el.child(div().id(`skyold${fade.at}`).absolute().top(0).left(0).size_full()
-            .opacity(faded ? 0 : 1).transition("opacity", { duration: SKY_FADE, easing: "ease-in-out" })
-            .children(this.stars(old))
-            // The burst: every star lit at once, in fast, then out with the rest.
-            .when(fade.burst > 0, (el) => el.child(div().id(`skyburst${fade.at}`).absolute().top(0).left(0).size_full()
-              .opacity(flaring ? 1 : 0).transition("opacity", flaring ? { duration: fade.burst, easing: "ease-out" }
-                : { duration: SKY_FADE / 2, easing: "ease-in" })
-              .children([...old.glow, ...old.glow].map(([path, color]) => layer(path, color))))));
-        })
-        .child(div().id(`skynew${this.skyFade?.at ?? 0}`).absolute().top(0).left(0).size_full()
-          .opacity(fade && !faded ? 0 : 1).transition("opacity", { duration: SKY_FADE, easing: "ease-in-out" })
-          .children(this.stars(sky(this.size.w, this.size.h, share, t, this.column(), seedOf(skyId))))))
-      .when(!!this.meteor, (el) => el.child(this.shooting(t)))
-      .children(this.word(t, view, terminal))
+      .children(this.sky.render(t, share, skyId, view?.session ?? terminal ?? "cosmic"))
       // The shell's box, the line's grown to the column's top, under the window that holds the terminal.
       .when(!!shell, (el) => el.child(this.shellBox(t)))
       .child(v_flex().absolute().top(0).left(0).size_full()
         .child(v_flex().relative().flex_1().min_h(0)
           // Through the intro the chat waits unseen, and fades in with the box.
-          .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.boxHidden(terminal) ? 0 : 1)
-            .when(this.fading(terminal), (el) => el.transition("opacity", { duration: WORD_DRIFT, easing: "ease-out" }))
+          .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.sky.boxHidden() ? 0 : 1)
+            .when(this.sky.fading(), (el) => el.transition("opacity", { duration: WORD_DRIFT, easing: "ease-out" }))
             .child(shell ? div() : this.mode !== "chat" ? this.list(t, cx) : this.starting(terminal) ? this.log(t, { entries: [], state: "idle" }, "starting", cx)
               : view && !view.empty ? this.log(t, view, terminal, cx)
               : this.pendingFor(terminal, view).length > 0 ? this.log(t, view ?? { entries: [], state: "idle" }, terminal, cx)
-              // No chat here, or a new one with nothing yet: empty sky ([`word`] spells cosmic in it); the line says
+              // No chat here, or a new one with nothing yet: empty sky (the intro, Sky.word, spells cosmic in it); the line says
               // how to begin ([`hint`]).
               : div().flex_1()))
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar. The
@@ -2545,43 +2475,6 @@ export default class Cosmic extends View {
     const r = this.shellRect();
     return div().absolute().left(r.left).top(r.top).w(r.width).h(r.bottom - r.top)
       .rounded(RADIUS_BOX).border(1).border_color(t.input).bg(t.background);
-  }
-
-  // The sky's stars: each twinkle group's paths in a box that pulses natively (a path itself takes no motion), then
-  // the waves. A wave is a strip that slides across the window and back (a native loop on `left` or `top`) and clips
-  // the stars' glow; the glow inside slides the other way on the same clock, so the stars stay put and only the
-  // light moves. Nested strips of different widths make the band's edges soft.
-  stars(layers) {
-    const { w, h } = this.size;
-    const full = () => div().absolute().top(0).left(0).size_full();
-    const twinkles = layers.map(([path, color, group]) => full().loop("opacity", { ...TWINKLE[group], to: 1 })
-      .child(layer(path, color)));
-    const waves = layers.glow.length === 0 ? [] : WAVES.map((wave) => {
-      const x = wave.axis === "x", span = x ? w : h;
-      const strips = BANDS.map((band) => {
-        const move = { from: -band, to: span, period: wave.period, easing: "linear" };
-        const back = { from: band, to: -span, period: wave.period, easing: "linear" };
-        const strip = div().absolute().top(0).left(0).overflow_hidden().opacity(1 / BANDS.length);
-        const inner = div().absolute().top(0).left(0).w(w).h(h).children(layers.glow.map(([p, c]) => layer(p, c)));
-        return x ? strip.w(band).h(h).loop("left", move).child(inner.loop("left", back))
-          : strip.w(w).h(band).loop("top", move).child(inner.loop("top", back));
-      });
-      return full().loop("opacity", { from: wave.from, to: wave.to, period: wave.swell }).children(strips);
-    });
-    return [...twinkles, ...waves];
-  }
-
-  // The shooting star: a streak whose head leads, sliding from its start to its end and fading as it goes.
-  shooting(t) {
-    const m = this.meteor;
-    const at = m.moved ? [m.x1, m.y1] : [m.x0, m.y0];
-    const box = div().id(`meteor${m.id}`).absolute().w(TAIL).h(TAIL)
-      .left(at[0] - (m.dir > 0 ? TAIL : 0)).top(at[1] - TAIL).opacity(m.moved ? 0 : 0.4)
-      .transition("left", { duration: 2600, easing: "ease-out" }).transition("top", { duration: 2600, easing: "ease-out" })
-      .transition("opacity", { duration: 1900, delay: 700, easing: "ease-in" });
-    const from = clear(t.foreground), to = t.foreground;
-    const angle = m.dir > 0 ? 90 : 270;
-    return box.child(window.paint_path(streak(m), Background.linear_gradient(angle, from, to)).absolute().top(0).left(0).size_full());
   }
 
   // "↓ new" at the log's foot while words came in below what the person reads; a click goes to the end.
@@ -3168,9 +3061,9 @@ export default class Cosmic extends View {
         .child(v_flex().id("box").mx(-this.hang())
           // Hidden while the word stands where it is; it fades in as the word's stars drift apart. The shell's box
           // stands in its place.
-          .opacity(this.boxHidden(terminal) || this.shell ? 0 : 1)
+          .opacity(this.sky.boxHidden() || this.shell ? 0 : 1)
           // Gone at once when a new chat opens; back slowly as the word's stars drift apart.
-          .when(this.fading(terminal), (el) => el.transition("opacity", { duration: 700, delay: 250, easing: "ease-out" }))
+          .when(this.sky.fading(), (el) => el.transition("opacity", { duration: 700, delay: 250, easing: "ease-out" }))
           .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
           .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
@@ -3195,8 +3088,8 @@ export default class Cosmic extends View {
             .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.ringKind(v)))))
         // The lines under the box come last: hidden through the intro, in once the box is in.
-        .child(v_flex().id("foot").gap(2).opacity(this.boxHidden(terminal) ? 0 : 1)
-          .when(this.fading(terminal), (el) => el.transition("opacity", { duration: 600, delay: 1000, easing: "ease-out" }))
+        .child(v_flex().id("foot").gap(2).opacity(this.sky.boxHidden() ? 0 : 1)
+          .when(this.sky.fading(), (el) => el.transition("opacity", { duration: 600, delay: 1000, easing: "ease-out" }))
           .child(facts)));
   }
 
@@ -3657,75 +3550,4 @@ export default class Cosmic extends View {
       .when(!!row.about, (el) => el.child(div().pl(TIME_COL + DOT_COL).truncate().text_size(14).text_color(t.muted)
         .child(row.about)));
   }
-
-  // Whether the box and the lines under it fade (true) or snap (false) to their opacity. A transition animates only
-  // when it is already there before the change, so it starts a moment after the chat opens: the box snaps hidden
-  // when a new chat opens, and fades in when the word's stars drift apart.
-  fading(terminal) {
-    return !!this.spell && this.spell.key === this.spellKey(terminal) && Date.now() - this.spell.at > 100;
-  }
-
-  // Whether the word "cosmic" stands where the line's box is, so the box waits hidden.
-  boxHidden(terminal) {
-    return !!this.spell && this.spell.key === this.spellKey(terminal) && !this.spell.leaving;
-  }
-
-  // What the intro is played for: the app's start, once; again each time cmd-shift-i or /splash asks (replays).
-  spellKey(_terminal) {
-    return `start#${this.replays}`;
-  }
-
-  // The app opens in five steps (Will): black; a full sky fades in, quickly; "cosmic", in Plex Mono stars,
-  // shows in the middle as the rest of that sky fades; it slides down to where the line's box is; its stars drift
-  // apart to the sides, and the box fades in where it stood. Each step is a new target for native transitions, so
-  // the mod draws only at the steps. The first key goes straight to the last step, and lands in the line.
-  word(t, view, terminal) {
-    // Asked for again (cmd-shift-i), it plays over any chat, as though it were empty.
-    // Once, when the app starts (Will), over whatever chat shows.
-    const empty = this.mode === "chat" && (!this.spelled || !!this.replaying);
-    const key = this.spellKey(terminal);
-    const now = Date.now();
-    // Once per empty chat.
-    if (this.spell?.key !== key) {
-      this.spell = empty ? { key, at: now, leaving: 0 } : null;
-      if (this.spell) this.spelled = true;
-      if (this.spell) for (const ms of [30, WORD_REVEAL, WORD_DOWN, WORD_APART]) this.later?.(ms + 20);
-    }
-    if (this.spell && !this.spell.leaving && (this.mode !== "chat" || this.typed || now - this.spell.at >= WORD_APART)) {
-      this.spell.leaving = now;
-      this.later?.(WORD_DRIFT + 100);
-    }
-    if (this.spell?.leaving && now - this.spell.leaving > WORD_DRIFT) this.replaying = false;
-    if (!this.spell || this.size.w <= 0 || (this.spell.leaving && now - this.spell.leaving > WORD_DRIFT)) return [];
-    const since = now - this.spell.at;
-    const stage = this.spell.leaving ? "apart" : since < 25 ? "black" : since < WORD_REVEAL ? "sky"
-      : since < WORD_DOWN ? "middle" : "down";
-    const seed = seedOf(view?.session ?? terminal ?? "cosmic");
-    const star = (id, x, y, size, opacity, i) => div().id(id).absolute().left(x - size / 2).top(y - size / 2).size(size)
-      .opacity(opacity)
-      .child(div().size_full().rounded(size / 2).bg(t.foreground).loop("opacity", { ...TWINKLE[i % TWINKLE.length], to: 1 }));
-    // The full sky: in at once, out as the word shows.
-    const sky = stage === "apart" || stage === "down" ? [] : scattered(WORD_SKY, this.size.w, this.size.h, seed)
-      .map(([x, y, size], i) => star(`sky${key}-${i}`, x, y, size, stage === "sky" ? 0.8 : 0, i)
-        .transition("opacity", stage === "sky" ? { duration: WORD_IN, easing: "ease-out" }
-          : { duration: WORD_FADE, easing: "ease-in-out" }));
-    const { dots, cols, rows } = spelled();
-    const pitch = WORD_PITCH;
-    const [left, right] = this.column();
-    const x0 = (left + right) / 2 - ((cols - 1) * pitch) / 2;
-    const half = ((rows - 1) / 2) * pitch;
-    // In the middle of the window, then where the line's box is.
-    const y0 = stage === "down" || stage === "apart" ? this.size.h - BOX_CENTER_FROM_FOOT - half : this.size.h / 2 - half;
-    const word = dots.map(([c, r], i) => {
-      const [x, y] = stage === "apart" ? drift(i, this.size.w, this.size.h, this.column(), seed) : [x0 + c * pitch, y0 + r * pitch];
-      const shown = stage === "middle" || stage === "down" ? 0.9 : 0;
-      const move = stage === "apart" ? { duration: WORD_DRIFT, easing: "ease-out" } : { duration: WORD_SLIDE, easing: "ease-in-out" };
-      return star(`word${key}-${i}`, x, y, 2, shown, i)
-        .transition("left", move).transition("top", move)
-        .transition("opacity", stage === "apart" ? { duration: WORD_DRIFT - 400, delay: 400, easing: "ease-in" }
-          : { duration: WORD_SHOWS, easing: "ease-out" });
-    });
-    return [...sky, ...word];
-  }
-
 }
