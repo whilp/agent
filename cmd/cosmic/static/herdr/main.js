@@ -75,9 +75,6 @@ const LIST_SKY = 0.35;
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
 // frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
 const LOG_TAIL = 60;
-// The window's top strip, under the macOS buttons, where the layout draws no system title bar: the sky goes up into
-// it and dragging it moves the window (layout.json).
-const TOP_BAR = 36;
 // How near the log's top (px) a scroll draws the earlier entries.
 const NEAR_TOP = 200;
 // The most entries the log draws, however far back the person scrolls: past ~1000 a render outruns herdr's deadline.
@@ -907,11 +904,6 @@ export default class Cosmic extends View {
       this.pending.some((p) => p.terminal === null && p.at >= s.at);
   }
 
-  // The room the top strip takes: none under a system title bar.
-  topBar() {
-    return shown_window()?.titlebar === "none" ? TOP_BAR : 0;
-  }
-
   // Shows the log's end at the next draw, and drops the mark that new words wait below.
   toEnd() {
     // The end is the newest entries: a window slid back comes home.
@@ -1603,12 +1595,9 @@ export default class Cosmic extends View {
       .track_focus(this.handle)
       // Files dropped anywhere on the window are attached to the next prompt.
       .on_drop((e, cx) => this.draft.attach(e.paths, cx))
-      .on_mouse_down("left", (e, cx) => {
-        if (!this.handle.is_focused()) this.handle.focus();
-        // The block drags the window (window_drag): only from the top strip, so a press on the chat stays the chat's.
-        const zoom = Number(settings()?.zoom) || 1;
-        if ((e.position?.y ?? Infinity) / zoom > this.topBar()) cx.stop_propagation();
-      })
+      // The window drags from the layout's strip above this block, not from here: a press stopped here would also stop
+      // the log's word selection, which takes the press after this view's handlers.
+      .on_mouse_down("left", () => { if (!this.handle.is_focused()) this.handle.focus(); })
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
         const atRoot = this.handle.is_focused();
@@ -1680,8 +1669,7 @@ export default class Cosmic extends View {
       .children(this.sky.render(t, share, skyId, view?.session ?? terminal ?? "cosmic"))
       // The shell's box, the line's grown to the column's top, under the window that holds the terminal.
       .when(!!shell, (el) => el.child(this.shell.box(t)))
-      // A chat's log runs up under the top strip, its top shade fading it there (t4z); a list starts below it.
-      .child(v_flex().absolute().top(0).left(0).size_full().pt(this.mode === "chat" && !shell ? 0 : this.topBar())
+      .child(v_flex().absolute().top(0).left(0).size_full()
         .child(v_flex().relative().flex_1().min_h(0)
           // Through the intro the chat waits unseen, and fades in with the box.
           .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.sky.boxHidden() ? 0 : 1)
@@ -1875,7 +1863,7 @@ export default class Cosmic extends View {
         if ((this.stickyNow()?.id ?? null) !== this.pinned) cx.notify();
       }))
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
-      .items_center().px(this.side()).pt(SHADE + this.topBar()).pb(SHADE).gap(16).children(children);
+      .items_center().px(this.side()).pt(SHADE).pb(SHADE).gap(16).children(children);
     if (!this.settling || !this.held) return log;
     return v_flex().relative().flex_1().min_h(0).child(log).child(this.heldLog(t, this.held, cx));
   }
@@ -1889,7 +1877,7 @@ export default class Cosmic extends View {
     const children = rows.map(([, row, key], i) => this.measure().id(key ? `row${key}` : `row${i}`).child(row));
     children.push(div().h(0));
     return v_flex().id("held").absolute().top(0).left(0).size_full().overflow_y_scrollbar().track_scroll(h.scroll)
-      .bg(t.canvas).items_center().px(this.side()).pt(SHADE + this.topBar()).pb(SHADE).gap(16).children(children);
+      .bg(t.canvas).items_center().px(this.side()).pt(SHADE).pb(SHADE).gap(16).children(children);
   }
 
   // The rows of `terminal`'s log for window `w` (the rule after `ruleAfter`): [block, element, key, entry id].
@@ -2136,10 +2124,10 @@ export default class Cosmic extends View {
   // The table whose head has scrolled past the log's top while its last rows still show, or null.
   stickyNow() {
     if (this.mode !== "chat" || this.tables.length === 0) return null;
-    // The head pins at the window's very top, over the top strip (Will); the log's padding holds the strip.
+    // The head pins at the block's very top.
     const y = this.scroll.offset().y;
     const tops = new Map();
-    let top = SHADE + this.topBar();
+    let top = SHADE;
     for (const id of this.logIds) { tops.set(id, top); top += (this.sizes.get(id) ?? 0) + 16; }
     for (const tb of this.tables) {
       let at = tops.get(tb.row);

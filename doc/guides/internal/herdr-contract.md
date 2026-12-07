@@ -366,7 +366,10 @@ walk(layout)
 local function block(id: string): {string: Json.Value} return (assert(blocks[id], id)) end
 local function inside(id: string): {string: Json.Value} return (assert(Json.object_of(block(id)["content"]))) end
 assert(block("main")["type"] == "stack" and block("main")["active"] == "chat")
-local content = inside("chat")
+-- The chat is a column: a strip that drags the window over the block the mod draws, so a press on the chat stays the chat's.
+assert(block("chat")["type"] == "column" and block("chat-top")["window_drag"] == true)
+assert(block("chat-body")["window_drag"] == nil)
+local content = inside("chat-body")
 assert(content["mod"] == "cosmic")
 holds("layout_props", content["props"]!, "the layout's props")
 assert(inside("term-body")["agent"] == "focused")
