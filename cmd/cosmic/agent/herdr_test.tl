@@ -313,6 +313,23 @@ local function test_a_chat_paces_its_view_and_reports_to_its_front()
 end
 
 -- A chat of another agent reports that agent's app, so herdr names the program as it would the agent alone.
+-- Cosmic's chat names its session by number: the terminal keeps it as cosmic.session, so /agent knows it is open.
+local function test_a_resumed_chat_labels_its_session()
+  local labels: mut {string} = {}
+  local front = Herdr.direct({ put = function(_: string) end, pid = 1, program = "c", cwd = "/",
+    label = function(key: string, value: string): (boolean, string)
+      labels[#labels + 1] = key .. "=" .. value
+      return true, ""
+    end })
+  front.resume(0)
+  front.resume(12)
+  assert(#labels == 1 and labels[1] == "cosmic.session=12", labels[1])
+  local out = HerdrView.sessions({ { kind = "cosmic", command = "chat", flag = "--session", sessions = {
+    { id = "12", title = "Fix it", state = "idle", at = 5 } } } }, "cosmic")
+  local argv = Json.array_of((Json.object_of(Json.array_of(out["sessions"])![1]) or {})["argv"])!
+  assert(argv[3] == "chat" and argv[4] == "--session" and argv[5] == "12")
+end
+
 local function test_a_bridge_chat_reports_its_agents_app()
   local said: mut {string} = {}
   local front = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, pid = 1, program = "c", cwd = "/",

@@ -128,7 +128,7 @@ end
 Herdr.TITLE_MOST = 60
 Herdr.SESSION_LABEL = "cosmic.session"
 
-Herdr.KIT_VERSION = 79
+Herdr.KIT_VERSION = 80
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -265,6 +265,8 @@ function Herdr.direct(d: Herdr.Direct): Front
       if id ~= nil then labelled(id) end
     end,
     resume = function(id: integer)
+      -- Cosmic's chat names its session by number: kept on the terminal, as `again` keeps another kind's.
+      if id > 0 then labelled(tostring(id)) end
       if token == nil or token == "" then return end
       d.put(Herdr.resume(token, d.pid, time(), d.again or Upgrade.again(d.program, id, d.carried or {}), d.cwd))
     end,
@@ -284,6 +286,19 @@ function Herdr.direct(d: Herdr.Direct): Front
       d.put(Herdr.title(text))
     end,
   }
+end
+
+--- What sets a label on terminal `terminal` with `hc label` ([`Herdr.Direct`] `label`): true, or false and why;
+--- `log` hears each refusal.
+function Herdr.labeller(terminal: string, log?: function(key: string, why: string)): function(key: string, value: string): (boolean, string)
+  return function(key: string, value: string): (boolean, string)
+    if terminal == "" then return false, "no terminal" end
+    local said, code = Herdr.hc({ "label", terminal, key .. "=" .. value })
+    if code == 0 then return true, "" end
+    local why = (said:gsub("%s+$", ""))
+    if log ~= nil then log(key, why) end
+    return false, why
+  end
 end
 
 --- The directory under `data` (the cosmic data directory) that the chats write their views to and the mod watches:

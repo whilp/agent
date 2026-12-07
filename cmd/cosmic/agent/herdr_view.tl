@@ -35,6 +35,8 @@ local record HerdrView
   record Kept
     kind: string
     command: string
+    --- The flag its command takes a session's id by: --resume, --session for cosmic's chat.
+    flag?: string
     sessions: {Session}
     error?: string
   end
@@ -175,7 +177,7 @@ function HerdrView.sessions(kept: {HerdrView.Kept}, program: string): {string: J
     if k.error ~= nil then trouble[#trouble + 1] = { kind = k.kind, error = k.error } end
     for _, one in ipairs(k.sessions) do
       rows[#rows + 1] = { kind = k.kind, id = one.id, title = one.title, state = one.state, at = one.at,
-        argv = Json.array({ program, "agent", k.command, "--resume", one.id }) }
+        argv = Json.array({ program, "agent", k.command, k.flag or "--resume", one.id }) }
     end
   end
   table.sort(rows, function(a: Json.Value, b: Json.Value): boolean

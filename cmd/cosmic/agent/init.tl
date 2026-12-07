@@ -119,6 +119,7 @@ local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local Rpc = require("cmd.cosmic.agent.rpc")
 local ServeCli = require("cmd.cosmic.agent.serve")
 local Session = require("cmd.cosmic.agent.session")
+local Sessions = require("cosmic.agent.sessions")
 local CosmicChat = require("cmd.cosmic.agent.cosmic_chat")
 local Verb = require("cmd.cosmic.help.agent")
 local verb_spec = require("cmd.cosmic.verb_spec")
@@ -432,10 +433,43 @@ local function herdr_seen(r: Run, terminal: string): integer
   return Base.OK
 end
 
---- The kinds whose sessions a service keeps, where no herdr pane may hold them, by kind name: each one's hook, the
---- sessions newest first or nil and why. `cosmic agent herdr sessions` lists them for /agent.
-local KEPT <const>: {string: function(Run): ({HerdrView.Session}?, string)} = {
-  cloud = function(r: Run): ({HerdrView.Session}?, string)
+--- The kinds whose sessions are kept where no herdr pane may hold them, by kind name: each one's hook, given the
+--- space's folder where the mod knows it, and the sessions newest first or nil and why. `cosmic agent herdr sessions`
+--- lists them for /agent's Not open, which opens one again with the kind's command and its flag.
+local KEPT_MOST <const> = 30
+local record Kept
+  flag: string
+  list: function(r: Run, folder: string?): ({HerdrView.Session}?, string)
+end
+local KEPT <const>: {string: Kept} = {
+  -- Cosmic's own chats: sessions.db's sessions begun in the folder (no helpers, none put away, none empty).
+  cosmic = { flag = "--session", list = function(r: Run, folder: string?): ({HerdrView.Session}?, string)
+    if folder == nil or folder == "" then return {}, "" end
+    local db, why = Base.store(r)
+    if db == nil then return nil, why end
+    local list, list_why = Sessions.list(db, folder, KEPT_MOST)
+    local _, _ = db:close()
+    if list == nil then return nil, list_why end
+    local out: mut {HerdrView.Session} = {}
+    for _, one in ipairs(list) do
+      if one.parent == nil and one.archived ~= true and one.meta ~= true and one.messages > 0 then
+        local title = if one.name ~= nil and one.name ~= "" then one.name else one.first end
+        out[#out + 1] = { id = tostring(one.id), title = title, state = "idle", at = (one.last or 0) * 1000 }
+      end
+    end
+    return out, ""
+  end },
+  -- Claude Code's: its transcripts for the folder, which bridge mode resumes.
+  bridge = { flag = "--resume", list = function(r: Run, folder: string?): ({HerdrView.Session}?, string)
+    if folder == nil or folder == "" then return {}, "" end
+    local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
+    local out: mut {HerdrView.Session} = {}
+    for _, one in ipairs(Bridge.sessions(Base.env_of(r), data, folder, KEPT_MOST)) do
+      out[#out + 1] = { id = one.id, title = one.title, state = "idle", at = one.at }
+    end
+    return out, ""
+  end },
+  cloud = { flag = "--resume", list = function(r: Run, _folder: string?): ({HerdrView.Session}?, string)
     -- No service set up: none to list, and nothing wrong.
     if (Base.env_of(r)("AGENTCLOUD_URL") or "") == "" then return {}, "" end
     local list, why = Cloud.sessions(r)
@@ -445,18 +479,19 @@ local KEPT <const>: {string: function(Run): ({HerdrView.Session}?, string)} = {
       out[#out + 1] = { id = one.id, title = one.title, state = one.state, at = one.updated_at_ms }
     end
     return out, ""
-  end,
+  end },
 }
 
---- `cosmic agent herdr sessions`: each kind's sessions a service keeps, with how to open each
---- ([`HerdrView.sessions`]); a kind whose service is not set up (no AGENTCLOUD_URL) has none.
-local function herdr_sessions(r: Run): integer
+--- `cosmic agent herdr sessions [--folder F]`: each kind's kept sessions (for the space's folder F, where a kind
+--- keeps them by folder), with how to open each ([`HerdrView.sessions`]).
+local function herdr_sessions(r: Run, folder: string?): integer
   local kept: mut {HerdrView.Kept} = {}
   for _, k in ipairs(Kinds.ALL) do
     local hook = KEPT[k.name]
     if hook ~= nil then
-      local list, why = hook(r)
-      kept[#kept + 1] = { kind = k.name, command = k.command, sessions = list or {}, error = if list == nil then why else nil end }
+      local list, why = hook.list(r, folder)
+      kept[#kept + 1] = { kind = k.name, command = k.command, flag = hook.flag, sessions = list or {},
+        error = if list == nil then why else nil end }
     end
   end
   local text, _ = Json.encode(HerdrView.sessions(kept, Base.tool_program()))
@@ -465,7 +500,9 @@ local function herdr_sessions(r: Run): integer
 end
 
 local function herdr(r: Run, got: Flags.Parsed): integer
-  if #got.words == 1 and got.words[1] == "sessions" then return herdr_sessions(r) end
+  if #got.words == 1 and got.words[1] == "sessions" then
+    return herdr_sessions(r, got.values["--folder"])
+  end
   if #got.words == 2 and got.words[1] == "seen" then return herdr_seen(r, got.words[2]) end
   if #got.words == 1 and got.words[1] == "wait" then return herdr_wait(r, got) end
   if #got.words == 2 and got.words[1] == "shell" then return herdr_shell(r, got.words[2]) end

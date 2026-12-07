@@ -53,10 +53,14 @@ to the schema first, or the doctest fails.
   runs `wait`, `folder`, `shell` and `doc` on the chat's machine, by the
   program's last name there, and `attach` and `fetch` here.
 - **Sessions no pane holds** (`sessions`): `cosmic agent herdr
-  sessions` lists the sessions a service keeps for a kind that has a
-  sessions hook (the cloud kind), with the argv that opens each. herdr
-  knows only the agents its panes hold, so /agent adds these, under
-  "Not open", and opens one in a new tab.
+  sessions [--folder F]` lists the kept sessions of each kind that has
+  a sessions hook, with the argv that opens each: cosmic's chats begun
+  in the space's folder F (sessions.db, opened with `chat --session
+  N`), Claude Code's transcripts for F (opened with `bridge --resume
+  ID`), and a service's (the cloud kind). herdr knows only the agents
+  its panes hold, so /agent adds these, under "Not open", and opens one
+  in a new tab. A terminal holds a session where its label
+  `cosmic.session` or its command line names it.
 - **The toast** (`toast`): what the toast mod passes the cosmic mod
   through `shared("cosmic.toast")`.
 - **The kit's version**: [`Herdr.KIT_VERSION`], kept in

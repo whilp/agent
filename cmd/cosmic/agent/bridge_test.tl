@@ -494,3 +494,28 @@ local function test_the_effort_comes_from_claude_codes_settings(tmp: string)
   assert(Fs.write(tmp .. "/settings.json", '{"effortLevel": "high"}'))
   assert(Bridge.effort(env) == "high")
 end
+
+--- /agent's Not open lists a folder's Claude Code sessions: each transcript, titled as the bridge named it, else as
+--- the transcript says; one with no prompt never began.
+local function test_the_sessions_of_a_folder_come_from_its_transcripts(tmp: string)
+  local env = function(name: string): string?
+    return if name == "CLAUDE_CONFIG_DIR" then tmp .. "/claude" else nil end
+  end
+  local dir = tmp .. "/claude/projects/-home-me-proj"
+  assert(Fs.mkdirs(dir))
+  assert(Fs.mkdirs(tmp .. "/data/agent/claude"))
+  local a, b, c = "aaaaaaaa-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000002", "cccccccc-0000-4000-8000-000000000003"
+  assert(Fs.write(dir .. "/" .. a .. ".jsonl", line({ type = "user", message = { role = "user", content = "fix the flaky test\nplease" } }) .. "\n"))
+  assert(Fs.write(dir .. "/" .. b .. ".jsonl", line({ type = "user", message = { role = "user", content = "hi" } }) .. "\n"))
+  assert(Fs.write(tmp .. "/data/agent/claude/" .. b .. ".title", "Greeting chat\n"))
+  assert(Fs.write(dir .. "/" .. c .. ".jsonl", line({ type = "system", subtype = "init" }) .. "\n"))
+  local got = Bridge.sessions(env, tmp .. "/data", "/home/me/proj", 10)
+  assert(#got == 2, tostring(#got))
+  local titles: mut {string: string} = {}
+  for _, one in ipairs(got) do
+    titles[one.id] = one.title
+    assert(one.at > 0)
+  end
+  assert(titles[a] == "fix the flaky test" and titles[b] == "Greeting chat", titles[a])
+  assert(#Bridge.sessions(env, nil, "/home/me/other", 10) == 0)
+end

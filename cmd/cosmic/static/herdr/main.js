@@ -1160,7 +1160,7 @@ export default class Cosmic extends View {
   }
 
   // Whether a chat did something the person has not seen: herdr's "done", which every client shares (herdr.seen).
-  unseen(status) {
+  doneUnseen(status) {
     return status === "done";
   }
 
@@ -1992,8 +1992,9 @@ export default class Cosmic extends View {
     return out;
   }
 
-  // The rows of the sessions services keep that no terminal holds: a terminal holds one where its label names it
-  // (cosmic.session, which the chat sets once its agent names the session) or its command line resumes it. Read
+  // The rows of the kept sessions no terminal holds (cosmic's, Claude Code's, a service's): a terminal holds one where
+  // its label names it (cosmic.session, which the chat sets once its agent names the session) or its command line
+  // resumes it. Read
   // with `cosmic agent herdr sessions` now and then, never in a draw.
   keptRows() {
     const held = new Set();
@@ -2001,12 +2002,17 @@ export default class Cosmic extends View {
       if (x.state === "finished") continue;
       if (x.labels?.["cosmic.session"]) held.add(x.labels["cosmic.session"]);
       const argv = x.argv ?? [];
-      const at = argv.indexOf("--resume");
-      if (at >= 0 && argv[at + 1]) held.add(argv[at + 1]);
+      for (const flag of ["--resume", "--session"]) {
+        const at = argv.indexOf(flag);
+        if (at >= 0 && argv[at + 1]) held.add(argv[at + 1]);
+      }
     }
-    // The sessions the shown space's machine knows (its cosmic, its service): asked for again when that changes.
-    const on = spaces().find((sp) => sp.active)?.machine ?? null;
-    if ((this.keptOn ?? null) !== on) { this.kept = []; this.keptOn = on; this.keptWanted = true; this.later?.(0); }
+    // The sessions the shown space's machine knows for its folder (its cosmic, its service): asked for again when
+    // the space changes.
+    const space = spaces().find((sp) => sp.active);
+    const on = space?.machine ?? null;
+    const where = `${on ?? ""}|${space?.folder ?? ""}`;
+    if ((this.keptOn ?? null) !== where) { this.kept = []; this.keptOn = where; this.keptWanted = true; this.later?.(0); }
     return (this.kept ?? []).filter((k) => !held.has(k.id)).map((k) => ({ key: `kept:${on ?? ""}:${k.kind}:${k.id}`,
       name: k.title || "Untitled", about: `${k.kind} · ${k.state}`, status: null, since: k.at, done: k.at,
       unseen: false, agents: [], active: false, open: { argv: k.argv } }));
@@ -2018,13 +2024,18 @@ export default class Cosmic extends View {
   fetchKept(cx) {
     if (this.keptAsking || !this.argv || checking()) return;
     this.keptAsking = true;
-    const on = spaces().find((sp) => sp.active)?.machine ?? null;
+    const space = spaces().find((sp) => sp.active);
+    const on = space?.machine ?? null;
+    // The space's folder: cosmic's and Claude Code's sessions are kept by the folder they began in.
+    const folder = space?.folder ? ["--folder", space.folder] : [];
     cx.spawn(async (cx) => {
       try {
-        const r = await exec(this.program(on), ["agent", "herdr", "sessions"], { on, timeout: 20000 });
+        const r = await exec(this.program(on), ["agent", "herdr", "sessions", ...folder], { on, timeout: 20000 });
         const out = JSON.parse(r.stdout || "{}");
         // An answer for a machine no longer shown is dropped.
-        if ((spaces().find((sp) => sp.active)?.machine ?? null) === on) { this.kept = out.sessions ?? []; this.keptOn = on; }
+        const now = spaces().find((sp) => sp.active);
+        const where = `${on ?? ""}|${space?.folder ?? ""}`;
+        if (`${now?.machine ?? ""}|${now?.folder ?? ""}` === where) { this.kept = out.sessions ?? []; this.keptOn = where; }
         const trouble = (out.errors ?? [])[0];
         if (trouble && this.mode === "agents") this.note = `${trouble.kind} sessions: ${trouble.error}`;
       } catch (e) {
@@ -2067,7 +2078,7 @@ export default class Cosmic extends View {
     const open = mine.length === 1 && this.mine(mine[0]) ? { tab: tab.id, agent: mine[0].address } :
       mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
       mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
-    const unseen = mine.some((a) => this.mine(a) && this.unseen((only ? only.status : null) ?? a.status ?? status));
+    const unseen = mine.some((a) => this.mine(a) && this.doneUnseen((only ? only.status : null) ?? a.status ?? status));
     const pinned = mine.some((a) => a.pinned);
     return { key: tab.id, name, status, since: since ?? null, done, unseen, pinned, agents: mine.map((a) => a.address),
       active: mine.some((a) => a.address === this.target()), open,

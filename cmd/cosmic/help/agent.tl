@@ -357,6 +357,7 @@ local subcommands: mut {string: Flags.Command} = {
       about = "wait: name the views changed at or after this time (the last wait's now); doc: say only same where the file has this mtime" },
       ["--to"] = { value = "chat", about = "attach: the chat the files go to; on another machine (box/t3), they are sent there" },
       ["--on"] = { value = "machine", about = "fetch: the machine the image is on" },
+      ["--folder"] = { value = "dir", about = "sessions: the space's folder, whose cosmic and Claude Code sessions are listed" },
       ["--timeout"] = { value = "s", about = "wait: return after this many seconds with nothing changed (default 50)" } } },
   new = { about = "a new chat as the defaults say (cosmic agent default), of any kind; words given are the first prompt",
     usage = "[--kind " .. kinds .. "] [--model m] [--effort e] [prompt...]",

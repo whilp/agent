@@ -49,6 +49,13 @@ local record Bridge
 
   --- The effort Claude Code asks for by itself; see [`Bridge.effort`].
   EFFORT: string
+
+  --- One Claude Code session kept for a folder ([`Bridge.sessions`]): its id, its title, when it last changed (ms).
+  record Kept
+    id: string
+    title: string
+    at: integer
+  end
 end
 
 local FAILED = Base.FAILED
@@ -139,6 +146,62 @@ local function read_lines(stream: Stream.Reader, each: function(line: string)): 
       each(line)
     end
   end
+end
+
+-- The title of a Claude Code transcript from its first `most` bytes: its own title (custom-title, ai-title, a
+-- summary), else its first prompt's first line; "" where there is none.
+local function transcript_title(text: string): string
+  local first = ""
+  for line in text:gmatch("[^\n]+") do
+    local o = Json.object_of((Json.decode(line)))
+    if o ~= nil then
+      local kind = Json.string_of(o["type"])
+      local own = Json.string_of(o["customTitle"]) or Json.string_of(o["aiTitle"]) or
+        (if kind == "summary" then Json.string_of(o["summary"]) else nil end)
+      if own ~= nil and own ~= "" then return own end
+      if first == "" and kind == "user" and o["isSidechain"] ~= true then
+        local content = Json.object_of(o["message"]) and Json.object_of(o["message"])!["content"]
+        if content is string and content:sub(1, 1) ~= "<" then
+          first = content:match("^%s*([^\n]*)") or ""
+        end
+      end
+    end
+  end
+  return first
+end
+
+--- The Claude Code sessions kept for `folder` (its transcripts, under CLAUDE_CONFIG_DIR or ~/.claude), newest first,
+--- at most `most`: each titled as the bridge named it (`<data>/agent/claude/<id>.title`), else as its transcript says.
+function Bridge.sessions(env: function(name: string): string?, data: string?, folder: string, most: integer): {Bridge.Kept}
+  local config = env("CLAUDE_CONFIG_DIR")
+  if config == nil or config == "" then
+    local home = env("HOME")
+    if home == nil then return {} end
+    config = home .. "/.claude"
+  end
+  local dir = config .. "/projects/" .. folder:gsub("[^%w]", "-")
+  local found: mut {Bridge.Kept} = {}
+  for _, name in ipairs((Fs.list(dir)) or {}) do
+    local id = name:match("^([%x%-]+)%.jsonl$")
+    local st, _ = Fs.stat(dir .. "/" .. name)
+    if id ~= nil and st ~= nil then
+      found[#found + 1] = { id = id, title = "", at = st.mtime * 1000 }
+    end
+  end
+  table.sort(found, function(a: Bridge.Kept, b: Bridge.Kept): boolean return a.at > b.at end)
+  local out: mut {Bridge.Kept} = {}
+  for i, one in ipairs(found) do
+    if i > most then break end
+    local named = if data ~= nil then (Fs.read(data .. "/agent/claude/" .. one.id .. ".title", 1024)) else nil end
+    local title = if named ~= nil then (named:gsub("%s+$", "")) else "" end
+    if title == "" then
+      local head, _ = Fs.read(dir .. "/" .. one.id .. ".jsonl", 64 * 1024)
+      title = if head ~= nil then transcript_title(head) else "" end
+    end
+    -- A transcript with no prompt is a session that never began: nothing to open again.
+    if title ~= "" then out[#out + 1] = { id = one.id, title = title, at = one.at } end
+  end
+  return out
 end
 
 --- The last lines Claude Code wrote to standard error, kept to say why it failed.
