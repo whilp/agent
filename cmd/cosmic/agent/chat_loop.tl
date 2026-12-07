@@ -163,7 +163,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
       state = if s.state == "blocked" then "working" else s.state end, error = s.error, note = s.note, link = s.link,
       live = if #s.live > 0 then table.concat(s.live) else nil end, messages = messages, ats = ats, asked = s.asked,
       dropped = s.dropped, title = s.title, summary = s.summary, context = s.context, target = b.target,
-      ask = ChatState.ask_view(s, kind), program = program, kind = kind }
+      ask = ChatState.ask_view(s, kind), program = program, kind = kind, keys = s.keys }
     chat.show(shown, now)
     if now and c ~= nil then ChatTerm.show(c, shown) end
   end

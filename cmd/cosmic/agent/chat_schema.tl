@@ -92,6 +92,7 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
           }),
         }))),
         S.must("text", S.text()),
+        S.may("key", S.text("^[A-Za-z0-9_-]{1,64}$", "The key the frontend gave the prompt, its `[key K]` line.")),
       }))),
     S.part("view", S.doc(
       "<name>.json: one chat, all a frontend draws of it. Written whole, atomically, under 900 KB.",
@@ -141,6 +142,9 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
             "a frontend draws word at the log's end, softly breathing, with the seconds since at counting " ..
             "up.")),
         S.may("ask", S.ref("ask")),
+        S.may("keys", S.list(S.text("^[A-Za-z0-9_-]{1,64}$"), nil,
+          "The keys of the prompts typed lately, oldest first, at most 32: a frontend's prompt has come to " ..
+            "the chat (it shows as an entry, or ran as a function or an ask's answer) once its key is here.")),
         S.may("context", S.ref("context")),
         S.must("functions", S.list(S.ref("function"))),
         S.may("perf", S.ref("perf")),

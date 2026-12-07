@@ -135,6 +135,12 @@ end
 function CosmicLink.typed(c: State, line: string)
   local key = "p" .. tostring(c.next_key)
   c.next_key = c.next_key + 1
+  -- A frontend's key is the prompt's; one that came before does nothing ([`ChatView.key_of`]).
+  local given = ChatView.key_of(line)
+  if given ~= nil then
+    if ChatState.seen(c, given) then return end
+    line, key = ChatView.unkeyed(line), given
+  end
   local bare_line = ChatState.bare(line)
   -- /later waits for the turn to end, never steering it.
   if bare_line:sub(1, 7) == "/later " then

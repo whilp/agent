@@ -65,6 +65,8 @@ local record ChatView
     program?: string
     --- The kind of agent that answers ([`Kinds.ALL`]; cosmic's own where nil).
     kind?: ChatView.Kind
+    --- The keys of the prompts a frontend typed lately, oldest first ([`ChatState.Chat`] `keys`).
+    keys?: {string}
   end
 
   --- A chat's link to its agent where it is not up: "reconnecting" (cosmic tries again) or "down" (it waits for
@@ -502,6 +504,8 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
     out["link"] = o
   end
   if ask ~= nil then out["ask"] = ask end
+  local keys = v.keys
+  if keys ~= nil and #keys > 0 then out["keys"] = Json.array(keys) end
   local context, target = v.context, v.target
   if session ~= nil then out["session"] = session end
   if context ~= nil and context > 0 and target ~= nil and target > 0 then
@@ -607,6 +611,23 @@ function ChatView.live_name(terminal: string): string
   return ChatView.base_name(terminal) .. ".live.json"
 end
 
+--- The key a frontend gave prompt `line` (its first line, `[key K]`, K at most 64 of `[A-Za-z0-9_-]`), or nil.
+---
+---     assert(ChatView.key_of("[key k1]\nhello") == "k1" and ChatView.key_of("hello") == nil)
+function ChatView.key_of(line: string): string?
+  local key = line:match("^%[key ([%w_-]+)%]\r?\n") or line:match("^%[key ([%w_-]+)%]%s*$")
+  if key == nil or #key > 64 then return nil end
+  return key
+end
+
+--- Prompt `line` without the key a frontend gave it ([`ChatView.key_of`]).
+---
+---     assert(ChatView.unkeyed("[key k1]\nhello") == "hello" and ChatView.unkeyed("hello") == "hello")
+function ChatView.unkeyed(line: string): string
+  if ChatView.key_of(line) == nil then return line end
+  return line:match("^[^\n]*\n(.*)$") or ""
+end
+
 --- What a chat reads of a prompt a frontend types (doc/guides/internal/chat-protocol.md, "what a frontend types"): {attach = the
 --- paths of its `[attach /path]` lines, comments = its comment lines in order, text = the rest, the person's own
 --- words}. A comment is {kind = "point", path, x, y, text} (`[point /path x y] words`, on an image), {kind = "note",
@@ -616,7 +637,8 @@ end
 ---     local got = ChatView.input("[attach /a.png]\n[point /a.png 3 4] here\nfix it")
 ---     assert(got["text"] == "fix it" and #Json.array_of(got["comments"])! == 1)
 function ChatView.input(line: string): {string: Json.Value}
-  local paths, after = Attach.split(line)
+  local key = ChatView.key_of(line)
+  local paths, after = Attach.split(ChatView.unkeyed(line))
   local points, rest = Attach.split_points(after)
   local attach: mut {Json.Value} = {}
   for _, path in ipairs(paths) do
@@ -633,7 +655,9 @@ function ChatView.input(line: string): {string: Json.Value}
       comments[#comments + 1] = { kind = "point", path = pt.path, x = pt.x, y = pt.y, text = pt.text }
     end
   end
-  return { attach = Json.array(attach), comments = Json.array(comments), text = rest }
+  local out: mut {string: Json.Value} = { attach = Json.array(attach), comments = Json.array(comments), text = rest }
+  if key ~= nil then out["key"] = key end
+  return out
 end
 
 return ChatView
