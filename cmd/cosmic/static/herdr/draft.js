@@ -159,7 +159,12 @@ export class Draft {
   mark(at, text, cx) {
     this.marking = at;
     this.box.set_value(text);
-    if (!at.ask) this.box.focus();
+    if (!at.ask) {
+      this.box.focus();
+      // Focused again once the press that opened it is over and the box is drawn: the press (on the "Comment" button,
+      // over selected words) lands its focus after this.
+      cx.spawn(async (cx) => { await cx.sleep(50); if (this.marking === at) { this.box.focus(); cx.notify(); } });
+    }
     cx.notify();
   }
 

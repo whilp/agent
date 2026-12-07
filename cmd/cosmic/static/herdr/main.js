@@ -25,7 +25,7 @@ let frame = null;
 const agents = () => (frame ? (frame.agents ??= hostAgents()) : hostAgents());
 const spaces = () => (frame ? (frame.spaces ??= hostSpaces()) : hostSpaces());
 const focused = () => (frame ? (frame.focused === undefined ? (frame.focused = hostFocused()) : frame.focused) : hostFocused());
-import { Reader, DOC_WAIT, READER_EVERY_MS } from "./reader.js";
+import { Reader, NOTE_W, DOC_WAIT, READER_EVERY_MS } from "./reader.js";
 import { MONO, SANS, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected, slashed } from "./ui.js";
 import { Sky, WORD_DRIFT } from "./sky.js";
 import { Shell, SHELL_EVERY_MS } from "./shell.js";
@@ -75,6 +75,9 @@ const LIST_SKY = 0.35;
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
 // frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
 const LOG_TAIL = 60;
+// The window's top strip, under the macOS buttons, where the layout draws no system title bar: the sky goes up into
+// it and dragging it moves the window (layout.json).
+const TOP_BAR = 36;
 // How near the log's top (px) a scroll draws the earlier entries.
 const NEAR_TOP = 200;
 // The most entries the log draws, however far back the person scrolls: past ~1000 a render outruns herdr's deadline.
@@ -189,7 +192,7 @@ const baseName = (p) => String(p).slice(String(p).lastIndexOf("/") + 1);
 // A chat on another machine has the address `<machine>/t3`; its files are on that machine, named by `t3`.
 const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null;
 const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
-// What a comment is on, for its chip's tooltip: the image and pixel, the file's lines and words, or whose words.
+// What a comment is on, for its box shown whole: the image and pixel, the file's lines and words, or whose words.
 const describe = (pt, name) => pt.kind === "chat" ? `${whose(pt.who)}, on "${pt.quote}"`
   : pt.kind === "text" ? `${name}${pt.line > 0 ? ` line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}` : ""}, on "${pt.quote}"`
   : `${name} at ${pt.x}, ${pt.y}`;
@@ -285,9 +288,11 @@ export default class Cosmic extends View {
     }).catch(() => {});
     this.rule = null; // {terminal, entry}: the place the chat on screen was read to when it opened
     this.toRule = false; // the next draw shows the rule, not the end
+    this.landing = null; // the chat just opened, until the person scrolls: pages read for it keep its place in sight
     this.fetched = {}; // machine:path -> where herdr finds a copy here of an image of a chat there; null while asked, "" for none
     this.toFetch = new Set(); // machine:path of the images to fetch at the next draw
     this.popped = null; // the file shown over the chat (a chip clicked): an image {path, width, height, asset}, or text
+    this.sentOpen = null; // the sent comment shown whole under its prompt's chips: its chip's id
     // What the next prompt carries besides its words: files and comments, and the comment box (draft.js).
     this.draft = new Draft({
       target: () => this.target(),
@@ -1109,6 +1114,11 @@ export default class Cosmic extends View {
       this.pending.some((p) => p.terminal === null && p.at >= s.at);
   }
 
+  // The room the top strip takes: none under a system title bar.
+  topBar() {
+    return shown_window()?.titlebar === "none" ? TOP_BAR : 0;
+  }
+
   // Shows the log's end at the next draw, and drops the mark that new words wait below.
   toEnd() {
     // The end is the newest entries: a window slid back comes home.
@@ -1442,7 +1452,7 @@ export default class Cosmic extends View {
 
   // A key of the line's that is the view's (line.js): Tab completes, alt-[ and alt-] go back and forward; Up and Down
   // (and previous-history, next-history, as the line keeps no history) move through the rows "/" lists or the list
-  // shown. True where it took the key: Up and Down it does not take move between the box's lines.
+  // shown. True where it took the key: Up and Down it does not take are the box's own (line.js).
   lineKey(name, cx) {
     if (name === "complete") { this.complete(cx); return true; }
     if (name === "back" || name === "forward") { this.travel(name === "back" ? -1 : 1, cx); return true; }
@@ -1961,6 +1971,10 @@ export default class Cosmic extends View {
     // a log that showed its end shows it still, as the scroll keeps its offset from the top.
     const tall = this.scroll?.viewport_size?.().height ?? 0;
     if (tall !== this.logTall) { if (this.following && this.logTall) this.toEnd(); this.logTall = tall; }
+    // The log's rows grew (a page read above, a reply's markdown or picture taking its height late): a log that
+    // follows shows its end again, or a chat opened again stops part way up its history (t4z).
+    const grew = this.scroll?.content_size?.().height ?? 0;
+    if (grew !== this.logGrew) { if (this.following && this.logGrew) this.toEnd(); this.logGrew = grew; }
     // Back from the chat's terminal (the bar): the line takes the keys again.
     const back = shared(VIEW_BACK);
     if (back && back !== this.backAt) { this.backAt = back; this.refocus(cx); }
@@ -2021,7 +2035,12 @@ export default class Cosmic extends View {
       .track_focus(this.handle)
       // Files dropped anywhere on the window are attached to the next prompt.
       .on_drop((e, cx) => this.draft.attach(e.paths, cx))
-      .on_mouse_down("left", () => { if (!this.handle.is_focused()) this.handle.focus(); })
+      .on_mouse_down("left", (e, cx) => {
+        if (!this.handle.is_focused()) this.handle.focus();
+        // The block drags the window (window_drag): only from the top strip, so a press on the chat stays the chat's.
+        const zoom = Number(settings()?.zoom) || 1;
+        if ((e.position?.y ?? Infinity) / zoom > this.topBar()) cx.stop_propagation();
+      })
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
         const atRoot = this.handle.is_focused();
@@ -2093,7 +2112,7 @@ export default class Cosmic extends View {
       .children(this.sky.render(t, share, skyId, view?.session ?? terminal ?? "cosmic"))
       // The shell's box, the line's grown to the column's top, under the window that holds the terminal.
       .when(!!shell, (el) => el.child(this.shell.box(t)))
-      .child(v_flex().absolute().top(0).left(0).size_full()
+      .child(v_flex().absolute().top(0).left(0).size_full().pt(this.topBar())
         .child(v_flex().relative().flex_1().min_h(0)
           // Through the intro the chat waits unseen, and fades in with the box.
           .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.sky.boxHidden() ? 0 : 1)
@@ -2171,6 +2190,7 @@ export default class Cosmic extends View {
       this.skip = 0;
       this.rule = this.readTo[terminal] ? { terminal, entry: this.readTo[terminal] } : null;
       this.toRule = !!this.rule;
+      this.landing = terminal;
     }
     const w = this.windowed(terminal, v);
     // The newest entry on screen is where the person has read to (only with the newest entries drawn).
@@ -2195,6 +2215,12 @@ export default class Cosmic extends View {
         await this.readPage(terminal, w.next);
         this.paging = false;
         this.keepEditors(terminal, this.views[terminal] ?? v);
+        // The page's entries come in above what shows, so a chat just opened would slide off its end (or its rule):
+        // until the person scrolls, it shows that place again (t4z).
+        if (this.landing === terminal && this.target() === terminal) {
+          if (this.rule?.terminal === terminal && !this.following) this.toRule = true;
+          else this.toEnd();
+        }
         cx.notify();
       });
     }
@@ -2305,6 +2331,7 @@ export default class Cosmic extends View {
       // The person scrolling decides whether the log follows: it does again once they reach the end. The offset moves
       // after the event, so it is read a moment later.
       .on_scroll_wheel((_e, cx) => cx.spawn(async (cx) => {
+        this.landing = null;
         await cx.sleep(30);
         this.following = this.skip === 0 && this.atEnd();
         this.drawEarlier(v, cx);
@@ -2868,11 +2895,11 @@ export default class Cosmic extends View {
     return { data, error };
   }
 
-  // One comment's chip: its number, what it is on, its words; what it is on, whole, on hover. `open` (a click) and
-  // `remove` (its ×) where given.
-  commentChip(t, pt, id, name, open, remove) {
+  // One comment's chip: its number, what it is on, its words. `open` (a click), `remove` (its ×) and `shown` (its
+  // box open) where given.
+  commentChip(t, pt, id, name, open, remove, shown = false) {
     return h_flex().id(id).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
-      .border_color(t.input).text_size(14).max_w(360).tooltip(`${describe(pt, name)}: ${pt.text}`)
+      .border_color(shown ? t.accent : t.input).text_size(14).max_w(360)
       .when(!!open, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => open(cx)))
@@ -2887,17 +2914,37 @@ export default class Cosmic extends View {
         .child("×")));
   }
 
-  // A sent prompt's comments, as chips: a click opens the file they are on (an image with that prompt's pins).
+  // A sent prompt's comments, as chips: a click shows the comment box again, whole and not to edit, under them (a
+  // second click shuts it); a comment on a file has a link there that opens the file (an image with that prompt's
+  // pins).
   sentPoints(t, points, key) {
-    return h_flex().flex_wrap().gap(6).children(points.map((pt, i) => {
-      const asset = pt.kind === undefined ? this.asset(pt) : null;
-      const open = pt.kind === "text" ? (cx) => this.showFile({ path: pt.path, name: pt.name, kind: "text" }, cx)
-        : pt.kind !== "chat" && asset && pt.width > 0 && pt.height > 0 ? (cx) => this.showFile({ path: pt.path,
-          name: pt.name, kind: "image", width: pt.width, height: pt.height, asset,
-          pins: points.filter((o) => o.kind === undefined && o.path === pt.path) }, cx)
-        : null;
-      return this.commentChip(t, pt, `sent-${key}-${i}`, pt.kind === "chat" ? whose(pt.who) : pt.name, open, null);
-    }));
+    const ids = points.map((_pt, i) => `sent-${key}-${i}`);
+    const at = ids.indexOf(this.sentOpen);
+    const nameOf = (pt) => pt.kind === "chat" ? whose(pt.who) : pt.name;
+    const chips = h_flex().flex_wrap().gap(6).children(points.map((pt, i) =>
+      this.commentChip(t, pt, ids[i], nameOf(pt), (cx) => {
+        this.sentOpen = this.sentOpen === ids[i] ? null : ids[i];
+        cx.notify();
+      }, null, at === i)));
+    if (at < 0) return chips;
+    const pt = points[at];
+    const asset = pt.kind === undefined ? this.asset(pt) : null;
+    const opens = pt.kind === "text" ? (cx) => this.showFile({ path: pt.path, name: pt.name, kind: "text" }, cx)
+      : pt.kind !== "chat" && asset && pt.width > 0 && pt.height > 0 ? (cx) => this.showFile({ path: pt.path,
+        name: pt.name, kind: "image", width: pt.width, height: pt.height, asset,
+        pins: points.filter((o) => o.kind === undefined && o.path === pt.path) }, cx)
+      : null;
+    return v_flex().gap(6).child(chips)
+      .child(v_flex().id(`${ids[at]}-box`).max_w(NOTE_W).gap(4).p(8).rounded(RADIUS).border(1).border_color(t.accent)
+        .bg(t.surface)
+        .child(div().text_size(14).child(pt.text))
+        .child(h_flex().gap(8).text_size(12).text_color(t.dim)
+          .child(div().min_w(0).child(describe(pt, nameOf(pt))))
+          .when(!!opens, (el) => el.child(div().id(`${ids[at]}-open`).flex_none().text_color(t.accent).cursor_pointer()
+            .hover((s) => s.text_color(t.foreground))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => opens(cx))
+            .child("Open")))));
   }
 
   // The comments for the next prompt, as chips in the line: a click opens the box again where it is, × takes it back.

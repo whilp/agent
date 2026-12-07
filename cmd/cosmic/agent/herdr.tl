@@ -128,7 +128,7 @@ end
 Herdr.TITLE_MOST = 60
 Herdr.SESSION_LABEL = "cosmic.session"
 
-Herdr.KIT_VERSION = 81
+Herdr.KIT_VERSION = 84
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 

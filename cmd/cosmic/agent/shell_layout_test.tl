@@ -68,6 +68,20 @@ local function test_a_command_with_many_paths_breaks_between_them_not_inside_one
   }, "\n"), l.parts[1]!.text)
 end
 
+local function test_a_broken_chain_breaks_its_pipes_too()
+  local l = ShellLayout.layout("ls -la && git log --oneline -3 && git status --short --branch && " ..
+      "find . -name '*.py' | sort")
+  assert(l.parts[1]!.text == table.concat({
+    "ls -la &&",
+    "  git log --oneline -3 &&",
+    "  git status --short --branch &&",
+    "  find . -name '*.py' |",
+    "    sort",
+  }, "\n"), l.parts[1]!.text)
+  -- A pipe alone that fits stays on its line.
+  assert(ShellLayout.layout("find . -name '*.py' | sort").parts[1]!.text == "find . -name '*.py' | sort")
+end
+
 local function test_a_long_semicolon_list_is_a_script()
   local l = ShellLayout.layout(CORPUS[2]!)
   assert(l.parts[1]!.text == table.concat({

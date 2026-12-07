@@ -638,6 +638,8 @@ local record Writer
   -- The heredocs and programs given parts already: a command is written more than once (on one line, then broken).
   given: mut {Here: boolean}
   programs: mut {Tok: boolean}
+  -- Whether a pipe breaks at each `|` though it fits: it is a step of an and-or chain that broke (Will).
+  mut pipes_break: boolean
 end
 
 local function len(s: string): integer
@@ -1036,12 +1038,17 @@ end
 -- (Will: the operator ends the line, no backslash).
 function Write.chain(w: Writer, n: Node, indent: string): mut {string}
   local one = Write.flat(w, n)
-  if one ~= nil and fits(w, indent, one) then return with_bodies(w, n, { indent .. one }) end
+  local breaks = n.kind == "pipe" and w.pipes_break
+  if one ~= nil and fits(w, indent, one) and not breaks then return with_bodies(w, n, { indent .. one }) end
   local children = if n.kind == "pipe" then n.cmds else n.pipes end
   local lines: mut {string} = {}
+  local was = w.pipes_break
   for k, c in ipairs(children) do
     local pad = if k == 1 then indent else indent .. "  " end
+    -- A broken and-or chain breaks its steps' pipes too, one command a line; a pipe's own commands do not.
+    w.pipes_break = n.kind == "andor"
     local part = Write.node(w, c, pad)
+    w.pipes_break = was
     if k == 1 and n.prefix ~= "" then part[1] = pad .. n.prefix .. part[1]!:sub(#pad + 1) end
     local op = n.ops[k]
     if op ~= nil then after_last(w, c, part, op) end
@@ -1059,6 +1066,8 @@ function Write.node(w: Writer, n: Node, indent: string): mut {string}
     return Write.node(w, n.cmds[1], indent)
   end
   if n.kind == "pipe" or n.kind == "andor" then return Write.chain(w, n, indent) end
+  -- Inside a loop, if or group, pipes break only where they do not fit.
+  w.pipes_break = false
   for _, r in ipairs(n.redirs) do
     if r.here ~= nil then error("heredoc on a compound") end
   end
@@ -1140,7 +1149,7 @@ local function write(command: string, width: integer, whole: boolean): string?, 
   if toks == nil then return nil, {} end
   local tree = parse(toks)
   if tree == nil then return nil, {} end
-  local w: Writer = { width = width, whole = whole, parts = {}, given = {}, programs = {} }
+  local w: Writer = { width = width, whole = whole, parts = {}, given = {}, programs = {}, pipes_break = false }
   local lines: {string} = {}
   local ok, _ = pcall(function() lines = Write.list(w, tree, "", true) end)
   if not ok then return nil, {} end

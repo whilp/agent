@@ -5,7 +5,7 @@
 //   onTyped(): the words changed by typing; onSubmit(cx): Enter in the line; onSecret(value, cx): Enter in the masked
 //   box; secretAsked(): whether the masked box stands in for the line; onKey(name, cx): a line key that is the view's
 //   ("complete", "up", "down", "back", "forward", "previous-history", "next-history"), true where it took it (Up and
-//   Down it does not take move between the box's lines).
+//   Down it does not take are the box's own).
 
 import { div } from "gpui-kit";
 import { TextareaState, Textarea, InputState, Input } from "gpui-base";
@@ -62,7 +62,8 @@ export function readline(name, text, at, cut) {
 }
 
 // Where Up or Down ("up", "down") takes the cursor at `at` in `text`: the line above or below, at the same column
-// where it is long enough; where there is none, it stays.
+// where it is long enough; where there is none, it stays. (Where the box takes Up and Down itself, it moves by the
+// lines it draws instead.)
 export function lineMove(key, text, at) {
   at = Math.min(at, text.length);
   const start = text.lastIndexOf("\n", at - 1) + 1;
@@ -174,9 +175,11 @@ export class Line {
     cx.notify();
   }
 
-  // Up or Down: the view's first (its rows), else to the line above or below in the box.
+  // Up or Down: the view's first (its rows), else the box's own: they move by the lines it draws, a long line's
+  // wrapped ones too (t4z). Where the box cannot take them on (no cx.propagate), to the line above or below.
   upDown(key, cx) {
     if (this.host.onKey(key, cx)) return;
+    if (typeof cx.propagate === "function") { cx.propagate(); return; }
     const text = this.box.value();
     const to = lineMove(key, text, this.box.selected_range().end);
     this.box.set_selected_range({ start: to, end: to });
