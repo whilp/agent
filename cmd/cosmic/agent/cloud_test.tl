@@ -125,6 +125,21 @@ local function test_a_keyed_prompt_goes_under_its_key_and_sent_twice_runs_once()
   assert(#s.keys! == 0 and #CloudState.typed(s, "[key k7]\nhello there") == 1)
 end
 
+local function test_an_approval_answered_again_is_ok_and_adds_nothing()
+  local fake = CloudFake.new()
+  local sid = CloudFake.create(fake)
+  CloudFake.prompt(fake, sid, "run ls", "c1")
+  local approval = ""
+  for _, e in ipairs(events_of(fake, sid)) do
+    if e.kind == "approval_request" then approval = e.approval_id or "" end
+  end
+  assert(approval ~= "" and CloudFake.resolve(fake, sid, approval, "allow"))
+  local count = #events_of(fake, sid)
+  -- A retry of the same answer: OK, nothing more happens; another answer is refused.
+  assert(CloudFake.resolve(fake, sid, approval, "allow") and #events_of(fake, sid) == count)
+  assert(not CloudFake.resolve(fake, sid, approval, "deny"))
+end
+
 local function test_the_stream_seen_again_changes_nothing()
   local fake = CloudFake.new()
   local sid = CloudFake.create(fake)
