@@ -61,9 +61,10 @@ local record Herdr
     carried?: {string}
     --- The time in seconds since 1970; nil for the system's clock.
     time?: function(): integer
-    --- Sets label `key` to `value` on the chat's terminal, where herdr-core keeps it for every client (`hc label`);
-    --- nil sets none.
-    label?: function(key: string, value: string)
+    --- Sets label `key` to `value` on the chat's terminal, where herdr-core keeps it for every client (`hc label`):
+    --- whether it did, and why not; nil sets none. One that failed is tried again at each status report until it
+    --- holds.
+    label?: function(key: string, value: string): (boolean, string)
   end
 
   --- What [`Herdr.install`] did: the files it wrote, those it left as the person's own, and whether keys.json
@@ -121,7 +122,7 @@ end
 Herdr.TITLE_MOST = 60
 Herdr.SESSION_LABEL = "cosmic.session"
 
-Herdr.KIT_VERSION = 77
+Herdr.KIT_VERSION = 78
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -241,9 +242,19 @@ end
 function Herdr.direct(d: Herdr.Direct): Front
   local time = d.time or seconds
   local token = d.token
+  -- The session label not yet set ([`Herdr.SESSION_LABEL`]): hc failed, so it is tried again.
+  local unlabelled: string? = nil
+  local function labelled(id: string)
+    local label = d.label
+    if label == nil then return end
+    local ok, _ = label(Herdr.SESSION_LABEL, id)
+    unlabelled = if ok then nil else id end
+  end
   return {
     status = function(state: Herdr.State, msg?: string, kind?: Front.Waits)
       d.put(Herdr.status({ state = state, kind = kind, app = HerdrView.APP, msg = msg }))
+      local id = unlabelled
+      if id ~= nil then labelled(id) end
     end,
     resume = function(id: integer)
       if token == nil or token == "" then return end
@@ -253,8 +264,7 @@ function Herdr.direct(d: Herdr.Direct): Front
       d.again = argv
       -- The session the chat now resumes, kept on its terminal: /agent leaves it out of the sessions no pane holds.
       local id = Herdr.resumed(argv)
-      local label = d.label
-      if id ~= nil and label ~= nil then label(Herdr.SESSION_LABEL, id) end
+      if id ~= nil then labelled(id) end
       if token == nil or token == "" then return end
       d.put(Herdr.resume(token, d.pid, time(), argv, d.cwd))
     end,

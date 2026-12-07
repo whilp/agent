@@ -12,6 +12,7 @@ local Fs = require("cosmic.fs")
 local Herdr = require("cmd.cosmic.agent.herdr")
 local HerdrView = require("cmd.cosmic.agent.herdr_view")
 local HostCalls = require("cmd.cosmic.agent.host_calls")
+local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local type Session = require("cmd.cosmic.agent.session")
@@ -59,8 +60,15 @@ local function herdr(r: Run, terminal: string, again?: {string}, carried?: {stri
     front = Herdr.direct({ put = function(text: string) local _, _ = Base.put(text) end,
       token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = Base.tool_program(), cwd = Base.cwd(r),
       again = again, carried = carried,
-      label = function(key: string, value: string)
-        if terminal ~= "" then local _, _ = Herdr.hc({ "label", terminal, key .. "=" .. value }) end
+      -- A label hc could not set is written to the chat's perf log, and tried again ([`Herdr.Direct`]).
+      label = function(key: string, value: string): (boolean, string)
+        if terminal == "" then return false, "no terminal" end
+        local said, code = Herdr.hc({ "label", terminal, key .. "=" .. value })
+        if code == 0 then return true, "" end
+        local why = (said:gsub("%s+$", ""))
+        local line, _ = Json.encode({ trouble = "hc label " .. key, why = why })
+        if perf ~= nil and line ~= nil then local _, _ = Fs.append(perf, line .. "\n", 0x180) end
+        return false, why
       end })
   end
   return ChatFiles.open({ name = terminal, front = front, dir = dir, clock = Clock.monotonic_ns,

@@ -835,3 +835,20 @@ local function test_a_long_chat_writes_its_older_turns_to_pages_once()
   view = shown(2)
   assert(view["pages"] == nil and #(Json.array_of(view["entries"]) or {}) == 2)
 end
+
+local function test_a_session_label_hc_refused_is_tried_again_at_the_next_report()
+  local tries: mut {string} = {}
+  local works = false
+  local front = Herdr.direct({ put = function(_: string) end, pid = 1, program = "c", cwd = "/",
+    label = function(key: string, value: string): (boolean, string)
+      tries[#tries + 1] = key .. "=" .. value
+      return works, if works then "" else "core down" end
+    end })
+  front.again({ "c", "agent", "cloud", "--resume", "ses_9" })
+  assert(#tries == 1 and tries[1] == "cosmic.session=ses_9", table.concat(tries, " "))
+  works = true
+  front.status("idle")
+  assert(#tries == 2, "a label hc refused is set again at the next report")
+  front.status("working")
+  assert(#tries == 2, "once it holds, it is not set again")
+end
