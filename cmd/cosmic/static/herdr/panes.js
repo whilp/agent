@@ -99,8 +99,9 @@ export class PaneView {
     const got = paneRect(this.tree, this.pane, { x: 0, y: above, w: size.width / zoom, h: size.height / zoom - above },
       this.host.gap());
     if (!got) return null;
-    // A lone pane has no frame (layout.json "lone": false); split, each has its border.
-    const b = this.tree.type === "block" ? 0 : this.host.border();
+    // Every pane has its frame and so its header, a lone one too (layout.json "lone": true): herdr draws a frame's
+    // header only where it draws the frame.
+    const b = this.host.border();
     return { x: Math.round(got.x + b), y: Math.round(got.y + b), w: Math.floor(got.w - 2 * b), h: Math.floor(got.h - 2 * b) };
   }
 

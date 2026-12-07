@@ -303,7 +303,8 @@ layout ([`layout.json`]) uses the header instead:
   document `herdr-app` (`doc.get` through `hc connect`), and draws in that
   height ([`panes.js`]). The geometry assumes the cosmic layout: the tab
   block fills the window under the 36 px strip, 8 px between panes, 1 px
-  borders where the tab is split.
+  borders (`"lone": true`: herdr draws a header only on a framed pane, so
+  a lone pane is framed too).
 - cmd-j opens a window over the pane with the pane's own terminal in it
   (`openOverlay` with a `{terminal}` block), at the pane's rect. The
   terminal takes the window's size, so `ChatTerm` draws at full size.
