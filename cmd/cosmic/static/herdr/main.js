@@ -113,7 +113,11 @@ const PERF_EVERY_MS = 10000;
 const MOST_ROWS = 8;
 // The key context of the line's box: the line's keys (props.line_keys) are bound in it, over the input's own.
 const LINE_BOX = "CosmicLine";
+// The line's context while Up and Down move through rows ("/" lists them, or a list shows): only there are they
+// cosmic's. Elsewhere the box keeps them, and moves by the lines it draws, a wrapped line's too (t4z).
+const LINE_PICK = "CosmicLinePick";
 const LINE_CONTEXT = `${LINE_BOX} > Input`;
+const PICK_CONTEXT = `${LINE_PICK} > Input`;
 // The most places back and forward keep.
 const MOST_PLACES = 50;
 // Before any chat, where no view says what the line offers and the layout names nothing (a layout copied by hand):
@@ -480,14 +484,15 @@ export default class Cosmic extends View {
       setShared(SHELL_WINDOW, null);
     }
     try {
-      cx.bind_keys([...Object.entries(keys).map(([keystroke, edit]) => ({ keystroke, action: `cosmic-line.${edit}`, context: LINE_CONTEXT })),
+      cx.bind_keys([...[LINE_CONTEXT, PICK_CONTEXT].flatMap((context) => [
+        ...Object.entries(keys).map(([keystroke, edit]) => ({ keystroke, action: `cosmic-line.${edit}`, context })),
         // Tab completes the row picked (the input's own Tab indents).
-        { keystroke: "tab", action: "cosmic-line.complete", context: LINE_CONTEXT },
-        { keystroke: "alt-[", action: "cosmic-line.back", context: LINE_CONTEXT },
-        { keystroke: "alt-]", action: "cosmic-line.forward", context: LINE_CONTEXT },
-        // Up and Down move through the rows "/" lists, else from line to line in the box (the box keeps them).
-        { keystroke: "up", action: "cosmic-line.up", context: LINE_CONTEXT },
-        { keystroke: "down", action: "cosmic-line.down", context: LINE_CONTEXT }]);
+        { keystroke: "tab", action: "cosmic-line.complete", context },
+        { keystroke: "alt-[", action: "cosmic-line.back", context },
+        { keystroke: "alt-]", action: "cosmic-line.forward", context }]),
+        // Up and Down move through the rows "/" lists or the list shown; with none, they are the box's own.
+        { keystroke: "up", action: "cosmic-line.up", context: PICK_CONTEXT },
+        { keystroke: "down", action: "cosmic-line.down", context: PICK_CONTEXT }]);
     } catch (e) {
       console.log(`cosmic: the line's keys: ${e}`);
     }
@@ -1905,8 +1910,6 @@ export default class Cosmic extends View {
     const rows = this.rows(this.views[this.target()] ?? null);
     const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
     if (rows.length > 0 || list) { this.step(key, rows, list); cx.notify(); return; }
-    // With no rows, the box's own Up and Down: they move by the lines it draws, a long line's wrapped ones too (t4z).
-    if (typeof cx.propagate === "function") { cx.propagate(); return; }
     const text = this.line.value();
     const at = Math.min(this.line.selected_range().end, text.length);
     const start = text.lastIndexOf("\n", at - 1) + 1;
@@ -2596,7 +2599,8 @@ export default class Cosmic extends View {
       .children(this.word(t, view, terminal))
       // The shell's box, the line's grown to the column's top, under the window that holds the terminal.
       .when(!!shell, (el) => el.child(this.shellBox(t)))
-      .child(v_flex().absolute().top(0).left(0).size_full().pt(this.topBar())
+      // A chat's log runs up under the top strip, its top shade fading it there (t4z); a list starts below it.
+      .child(v_flex().absolute().top(0).left(0).size_full().pt(this.mode === "chat" && !shell ? 0 : this.topBar())
         .child(v_flex().relative().flex_1().min_h(0)
           // Through the intro the chat waits unseen, and fades in with the box.
           .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.boxHidden(terminal) ? 0 : 1)
@@ -2867,7 +2871,7 @@ export default class Cosmic extends View {
         if (this.following && this.unseen) { this.unseen = false; cx.notify(); }
       }))
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
-      .items_center().px(this.side()).pt(SHADE).pb(SHADE).gap(16).children(children);
+      .items_center().px(this.side()).pt(SHADE + this.topBar()).pb(SHADE).gap(16).children(children);
   }
 
   // The line where the person last stopped reading (Will): what follows is new to them.
@@ -3266,7 +3270,7 @@ export default class Cosmic extends View {
           .child(h_flex().px(this.hang() - 1).py(6).gap(8).items_end()
             // A click on the line is the line's: the root's own click handler would take the keys back.
             .child(this.lineEdits.reduce((el, name) => el.on_action(`cosmic-line.${name}`, (_e, cx) => this.edit(name, cx)),
-              div().relative().flex_1().text_size(16).key_context(LINE_BOX)
+              div().relative().flex_1().text_size(16).key_context(rows.length > 0 || this.mode !== "chat" ? LINE_PICK : LINE_BOX)
                 .on_action("cosmic-line.complete", (_e, cx) => this.complete(cx))
                 .on_action("cosmic-line.up", (_e, cx) => this.upDown("up", cx))
                 .on_action("cosmic-line.down", (_e, cx) => this.upDown("down", cx))
