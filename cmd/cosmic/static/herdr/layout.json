@@ -5,6 +5,8 @@
   "theme": "pierre-dark-colorblind",
   "ui_font": "IBM Plex Sans",
   "toast": "cosmic-toast",
+  "titlebar": "none",
+  "traffic_lights": [16, 18],
   "options": {
     "terminal": { "kind": "choice", "label": "The chat's terminal",
       "description": "Where cmd-j shows the chat's own terminal: under the chat's line, or in place of the chat.",
@@ -13,6 +15,8 @@
       "set": { "switch": { "below": { "hidden": true } } } }
   },
   "children": [
+    { "id": "top", "type": "block", "size": { "px": 36 }, "window_drag": true,
+      "content": { "mod": "cosmic", "props": { "role": "pad" } } },
     { "id": "main", "type": "stack", "active": "chat", "size": { "weight": 1 },
       "children": [
         { "id": "chat", "type": "block", "size": { "weight": 1 },
