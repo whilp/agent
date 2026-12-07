@@ -53,6 +53,9 @@ local record Herdr
     pid: integer
     --- The tool, the first word of the command line resume starts.
     program: string
+    --- The app name the reports carry, which names the program in herdr ([`Kinds.Kind`] `app`); cosmic's
+    --- ([`HerdrView.APP`]) where nil.
+    app?: string
     --- The directory resume starts it in.
     cwd: string
     --- The whole command line resume starts, where it is not `chat --session <id>` (bridge mode's).
@@ -107,10 +110,13 @@ local record Herdr
   --- The keys.json section of the cosmic layout, and its keys: herdr's keys that open a dialog open the mod's line
   --- instead: the command palette and settings at "/", help at "/help ", the terminal picker at "/go ", rename at
   --- "/rename ", close at "/close". cmd-n starts a chat as the defaults say (`cosmic agent new`), cmd-t lists the
-  --- space's agents, cmd-l the spaces, cmd-[ and cmd-] go back and forward through what the mod showed, and
+  --- space's agents, cmd-l the spaces, alt-[ and alt-] go back and forward through what the mod showed, and
   --- cmd-shift-i plays the empty chat's intro again (to look at it).
   KEYS_SECTION: string
   KEYS: {string: string}
+  --- Keys an older kit bound in the section that this one gives back to herdr, with the command each was bound to:
+  --- install removes one still bound so.
+  KEYS_GONE: {string: string}
   GONE: {string}
   --- The most characters of a chat's terminal title ([`Herdr.title`]): a phone's list row shows fewer.
   TITLE_MOST: integer
@@ -122,7 +128,7 @@ end
 Herdr.TITLE_MOST = 60
 Herdr.SESSION_LABEL = "cosmic.session"
 
-Herdr.KIT_VERSION = 78
+Herdr.KIT_VERSION = 79
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -131,10 +137,11 @@ This chat helps the person use cosmic in herdr: the cosmic layout, its line, cha
 - Before your first answer, read the guide: run `print(Host.docs("doc.guides.herdr"))`. Answer from it. For cosmic itself, `Host.docs` takes a module, a function or words. Where you are in herdr, `Host.terminals()` shows the terminals around you.
 - Say only what the guide or the docs say is true. Where they do not cover it, say so, and say where to look (`herdr-app --skill`, `hc --skill`, herdr's Settings).
 - Keep each answer short: one or two sentences, then the exact thing to type in the line or the key to press, in backticks. One step at a time, never a long list.
-- For "show me around", give the first thing to try (send a prompt in the line), then, as they go, one more each reply: `/` and the functions, `/agent` (this space's agents), `/agent new` (a new agent, cosmic or Claude Code), `/space` and `/space new`, `/theme`.
+- For "show me around", give the first thing to try (send a prompt in the line), then, as they go, one more each reply: `/` and the functions, `/agent` (this space's agents), `/tab new` (a new agent, cosmic or Claude Code), `/space` and `/space new`, `/theme`.
 - They type in this chat's own line, so a function they run (`/agent`) shows its list in place of this chat; Esc comes back.
 ]]
 Herdr.KEYS_SECTION = "layout:cosmic"
+Herdr.KEYS_GONE = { ["cmd-["] = "cosmic.back", ["cmd-]"] = "cosmic.forward" }
 Herdr.KEYS = {
   ["ctrl-shift-p"] = "cosmic.palette", ["cmd-shift-p"] = "cosmic.palette",
   ["ctrl-shift-k"] = "cosmic.picker", ["cmd-shift-k"] = "cosmic.picker", ["cmd-p"] = "cosmic.picker",
@@ -143,7 +150,8 @@ Herdr.KEYS = {
   ["cmd-/"] = "cosmic.help", ["cmd-shift-/"] = "cosmic.help",
   ["ctrl-shift-n"] = "cosmic.start", ["cmd-n"] = "cosmic.start",
   ["ctrl-shift-t"] = "cosmic.agents", ["cmd-t"] = "cosmic.agents", ["cmd-l"] = "cosmic.spaces",
-  ["cmd-["] = "cosmic.back", ["cmd-]"] = "cosmic.forward", ["alt-["] = "cosmic.back", ["alt-]"] = "cosmic.forward",
+  -- Not cmd-[ and cmd-]: on macOS they are herdr's agent.prev and agent.next ([`Herdr.KEYS_GONE`]).
+  ["alt-["] = "cosmic.back", ["alt-]"] = "cosmic.forward",
   ["cmd-shift-i"] = "cosmic.intro", ["ctrl-shift-i"] = "cosmic.intro",
   ["f2"] = "cosmic.rename", ["shift-f2"] = "cosmic.rename",
   ["ctrl-shift-w"] = "cosmic.close", ["cmd-w"] = "cosmic.close",
@@ -252,7 +260,7 @@ function Herdr.direct(d: Herdr.Direct): Front
   end
   return {
     status = function(state: Herdr.State, msg?: string, kind?: Front.Waits)
-      d.put(Herdr.status({ state = state, kind = kind, app = HerdrView.APP, msg = msg }))
+      d.put(Herdr.status({ state = state, kind = kind, app = d.app or HerdrView.APP, msg = msg }))
       local id = unlabelled
       if id ~= nil then labelled(id) end
     end,
@@ -610,6 +618,12 @@ function Herdr.install(home: string, files: {Herdr.File}, entries: {string: {str
       section[k] = v
     end
     local added = false
+    for k, v in pairs(Herdr.KEYS_GONE) do
+      if section[k] == v then
+        section[k] = nil
+        added = true
+      end
+    end
     for k, v in pairs(Herdr.KEYS) do
       -- A key bound to one of the mod's commands is an earlier kit's, and follows this one.
       local bound = section[k]

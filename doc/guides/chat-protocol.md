@@ -79,7 +79,7 @@ function's `act` says what a frontend does when the line runs it:
 - `send`: type the whole line into the chat, as a prompt.
 - `stop`: stop the turn, however the frontend interrupts its chats.
 
-A call may be two words (`/agent new`): the line takes the longest
+A call may be two words (`/tab new`): the line takes the longest
 call its words start with. A function's `args` are the words after the
 call, in order; one that is `rest` takes the rest of the line. Where
 the line runs a function with an argument it `required` missing, it
@@ -153,7 +153,7 @@ A chat's view, its state idle:
   },
   "functions": [
     {
-      "call": "/agent new",
+      "call": "/tab new",
       "act": "new",
       "about": "Start an agent: which one, then its first prompt",
       "word": "must",

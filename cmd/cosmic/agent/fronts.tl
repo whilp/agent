@@ -39,7 +39,7 @@ end
 
 -- herdr: the views beside sessions.db, in `<data>/agent/herdr/`, where a held chat may write; reports by OSC on
 -- standard output, or (held, on Linux) as lines the process outside the sandbox relays ([`Front.lines`]).
-local function herdr(r: Run, terminal: string, again?: {string}, carried?: {string}): ChatFiles.Chat
+local function herdr(r: Run, terminal: string, again?: {string}, carried?: {string}, app?: string): ChatFiles.Chat
   local data, _ = Fs.data_dir("cosmic", { environment = r.environment })
   local dir: string? = nil
   local perf: string? = nil
@@ -58,7 +58,7 @@ local function herdr(r: Run, terminal: string, again?: {string}, carried?: {stri
   else
     -- The tool by name where PATH finds it, as an upgrade starts the chat again (cmd.cosmic.agent.upgrade).
     front = Herdr.direct({ put = function(text: string) local _, _ = Base.put(text) end,
-      token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = Base.tool_program(), cwd = Base.cwd(r),
+      token = r.io.env("OSC7577_TOKEN"), pid = Proc.pid(), program = Base.tool_program(), cwd = Base.cwd(r), app = app,
       again = again, carried = carried,
       -- A label hc could not set is written to the chat's perf log, and tried again ([`Herdr.Direct`]).
       label = function(key: string, value: string): (boolean, string)
@@ -82,9 +82,10 @@ end
 --- (COSMIC_CHAT_DIR relative, or set without COSMIC_CHAT_NAME): "" where none asked. `again` is the whole command line,
 --- program first, that a frontend which starts chats again (herdr) runs to start this one again; nil for cosmic's
 --- chat, which it starts again as `chat --session <id>` with the options `carried` keeps (cmd.cosmic.agent.upgrade).
-function Fronts.open(r: Run, again?: {string}, carried?: {string}): (ChatFiles.Chat?, string)
+--- `app` names the agent where the frontend shows a program (the kind's `app`); cosmic's where nil.
+function Fronts.open(r: Run, again?: {string}, carried?: {string}, app?: string): (ChatFiles.Chat?, string)
   local terminal = r.io.env("HC_TERMINAL_ID")
-  if terminal ~= nil and terminal ~= "" then return herdr(r, terminal, again, carried), "" end
+  if terminal ~= nil and terminal ~= "" then return herdr(r, terminal, again, carried, app), "" end
   -- Any other frontend: it names the folder it reads and the chat's name, and hears nothing else.
   local dir, name = r.io.env("COSMIC_CHAT_DIR"), r.io.env("COSMIC_CHAT_NAME")
   if dir == nil or dir == "" then return nil, "" end

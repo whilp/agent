@@ -167,7 +167,7 @@ local function effort_choices(): {Kinds.Choice}
 end
 
 ChatView.FUNCTIONS = {
-  { call = "/agent new", act = "new", about = "Start an agent: which one, then its first prompt", word = "must",
+  { call = "/tab new", act = "new", about = "Start an agent: which one, then its first prompt", word = "must",
     args = { { name = "agent", ask = "Which agent?", required = true, more = true },
       { name = "prompt", ask = "Its first prompt, or Enter for none", rest = true } } },
   { call = "/stop", act = "stop", about = "Stop the turn" },
@@ -269,7 +269,7 @@ function ChatView.function_json(f: ChatView.Function): Json.Value
 end
 
 --- The chat's own functions as a frontend takes them: [`ChatView.FUNCTIONS`] and /rename, starting chats with
---- `program`. /agent new's first argument chooses the kind, one choice per kind ([`Kinds.ALL`], by its `pick`), each
+--- `program`. /tab new's first argument chooses the kind, one choice per kind ([`Kinds.ALL`], by its `pick`), each
 --- with the `argv` that starts it. Without `kind` (a frontend's list before any chat says) /rename is left to the
 --- frontend. In a chat's view (`kind`), the chat's own kind comes first and starts a chat like it (its `model` and
 --- `effort`), /rename names the chat, the kind's answers follow where an ask waits (`asking`), and the choice of the
@@ -279,7 +279,7 @@ end
 ---     local new = Json.object_of(fs[1])!
 ---     local agent = Json.object_of(Json.array_of(new["args"])![1])!
 ---     local claude = Json.object_of(Json.array_of(agent["choices"])![1])!
----     assert(new["call"] == "/agent new" and claude["value"] == "claude")
+---     assert(new["call"] == "/tab new" and claude["value"] == "claude")
 ---     assert(Json.array_of(claude["argv"])![5] == "bridge" and claude["reuse"] == true)
 function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.Shown): Json.Value
   local shown: ChatView.Shown = o or {}
@@ -293,7 +293,7 @@ function ChatView.functions(program: string, kind?: ChatView.Kind, o?: ChatView.
       model_flags[#model_flags + 1] = shown.effort
     end
   end
-  -- The kinds as /agent new's choices: the chat's own first, a chat like it.
+  -- The kinds as /tab new's choices: the chat's own first, a chat like it.
   local function choices(): Json.Value
     local kinds: mut {ChatView.Kind} = {}
     if kind ~= nil then kinds[1] = kind end

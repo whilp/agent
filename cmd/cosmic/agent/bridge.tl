@@ -174,7 +174,7 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
   local again_argv: {string} = if named_effort ~= nil
     then { program, "agent", "bridge", "--resume", session, "--effort", named_effort }
     else { program, "agent", "bridge", "--resume", session } end
-  local view, front_why = Fronts.open(r, again_argv)
+  local view, front_why = Fronts.open(r, again_argv, nil, KIND.app)
   if view == nil then
     r.complain("bridge: " .. (if front_why ~= "" then front_why else
       "no frontend reads this chat (a herdr terminal, or COSMIC_CHAT_DIR and COSMIC_CHAT_NAME); in a plain terminal run claude" end))

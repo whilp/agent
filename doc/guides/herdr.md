@@ -116,7 +116,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
 - Sending a prompt shows the log's end. While you read further up, new
   words do not move the log: a quiet "↓ new" at its foot takes you down.
 - `/` lists the functions: `/agent` (this space's agents, below;
-  `/agent login` or `/agent 2` shows one), `/agent new` (a new agent:
+  `/agent login` or `/agent 2` shows one), `/tab new` (a new agent:
   `cosmic`, `claude` for Claude Code in bridge mode, or another agent
   herdr's + menu starts, such as `codex`, in a new tab; then its first
   prompt), `/space` (the spaces, below; `/space docs` shows one),
@@ -131,8 +131,8 @@ The line takes prompts, cosmic's functions and herdr's commands:
   chat that has read this guide and answers your questions (`/help how
   do I resume a chat?`), or shows you around when you ask nothing. Its
   role (`--role herdr-help`) is herdr's, so a chat outside herdr
-  refuses it. `/agent new` with the chat's own kind and `/help` keep the
-  model and effort of the chat on screen. `/agent new` of an empty
+  refuses it. `/tab new` with the chat's own kind and `/help` keep the
+  model and effort of the chat on screen. `/tab new` of an empty
   chat's kind gives that chat the prompt, and an empty chat you leave
   closes, so the lists show only chats that began. Enter on a function
   that takes no words runs it (`/ag` Enter opens `/agent`). A chat is
@@ -143,7 +143,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   letters or more). Past 8 rows, a line says how many more. Up and Down
   pick, Tab fills the line, Enter runs.
 - A function that needs words you did not type asks for them in the
-  line, one at a time, like a form: `/agent new` asks which agent (its
+  line, one at a time, like a form: `/tab new` asks which agent (its
   choices listed above the line), then the first prompt (Enter for
   none); `/space new` asks for the folder; `/login` the service, then
   the key (dots as you type it). A strip at the top of the box
@@ -151,7 +151,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   usage line writes it: `<key>` where it is needed, `[prompt]` where
   Enter can leave it out. Enter
   answers, Backspace on an empty line goes back one, Esc puts the form
-  away. Typing the words after the call works too: `/agent new claude
+  away. Typing the words after the call works too: `/tab new claude
   fix the login test`.
 - Esc steps back one thing at a time: the rows, then what is typed, then
   the turn (it stops it, and the log says "Stopped.").
@@ -159,7 +159,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   another program's agent is peeked at), `/space ` the spaces by name
   (Enter shows the space's latest chat), `/theme ` herdr's themes
   (starting on the one in use; one of the other lightness says when it
-  would show) and `/agent new ` the agents it can start, each filtered
+  would show) and `/tab new ` the agents it can start, each filtered
   as you type.
 - `/agent` lists the agents of the shown space, one row each (herdr's
   tabs and panes are layout; a tab with no agent, a shell, stays in
@@ -187,7 +187,7 @@ The line takes prompts, cosmic's functions and herdr's commands:
   would open one open the line instead: the command palette
   (Ctrl+Shift+P) and Settings (Ctrl+,) at `/`, help at `/help `, the terminal picker
   (Ctrl+Shift+K) at `/agent `, a new tab or space asks which agent
-  (`/agent new`), rename (F2)
+  (`/tab new`), rename (F2)
   at `/rename ` and close tab at `/close`. On macOS the same keys with
   Cmd do the same.
 
@@ -391,10 +391,16 @@ shell there.
 ## Bridge mode: Claude Code in the mod
 
 `cosmic agent bridge` runs Claude Code in a herdr terminal, and the mod
-draws it as it draws a cosmic chat. `/agent new claude` in the line starts one,
+draws it as it draws a cosmic chat. `/tab new claude` in the line starts one,
 and so does herdr's own Claude Code entry in the + menu once the kit is
 installed (unless your `programs.json` already gives that entry a `run`
-of its own). It needs `claude` on PATH, signed in as usual. Outside
+of its own). That entry is herdr's in every layout, so herdr's other
+layouts start bridge mode too; there the chat draws in its terminal. To
+get plain Claude Code back from the + menu, give the entry your own
+`run` in `programs.json`: `"claude": { "run": ["claude"] }` inside
+`programs`. A bridge chat reports itself as Claude Code (`claude-code`),
+so herdr's lists, its notifications and the phone show Claude Code's
+name and icon. It needs `claude` on PATH, signed in as usual. Outside
 herdr it refuses: nothing would draw it, so run `claude` there.
 
 Cosmic starts `claude -p` in stream-json mode as its child. Your prompts

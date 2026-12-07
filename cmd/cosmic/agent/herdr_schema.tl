@@ -16,12 +16,15 @@ local record HerdrSchema
   DEFS: {string: Json.Value}
 end
 
-HerdrSchema.SCHEMA = S.schema("cosmic-herdr/12", "What cosmic gives the herdr mod and layout, beside the chat protocol", "The herdr kit's own parts: see doc/guides/herdr-contract.md. A $ref to a part " ..
+HerdrSchema.SCHEMA = S.schema("cosmic-herdr/13", "What cosmic gives the herdr mod and layout, beside the chat protocol", "The herdr kit's own parts: see doc/guides/herdr-contract.md. A $ref to a part " ..
     "it does not define is the chat protocol's (doc/guides/chat-protocol.md).", {
       S.part("layout_props", S.object({
         S.must("dir", S.text(nil, "The folder of the views (this machine).")),
         S.must("app", S.text(nil, "The app name every chat cosmic writes a view of reports to herdr (OSC 7501), " ..
-            "whatever agent answers in it (bridge mode too): the mod knows its chats by it.")),
+            "where the agent is cosmic's own: the mod knows its chats by it.")),
+        S.may("apps", S.list(S.text(), nil, "Every app name a chat cosmic writes a view of may report, one a kind " ..
+            "(bridge mode reports `claude-code`, as Claude Code does alone): an agent reporting one is cosmic's " ..
+            "only where cosmic has a view of it.")),
         S.may("perf", S.text(nil, "The folder the mod writes what it measures to.")),
         S.must("argv", S.ref("argv", "What starts a new chat, its first word the program that answers the contract's " ..
             "commands (on another machine the mod runs its last name, as that machine's " ..

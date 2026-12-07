@@ -21,13 +21,16 @@ Add one `Kind` record to [`cmd/cosmic/agent/chat_kinds.tl`] and put it in
 
 - `name`: the word `cosmic agent new --kind` and `/default` take.
 - `agent`: who answers, as the person says it ("Claude Code").
+- `app`: the app name its chats report to a frontend (herdr's OSC 7501
+  `app`), as the agent reports itself where it runs alone (`claude-code`
+  for Claude Code), so herdr shows the agent's name and icon.
 - `command`: the command that runs a chat of the kind (`bridge` runs
   `cosmic agent bridge`).
 - `start`: the command line after the program that starts a new chat
   (`{ "agent", "bridge" }`).
 - `help`: the command's help and options, as [`Flags.Command`]. The
   command line refuses a command with no help, so a new kind needs it.
-- `pick`: the word that picks the kind in the line's `/agent new`
+- `pick`: the word that picks the kind in the line's `/tab new`
   (`claude` for Claude Code), and what it is, for a person.
 - `routed_models`: whether it takes OpenRouter models (`vendor/name`).
   Where it does not, a default model of that form is left out of its
@@ -68,18 +71,18 @@ The command does three things and leaves the rest to
    something this process knows now: a session id the agent takes
    (`--resume <uuid>` for Claude Code), or a key of the chat's own that
    the service makes its session by (`--key K`, sent as CreateSession's
-   `request_id`). Where `Fronts.open` gives nil, refuse, with the reason
+   `request_id`). Where [`Fronts.open`] gives nil, refuse, with the reason
    it gives.
 2. **Make the chat's state.** A record that `is ChatState.Chat`, plus
    what the agent's protocol needs (ids, a stream position). Translate
    the agent's events into it with the [`ChatState`] steps (`add`,
    `delta`, `taken`, `asking`, `answered`, `turn_ended`), and each line
-   the person types with `ChatState.typed`, which answers the line's
+   the person types with [`ChatState.typed`], which answers the line's
    own functions (`/rename`, `/login`, `/default`, trim) and says what
    the line asks of the agent: a prompt, an answer to an ask, or a
    stop. Keep these steps apart from the process ([`BridgeState`],
    [`CloudState`]), so that a test drives them with plain lines.
-3. **Give a `ChatLoop.Backend`** and call `ChatLoop.run(r, backend,
+3. **Give a [`ChatLoop.Backend`]** and call `ChatLoop.run(r, backend,
    chat, again, { first = first_words })`. The backend has the kind, the state, and
    `connect(io)`: start one link to the agent (a child, a stream), or
    nil and why. A link has `typed(line)` (send what the line asks),
@@ -96,8 +99,8 @@ Cosmic's own agent runs on the loop too, where a frontend draws its chat
 prompt as a turn of the session open in this process: a line typed
 during a turn steers it, and the idle task keeps the prompt cache warm.
 A held chat upgrades through the process outside the sandbox
-(`Options.handoff`), and the loop leaves the restart to the caller
-(`Options.defer_restart`), which closes the session first. With no
+([`Options.handoff`]), and the loop leaves the restart to the caller
+([`Options.defer_restart`]), which closes the session first. With no
 frontend, `cosmic agent chat` keeps its own terminal line and plain
 print mode.
 
@@ -143,10 +146,12 @@ icon, if herdr should offer the kind there.
   `<dir>/<name>.json`. Then try it in herdr.
 
 [`BridgeState`]: ../../cmd/cosmic/agent/bridge_state.tl
+[`ChatLoop.Backend`]: ../../cmd/cosmic/agent/chat_loop.tl
 [`ChatLoop.run`]: ../../cmd/cosmic/agent/chat_loop.tl
+[`ChatState.typed`]: ../../cmd/cosmic/agent/chat_state.tl
 [`ChatState`]: ../../cmd/cosmic/agent/chat_state.tl
-[`CloudState`]: ../../cmd/cosmic/agent/cloud_state.tl
 [`ChatView.view`]: ../../cmd/cosmic/agent/chat_view.tl
+[`CloudState`]: ../../cmd/cosmic/agent/cloud_state.tl
 [`cmd.cosmic.agent.fronts`]: ../../cmd/cosmic/agent/fronts.tl
 [`cmd/cosmic/agent/bridge.tl`]: ../../cmd/cosmic/agent/bridge.tl
 [`cmd/cosmic/agent/chat_entries.tl`]: ../../cmd/cosmic/agent/chat_entries.tl
@@ -155,11 +160,11 @@ icon, if herdr should offer the kind there.
 [`cmd/cosmic/agent/cosmic_link.tl`]: ../../cmd/cosmic/agent/cosmic_link.tl
 [`cmd/cosmic/agent/herdr.tl`]: ../../cmd/cosmic/agent/herdr.tl
 [`cmd/cosmic/agent/init.tl`]: ../../cmd/cosmic/agent/init.tl
-[`Defaults.line`]: ../../cmd/cosmic/agent/defaults.tl
 [`Entries.call`]: ../../cmd/cosmic/agent/chat_entries.tl
 [`Flags.Command`]: ../../cosmic/flags.tl
+[`Fronts.open`]: ../../cmd/cosmic/agent/fronts.tl
 [`Herdr.programs`]: ../../cmd/cosmic/agent/herdr.tl
 [`Kinds.ALL`]: ../../cmd/cosmic/agent/chat_kinds.tl
-[`Login.line`]: ../../cmd/cosmic/agent/login.tl
-[`Name.rename`]: ../../cmd/cosmic/agent/name.tl
-[`Paste.joined`]: ../../cmd/cosmic/agent/paste.tl
+[`Kinds.HELPERS`]: ../../cmd/cosmic/agent/chat_kinds.tl
+[`Options.defer_restart`]: ../../cmd/cosmic/agent/chat_loop.tl
+[`Options.handoff`]: ../../cmd/cosmic/agent/chat_loop.tl

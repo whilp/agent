@@ -11,6 +11,7 @@
 local Attach = require("cmd.cosmic.agent.attach")
 local ChatView = require("cmd.cosmic.agent.chat_view")
 local Json = require("cosmic.json")
+local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local LineKeys = require("cmd.cosmic.agent.line_keys")
 
 local record HerdrView
@@ -102,7 +103,7 @@ end
 
 --- The kit's layout `text` (its layout.json) with the cosmic mod's props filled in: `dir` the folder of the views,
 --- `perf` the folder beside it the mod writes what it measures to (the views' folder, "-perf", beside the chats' perf
---- lines), `app` the app name its chats report ([`HerdrView.APP`]), `argv` starting new chats with `program`, `functions` the line's before any chat says (the chat's own, then herdr's), and `line_keys` the
+--- lines), `app` the app name cosmic's own chats report ([`HerdrView.APP`]), `apps` every kind's, `argv` starting new chats with `program`, `functions` the line's before any chat says (the chat's own, then herdr's), and `line_keys` the
 --- keys that edit the line ([`LineKeys.KEYS`]).
 ---
 ---     local text = HerdrView.layout('{"dir": "@VIEWS@", "perf": "@PERF@"}', "/v", "cosmic")
@@ -112,6 +113,17 @@ function HerdrView.layout(text: string, views: string, program: string): string
   out = out:gsub("@PERF@", function(): string return in_json(views .. "-perf") end)
   out = out:gsub("@PROGRAM@", function(): string return in_json(program) end)
   out = out:gsub("@APP@", function(): string return in_json(HerdrView.APP) end)
+  -- Every kind's app name, once each: a chat of any kind may report one ([`Kinds.Kind`] `app`).
+  local apps: mut {Json.Value} = {}
+  local had: mut {string: boolean} = {}
+  for _, k in ipairs(Kinds.ALL) do
+    if had[k.app] == nil then
+      had[k.app] = true
+      apps[#apps + 1] = k.app
+    end
+  end
+  local apps_json, _ = Json.encode(Json.array(apps))
+  out = out:gsub("\"@APPS@\"", function(): string return apps_json or "[]" end)
   -- Before any chat says: the chat's own functions, then herdr's.
   local all: mut {Json.Value} = {}
   for _, list in ipairs({ ChatView.functions(program), HerdrView.functions(program) }) do

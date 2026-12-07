@@ -122,6 +122,10 @@ The layout's props:
   "dir": "/home/me/.local/share/cosmic/agent/herdr",
   "perf": "/home/me/.local/share/cosmic/agent/herdr-perf",
   "app": "cosmic",
+  "apps": [
+    "cosmic",
+    "claude-code"
+  ],
   "argv": [
     "cosmic",
     "agent",

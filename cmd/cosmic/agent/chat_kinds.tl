@@ -2,7 +2,7 @@
 --- Claude Code in bridge mode ([`Kinds.BRIDGE`]). A kind says who answers, how a call of each of its tools shows, how
 --- it asks the person and what the line offers to answer. The rest of a view is the same for every kind
 --- ([`cmd.cosmic.agent.chat_view`]), and the mod knows no kind at all. A kind also says what starts it: its command,
---- its help, how the line's /agent new picks it, and which models it takes. Every list of kinds (`cosmic agent new
+--- its help, how the line's /tab new picks it, and which models it takes. Every list of kinds (`cosmic agent new
 --- --kind`, /default, the help, the line's functions) is read from [`Kinds.ALL`], so another agent is
 --- one more record here, the process that writes its view, and the line in cmd/cosmic/agent/init.tl that names that
 --- process's function (doc/guides/chat-backends.md).
@@ -51,7 +51,7 @@ local record Kinds
     value: string
     about: string
   end
-  --- A kind as a choice of the line's /agent new: the word that picks it, and what it is.
+  --- A kind as a choice of the line's /tab new: the word that picks it, and what it is.
   record Pick
     word: string
     about: string
@@ -62,6 +62,9 @@ local record Kinds
     name: string
     --- Who answers, as the person calls it.
     agent: string
+    --- The app name its chats report to a frontend (herdr's OSC 7501 `app`), which names the program there: as the
+    --- agent reports itself where it runs alone (Claude Code: `claude-code`), so herdr shows the agent, not cosmic.
+    app: string
     --- Its command: `cosmic agent <command>` runs a chat of this kind.
     command: string
     --- What starts a new chat of this kind, after the program: `agent chat --new`.
@@ -69,7 +72,7 @@ local record Kinds
     --- The command's help and options, which the command line needs to take the command at all; nil only for
     --- cosmic's chat, which cmd/cosmic/help/agent.tl writes (it shares its options with ask).
     help?: Flags.Command
-    --- How the line's /agent new picks this kind: its word (`/agent new claude`) and what it is, for a person.
+    --- How the line's /tab new picks this kind: its word (`/tab new claude`) and what it is, for a person.
     pick: Pick
     --- Whether it takes an OpenRouter model (vendor/name): a default such model leaves out --model where it does not.
     routed_models: boolean
@@ -86,7 +89,7 @@ local record Kinds
     --- that hosts the agent runs [`Kinds.HELPERS`] through it, whatever the kind. Nil where the kind's own chat does
     --- this in its process (cosmic's namer).
     once?: function(program: string, system: string): {string}
-    --- A kind that runs as a command but is not offered: /agent new, /default and the help's list of kinds leave
+    --- A kind that runs as a command but is not offered: /tab new, /default and the help's list of kinds leave
     --- it out ([`Kinds.OFFERED`]). For a backend that is a test of the bridge more than a choice for a person.
     experimental?: boolean
     --- Whether the agent names its chats itself (a service's session title): the bridge's namer leaves them be.
@@ -281,12 +284,12 @@ local function claude_once(program: string, system: string): {string}
 end
 
 Kinds.COSMIC = {
-  name = "cosmic", agent = "cosmic", command = "chat", start = { "agent", "chat", "--new" },
+  name = "cosmic", agent = "cosmic", app = "cosmic", command = "chat", start = { "agent", "chat", "--new" },
   pick = { word = "cosmic", about = "cosmic's own agent, which runs Lua" },
   routed_models = true, call = cosmic_call, answers = {},
 }
 Kinds.BRIDGE = {
-  name = "bridge", agent = "Claude Code", command = "bridge", start = { "agent", "bridge" },
+  name = "bridge", agent = "Claude Code", app = "claude-code", command = "bridge", start = { "agent", "bridge" },
   routed_models = false,
   help = {
     about = "bridge mode: Claude Code, run by cosmic and drawn by a frontend (herdr's cosmic mod); words given are the first prompt",
@@ -316,7 +319,7 @@ local function cloud_ask(tool: string, input: {string: Json.Value}, n: integer, 
 end
 
 Kinds.CLOUD = {
-  name = "cloud", agent = "Cloud agent", command = "cloud", start = { "agent", "cloud" },
+  name = "cloud", agent = "Cloud agent", app = "cosmic", command = "cloud", start = { "agent", "cloud" },
   routed_models = false, experimental = true, names_itself = true,
   secrets = { { name = "agentcloud", label = "Cloud agent service", about = "the cloud agent's sessions", secret = "token",
     setting = "AGENTCLOUD_TOKEN", means = "the token cosmic agent cloud signs its calls of the service (AGENTCLOUD_URL) with" } },

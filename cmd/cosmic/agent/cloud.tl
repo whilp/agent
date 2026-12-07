@@ -164,7 +164,7 @@ function Cloud.chat(r: Base.Run, got: Flags.Parsed): integer
       again_argv[#again_argv + 1] = model
     end
   end
-  local view, front_why = Fronts.open(r, again_argv)
+  local view, front_why = Fronts.open(r, again_argv, nil, Kinds.CLOUD.app)
   if view == nil then
     r.complain("cloud: " .. (if front_why ~= "" then front_why else "no frontend reads this chat" end))
     return REFUSED

@@ -23,7 +23,7 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
     S.part("argv", S.list(S.text(), 1)),
     S.part("choice", S.doc(
       "One value an argument takes: value what the line types for it, about what it is for a person. A " ..
-        "choice of /agent new's agent also carries argv, what it starts, and reuse where the chat on screen " ..
+        "choice of /tab new's agent also carries argv, what it starts, and reuse where the chat on screen " ..
         "is empty and of that kind.",
       S.object({
         S.must("value", S.text("^[^ ]+$")),

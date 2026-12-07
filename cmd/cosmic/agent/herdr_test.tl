@@ -312,6 +312,18 @@ local function test_a_chat_paces_its_view_and_reports_to_its_front()
   assert(#said == 1 and said[1] == "\27]7501;state=idle:app=cosmic\27\\")
 end
 
+-- A chat of another agent reports that agent's app, so herdr names the program as it would the agent alone.
+local function test_a_bridge_chat_reports_its_agents_app()
+  local said: mut {string} = {}
+  local front = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, pid = 1, program = "c", cwd = "/",
+    app = Kinds.BRIDGE.app })
+  front.status("working")
+  assert(said[1] == "\27]7501;state=working:app=claude-code\27\\", said[1])
+  local layout = Json.decode_object(HerdrView.layout('{"apps": "@APPS@"}', "/v", "cosmic"))!
+  local apps = Json.array_of(layout["apps"])!
+  assert(apps[1] == "cosmic" and apps[2] == "claude-code" and #apps == 2)
+end
+
 local function test_the_terminal_title_follows_the_chats_name_once_each_change()
   local said: mut {string} = {}
   local report = Herdr.direct({ put = function(text: string) said[#said + 1] = text end, pid = 1, program = "c", cwd = "/" })
@@ -515,6 +527,11 @@ local function test_install_writes_its_own_files_and_leaves_the_persons()
   local _ = Herdr.install("/h", files, entry, read, write)
   local merged = Json.object_of((Json.object_of((Json.decode(disk["/h/keys.json"]!))) or {})[Herdr.KEYS_SECTION]) or {}
   assert(merged["f2"] == "tab.rename" and merged["ctrl-shift-w"] == "cosmic.close", disk["/h/keys.json"])
+  -- A key an older kit took from herdr goes back to it; one the person bound to anything else stays.
+  disk["/h/keys.json"] = "{\"layout:cosmic\":{\"cmd-[\":\"cosmic.back\",\"cmd-]\":\"agent.next\"}}"
+  local _ = Herdr.install("/h", files, entry, read, write)
+  local given = Json.object_of((Json.object_of((Json.decode(disk["/h/keys.json"]!))) or {})[Herdr.KEYS_SECTION]) or {}
+  assert(given["cmd-["] == nil and given["cmd-]"] == "agent.next" and given["alt-["] == "cosmic.back", disk["/h/keys.json"])
 end
 
 local function test_markdown_parts_split_prose_from_fenced_code()
@@ -577,11 +594,11 @@ local function test_the_kit_points_the_layout_at_the_views_and_the_program()
   assert(decoded["dir"] == "/home/a \"b\"/v", text)
   local argv = Json.array_of(decoded["argv"]) or {}
   assert(argv[1] == "cosmic")
-  -- The line's functions before any chat are the chat's own (/agent new first), then herdr's, /help (a chat of the
+  -- The line's functions before any chat are the chat's own (/tab new first), then herdr's, /help (a chat of the
   -- help role) last.
   local functions = Json.array_of(decoded["functions"]) or {}
   assert(#functions == #ChatView.FUNCTIONS + #HerdrView.FUNCTIONS + 1)
-  assert((Json.object_of(functions[1]) or {})["call"] == "/agent new")
+  assert((Json.object_of(functions[1]) or {})["call"] == "/tab new")
   local help = Json.object_of(functions[#functions]) or {}
   local help_argv = Json.array_of(help["argv"]) or {}
   assert(help["call"] == "/help" and help_argv[#help_argv] == HerdrView.HELP_ROLE and help["first"] == HerdrView.HELP_FIRST)
@@ -703,9 +720,9 @@ local function test_a_new_chat_is_like_the_chat_on_screen()
   local bridge = ChatView.view({ terminal = "t4", cwd = "/", state = "idle", messages = {}, program = "/c",
     model = "claude-opus-5-5", effort = "high", kind = Kinds.BRIDGE }, 1)
   assert(Json.decode_object(bridge)!["empty"] == true and Json.decode_object(bridge)!["agent"] == "Claude Code")
-  -- /agent new's agent choices, the chat's own kind first.
+  -- /tab new's agent choices, the chat's own kind first.
   local function choices(view: string): {{string: Json.Value}}
-    local agent = Json.object_of(Json.array_of(fn(view, "/agent new")["args"])![1])!
+    local agent = Json.object_of(Json.array_of(fn(view, "/tab new")["args"])![1])!
     local out: mut {{string: Json.Value}} = {}
     for _, c in ipairs(Json.array_of(agent["choices"])!) do
       out[#out + 1] = Json.object_of(c)!
