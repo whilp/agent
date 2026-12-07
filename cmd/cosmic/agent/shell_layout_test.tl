@@ -46,12 +46,12 @@ local function test_a_long_chain_breaks_one_step_a_line_and_lifts_cd()
   local l = ShellLayout.layout(CORPUS[1]!)
   assert(l.dir == "/home/user/agent" and l.parts[1]!.label == "in /home/user/agent")
   assert(l.parts[1]!.text == table.concat({
-    "git fetch -q origin cosmic-agent/main \\",
-    "  && git checkout -q -B claude/project-thread-6qkzzn FETCH_HEAD \\",
-    "  && git log --oneline -3 \\",
-    "  && ls cmd/cosmic/agent/ \\",
-    "  && find . -path ./node_modules -prune -o -name main.js -print \\",
-    "       | grep -i herdr",
+    "git fetch -q origin cosmic-agent/main &&",
+    "  git checkout -q -B claude/project-thread-6qkzzn FETCH_HEAD &&",
+    "  git log --oneline -3 &&",
+    "  ls cmd/cosmic/agent/ &&",
+    "  find . -path ./node_modules -prune -o -name main.js -print |",
+    "    grep -i herdr",
   }, "\n"), l.parts[1]!.text)
   assert(l.first == "git fetch -q origin cosmic-agent/main")
 end
@@ -63,8 +63,8 @@ local function test_a_command_with_many_paths_breaks_between_them_not_inside_one
     "bin/cosmic test cmd/cosmic/agent/herdr_test.tl \\",
     "    cmd/cosmic/agent/bridge_test.tl \\",
     "    cmd/cosmic/agent/chat_view_test.tl \\",
-    "    2>&1 \\",
-    "  | tail -1",
+    "    2>&1 |",
+    "  tail -1",
   }, "\n"), l.parts[1]!.text)
 end
 
@@ -100,7 +100,7 @@ local function test_a_commit_message_heredoc_is_its_own_part()
   local l = ShellLayout.layout(CORPUS[4]!)
   assert(#l.parts == 2 and l.parts[2]!.label == "commit message")
   assert(l.parts[2]!.text == "Fix add: it subtracted\n\nThe test expected 5.")
-  assert(l.parts[1]!.text == "git add app.py \\\n  && git commit -m \"$(cat <<'EOF' …)\" \\\n  && git log --oneline -1", l.parts[1]!.text)
+  assert(l.parts[1]!.text == "git add app.py &&\n  git commit -m \"$(cat <<'EOF' …)\" &&\n  git log --oneline -1", l.parts[1]!.text)
 end
 
 local function test_a_loop_with_two_steps_opens_up()

@@ -1,9 +1,8 @@
 --- A shell command laid out to be read: Claude Code's Bash calls come as long one-line commands (chains of `&&`,
 --- `;` lists, settings and many flags, heredocs, inline programs). [`ShellLayout.layout`] reads the command with a
 --- small shell reader and writes it again with line breaks where it does not fit [`ShellLayout.WIDTH`] columns:
---- `;` lists one step a line, then `&&`/`||` chains (each later step indented 2 and led by its operator, each line
---- before ending in a backslash; at the line's end where a heredoc's body follows it), then pipes (the same, inside
---- the step), then settings, flags and plain words of one long command (backslash at the end, indented 4). Loops,
+--- `;` lists one step a line, then `&&`/`||` chains (operator at the end of the line, the rest indented 2: Will
+--- chose it over leading operators), then pipes (indented 2 more), then settings, flags and plain words of one long command (backslash at the end, indented 4). Loops,
 --- `if` and groups with more than one step open up, as shfmt writes them. Only spaces and line breaks change: a
 --- check reads the layout again and compares its shell words with the command's, and where anything is unclear
 --- (an open quote, a form the reader does not know, a check that fails) the command shows as written.
@@ -1033,25 +1032,19 @@ function Write.simple(w: Writer, n: Node, indent: string): mut {string}
   return with_bodies(w, n, lines)
 end
 
--- A pipe or and-or chain: one line where it fits, else each step on its own line, indented 2, starting with the
--- operator before it, each line before ending in " \" (t4z: the operator leads, as a reader scans down it). A
--- heredoc's body comes after the line it starts on, so a chain with one keeps the operator at the end of the line,
--- where a line goes on without a backslash.
+-- A pipe or and-or chain: one line where it fits, else each step on its own line after the operator, indented 2
+-- (Will: the operator ends the line, no backslash).
 function Write.chain(w: Writer, n: Node, indent: string): mut {string}
   local one = Write.flat(w, n)
   if one ~= nil and fits(w, indent, one) then return with_bodies(w, n, { indent .. one }) end
   local children = if n.kind == "pipe" then n.cmds else n.pipes end
-  local leads = #heres_of(n, {}) == 0
   local lines: mut {string} = {}
   for k, c in ipairs(children) do
     local pad = if k == 1 then indent else indent .. "  " end
-    local before = if leads and k > 1 then n.ops[k - 1] or "" else "" end
-    -- The operator and its space stand before the step, so its lines start that much further in.
-    local part = Write.node(w, c, if before ~= "" then pad .. string.rep(" ", #before + 1) else pad end)
-    if before ~= "" then part[1] = pad .. before .. " " .. part[1]!:sub(#pad + #before + 2) end
+    local part = Write.node(w, c, pad)
     if k == 1 and n.prefix ~= "" then part[1] = pad .. n.prefix .. part[1]!:sub(#pad + 1) end
     local op = n.ops[k]
-    if op ~= nil then after_last(w, c, part, if leads then "\\" else op end) end
+    if op ~= nil then after_last(w, c, part, op) end
     for _, l in ipairs(part) do
       lines[#lines + 1] = l
     end
