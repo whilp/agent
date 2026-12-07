@@ -67,6 +67,8 @@ local record ChatView
     kind?: ChatView.Kind
     --- The keys of the prompts a frontend typed lately, oldest first ([`ChatState.Chat`] `keys`).
     keys?: {string}
+    --- The key of each prompt, by its message's number (counting those let go): its entry's `key`.
+    places?: {integer: string}
   end
 
   --- A chat's link to its agent where it is not up: "reconnecting" (cosmic tries again) or "down" (it waits for
@@ -518,6 +520,26 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
   local pages = v.pages or {}
   local entries, earlier = Entries.entries(from(v.messages, sealed + 1), from(v.ats or {}, sealed + 1), v.asked,
     (v.dropped or 0) + sealed, v.state ~= "working" and v.state ~= "blocked", pictures, kind.call, v.cwd)
+  -- A prompt's entry carries its key, waiting or taken: a frontend keeps its rows by it.
+  local places = v.places
+  if places ~= nil and next(places) ~= nil then
+    local keyed: mut {Json.Value} = {}
+    for i, one in ipairs(entries) do
+      keyed[i] = one
+      local entry = Json.object_of(one)
+      local id = if entry ~= nil and entry["kind"] == "you" then Json.string_of(entry["id"]) else nil end
+      local n = if id ~= nil then math.tointeger(tonumber(id:match("^(%d+)"))) else nil end
+      local key = if n ~= nil then places[n] else nil end
+      if entry ~= nil and key ~= nil then
+        local copy: mut {string: Json.Value} = { key = key }
+        for k, value in pairs(entry) do
+          copy[k] = value
+        end
+        keyed[i] = copy
+      end
+    end
+    entries = Json.array(keyed)
+  end
   if #pages > 0 then
     out["pages"] = Json.array(pages)
     earlier = #v.messages - sealed > Entries.MOST_MESSAGES

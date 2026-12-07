@@ -318,9 +318,11 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
             "The prompt's comments on images, text files and the chat's own words, in order: chips that " ..
               "open their image (with its pins) or file, or are the chat's words.")),
           S.may("asked", S.text()),
+          S.may("key", S.text("^[A-Za-z0-9_-]{1,64}$")),
         },
           "The person's prompt; asked: the run whose ask these words answer; steered: sent during a turn, " ..
-            "it came beside a tool result and steered the turn; waiting: sent, not yet taken by the turn."),
+            "it came beside a tool result and steered the turn; waiting: sent, not yet taken by the turn; " ..
+            "key: the key its frontend gave it, the same while it waits and once taken (its id changes)."),
         S.object({
           S.must("kind", S.is("said")),
           S.must("id", S.text()),

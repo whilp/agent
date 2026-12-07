@@ -98,6 +98,8 @@ local record ChatState
     --- The keys of the prompts typed lately, oldest first, at most [`ChatState.MOST_KEYS`]: the view's `keys`, by
     --- which a frontend knows its prompt arrived, and by which a prompt typed twice runs once.
     mut keys?: mut {string}
+    --- The key of each prompt taken, by its message's number (counting those let go, from 1): its entry's `key`.
+    mut placed?: mut {integer: string}
   end
 
   --- A chat with no backend fields: for tests, and backends that need none.
@@ -177,6 +179,12 @@ function ChatState.trim(c: Chat)
   end
   c.messages, c.ats = messages, ats
   c.dropped = c.dropped + gone
+  local placed = c.placed
+  if placed ~= nil then
+    for n in pairs(placed) do
+      if n <= c.dropped then placed[n] = nil end
+    end
+  end
 end
 
 --- Adds `message` ({role, content, id?}) that came at `at`. A reply that comes a block at a time (the same id as
@@ -214,6 +222,47 @@ function ChatState.add(c: Chat, message: {string: Json.Value}, at: integer)
   ChatState.trim(c)
 end
 
+--- Whether `message` is the person's words: a user message of text (a string, or a text block beside its tool
+--- results).
+local function words_of_person(message: Json.Value): boolean
+  local m = Json.object_of(message) or {}
+  if m["role"] ~= "user" then return false end
+  local content = m["content"]
+  if content is string then return true end
+  for _, one in ipairs(Json.array_of(content) or {}) do
+    if (Json.object_of(one) or {})["type"] == "text" then return true end
+  end
+  return false
+end
+
+--- Keeps `keys`, in order, as the keys of the prompts among `c`'s messages from place `from` on.
+function ChatState.place(c: Chat, from: integer, keys: {string})
+  local placed = c.placed or {}
+  c.placed = placed
+  local k = 1
+  for i = math.max(from, 1), #c.messages do
+    if keys[k] == nil then return end
+    if words_of_person(c.messages[i]!) then
+      placed[c.dropped + i] = keys[k]!
+      k = k + 1
+    end
+  end
+end
+
+--- The key of each prompt the view shows, by its message's number ([`ChatState.shown`]'s, counting those let go):
+--- those taken, then those waiting.
+function ChatState.places(c: Chat): {integer: string}
+  local out: mut {integer: string} = {}
+  for n, key in pairs(c.placed or {}) do
+    out[n] = key
+  end
+  for i, sent in ipairs(c.waiting) do
+    local key = sent.key
+    if key ~= nil then out[c.dropped + #c.messages + i] = key end
+  end
+  return out
+end
+
 --- Words of the reply under way, streamed.
 function ChatState.delta(c: Chat, text: string)
   c.live[#c.live + 1] = text
@@ -234,6 +283,8 @@ function ChatState.taken(c: Chat, message: {string: Json.Value}, at: integer, ke
   end
   local sent = if place > 0 then table.remove(c.waiting, place) else nil end
   ChatState.add(c, message, if sent ~= nil then sent.at else at end)
+  local sent_key = if sent ~= nil then sent.key else nil end
+  if sent_key ~= nil then ChatState.place(c, #c.messages, { sent_key }) end
   if c.state ~= "blocked" then c.state = "working" end
   c.running = true
   -- The turn a stop ended said so; the next one starting puts the word away.

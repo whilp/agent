@@ -104,7 +104,9 @@ line for each comment they make, in this order:
   at most 64 of `[A-Za-z0-9_-]`, unique to the prompt (herdr: the time
   and a count). The view's `keys` lists it once the chat has the
   prompt, so a frontend that draws a prompt as it is sent knows when to
-  stop, by its key and not its words or its clock. A prompt whose key
+  stop, by its key and not its words or its clock. The prompt's entry
+  carries it as `key`, the same while it waits and once taken (when its
+  id changes), so a frontend keeps its rows by it. A prompt whose key
   came before does nothing: one sent twice (a send tried again) runs
   once, and a cloud agent is sent it under that key too.
 
@@ -653,8 +655,10 @@ holds("input", ChatView.input('[note /home/me/plan.md 3 9 "ship it"] why?\nok'),
 local keyed = ChatView.input("[key lq3x1]\nhi")
 holds("input", keyed, "a keyed prompt")
 assert(keyed["key"] == "lq3x1" and keyed["text"] == "hi", "a prompt's key is no words of it")
-holds("view", ChatView.view({ terminal = "t5", cwd = "/src", state = "working", keys = { "lq3x1" },
-  messages = { { role = "user", content = "hi", waiting = true } } }, 1), "a view with keys")
+local with_keys = Json.decode_object(ChatView.view({ terminal = "t5", cwd = "/src", state = "working",
+  keys = { "lq3x1" }, places = { [1] = "lq3x1" }, messages = { { role = "user", content = "hi", waiting = true } } }, 1))!
+holds("view", with_keys, "a view with keys")
+assert((Json.object_of((Json.array_of(with_keys["entries"]) or {})[1]) or {})["key"] == "lq3x1", "a prompt's entry has its key")
 holds("input", typed, "input")
 local example = Json.decode_object(assert(Fs.read(tmp .. "/contract/06-input.json")))!
 assert(Json.encode(typed) == Json.encode(example), "the input example is what the chat reads of its line")

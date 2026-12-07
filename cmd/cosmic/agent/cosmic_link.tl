@@ -107,27 +107,33 @@ end
 function CosmicLink.follow(c: State, s: Agent.Session)
   if #s.messages < #c.messages then
     -- The session's conversation shrank (compacted): the chat starts again from it.
-    c.messages, c.ats = {}, {}
+    c.messages, c.ats, c.placed = {}, {}, {}
   end
   local grew = #s.messages > #c.messages
   local at = now_seconds()
+  local from = #c.messages + 1
   for i = #c.messages + 1, #s.messages do
     local m = s.messages[i]!
     c.messages[#c.messages + 1] = m
     c.ats[#c.ats + 1] = at
   end
   local taking = c.taking
+  -- The prompts the new messages hold are those taken, in order: the turn's, then the lines that steered it.
+  local took: mut {string} = {}
   if grew and taking ~= nil then
     unwait(c, taking)
     c.taking = nil
+    took[#took + 1] = taking
   end
   -- The session takes every steering line at once.
   if #c.steers == 0 and #c.steer_keys > 0 then
     for _, key in ipairs(c.steer_keys) do
       unwait(c, key)
+      took[#took + 1] = key
     end
     c.steer_keys = {}
   end
+  if grew and #took > 0 then ChatState.place(c, from, took) end
 end
 
 --- Takes one line the person typed ([`ChatState.typed`]): a prompt steers the turn under way, or waits for its
