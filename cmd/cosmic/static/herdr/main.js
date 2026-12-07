@@ -88,6 +88,9 @@ const NEAR_TOP = 200;
 // The most entries the log draws, however far back the person scrolls: past ~1000 a render outruns herdr's deadline.
 // Past it the window slides: drawing earlier entries stops drawing the newest, and scrolling down draws them again.
 const MOST_DRAWN = 480;
+// How many chats keep their scroll place (a handle each, made in init: none can be made while drawing).
+const SPOTS = 12;
+const SETTLE_MS = 400;
 const CODE_LINE = 23; // the editor's line height at CODE_SIZE (measured)
 const CODE_LINES = 30;
 const RING_LEAST = 0.05; // the least context share the send ring draws
@@ -430,7 +433,15 @@ export default class Cosmic extends View {
     this.size = { w: 0, h: 0 };
     this.sky = Number(p.sky) || null; // a share to draw the sky at, in place of the chat's (to look at it)
     this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
-    this.scroll = ScrollHandle.new();
+    // Each chat keeps its own scroll handle, so a chat opened again draws where it was at its first frame, with no
+    // scroll to see (Will): spots holds terminal -> {scroll, first, drawn, newest, count, used}, the oldest giving
+    // its handle up past SPOTS chats.
+    this.scrolls = Array.from({ length: SPOTS }, () => ScrollHandle.new());
+    this.scroll = this.scrolls[0];
+    this.spots = new Map();
+    this.restored = null; // {end, fresh}: the chat just opened draws at its kept place
+    this.settling = 0; // when a chat opened anew began: its log is hidden until it shows its end or rule (scroll
+    // requests land a frame after the draw, so its first frame would show its top)
     // The line draws its own placeholder ([`hint`]), which says what Enter does here.
     // A box that grows with what is written (Will), up to LINE_ROWS rows, then scrolls; long lines wrap.
     this.line = TextareaState.new({ placeholder: "", rows: 1 });
@@ -1531,9 +1542,40 @@ export default class Cosmic extends View {
   }
 
   // Whether the log shows its end (within a line).
-  atEnd() {
-    const o = this.scroll.offset();
-    return o.y + this.scroll.viewport_size().height >= this.scroll.content_size().height - 48;
+  atEnd(scroll = this.scroll) {
+    const o = scroll.offset();
+    return o.y + scroll.viewport_size().height >= scroll.content_size().height - 48;
+  }
+
+  // Opens `terminal` at the place it was last drawn (its handle keeps the offset; the window starts at the same
+  // entry, so the offset shows the same rows), or says it cannot.
+  restore(terminal, v) {
+    const p = this.spots.get(terminal);
+    if (!p || !p.first) return false;
+    const all = this.windowed(terminal, v).all;
+    const from = all.findIndex((e) => e.id === p.first);
+    if (from < 0) return false;
+    // A window that drew the newest entries draws the ones written since, under them.
+    const to = p.newest ? all.length : Math.min(all.length, from + p.drawn);
+    if (to - from > MOST_DRAWN) return false;
+    this.tail = to - from;
+    this.skip = all.length - to;
+    this.scroll = p.scroll;
+    p.used = Date.now();
+    this.restored = { end: p.newest && this.atEnd(p.scroll), fresh: all.length > p.count };
+    return true;
+  }
+
+  // A scroll handle for `terminal` opened anew: one no chat keeps, else the one of the chat opened longest ago.
+  freshScroll(terminal) {
+    this.spots.delete(terminal);
+    const kept = new Set([...this.spots.values()].map((p) => p.scroll));
+    const free = this.scrolls.find((h) => !kept.has(h));
+    if (free) return free;
+    let old = null;
+    for (const [k, p] of this.spots) if (!old || p.used < old[1].used) old = [k, p];
+    this.spots.delete(old[0]);
+    return old[1].scroll;
   }
 
   // Stops the shown chat's turn: the chat reads /stop as its stop key (a cosmic chat's terminal reads whole lines,
@@ -2716,12 +2758,22 @@ export default class Cosmic extends View {
     // [block, element]: hovering a block (a prompt, a reply) shows its own line of time and Copy, nothing else's.
     const rows = [];
     // Another chat starts again from its newest entries, and from where the person last read it (Will): the rule.
+    // A chat drawn before opens where it was (its rule after the place read, if newer entries came), at once.
     if (this.shown.terminal !== terminal) {
-      this.tail = LOG_TAIL;
-      this.skip = 0;
       this.rule = this.readTo[terminal] ? { terminal, entry: this.readTo[terminal] } : null;
-      this.toRule = !!this.rule;
-      this.landing = terminal;
+      this.restored = null;
+      this.toRule = false;
+      this.settling = 0;
+      if (!this.restore(terminal, v)) {
+        this.tail = LOG_TAIL;
+        this.skip = 0;
+        this.toRule = !!this.rule;
+        this.scroll = this.freshScroll(terminal);
+        this.landing = terminal;
+        // Hidden at most SETTLE_MS: a chat whose view never comes still shows.
+        const at = this.settling = Date.now();
+        cx.spawn(async (cx) => { await cx.sleep(SETTLE_MS); if (this.settling === at) { this.settling = 0; cx.notify(); } });
+      }
     }
     const w = this.windowed(terminal, v);
     // The newest entry on screen is where the person has read to (only with the newest entries drawn).
@@ -2822,9 +2874,14 @@ export default class Cosmic extends View {
       // Again a moment later, twice: a markdown row, or the line's box under an ask, can take its height frames later.
       this.end = false;
       const mark = children.length - 1;
-      this.scroll.scroll_to_item(mark);
+      const scroll = this.scroll;
+      scroll.scroll_to_item(mark);
+      const settle = w.drawn.length ? this.settling : 0;
       cx.spawn(async (cx) => {
-        for (const wait of [120, 280]) { await cx.sleep(wait); this.scroll.scroll_to_item(mark); cx.notify(); }
+        // Shown once the end is on screen.
+        if (settle) { await cx.sleep(40); if (this.settling === settle) { this.settling = 0; cx.notify(); } }
+        // Only the chat it was for: another chat opened since keeps its own place.
+        for (const wait of [120, 280]) { await cx.sleep(wait); if (this.scroll !== scroll) return; scroll.scroll_to_item(mark); cx.notify(); }
       });
     }
     // A chat opened again starts with its rule at the top (Will), and does not follow until the end is reached.
@@ -2834,21 +2891,39 @@ export default class Cosmic extends View {
       if (at >= 0) {
         this.end = false;
         this.following = false;
-        // A reveal scrolls the least it can: from the end, revealing the rule brings it to the top edge.
-        this.scroll.scroll_to_item(children.length - 1);
+        // A reveal scrolls the least it can: from the end, revealing the rule brings it to the top edge. The log
+        // stays hidden until the rule is there, so no scroll shows.
+        const settle = this.settling = this.settling || Date.now();
+        const scroll = this.scroll;
+        scroll.scroll_to_item(children.length - 1);
         cx.spawn(async (cx) => {
-          for (const wait of [60, 200]) { await cx.sleep(wait); this.scroll.scroll_to_item(at); cx.notify(); }
+          await cx.sleep(40);
+          if (this.scroll !== scroll) return;
+          scroll.scroll_to_item(at);
+          cx.notify();
+          await cx.sleep(32);
+          if (this.settling === settle) { this.settling = 0; cx.notify(); }
+          // Again later: a markdown row can take its height frames later.
+          await cx.sleep(150);
+          if (this.scroll !== scroll) return;
+          scroll.scroll_to_item(at);
+          cx.notify();
         });
       }
     }
+    // Where the chat is drawn, kept for when it is opened again.
+    const spot = this.spots.get(terminal);
+    this.spots.set(terminal, { scroll: this.scroll, first: w.drawn[0]?.id ?? null, drawn: w.drawn.length,
+      newest: w.to === w.all.length, count: w.all.length, used: spot?.used ?? Date.now() });
     if (this.reveal) {
       // A fold opened: the row after its entry shows, so all that opened is on screen (or as much as fits).
       const at = rows.findIndex((row) => row[3] === this.reveal);
       this.reveal = null;
       if (at >= 0) {
         this.following = false;
+        const scroll = this.scroll;
         cx.spawn(async (cx) => {
-          for (const wait of [30, 150]) { await cx.sleep(wait); this.scroll.scroll_to_item(at + 1); cx.notify(); }
+          for (const wait of [30, 150]) { await cx.sleep(wait); if (this.scroll !== scroll) return; scroll.scroll_to_item(at + 1); cx.notify(); }
         });
       }
     }
@@ -2858,7 +2933,7 @@ export default class Cosmic extends View {
       this.grown = null;
       if (at >= 0) this.scroll.scroll_to_item(at);
     }
-    return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+    return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).opacity(this.settling ? 0 : 1)
       // Scrolling down to the end reads what the mark pointed at.
       // The person scrolling decides whether the log follows: it does again once they reach the end. The offset moves
       // after the event, so it is read a moment later.
@@ -2896,6 +2971,15 @@ export default class Cosmic extends View {
     // Following holds from a scroll to the end until the person scrolls up: a size read here can be a frame old.
     // A chat opened again at its rule ([`log`]) starts there, not at its end.
     if (was.terminal !== terminal && this.toRule) { this.following = false; return; }
+    // A chat opened at its kept place follows only if it showed its end and nothing came since; else new words
+    // wait below, under the rule, with the quiet mark.
+    if (was.terminal !== terminal && this.restored) {
+      const r = this.restored;
+      this.restored = null;
+      this.following = r.end && !r.fresh;
+      this.unseen = r.fresh;
+      return;
+    }
     if (was.terminal !== terminal || this.following || (seen.ask && seen.ask !== was.ask)) this.toEnd();
     // The person reads above: a quiet mark says new words wait below (newBelow).
     else this.unseen = true;
