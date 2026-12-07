@@ -392,8 +392,6 @@ Not yet checked: any of this on a real phone. The terminal face was
 checked in a 46 by 40 pty with Claude Code and a mock API.
 
 [`Attach.pasted`]: ../../cmd/cosmic/agent/attach.tl
-[`layout.json`]: ../../cmd/cosmic/static/herdr/layout.json
-[`panes.js`]: ../../cmd/cosmic/static/herdr/panes.js
 [`ChatLoop.run`]: ../../cmd/cosmic/agent/chat_loop.tl
 [`cmd/cosmic/agent/session.tl`]: ../../cmd/cosmic/agent/session.tl
 [`Front.again`]: ../../cmd/cosmic/agent/front.tl
@@ -410,4 +408,6 @@ checked in a 46 by 40 pty with Claude Code and a mock API.
 [`Host.terminal_start`]: ../../cosmic/agent/host.tl
 [`Kind.app`]: ../../cmd/cosmic/agent/chat_kinds.tl
 [`Kinds.OFFERED`]: ../../cmd/cosmic/agent/chat_kinds.tl
+[`layout.json`]: ../../cmd/cosmic/static/herdr/layout.json
+[`panes.js`]: ../../cmd/cosmic/static/herdr/panes.js
 [`Proc.exec`]: ../../cosmic/proc.tl

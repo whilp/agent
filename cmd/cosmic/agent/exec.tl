@@ -32,6 +32,11 @@ local record Exec
   --- How long the program has to say its hello, and to answer the link's first call.
   WAIT_NS: integer
 
+  --- Reads `lines` into `each` until their end, until `each` says stop, or until a read is cancelled where `still`
+  --- says no more are wanted: nil there, else why it could not. A read a caught signal cut short (Ctrl-C stops the
+  --- turn, not the chat) is read again while `still` says yes.
+  read_lines: function(lines: Stream.Lines, each: function(line: string): boolean, still: function(): boolean): string?
+
   --- One session the program keeps, as `PATH sessions` lists it.
   record Session
     id: string
@@ -49,13 +54,13 @@ local REFUSED = Base.REFUSED
 local MAX_LINE <const> = 16 * 1024 * 1024
 local MOST_STDERR <const> = 20
 
---- Reads `lines` into `each` until their end, or until `each` says stop: nil there, else why it could not.
-local function read_lines(lines: Stream.Lines, each: function(line: string): boolean): string?
+function Exec.read_lines(lines: Stream.Lines, each: function(line: string): boolean, still: function(): boolean): string?
   while true do
     local line, why = lines:read()
     if line == false then return nil end
     if line == nil then
       if why.kind ~= "cancelled" then return tostring(why) end
+      if not still() then return nil end
       local _, _ = Clock.sleep(Clock.seconds(1) // 50)
     elseif not each(line) then
       return nil
@@ -108,7 +113,7 @@ function Exec.chat(r: Base.Run, got: Flags.Parsed): integer
   end
   local program = absolute(r, given)
   local there, _ = Fs.stat(program)
-  if there == nil then
+  if there == nil or there.kind ~= "file" then
     r.complain("exec: no program at " .. program)
     return REFUSED
   end
@@ -204,9 +209,10 @@ function Exec.chat(r: Base.Run, got: Flags.Parsed): integer
     local reply: Object? = nil
     local read_why: string? = nil
     local method = if s.session == "" then "CreateSession" else "GetSession" end
+    local waiting = true
     Poll.run(function()
       local task = Poll.spawn(function()
-        read_why = read_lines(lines, function(line: string): boolean
+        read_why = Exec.read_lines(lines, function(line: string): boolean
           local o = object_of(line)
           if o == nil then return true end
           if hello == nil then
@@ -225,10 +231,13 @@ function Exec.chat(r: Base.Run, got: Flags.Parsed): integer
             return false
           end
           return true
-        end)
+        end, function(): boolean return waiting end)
       end)
       local joined, _ = task:join(Exec.WAIT_NS)
-      if joined == nil then task:cancel() end
+      if joined == nil then
+        waiting = false
+        task:cancel()
+      end
     end)
     if hello == nil then
       local why = read_why
@@ -285,14 +294,14 @@ function Exec.chat(r: Base.Run, got: Flags.Parsed): integer
       pump = function(): string?
         local errors = Poll.spawn(function()
           local stream = assert(child.stderr_stream)
-          read_lines(Stream.lines(stream, MAX_LINE), function(line: string): boolean
+          Exec.read_lines(Stream.lines(stream, MAX_LINE), function(line: string): boolean
             stderr[#stderr + 1] = line
             if #stderr > MOST_STDERR then table.remove(stderr, 1) end
             return true
-          end)
+          end, function(): boolean return not closed end)
         end)
         local refused: string? = nil
-        local why = read_lines(lines, function(line: string): boolean
+        local why = Exec.read_lines(lines, function(line: string): boolean
           local o = object_of(line)
           if o == nil then return true end
           local id = Json.integer_of(o["id"])
@@ -323,7 +332,7 @@ function Exec.chat(r: Base.Run, got: Flags.Parsed): integer
             io.changed("view")
           end
           return true
-        end)
+        end, function(): boolean return not closed end)
         local _, _ = errors:join(Clock.seconds(1))
         if refused ~= nil then return refused end
         if why ~= nil then return "reading " .. program .. ": " .. why end

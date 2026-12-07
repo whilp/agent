@@ -3,9 +3,12 @@
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Exec = require("cmd.cosmic.agent.exec")
 local ExecState = require("cmd.cosmic.agent.exec_state")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local Poll = require("cosmic.poll")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 -- The tool the chat test starts carries the verbs (agent exec among them).
 local type _ = require("cmd.cosmic.verb_list")
@@ -118,6 +121,28 @@ local function test_an_event_of_a_kind_this_cosmic_does_not_know_changes_only_th
   local s = ExecState.new("s1")
   assert(ExecState.take(s, event('{"kind":"from_the_future","cursor":"c9"}')) == "")
   assert(#s.messages == 0 and s.cursor == "c9")
+end
+
+local function test_a_read_of_a_silent_program_ends_when_cancelled_and_no_more_is_wanted()
+  local child = assert(Child.start({ "/bin/sh", "-c", "sleep 5" }, { stdin = "null", stdout = "stream",
+    stderr = "null", timeout_ns = Clock.seconds(8) }))
+  local lines = Stream.lines(assert(child.stdout_stream), 1024)
+  local wanted = true
+  local ended = false
+  Poll.run(function()
+    local task = Poll.spawn(function()
+      local _ = Exec.read_lines(lines, function(_line: string): boolean return true end,
+        function(): boolean return wanted end)
+      ended = true
+    end)
+    local joined, _ = task:join(Clock.seconds(1) // 10)
+    assert(joined == nil, "the program said nothing, so the read waits")
+    wanted = false
+    task:cancel()
+    local _, _ = task:join(Clock.seconds(2))
+  end)
+  local _, _ = child:stop()
+  assert(ended, "the cancelled read ended")
 end
 
 --- A fake program in `dir`, of shell builtins alone: it keeps the session's events in `dir`/history (so a resume
