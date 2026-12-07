@@ -1,31 +1,28 @@
-// The lists: herdr's spaces, and the agents of the shown space, as rows (/space, /agent, /go). herdr's tabs and panes
-// are layout; an agent is the work, so a tab's agents are a row each (its helpers folded in), and a space a row of its
-// tabs. Rows come in groups by herdr's status, each folding, a page at a time. It keeps the rows' state (the row
-// picked, the groups folded, how many rows each shows, the sessions services keep) and asks the view that holds it
-// (`host`) for the rest:
+// The rows the line offers to pick a chat or a space from ("/agent ", "/space "): herdr's spaces, and the agents of
+// the shown space. There is no list page (Will: chat = terminal; herdr's tabs, panes and sidebar hold the chats, the
+// line is the palette). An agent is the work, so a tab's agents are a row each (its helpers folded in), and a space a
+// row of its tabs. It keeps the sessions services keep and asks the view that holds it (`host`) for the rest:
 //   agents(), spaces(): herdr's, as the view asks them once a draw; mine(a): whether agent `a` is a chat cosmic writes
 //   a view of; title(a): a chat's title; viewOf(a): its view (null: not read); target(): the chat on screen;
 //   program(on): the program that answers the contract's commands on machine `on` ("" where the layout names none);
-//   mode(): "agents", "spaces" or "chat"; words(): what is typed to filter the list ("" for none); say(note): the
-//   line's note; later(ms): draws again then; setLine(text): the line's words; refocus(cx): the keys back to the
-//   view; start(task, cx, argv, closing), show(mode, cx), leave(go, cx): as the view does them.
+//   say(note): the line's note; later(ms): draws again then; setLine(text): the line's words; seed(text, cx): the
+//   line's words, to type on; refocus(cx): the keys back to the view; start(task, cx, argv, closing),
+//   leave(go, cx): as the view does them.
 
 import { terminals, panes, run, exec, checking } from "herdr";
 
-// The lists' groups, most done first, by herdr's status: finished and not looked at, waiting for the next prompt,
+// The statuses' order, most done first, by herdr's status: finished and not looked at, waiting for the next prompt,
 // waiting on an answer mid-turn, working, and no status yet (nothing reported, or no agent). One word each (Will).
 export const GROUPS = [{ status: "done", name: "Ready" }, { status: "idle", name: "Idle" },
   { status: "blocked", name: "Asking" }, { status: "working", name: "Working" },
   { status: null, name: "New" }];
-// How often /agent asks cosmic again for the sessions services keep (cosmic agent herdr sessions).
+// How often "/agent " asks cosmic again for the sessions services keep (cosmic agent herdr sessions).
 export const KEPT_EVERY_MS = 15000;
-// How many rows a list group shows at first, and how many more each "Show more" adds (Will: up to about 5).
-const LIST_PAGE = 5;
 // How long rows asked for on each draw are kept: the line under the box and the picker both ask, and each row asks
 // herdr for its terminals, which a space of many tabs makes slow.
 const KEEP_MS = 500;
 
-// The lists' order (Will): grouped by status as GROUPS lists them, and in a group by when last active, newest first
+// The rows' order (Will): grouped by status as GROUPS lists them, and in a group by when last active, newest first
 // (a working row is active now, so it goes first).
 const lastActive = (r) => r.done ?? (r.status === "working" ? Date.now() : r.since ?? 0);
 const ordered = (rows) => [...GROUPS.map((g) => g.status), undefined].flatMap((status) => rows
@@ -39,10 +36,6 @@ const folderName = (cwd) => (cwd ?? "").replace(/\/+$/, "").split("/").pop() || 
 export class Lists {
   constructor(host) {
     this.host = host;
-    this.at = 0; // the list row Enter opens
-    this.pickedKey = null; // that row's key, so it stays picked as rows come and go around it
-    this.folds = {}; // a group's key -> whether it shows open (else its own default)
-    this.paged = {}; // a group's key -> how many of its rows show (LIST_PAGE more at each "Show more")
     this.kept = []; // the sessions services keep, as cosmic last said ([`fetchKept`])
     this.keptOn = null; // the machine and folder they are of: "<machine>|<folder>"
     this.keptAsking = false;
@@ -74,12 +67,14 @@ export class Lists {
       settled: tabs.filter((tab) => tab.settled).flatMap((tab) => this.agentRows(tab)) };
   }
 
-  // What /go picks from (Will): the agents of this space only, in the lists' order (so /go N is the Nth row /agents
-  // shows), those of settled tabs last; a row each as /agents makes them ({name, about, status, open}).
+  // What "/agent " picks from (Will): the agents of this space only, pinned first, then by status, those of settled
+  // tabs after; then the sessions a service keeps that no tab holds ("Not open"). A row each ({name, about, status,
+  // open}).
   goRows() {
     return this.cached("go", () => {
       const { open, settled } = this.agentsOf(this.space());
-      return [...ordered(open), ...ordered(settled)];
+      return [...ordered(open.filter((r) => r.pinned)), ...ordered(open.filter((r) => !r.pinned)), ...ordered(settled),
+        ...this.keptRows()];
     });
   }
 
@@ -98,70 +93,6 @@ export class Lists {
     const words = rest.toLowerCase();
     return Number.isInteger(n) && n >= 1 ? this.numbered()[n - 1] : rows.find((r) => r.name.toLowerCase().includes(words)) ??
       rows.find((r) => words.split(/\s+/).every((w) => r.name.toLowerCase().includes(w)));
-  }
-
-  // The list shown, filtered by what is typed: for "spaces", each space (grouped by its most done tab, its line that
-  // of its latest tab); for "agents", each agent of the shown space (a piece of work), its agents folded into its one
-  // row. Rows come in groups by herdr's status, most done first (GROUPS), each under a heading; settled tabs fold at
-  // the end.
-  // A row: {key, name, about (the line under it), since (ms), agents (addresses), active, open: what Enter does},
-  // or a heading {key, heading, name, fold?: the key it folds}.
-  rows() {
-    const words = this.host.words();
-    const mode = this.host.mode();
-    const space = this.host.spaces().find((sp) => sp.active) ?? this.host.spaces()[0];
-    let rows = [];
-    let settled = [];
-    if (mode === "spaces") {
-      rows = this.spaceRows();
-    } else if (mode === "agents") {
-      // One row per agent (Will): herdr's tabs and panes are layout, an agent is the work. A tab with no agent (a
-      // shell) is herdr's tab bar's to show; a settled tab's agents fold at the end.
-      ({ open: rows, settled } = this.agentsOf(space));
-    }
-    const match = (r) => !words || [r.name, r.about].join(" ").toLowerCase().includes(words);
-    const out = [];
-    // Lists hold what is there, no "New" rows (Will): /tab new and /space new start one, from the palette.
-    // Each group (Will): "Name / count" and its fold mark, which folds or unfolds it; open, it shows LIST_PAGE rows,
-    // then a row that shows LIST_PAGE more. Settled tabs start folded. Typing to filter shows every match.
-    const group = (key, name, these, open) => {
-      if (these.length === 0) return;
-      const unfolded = !!words || (this.folds[key] ?? open);
-      out.push({ key, heading: true, name, count: these.length, fold: key, unfolded });
-      if (!unfolded) return;
-      const most = words ? these.length : this.paged[key] ?? LIST_PAGE;
-      out.push(...these.slice(0, most));
-      const left = these.length - most;
-      // Then the page's toggle (Will): "Show N more ▸", and once more than a page shows and none is left, "Show less ▾".
-      if (left > 0) out.push({ key: `more:${key}`, more: key, name: `Show ${Math.min(left, LIST_PAGE)} more`, agents: [] });
-      else if (most > LIST_PAGE) out.push({ key: `more:${key}`, more: key, less: true, name: "Show less", agents: [] });
-    };
-    // Pinned rows first (herdr's pin, terminal.pin: every client shows it), then the rest by status.
-    group("group:pinned", "Pinned", ordered(rows.filter((r) => r.pinned && match(r))), true);
-    for (const g of GROUPS) group(`group:${g.status}`, g.name, ordered(rows.filter((r) => !r.pinned && r.status === g.status && match(r))), true);
-    // Sessions a kind's service keeps that no pane holds (cosmic agent herdr sessions): herdr knows only its panes.
-    if (mode === "agents") group("group:kept", "Not open", this.keptRows().filter(match), true);
-    group(`settled:${space?.id}`, "Settled", ordered(settled.filter(match)), false);
-    return out;
-  }
-
-  // The row picked kept in `rows`, the list drawn: a heading that folds nothing is never the picked row.
-  pickIn(rows) {
-    this.at = Math.min(this.at, Math.max(0, rows.length - 1));
-    while (rows[this.at]?.heading && !rows[this.at].fold && this.at < rows.length - 1) this.at++;
-    this.pickedKey = rows[this.at]?.key;
-  }
-
-  // The pick moved by Up or Down (`key`) through `rows`: headings are passed over, but those that fold.
-  step(key, rows) {
-    if (rows.length === 0) return;
-    const step = key === "down" ? 1 : rows.length - 1;
-    let at = this.at;
-    for (let i = 0; i < rows.length; i++) {
-      at = (at + step) % rows.length;
-      if (!rows[at].heading || rows[at].fold) break;
-    }
-    this.at = at;
   }
 
   // The rows of the kept sessions no terminal holds (cosmic's, Claude Code's, a service's): a terminal holds one where
@@ -208,11 +139,12 @@ export class Lists {
         const where = `${on ?? ""}|${space?.folder ?? ""}`;
         if (`${now?.machine ?? ""}|${now?.folder ?? ""}` === where) { this.kept = out.sessions ?? []; this.keptOn = where; }
         const trouble = (out.errors ?? [])[0];
-        if (trouble && this.host.mode() === "agents") this.host.say(`${trouble.kind} sessions: ${trouble.error}`);
+        if (trouble) this.host.say(`${trouble.kind} sessions: ${trouble.error}`);
       } catch (e) {
         console.log(`cosmic: sessions: ${e}`);
       } finally {
         this.keptAsking = false;
+        this.cache = {};
         cx.notify();
       }
     });
@@ -291,7 +223,8 @@ export class Lists {
     return mine.map((a) => ({ ...this.tabRow(tab, a), key: a.address }));
   }
 
-  // The space `rest` names (all of its name, else a part): its latest chat shows; a space with none lists its agents.
+  // The space `rest` names (all of its name, else a part): its latest chat shows; a space with none offers its
+  // agents in the line.
   goSpace(rest, cx) {
     const words = rest.toLowerCase();
     const rows = this.spaceRows();
@@ -300,46 +233,25 @@ export class Lists {
     const space = this.host.spaces().find((sp) => sp.id === chosen.key);
     const last = latest(this.agentsOf(space).open.filter((r) => r.open.agent));
     run("space.select", { id: chosen.key });
+    this.cache = {};
     if (last) {
       run("agent.focus", { terminal: last.open.agent });
-      this.host.show("chat", cx);
-    } else this.host.show("agents", cx);
-    this.cache = {};
-    this.host.refocus(cx);
+      this.host.refocus(cx);
+    } else this.host.seed("/agent ", cx);
   }
 
-  // Folds or unfolds what `row` folds (a group).
-  toggle(row, cx) {
-    if (!row?.fold) return;
-    this.folds[row.fold] = !row.unfolded;
-    // The picked row stays the one it was, as rows come and go above or below it.
-    const at = this.rows().findIndex((r) => r.key === this.pickedKey);
-    if (at >= 0) this.at = at;
-    cx.notify();
-  }
-
-  // A list row opened: a space shows its agents; a tab with a cosmic chat shows the chat; another tab is peeked at.
+  // A row picked: a space shows (goSpace); a tab with a cosmic chat shows the chat; a session no tab holds opens in a
+  // new tab; another tab is peeked at.
   openRow(row, cx) {
     const h = this.host;
     if (!row) return;
-    if (row.heading) return this.toggle(row, cx);
-    // "Show N more": the group's next page; the pick stays on the row that took this one's place.
-    if (row.more) {
-      this.paged[row.more] = row.less ? LIST_PAGE : (this.paged[row.more] ?? LIST_PAGE) + LIST_PAGE;
-      return cx.notify();
-    }
     h.setLine("");
     if (row.open.space) {
-      run("space.select", { id: row.open.space });
-      h.show("agents", cx);
-      h.refocus(cx);
+      this.goSpace(row.name, cx);
     } else if (row.open.argv) {
-      // A session no pane holds: a new tab resumes it, and the chat shows it.
       h.start("", cx, row.open.argv, null);
-      h.show("chat", cx);
     } else if (row.open.agent) {
       h.leave(() => run("agent.focus", { terminal: row.open.agent }), cx);
-      h.show("chat", cx);
     } else if (row.open.terminal) {
       run("terminal.peek", { terminal: row.open.terminal });
     } else {

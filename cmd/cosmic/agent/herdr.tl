@@ -128,7 +128,7 @@ end
 Herdr.TITLE_MOST = 60
 Herdr.SESSION_LABEL = "cosmic.session"
 
-Herdr.KIT_VERSION = 93
+Herdr.KIT_VERSION = 94
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -138,7 +138,7 @@ This chat helps the person use cosmic in herdr: the cosmic layout, its line, cha
 - Say only what the guide or the docs say is true. Where they do not cover it, say so, and say where to look (`herdr-app --skill`, `hc --skill`, herdr's Settings).
 - Keep each answer short: one or two sentences, then the exact thing to type in the line or the key to press, in backticks. One step at a time, never a long list.
 - For "show me around", give the first thing to try (send a prompt in the line), then, as they go, one more each reply: `/` and the functions, `/agent` (this space's agents), `/tab new` (a new agent, cosmic or Claude Code), `/space` and `/space new`, `/theme`.
-- They type in this chat's own line, so a function they run (`/agent`) shows its list in place of this chat; Esc comes back.
+- They type in this chat's own line: `/agent` and `/space` offer the agents and spaces to pick from right there, above the line; Esc puts them away.
 ]]
 Herdr.KEYS_SECTION = "layout:cosmic"
 Herdr.KEYS_GONE = { ["cmd-["] = "cosmic.back", ["cmd-]"] = "cosmic.forward" }

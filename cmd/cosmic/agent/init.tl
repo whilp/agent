@@ -435,7 +435,7 @@ end
 
 --- The kinds whose sessions are kept where no herdr pane may hold them, by kind name: each one's hook, given the
 --- space's folder where the mod knows it, and the sessions newest first or nil and why. `cosmic agent herdr sessions`
---- lists them for /agent's Not open, which opens one again with the kind's command and its flag.
+--- lists them for "/agent " (after the agents), which opens one again with the kind's command and its flag.
 local KEPT_MOST <const> = 30
 local record Kept
   flag: string

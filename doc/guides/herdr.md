@@ -161,25 +161,19 @@ The line takes prompts, cosmic's functions and herdr's commands:
   (starting on the one in use; one of the other lightness says when it
   would show) and `/tab new ` the agents it can start, each filtered
   as you type.
-- `/agent` lists the agents of the shown space, one row each (herdr's
-  tabs and panes are layout; a tab with no agent, a shell, stays in
-  herdr's tab bar), and `/space` the spaces, in place of the chat; the
-  line stays. First come the New rows: a new agent of each kind, or a
-  new space; Enter on one asks for its first prompt, or its folder.
-  Each row has how long since its last action finished
-  ("now", "3m"), its title, and under the title a lighter line on what
-  it does now (a cosmic chat's summary by the namer, else its last
-  prompt). Rows come in groups by herdr's status, most done first, each
-  named in one word: Ready (finished while you were away), Idle (waits
-  for the next prompt), Asking (needs an answer), Working, New; in a
-  group, newest activity first. Pinned agents (`/pin`, herdr's own
-  pin, which every herdr client shows) come first, under Pinned. Under
-  Not open come the sessions a service keeps that no tab holds (the
-  cloud kind's): Enter opens one in a new tab. Agents of settled tabs fold at the end. A space goes in the group of its most done tab. Type
-  to filter, Up and Down pick, Enter opens (a space lists its agents, a
-  cosmic chat shows, another agent is peeked at), Esc goes back. One
-  line under the box says where this is (cosmic / space / chat, each
-  opening its level: the spaces, the space's agents, the chat), the
+- There are no list pages: a chat is a terminal, and herdr's tabs, panes
+  and sidebar hold them. `/agent` (cmd-t) and `/space` (cmd-l) put
+  `/agent ` or `/space ` in the line, which offers the rows to pick
+  from, as a palette. An agent row has how long since its last action
+  finished ("now", "3m"), its title, and under the title a lighter line
+  on what it does now (a cosmic chat's summary by the namer, else its
+  last prompt). Pinned agents (`/pin`, herdr's own pin, which every
+  herdr client shows) come first, then by herdr's status, most done
+  first, then agents of settled tabs, then the sessions a service keeps
+  that no tab holds (cosmic's, Claude Code's, the cloud kind's): Enter
+  opens one in a new tab. One
+  line under the box says where this is (cosmic / space / chat; cosmic
+  and the space put `/space ` and `/agent ` in the line), the
   model as people say it (Opus 5.5) and its effort, how the chat stands,
   and which of the chats it is. A tab that holds one cosmic chat takes the chat's title
   as its name, unless you named it yourself.

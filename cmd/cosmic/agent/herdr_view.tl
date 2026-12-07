@@ -44,8 +44,8 @@ local record HerdrView
 end
 
 HerdrView.FUNCTIONS = {
-  { call = "/agent", act = "agents", about = "List this space's agents, or show one by its title or number: /agent login", word = "may" },
-  { call = "/space", act = "spaces", about = "List the spaces, or show one by its name: /space docs", word = "may" },
+  { call = "/agent", act = "agents", about = "Pick an agent of this space in the line, or show one by its title or number: /agent login", word = "may" },
+  { call = "/space", act = "spaces", about = "Pick a space in the line, or show one by its name: /space docs", word = "may" },
   { call = "/space new", act = "new_space", about = "Make a space in a folder, its first chat a new agent", word = "must",
     args = { { name = "folder", ask = "Which folder? Such as ~/src/api", required = true, rest = true } } },
   { call = "/rename", act = "rename", about = "Name this tab (in a list, its space): /rename fix login", word = "must",

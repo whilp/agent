@@ -58,7 +58,7 @@ to the schema first, or the doctest fails.
   in the space's folder F (sessions.db, opened with `chat --session
   N`), Claude Code's transcripts for F (opened with `bridge --resume
   ID`), and a service's (the cloud kind). herdr knows only the agents
-  its panes hold, so /agent adds these, under "Not open", and opens one
+  its panes hold, so "/agent " offers these after the agents, and opens one
   in a new tab. A terminal holds a session where its label
   `cosmic.session` or its command line names it.
 - **The toast** (`toast`): what the toast mod passes the cosmic mod
@@ -144,7 +144,7 @@ The layout's props:
     {
       "call": "/agent",
       "act": "agents",
-      "about": "List this space's agents, or show one by its title or number: /agent login",
+      "about": "Pick an agent of this space in the line, or show one by its title or number: /agent login",
       "word": "may"
     },
     {

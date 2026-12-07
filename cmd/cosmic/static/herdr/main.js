@@ -17,7 +17,7 @@
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, checking, nextCommand,
-  commands, settings, setShared, setAgentOrder, exec, themes, knownAgents,
+  commands, settings, setShared, exec, themes, knownAgents,
   layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
@@ -70,8 +70,6 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
-// A list's sky, as a share of a chat's context (a chat's grows with it).
-const LIST_SKY = 0.35;
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
 // frame's layout cost grows with every row drawn (16 ms at 400 entries, 4 ms at 50), wherever the log is scrolled.
 const LOG_TAIL = 60;
@@ -294,7 +292,7 @@ export default class Cosmic extends View {
     // What the next prompt carries besides its words: files and comments, and the comment box (draft.js).
     this.draft = new Draft({
       target: () => this.target(),
-      chat: () => this.mode === "chat" ? this.target() : null,
+      chat: () => this.target(),
       program: (on) => this.feed.program(on),
       say: (note) => { this.note = note; },
       focusLine: () => this.line.focus(),
@@ -319,8 +317,7 @@ export default class Cosmic extends View {
       moved: (path, text) => this.draft.followWords(path, text),
     });
     this.pick = 0; // the row Enter and Tab take
-    this.mode = "chat"; // what the log shows: the chat, the agents of the shown space ("agents"), or the spaces
-    // The lists: herdr's spaces and the shown space's agents, as rows (lists.js).
+    // herdr's spaces and the shown space's agents, as rows for "/agent " and "/space " (lists.js).
     this.lists = new Lists({
       agents: () => agents(),
       spaces: () => spaces(),
@@ -329,14 +326,12 @@ export default class Cosmic extends View {
       viewOf: (a) => this.feed.views[a.address],
       target: () => this.target(),
       program: (on) => this.feed.program(on),
-      mode: () => this.mode,
-      words: () => this.line.typed.startsWith("/") || this.form.open ? "" : this.line.typed.trim().toLowerCase(),
       say: (note) => { this.note = note; },
       later: (ms) => this.later?.(ms),
       setLine: (text) => this.setLine(text),
       refocus: (cx) => this.refocus(cx),
       start: (task, cx, argv, closing) => this.start(task, cx, argv, closing),
-      show: (mode, cx) => this.show(mode, cx),
+      seed: (text, cx) => this.seed(text, cx),
       leave: (go, cx) => this.leave(go, cx),
     });
     this.size = { w: 0, h: 0 };
@@ -346,8 +341,8 @@ export default class Cosmic extends View {
       column: () => this.column(),
       later: (ms) => this.later?.(ms),
       visible: () => !!shown_window()?.visible,
-      chat: () => this.mode === "chat",
-      quiet: () => this.mode !== "chat" || !!this.line.typed,
+      chat: () => true,
+      quiet: () => !!this.line.typed,
       above: () => STRIP,
     }, Number(p.sky) || null);
     // Each chat keeps its own scroll handle, so a chat opened again draws where it was at its first frame, with no
@@ -394,12 +389,12 @@ export default class Cosmic extends View {
     // so it acts only while the root itself holds them: InputState sends no focus or blur events (herdr-app 0.1.20),
     // so ask the root's handle.
     this.handle = cx.focus_handle();
-    this.places = []; // what the mod showed, in order ("chat:<terminal>", "agents", "spaces"), for back and forward
+    this.places = []; // the chats the mod showed, in order ("chat:<terminal>"), for back and forward
     this.placeAt = -1;
     this.going = null; // the place back or forward goes to, until it shows: {place, at}
     // The chat's shell (/shell, ctrl-`), in a window over the column (shell.js).
     this.shell = new Shell({
-      chat: () => this.mode === "chat" ? this.target() : null,
+      chat: () => this.target(),
       program: (on) => this.feed.program(on),
       rect: () => this.size.w > 0 ? this.boxRect() : null,
       say: (note) => { this.note = note; },
@@ -426,14 +421,14 @@ export default class Cosmic extends View {
     // before this copy started is old.
     this.handedAt = shared(VIEW_COMMAND)?.at ?? 0;
     this.backAt = shared(VIEW_BACK);
-    // The sessions services keep (/agent's Not open), asked for while /agent shows ([`keptRows`]).
-    cx.timer.every(KEPT_EVERY_MS, (cx) => { if (this.mode === "agents") this.lists.fetchKept(cx); });
+    // The sessions services keep (/agent's Not open), asked for while "/agent " is typed ([`keptRows`]).
+    cx.timer.every(KEPT_EVERY_MS, (cx) => { if (this.line.typed.startsWith("/agent ")) this.lists.fetchKept(cx); });
     cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.feed.writePerf()));
     // The reader's file, again: a change (the model edited it) shows.
     cx.timer.every(READER_EVERY_MS, (cx) => {
       this.reader.again(cx);
     });
-    cx.timer.every(AGE_EVERY_MS, (cx) => { if (this.mode !== "chat" || this.hovered !== null) cx.notify(); });
+    cx.timer.every(AGE_EVERY_MS, (cx) => { if (this.hovered !== null || this.line.typed.startsWith("/agent ")) cx.notify(); });
     cx.timer.every(SHELL_EVERY_MS, (cx) => this.shell.tick(cx));
   }
 
@@ -509,7 +504,7 @@ export default class Cosmic extends View {
   // words are; + (the file picker) with nothing to send; else send.
   ringKind(v) {
     const terminal = this.target();
-    const running = this.mode === "chat" && !!v && (v.state === "working" || v.state === "blocked" ||
+    const running = !!v && (v.state === "working" || v.state === "blocked" ||
       this.pendingFor(terminal, v).length > 0);
     const nothing = !this.line.typed.trim() && this.draft.empty();
     if (running) return nothing ? "stop" : "steer";
@@ -518,8 +513,7 @@ export default class Cosmic extends View {
 
   // The send ring is a + (the file picker) while there is nothing to send: no words and no files.
   plusing(v) {
-    // Only a chat takes files: a list shows send, as Enter opens its row.
-    return this.mode === "chat" && !v?.ask && !this.line.typed.trim() && this.draft.empty();
+    return !v?.ask && !this.line.typed.trim() && this.draft.empty();
   }
 
   // The right edge of the transcript's words, px: where the margin beside them starts.
@@ -715,9 +709,9 @@ export default class Cosmic extends View {
   // One of the layout's commands (keys.json "layout:cosmic", Herdr.KEYS), from its key or handed on by the bar.
   layoutCommand(c, cx) {
     // cmd-n: a new chat as cosmic's defaults say (the layout's argv, `cosmic agent new`).
-    if (c === "start") { this.mode = "chat"; this.start("", cx, this.feed.argv, this.emptyTab()); return; }
-    // cmd-t and cmd-l: the space's agents, the spaces; again, back to the chat.
-    if (c === "agents" || c === "spaces") { this.show(this.mode === c ? "chat" : c, cx); return; }
+    if (c === "start") { this.start("", cx, this.feed.argv, this.emptyTab()); return; }
+    // cmd-t and cmd-l: the line, at the space's agents or the spaces to pick from; again, the line empty.
+    if (c === "agents" || c === "spaces") { const at = c === "agents" ? "/agent " : "/space "; this.seed(this.line.typed === at ? "" : at, cx); return; }
     if (c === "back" || c === "forward") { this.travel(c === "back" ? -1 : 1, cx); return; }
     // ctrl-`: the chat's shell, and back.
     if (c === "shell") { this.shell.toggle(cx); return; }
@@ -741,10 +735,10 @@ export default class Cosmic extends View {
   toTerminal(cx) {
     const below = (layoutOptions().terminal ?? "below") === "below";
     try {
-      // Under the line: cmd-j hides it from anywhere (a list too); it shows the chat on screen's terminal.
+      // Under the line: cmd-j hides it; it shows the chat on screen's terminal.
       if (below && this.belowShown()) { run("layout.hide", { id: VIEW_BELOW }); this.refocus(cx); return; }
       const terminal = this.target();
-      if (!terminal || this.mode !== "chat") { this.note = "No chat on screen to show the terminal of"; cx.notify(); return; }
+      if (!terminal) { this.note = "No chat on screen to show the terminal of"; cx.notify(); return; }
       if (below) {
         run("agent.focus", { terminal });
         run("layout.show", { id: VIEW_BELOW });
@@ -1131,15 +1125,6 @@ export default class Cosmic extends View {
       cx.notify();
       return;
     }
-    if (this.mode !== "chat" && !text.startsWith("/")) {
-      const row = this.lists.rows()[this.lists.at];
-      if (row) return this.lists.openRow(row, cx);
-      // Nothing the filter keeps: the typed words stay as typed (no new line), and the line says why nothing opened.
-      this.setLine(text);
-      this.note = `nothing here matches "${text.trim()}"`;
-      cx.notify();
-      return;
-    }
     const asking = this.feed.views[this.target()]?.ask;
     if (!text.trim() && asking?.choices?.[0]) {
       cx.spawn(async (cx) => this.send(asking.choices[0].call, cx));
@@ -1170,13 +1155,7 @@ export default class Cosmic extends View {
   // the function is the chat's own.
   runFn(fn, rest, text, cx) {
     const view = this.feed.views[this.target()] ?? null;
-    if (fn.call === "/rename" && this.mode !== "chat") {
-      // In a list, /rename names a space (Will): the one picked in the spaces, else the space whose agents show.
-      const row = this.mode === "spaces" ? this.lists.rows()[this.lists.at] : null;
-      const id = row?.open?.space ?? spaces().find((sp) => sp.active)?.id;
-      if (!rest) this.note = "name it: /rename and the name";
-      else if (id) run("space.rename", { id, name: rest });
-    } else if (fn.act === "new" && fn.args) {
+    if (fn.act === "new" && fn.args) {
       // cosmic writes what each agent starts (the chat's own kind first, a chat like it); herdr's + menu the rest.
       const kind = rest.split(/\s+/)[0] ?? "";
       const prompt = rest.slice(kind.length).trim();
@@ -1186,14 +1165,12 @@ export default class Cosmic extends View {
         // The chat on screen is empty and of that kind (cosmic says so): it takes the prompt, so empty chats do not
         // pile up.
         if (prompt) cx.spawn(async (cx) => this.send(prompt, cx));
-        this.show("chat", cx);
+        this.line.focus();
         this.toEnd();
       } else if (choice) {
-        this.mode = "chat";
         this.start(prompt, cx, choice.argv, this.emptyTab());
       } else if (program) {
         // A new tab runs it: the chat shows it, and the keys come back to the line.
-        this.mode = "chat";
         this.start("", cx, program.argv);
       } else this.note = `no agent ${kind}`;
     } else if (fn.act === "new" && fn.reuse && this.emptyTab()) {
@@ -1201,23 +1178,22 @@ export default class Cosmic extends View {
       if (rest) cx.spawn(async (cx) => this.send(rest, cx));
       this.toEnd();
     } else if (fn.act === "new") {
-      this.mode = "chat";
       this.start(rest, cx, fn.argv, this.emptyTab());
     } else if (fn.act === "help") {
       // A chat whose role is to help, its first prompt the question (or a tour where there is none).
-      this.mode = "chat";
       this.start(rest || fn.first, cx, fn.argv, this.emptyTab());
     } else if (fn.act === "agents" && rest) {
       // /agent login, /agent 2: the agent of this space it names, by its title or its number in the list.
       const chosen = this.lists.named(rest);
-      if (chosen?.open.agent) { this.leave(() => run("agent.focus", { terminal: chosen.open.agent }), cx); this.show("chat", cx); }
+      if (chosen?.open.agent) this.leave(() => run("agent.focus", { terminal: chosen.open.agent }), cx);
       else if (chosen) this.lists.openRow(chosen, cx);
       else this.note = `no agent here is called ${rest}`;
     } else if (fn.act === "spaces" && rest) {
       this.lists.goSpace(rest, cx);
     } else if (fn.act === "agents" || fn.act === "tabs" || fn.act === "spaces") {
-      // "tabs": a chat started before /tabs became /agents.
-      this.show(fn.act === "tabs" ? "agents" : fn.act, cx);
+      // No list page (Will: chat = terminal; herdr's tabs and panes hold the chats): the line offers them to pick
+      // from, as a palette. "tabs": a chat started before /tabs became /agents.
+      this.seed(fn.act === "spaces" ? "/space " : "/agent ", cx);
     } else if (fn.act === "stop") {
       this.interrupt(cx);
     } else if (this.act(fn, rest, cx)) {
@@ -1238,32 +1214,28 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
-  // Up or down ("up", "down") through the rows "/" lists, else through the list shown.
-  step(key, rows, list) {
-    if (rows.length > 0) {
-      this.pick = (this.pick + (key === "down" ? 1 : rows.length - 1)) % rows.length;
-    } else if (list) this.lists.step(key, list);
+  // Up or down ("up", "down") through the rows "/" lists.
+  step(key, rows) {
+    if (rows.length > 0) this.pick = (this.pick + (key === "down" ? 1 : rows.length - 1)) % rows.length;
   }
 
   // A key of the line's that is the view's (line.js): Tab completes, alt-[ and alt-] go back and forward; Up and Down
-  // (and previous-history, next-history, as the line keeps no history) move through the rows "/" lists or the list
-  // shown. True where it took the key: Up and Down it does not take are the box's own (line.js).
+  // (and previous-history, next-history, as the line keeps no history) move through the rows "/" lists. True where it took the key: Up and Down it does not take are the box's own (line.js).
   lineKey(name, cx) {
     if (name === "complete") { this.complete(cx); return true; }
     if (name === "back" || name === "forward") { this.travel(name === "back" ? -1 : 1, cx); return true; }
     const key = name === "previous-history" ? "up" : name === "next-history" ? "down" : name;
     const rows = this.rows(this.feed.views[this.target()] ?? null);
-    const list = this.mode !== "chat" && rows.length === 0 ? this.lists.rows() : null;
-    if (key === name && rows.length === 0 && !list) return false;
-    this.step(key, rows, list);
+    if (key === name && rows.length === 0) return false;
+    this.step(key, rows);
     cx.notify();
     return true;
   }
 
-  // Where the mod is: a chat ("chat:<terminal>") or a list ("agents", "spaces"). Each new place is kept in order,
-  // as a browser keeps pages, for back and forward (alt-[ and alt-]).
+  // Where the mod is: a chat ("chat:<terminal>"). Each new place is kept in order, as a browser keeps pages, for back
+  // and forward (alt-[ and alt-]).
   place(terminal) {
-    return this.mode === "chat" ? (terminal ? `chat:${terminal}` : null) : this.mode;
+    return terminal ? `chat:${terminal}` : null;
   }
 
   remember(terminal) {
@@ -1281,20 +1253,15 @@ export default class Cosmic extends View {
 
   // Back (-1) or forward (1) one place, passing over chats closed since.
   travel(step, cx) {
-    const open = (p) => !p.startsWith("chat:") || this.chats().some((a) => `chat:${a.address}` === p);
+    const open = (p) => this.chats().some((a) => `chat:${a.address}` === p);
     let i = this.placeAt + step;
     while (i >= 0 && i < this.places.length && !open(this.places[i])) i += step;
     if (i < 0 || i >= this.places.length) return;
     this.placeAt = i;
     const p = this.places[i];
     this.going = { place: p, at: Date.now() };
-    if (p.startsWith("chat:")) {
-      const terminal = p.slice("chat:".length);
-      if (this.mode !== "chat") this.show("chat", cx);
-      if (terminal !== this.target()) this.leave(() => run("agent.focus", { terminal }), cx);
-    } else {
-      this.show(p, cx);
-    }
+    const terminal = p.slice("chat:".length);
+    if (terminal !== this.target()) this.leave(() => run("agent.focus", { terminal }), cx);
     cx.notify();
   }
 
@@ -1305,23 +1272,12 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
-  // `given` in the line (line.js), the rows and the list picked from their first again.
+  // `given` in the line (line.js), the rows picked from their first again. "/agent " asks for the sessions no tab
+  // holds, which it offers too.
   setLine(given) {
     this.line.set(given);
     this.pick = 0;
-    this.lists.at = 0;
-  }
-
-  // Shows `mode`: "chat", "agents" (of the shown space) or "spaces". The line stays, and in a list filters it.
-  show(mode, cx) {
-    if (this.shell.on) this.shell.off(cx);
-    if (mode === "agents") this.lists.fetchKept(cx);
-    // Leaving the chat for a list: coming back opens it anew (its rule, its window), as another chat would.
-    if (mode !== "chat") this.shown = {};
-    this.mode = mode;
-    this.lists.at = Math.max(0, mode === "chat" ? 0 : this.lists.rows().findIndex((r) => r.active));
-    this.line.focus();
-    cx.notify();
+    if (given === "/agent ") this.lists.keptWanted = true;
   }
 
   // herdr's tab bar names an unnamed tab after its agent's live title, which a chat writes (OSC 2), so the mod names
@@ -1451,7 +1407,6 @@ export default class Cosmic extends View {
           return;
         }
         if (this.feed.argv) run("space.new", { folder, argv: this.feed.argv });
-        this.mode = "chat";
         this.refocus(cx);
       });
     } else if (fn.act === "terminal") {
@@ -1573,7 +1528,7 @@ export default class Cosmic extends View {
     const terminal = this.target();
     this.remember(terminal);
     // The chat on screen is seen (Will: the lists' unseen dot).
-    if (this.mode === "chat" && terminal) this.markSeen(terminal);
+    if (terminal) this.markSeen(terminal);
     if (terminal) this.feed.want(terminal)?.then(() => this.later?.(0));
     const view = terminal ? this.feed.views[terminal] : null;
     // Chats on other machines: a long poll each follows their views.
@@ -1582,10 +1537,10 @@ export default class Cosmic extends View {
       if (on) this.feed.poll(on, cx);
     }
     this.unnameTabs();
-    // The shell is the chat's: another chat, or a list, takes the column back.
+    // The shell is the chat's: another chat takes the column back.
     const sh = this.shell.on;
-    if (sh && (this.mode !== "chat" || terminal !== sh.chat)) cx.spawn(async (cx) => this.shell.off(cx));
-    const shell = sh && this.mode === "chat" && terminal === sh.chat ? sh : null;
+    if (sh && terminal !== sh.chat) cx.spawn(async (cx) => this.shell.off(cx));
+    const shell = sh && terminal === sh.chat ? sh : null;
     const rows = shell ? [] : this.rows(view);
     // New rows start on the first, or on the one in use (the theme now).
     if (this.line.typed !== this.pickedFor) {
@@ -1597,14 +1552,11 @@ export default class Cosmic extends View {
     }
     this.pick = Math.min(this.pick, Math.max(0, rows.length - 1));
     // A few stars from the start, so an empty chat has its sky too.
-    // A chat's sky shows how much of its context it uses; a list's is a quiet one of its own (Will).
+    // A chat's sky shows how much of its context it uses.
     // The shell's sky fills as it prints, as a chat's does as its context fills (Will).
-    const share = shell ? Math.max(SKY_FLOOR, this.shell.share())
-      : this.mode === "chat" ? Math.max(SKY_FLOOR, view?.context?.share ?? 0) : LIST_SKY;
-    // Each screen its own sky (Will): a chat's seeded by its session, else its terminal; a space's agents by the
-    // space; the spaces by their own.
-    const skyId = shell ? `${view?.session ?? terminal}:shell` : this.mode === "chat" ? view?.session ?? terminal ?? "cosmic"
-      : this.mode === "agents" ? `agents:${spaces().find((sp) => sp.active)?.id ?? ""}` : "spaces";
+    const share = shell ? Math.max(SKY_FLOOR, this.shell.share()) : Math.max(SKY_FLOOR, view?.context?.share ?? 0);
+    // Each screen its own sky (Will): a chat's seeded by its session, else its terminal.
+    const skyId = shell ? `${view?.session ?? terminal}:shell` : view?.session ?? terminal ?? "cosmic";
     const tree = div().id("root").relative().size_full().bg(t.canvas).font_family(SANS).text_color(t.foreground)
       .on_size_change((size, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
@@ -1632,17 +1584,16 @@ export default class Cosmic extends View {
           return;
         }
         // Enter with the keys at the root does what it does in the line (an ask's first choice on an empty line).
-        if (atRoot && e.key === "enter" && this.mode === "chat") {
+        if (atRoot && e.key === "enter") {
           this.submit(cx);
           cx.stop_propagation();
           return;
         }
-        const list = this.mode !== "chat" && rows.length === 0 ? this.lists.rows() : null;
         if (e.key === "escape" && this.draft.marking) {
           // Esc in a comment's box drops a new comment (its pin goes) and leaves a kept one as it was.
           this.draft.unmark();
           if (this.popped) this.handle.focus(); else this.line.focus();
-        } else if (e.key === "backspace" && !this.line.typed && this.mode === "chat" && this.draft.droppable(!this.popped)) {
+        } else if (e.key === "backspace" && !this.line.typed && this.draft.droppable(!this.popped)) {
           // Backspace on an empty line takes back the last comment (not while a file pops out), then the files.
           this.draft.dropLast(!this.popped);
         } else if (e.key === "escape" && this.note && this.feed.dir) {
@@ -1660,23 +1611,14 @@ export default class Cosmic extends View {
           this.form.back();
         } else if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
-        } else if (e.key === "escape" && list) {
-          if (this.line.typed) this.setLine("");
-          // Through show, so the list opens on the tab in use.
-          else this.show(this.mode === "agents" ? "chat" : "agents", cx);
-        } else if ((e.key === "right" || e.key === "left") && list && list[this.lists.at]?.fold && !this.line.typed
-          && !!this.lists.folds[list[this.lists.at].fold] === (e.key === "left")) {
-          this.lists.toggle(list[this.lists.at], cx);
-        } else if ((e.key === "down" || e.key === "up") && list && list.length > 0) {
-          this.step(e.key, rows, list);
-        } else if (e.key === "escape" && this.line.typed && this.mode === "chat") {
+        } else if (e.key === "escape" && this.line.typed) {
           // Esc steps back one thing at a time: the rows, then what is typed, then the turn.
           this.setLine("");
         } else if (e.key === "escape" && (view?.state === "working" || view?.state === "blocked" ||
           (terminal && this.pendingFor(terminal, view).length > 0))) {
           this.interrupt(cx);
         } else if ((e.key === "down" || e.key === "up") && rows.length > 0) {
-          this.step(e.key, rows, list);
+          this.step(e.key, rows);
         } else if (e.key === "tab" && rows[this.pick]) {
           this.complete(cx);
         } else {
@@ -1693,7 +1635,7 @@ export default class Cosmic extends View {
           // Through the intro the chat waits unseen, and fades in with the box.
           .child(div().id("page").flex_1().min_h(0).flex().flex_col().opacity(this.sky.boxHidden() ? 0 : 1)
             .when(this.sky.fading(), (el) => el.transition("opacity", { duration: WORD_DRIFT, easing: "ease-out" }))
-            .child(shell ? div() : this.mode !== "chat" ? this.list(t, cx) : this.starting(terminal) ? this.log(t, { entries: [], state: "idle" }, "starting", cx)
+            .child(shell ? div() : this.starting(terminal) ? this.log(t, { entries: [], state: "idle" }, "starting", cx)
               : view && !view.empty ? this.log(t, view, terminal, cx)
               // A chat switched to whose view is not read yet: the one left stays a moment, so nothing blinks.
               : this.lastLog && this.lastLog.terminal !== terminal && !view && this.waitHeld(terminal, cx) ? this.heldLog(t, this.lastLog, cx)
@@ -1705,8 +1647,8 @@ export default class Cosmic extends View {
           // shell has none: nothing scrolls under them, and they would darken its box (Will).
           .when(!shell, (el) => el.child(this.edge(t, "top")).child(this.edge(t, "bottom")))
           // Drawn every time, so the strip's part of a head goes as well when the log does.
-          .children([this.stickyHead(t, !shell && this.mode === "chat")].filter(Boolean))
-          .when(this.mode === "chat" && !shell && !!this.unseen, (el) => el.child(this.newBelow(t))))
+          .children([this.stickyHead(t, !shell)].filter(Boolean))
+          .when(!shell && !!this.unseen, (el) => el.child(this.newBelow(t))))
         .child(this.foot(t, view, terminal, rows)))
       .when(!!this.popped, (el) => el.child(this.reader.render(t)))
       .when(!this.popped && this.draft.marking?.kind === "chat", (el) => el.child(this.draft.noteAt(t, this.draft.marking, null, this.size.w, this.size.h)));
@@ -2055,7 +1997,7 @@ export default class Cosmic extends View {
         const showing = () => {
           const t = this.target();
           const v = this.feed.views[t];
-          return !this.closed && this.mode === "chat" && this.skip === 0 && v?.doing && v.state === "working" && !this.feed.live(t, v);
+          return !this.closed && this.skip === 0 && v?.doing && v.state === "working" && !this.feed.live(t, v);
         };
         do { await cx.sleep(1000); cx.notify(); } while (showing());
         this.ticking = false;
@@ -2143,7 +2085,7 @@ export default class Cosmic extends View {
 
   // The table whose head has scrolled past the log's top while its last rows still show, or null.
   stickyNow() {
-    if (this.mode !== "chat" || this.tables.length === 0) return null;
+    if (this.tables.length === 0) return null;
     // The head pins at the block's very top.
     const y = this.scroll.offset().y;
     const tops = new Map();
@@ -2367,13 +2309,12 @@ export default class Cosmic extends View {
   // Below the log: the rows "/" offers, the line with its send ring, then the model and where this is.
   foot(t, v, terminal, rows) {
     const name = v?.title ?? "";
-    // The middle crumb: the space of the chat shown, or the space whose tabs are listed.
-    const space = this.mode === "chat" ? agents().find((a) => a.address === terminal)?.space_name ?? v?.place
-      : spaces().find((sp) => sp.active)?.name;
-    // Each crumb opens its level: cosmic the spaces, the place the agents of this space, the chat itself.
-    const crumb = (id, text, mode, color) => div().id(id).truncate().cursor_pointer()
-      .text_color(this.mode === mode ? t.foreground : color).hover((s) => s.text_color(t.foreground))
-      .on_click((_e, cx) => this.show(mode, cx)).child(text);
+    // The middle crumb: the space of the chat shown.
+    const space = agents().find((a) => a.address === terminal)?.space_name ?? v?.place;
+    // Each crumb picks at its level in the line: cosmic the spaces, the space its agents.
+    const crumb = (id, text, at, color) => div().id(id).truncate().cursor_pointer()
+      .text_color(color).hover((s) => s.text_color(t.foreground))
+      .on_click((_e, cx) => this.seed(at, cx)).child(text);
     // One line under the box (Will): where this is, then the model as people say it (no "N of M", Will); what the
     // ring does, or a note, at its right. A toast takes the whole line.
     if (this.note !== this.noteSeen) {
@@ -2384,20 +2325,20 @@ export default class Cosmic extends View {
     const model = v?.model_name ?? v?.model;
     const facts = toast ?? h_flex().h(FOOT_LINE).gap(14).items_center().text_size(12).text_color(t.dim)
       .child(h_flex().min_w(0).gap(6)
-        .child(crumb("crumb-spaces", "cosmic", "spaces", t.dim).flex_none())
-        .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-agents", space, "agents", t.dim)))
+        .child(crumb("crumb-spaces", "cosmic", "/space ", t.dim).flex_none())
+        .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-agents", space, "/agent ", t.dim)))
         // The chat's own crumb names it: a click starts "/rename " in the line (t4z).
-        .when(!!v && this.mode === "chat" && !this.shell.on, (el) => el.child(div().child("/")).child(div().id("crumb-chat").min_w(0)
+        .when(!!v && !this.shell.on, (el) => el.child(div().child("/")).child(div().id("crumb-chat").min_w(0)
           .truncate().cursor_pointer().text_color(t.foreground).hover((s) => s.text_color(t.muted))
           .on_click((_e, cx) => this.seed("/rename ", cx)).child(name)))
         // On the shell: the chat's crumb goes back to it, and the shell is where you are.
-        .when(!!v && this.mode === "chat" && !!this.shell.on, (el) => el.child(div().child("/"))
+        .when(!!v && !!this.shell.on, (el) => el.child(div().child("/"))
           .child(div().id("crumb-chat").min_w(0).truncate().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => this.shell.off(cx)).child(name))
           .child(div().child("/")).child(div().flex_none().text_color(t.foreground).child("shell"))))
       // Which agent answers (Will): cosmic or Claude Code, then its model and effort; at the right, with how the chat
       // stands and which chat it is after it (Will: right aligned).
-      .when(!!v && this.mode === "chat", (el) => el.child(h_flex().ml_auto().flex_none().gap(6)
+      .when(!!v, (el) => el.child(h_flex().ml_auto().flex_none().gap(6)
         .child(div().child(v.agent ?? ""))
         // The model and effort start the command that changes them in the line (t4z).
         .when(!!model, (el) => el.child(div().id("foot-model").cursor_pointer().text_color(t.muted)
@@ -2407,7 +2348,7 @@ export default class Cosmic extends View {
       // No word for how the chat stands (Will): the log shows it working, an ask or an error.
       // A note that something went wrong is muted words after a small blocked dot, as an error in the log is (Will:
       // never orange words); one that tells what was done is dim.
-      .when(!!this.note, (el) => el.child(h_flex().gap(6).items_center().when(!v || this.mode !== "chat", (el) => el.ml_auto()).min_w(0)
+      .when(!!this.note, (el) => el.child(h_flex().gap(6).items_center().when(!v, (el) => el.ml_auto()).min_w(0)
         .when(this.note !== this.okNote, (el) => el.child(div().flex_none().size(6).rounded_full().bg(t.blocked)))
         .child(div().min_w(0).truncate().text_color(this.note === this.okNote ? t.dim : t.muted).child(this.note))));
     // The bar: the rows, the line and the two lines under it, with no ground; a shadow above it (edge).
@@ -2431,7 +2372,7 @@ export default class Cosmic extends View {
             // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
             .child(this.line.render(t, !this.overSend ? this.hint(v) : this.plusing(v) ? "Attach files"
               : this.ringKind(v) === "stop" ? this.functions(v).find((f) => f.act === "stop")?.about ?? this.hint(v) : this.hint(v),
-              rows.length > 0 || this.mode !== "chat"))
+              rows.length > 0))
             .child(this.form.confirm ? this.choices(t, this.form.choices())
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.ringKind(v)))))
         // The lines under the box come last: hidden through the intro, in once the box is in.
@@ -2449,7 +2390,7 @@ export default class Cosmic extends View {
     // News of the chat on screen is on screen already: herdr's toast for it stays away.
     const about = n.action?.args?.terminal ?? n.action?.args?.address;
     const body = String(n.body ?? "");
-    if (this.mode === "chat" && v && (about === terminal || (!about && v.title && body.endsWith(` / ${v.title}`)))) return null;
+    if (v && (about === terminal || (!about && v.title && body.endsWith(` / ${v.title}`)))) return null;
     const lasts = Number(n.timeout) > 0 ? Number(n.timeout) : TOAST_MS;
     if (Date.now() - n.at >= lasts) return null;
     if (this.toastTimed !== n.at) {
@@ -2472,11 +2413,9 @@ export default class Cosmic extends View {
         ...(n.body ? [div().truncate().text_color(t.muted).child(String(n.body).split("\n", 1)[0])] : [])]));
   }
 
-  // What the empty line says Enter does: answer an ask, filter a list, or message whoever answers here.
+  // What the empty line says Enter does: answer an ask, or message whoever answers here.
   hint(v) {
     if (this.form.open) return this.form.hint();
-    if (this.mode === "agents") return "Filter agents, or / for functions";
-    if (this.mode === "spaces") return "Filter spaces, or / for functions";
     if (this.form.confirm) return this.form.confirmHint();
     if (v?.ask) return v.ask.typing ?? "Or type what to do instead";
     // An empty window says how to begin, where you type (Will: not in the middle).
@@ -2715,42 +2654,10 @@ export default class Cosmic extends View {
         .child(`${top + 1}–${top + rows.length} of ${all.length}: ↑↓ or keep typing`)));
   }
 
-  // The spaces, or the agents of the shown space, in the column: one row each, its status at the right.
-  list(t, cx) {
-    // The chats listed are named by their views: read those not read yet.
-    for (const a of agents()) {
-      if (this.feed.mine(a)) this.feed.want(a.address)?.then(() => this.later?.(0));
-    }
-    const rows = this.lists.rows();
-    this.lists.pickIn(rows);
-    // agent.next and agent.prev follow the list, as herdr asks of a mod that lists agents.
-    if (this.mode === "agents") setAgentOrder(rows.flatMap((r) => r.agents ?? []));
-    // No line above the rows (Will): the line's placeholder says what typing does, the footer where the list is.
-    return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(this.side()).pt(SHADE).pb(SHADE)
-      .child(this.measure()
-        // While the line offers rows of its own (a form, "/"), the pick is there: the list shows none.
-        .children(rows.map((row, i) => this.listRow(t, row, i === this.lists.at && !this.form.open && !this.line.typed.startsWith("/")))));
-  }
-
-  // One list row (Will): how long since its last action finished ("now", "3m"), a tab, the title; under the title,
-  // lined up with it, one lighter line of what it works on, cut with an ellipsis. A heading is a small dim line; the
-  // settled one folds (▸/▾). `open` is what a click does (the list opens the row; /go's picker takes it), `key` its id.
-  listRow(t, row, picked, open = (cx) => this.lists.openRow(row, cx), key = `list-${row.key}`) {
-    if (row.heading) {
-      // A group's name stands out a little from the rows' dim times (Will): muted, not dim, and 600; then its count
-      // and the mark that folds it (Will: "Ready / 6 ▾").
-      return h_flex().id(key).mx(-PAD).mt(12).py(4).px(PAD).gap(6).items_center().text_size(12).text_color(t.muted)
-        .rounded(RADIUS).cursor_pointer().hover((s) => s.text_color(t.foreground)).when(picked, (e) => e.bg(t.selected))
-        .on_click((_e, cx) => this.lists.toggle(row, cx))
-        .children(slashed([div().font_weight(600).child(row.name), div().child(String(row.count))]))
-        .child(foldMark(t, row.unfolded));
-    }
-    if (row.more) {
-      return h_flex().id(key).mx(-PAD).px(PAD).py(4).pl(PAD + TIME_COL + DOT_COL).gap(6).items_center().rounded(RADIUS)
-        .cursor_pointer().text_size(14).text_color(t.dim).hover((s) => s.text_color(t.foreground).bg(t.hover))
-        .when(picked, (el) => el.bg(t.selected)).on_click((_e, cx) => open(cx))
-        .child(div().child(row.name)).child(foldMark(t, !!row.less));
-    }
+  // One agent row of "/agent " (Will): how long since its last action finished ("now", "3m"), a tab, the title;
+  // under the title, lined up with it, one lighter line of what it works on, cut with an ellipsis. `open` is what a
+  // click does, `key` its id.
+  listRow(t, row, picked, open, key) {
     // Working, the time is "now", in the working color; else how long ago (blank, never run). Too narrow for the hover's full date.
     const when = row.done ? short(row.done) : row.status === "working" ? "now" : "";
     // Two lines (Will): the time chip and the title on the first; the line under the title
