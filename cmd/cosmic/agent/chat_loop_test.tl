@@ -83,6 +83,8 @@ local record Fake
   mut links: integer
   mut refuse: integer
   helped: mut {string}
+  --- How many of the namer's first calls give nothing.
+  mut name_fails: integer
 end
 
 local function backend_of(f: Fake): ChatLoop.Backend
@@ -141,12 +143,16 @@ local function backend_of(f: Fake): ChatLoop.Backend
   return { kind = Kinds.BRIDGE, state = s, restart_note = "type to start it again", connect = connect,
     helper = function(name: string, _system: string, _words: string): string?
       f.helped[#f.helped + 1] = name
+      if name == "name" and f.name_fails > 0 then
+        f.name_fails = f.name_fails - 1
+        return nil
+      end
       return if name == "name" then "Fake chat title" else "saying hello" end
     end }
 end
 
 local function fake(): Fake
-  return { state = ChatState.new(), log = {}, links = 0, refuse = 0, helped = {} }
+  return { state = ChatState.new(), log = {}, links = 0, refuse = 0, helped = {}, name_fails = 0 }
 end
 
 local function idle(s: ChatState.Chat): function(): boolean
@@ -293,4 +299,23 @@ local function test_a_backend_that_names_its_session_tells_the_frontend_how_to_s
   ChatLoop.run(run_of(), naming, chat_of(seen), { "cosmic", "agent", "fake", "--key", "k" }, { process = false,
     input = typing({ "/exit" }, idle(f.state)) })
   assert(seen.again == "cosmic agent fake --resume ses-9", tostring(seen.again))
+end
+
+local function test_a_namer_that_gives_nothing_is_asked_again_after_the_next_turn()
+  local f = fake()
+  f.name_fails = 1
+  local seen: Seen = { views = {}, states = {}, forgot = false }
+  local s = f.state
+  local names = 0
+  ChatLoop.run(run_of(), backend_of(f), chat_of(seen), {}, { process = false,
+    input = typing({ "fix the login redirect for me", "and the logout one", "/exit" }, function(): boolean
+      names = 0
+      for _, h in ipairs(f.helped) do
+        if h == "name" then names = names + 1 end
+      end
+      -- Each line after the namer answered the turn before.
+      return idle(s)() and names >= #s.messages // 2 and (#s.messages < 4 or s.title ~= nil)
+    end) })
+  assert(names == 2, tostring(names))
+  assert(s.title == "Fake chat title", tostring(s.title))
 end

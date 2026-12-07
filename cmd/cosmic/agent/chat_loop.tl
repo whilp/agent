@@ -146,6 +146,8 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
     end
   end
   local function show(now: boolean)
+    -- The words streaming in are joined only for a view that is written: each delta would join them all again.
+    if not now and not chat.due() then return end
     local c = tty
     if not now and c ~= nil then
       ChatTerm.live(c, if #s.live > 0 then table.concat(s.live) else "" end)
@@ -302,7 +304,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
         -- The kind's helpers ([`Kinds.HELPERS`]) each answer in a task of their own: `name` (after the first turn
         -- that ends well) and `summarize` (after each turn).
         local helpers: mut {Poll.Task} = {}
-        local function helper(name: string, words: string?, apply: function(line: string))
+        local function helper(name: string, words: string?, apply: function(line: string), gave_none?: function())
           local ask, known = b.helper, Kinds.HELPERS[name]
           if words == nil or ask == nil or known == nil then return end
           local asking: function(name: string, system: string, words: string): string? = ask
@@ -312,7 +314,11 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
           local task = Poll.spawn(function()
             local said = asking(name, wanted.system, given)
             local line = if said ~= nil then ChatLoop.line_of(said, wanted.most) else nil end
-            if line ~= nil and not ended then apply(line) end
+            if line ~= nil and not ended then
+              apply(line)
+            elseif gave_none ~= nil then
+              gave_none()
+            end
             helping = helping - 1
           end)
           helpers[#helpers + 1] = task
@@ -326,9 +332,17 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
               local was = s.title
               helper("name", words, function(title: string)
                 -- The person may have named it meanwhile (/rename); a title must read as one.
-                if s.title ~= was or not Name.ok(title) then return end
+                if s.title ~= was then return end
+                if not Name.ok(title) then
+                  -- Not a title: the namer is asked again after the next turn.
+                  s.named = false
+                  return
+                end
                 s.title, s.title_changed = title, true
                 show(true)
+              end, function()
+                -- It gave none (a timeout, no credit): asked again after the next turn, unless named meanwhile.
+                if s.title == was then s.named = false end
               end)
             end
           end

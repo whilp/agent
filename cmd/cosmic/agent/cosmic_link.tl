@@ -11,6 +11,7 @@ local Base = require("cmd.cosmic.agent.base")
 local type ChatFiles = require("cmd.cosmic.agent.chat_files")
 local ChatLoop = require("cmd.cosmic.agent.chat_loop")
 local ChatState = require("cmd.cosmic.agent.chat_state")
+local ChatView = require("cmd.cosmic.agent.chat_view")
 local Clock = require("cosmic.clock")
 local Defaults = require("cmd.cosmic.agent.defaults")
 local Json = require("cosmic.json")
@@ -134,8 +135,29 @@ end
 function CosmicLink.typed(c: State, line: string)
   local key = "p" .. tostring(c.next_key)
   c.next_key = c.next_key + 1
+  local bare_line = ChatState.bare(line)
+  -- /later waits for the turn to end, never steering it.
+  if bare_line:sub(1, 7) == "/later " then
+    line = bare_line:sub(8)
+    if line:match("^%s*$") then return end
+    c.queued[#c.queued + 1] = { line = line, key = key }
+    local _, after_files = Attach.split(line)
+    local _, words = Attach.split_points(after_files)
+    local at = now_seconds()
+    c.waiting[#c.waiting + 1] = { content = words, at = at, key = key }
+    if not c.running then c.state = "working" end
+    c.summary, c.summing, c.error, c.note = nil, false, nil, nil
+    return
+  end
   local intent = ChatState.typed(c, Kinds.COSMIC, line, nil, nil, key)
   if intent.act == "stop" then
+    if not c.running and #c.queued > 0 then
+      -- A prompt not yet begun: it goes, and nothing ran to stop.
+      c.queued, c.steers, c.steer_keys, c.waiting = {}, {}, {}, {}
+      c.stopping, c.note = false, ChatView.STOPPED
+      if c.state == "working" then c.state = "idle" end
+      return
+    end
     if c.running then
       c.stop = true
       -- Stop stops what waits too, as Claude Code's interrupt does in bridge mode: the mod puts their words back
@@ -196,6 +218,14 @@ function CosmicLink.backend(r: Base.Run, s: Agent.Session, c: State, o: CosmicLi
       c.running, c.stop, c.state, c.error, c.writing = true, false, "working", nil, false
       c.summary, c.summing, c.live = nil, false, {}
       c.taking = item.key
+      -- A turn resumed from a session that kept no times: its last message counts from now, so "Thinking" counts
+      -- up from here rather than from 1970.
+      local n = #c.ats
+      if n > 0 and c.ats[n] == 0 then
+        local at = now_seconds()
+        table.remove(c.ats)
+        c.ats[#c.ats + 1] = at
+      end
       if chat ~= nil then local _ = chat.perf() end
       io.changed("view")
       local go: Session.Go = Session.resuming

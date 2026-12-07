@@ -873,6 +873,16 @@ local function test_a_chat_for_a_frontend_steers_stops_renames_and_fails()
   assert(view["title"] == "My chat", tostring(view["title"]))
   -- /rename never reached the model.
   assert(said(a, 1):find("/rename", 1, true) == nil, said(a, 1))
+  -- /later waits for the turn to end, as its own prompt; it never steers.
+  r, a = cli({ "chat", "--new" }, env, { call, text_reply("one"), text_reply("two"), text_reply("x"),
+    text_reply("y"), text_reply("z") }, { "first", "/exit" }, { "/later after" })
+  assert(r.code == 0, r.out .. r.err)
+  local later_sent = false
+  for i = 1, #a.sent do
+    assert(said(a, i):find("/later", 1, true) == nil, said(a, i))
+    if said(a, i):find('"after"', 1, true) ~= nil then later_sent = true end
+  end
+  assert(later_sent)
   -- /stop: the turn ends at its next look; what waits is not sent.
   r, a = cli({ "chat", "--new" }, env, { call, text_reply("never") }, { "first", "/exit" }, { "/stop", "dropped" })
   assert(r.code == 0, r.out .. r.err)
