@@ -23,6 +23,8 @@ const sentPath = (file) => file.line ?? file.path;
 // (else none: cosmic reads the bytes), a quote's up to QUOTE_MOST characters (all the model is shown).
 const NOTE_WORDS_MOST = 4096;
 const QUOTE_MOST = 300;
+// About how wide the "Comment" button is (px), to keep it in the window.
+const ASK_W = 80;
 const pointLines = (points) => points.map((pt) => pt.kind === "chat"
   ? `[quote ${pt.who} ${JSON.stringify(Array.from(pt.words).slice(0, QUOTE_MOST).join(""))}] ${pt.text}\n`
   : pt.kind === "text"
@@ -252,10 +254,17 @@ export class Draft {
     // On an image the box stands by its pin; on words, where the selection ended (in the window), or, with no place
     // known (a chip clicked), at the top right.
     const text = mark.kind === "text" || mark.kind === "chat";
-    const x = text ? (mark.x ?? vw - NOTE_W - 40) : zm.ox + mark.x * zm.z;
-    const y = text ? (mark.y ?? 60) + (mark.x === undefined ? 0 : 12) : zm.oy + mark.y * zm.z;
     const w = Math.min(NOTE_W, vw - 16);
-    const left = Math.max(8, Math.min(vw - w - 8, text ? x - 20 : x + PIN));
+    // On the chat's words, the button and the box stand in the margin right of the words, level with the line the
+    // selection ended on, where the room is: over the words, some of them painted through (Will).
+    const chatY = mark.kind === "chat" && mark.y !== undefined ? mark.y - this.host.rootTop() : undefined;
+    const margin = mark.kind === "chat" ? this.host.textRight() + 16 : Infinity;
+    // Too narrow for the button there, it stands at the window's right edge on that line; for the box, below it.
+    const aside = chatY !== undefined && (mark.ask || margin + w <= vw - 8);
+    const x = aside ? Math.min(margin, vw - ASK_W - 8) + 20 : text ? (mark.x ?? vw - NOTE_W - 40) : zm.ox + mark.x * zm.z;
+    const y = aside ? chatY - 12 : chatY !== undefined ? chatY + 12
+      : text ? (mark.y ?? 60) + (mark.x === undefined ? 0 : 12) : zm.oy + mark.y * zm.z;
+    const left = Math.max(8, Math.min(vw - (mark.ask ? ASK_W : w) - 8, text ? x - 20 : x + PIN));
     const top = Math.max(8, Math.min(vh - 96, text ? y : y - PIN / 2));
     const kept = mark.n !== undefined;
     const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation())

@@ -182,6 +182,8 @@ function ChatState.add(c: Chat, message: {string: Json.Value}, at: integer)
   local content = message["content"]
   kept["content"] = if content ~= nil then content else "" end
   if id ~= nil then kept["id"] = id end
+  -- Claude Code's own words in a user turn, not the person's ([`Entries`] shows them under the call before).
+  if message["meta"] == true then kept["meta"] = true end
   if n > 0 and last ~= nil and id ~= nil and last["role"] == "assistant" and Json.string_of(last["id"]) == id then
     local joined: mut {Json.Value} = {}
     for _, block in ipairs(Json.array_of(last["content"]) or {}) do

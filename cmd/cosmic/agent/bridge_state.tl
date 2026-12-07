@@ -30,6 +30,14 @@ local KIND <const> = Kinds.BRIDGE
 local type State = BridgeState.State
 
 --- A new chat of Claude Code session `session`, with no messages.
+--- `message` (a user turn's), marked as Claude Code's own words, not the person's ([`ChatState.add`]).
+local function meta_of(message: {string: Json.Value}): {string: Json.Value}
+  local meta: mut {string: Json.Value} = { role = "user", meta = true }
+  local content = message["content"]
+  if content ~= nil then meta["content"] = content end
+  return meta
+end
+
 function BridgeState.new(session: string): State
   return { session = session, messages = {}, ats = {}, live = {}, asks = {}, next_ask = 1, next_request = 1,
     state = "idle", context = 0, stopping = false, running = false, asked = {}, asked_changed = false,
@@ -107,6 +115,11 @@ function BridgeState.take(s: State, line: string, at?: integer): {string}, strin
     local message = Json.object_of(o["message"])
     if message == nil then return {}, "" end
     if kind == "assistant" then s.live = {} end
+    -- Claude Code's own words in a user turn (a skill's instructions after its call), not a prompt the person sent.
+    if kind == "user" and (o["isSynthetic"] == true or o["isMeta"] == true) then
+      ChatState.add(s, meta_of(message), when)
+      return {}, "view"
+    end
     if o["isReplay"] == true then
       -- A prompt sent, as Claude Code takes it: here it joins the conversation, and a turn runs.
       ChatState.taken(s, message, when)
@@ -197,8 +210,14 @@ function BridgeState.load_history(s: State, text: string)
       -- The person named the chat in Claude Code itself (its /rename).
       s.title, s.named = custom, true
     end
-    if o ~= nil and (kind == "user" or kind == "assistant") and o["isSidechain"] ~= true and o["isMeta"] ~= true then
+    -- Claude Code's own words in a user turn are left out, but for those a call brought (a skill's instructions),
+    -- which show under it.
+    local brought = o ~= nil and o["isMeta"] == true and o["sourceToolUseID"] ~= nil
+    if o ~= nil and (kind == "user" or kind == "assistant") and o["isSidechain"] ~= true and (o["isMeta"] ~= true or brought) then
       local message = Json.object_of(o["message"])
+      if message ~= nil and brought then
+        message = meta_of(message)
+      end
       local stamp = Json.string_of(o["timestamp"])
       local ns = if stamp ~= nil then (Time.parse_rfc3339(stamp)) else nil end
       if message ~= nil then
