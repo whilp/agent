@@ -339,7 +339,9 @@ a bar, a second copy of the mod with props `{"role": "bar"}` and none of
 the contract's. `below` is a row, hidden at first: the chat's terminal
 under the chat's line (`below-body`, another agent block), 634 px at first; the mod resizes
 it (`layout.resize`) to the width of the chat's box as the window changes, between two margins (copies of the mod with
-props `{"role": "pad"}`, which draw only the background). cmd-j (ctrl-shift-j, `/terminal`)
+props `{"role": "pad"}`, which draw only the background). The strip over
+the chat (`chat-top`, a pad with `"pin": true`) also draws the top of a
+pinned table head, which the chat shares as `cosmic.pin`. cmd-j (ctrl-shift-j, `/terminal`)
 shows the terminal where the layout's option `terminal` says: `below`
 (the default) shows or hides the block under the line; `switch` shows
 the stack's other child, and cmd-j there comes back (the shown copy
