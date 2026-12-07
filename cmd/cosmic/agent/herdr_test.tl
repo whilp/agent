@@ -596,7 +596,7 @@ local function test_a_view_past_its_bytes_drops_the_oldest_entries()
 end
 
 local function test_the_kit_points_the_layout_at_the_views_and_the_program()
-  local source = Assets.memory({ ["main.js"] = "js", ["reader.js"] = "js", ["ui.js"] = "js", ["sky.js"] = "js", ["shell.js"] = "js", ["bar.js"] = "js", ["line.js"] = "js", ["form.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>",
+  local source = Assets.memory({ ["main.js"] = "js", ["reader.js"] = "js", ["ui.js"] = "js", ["sky.js"] = "js", ["shell.js"] = "js", ["bar.js"] = "js", ["line.js"] = "js", ["form.js"] = "js", ["draft.js"] = "js", ["mod.json"] = "{}", ["icon.svg"] = "<svg/>",
     ["toast.js"] = "js", ["toast.json"] = "{}",
     ["pierre-dark-colorblind.json"] = "{}", ["github-dark-colorblind.json"] = "{}",
     ["IBMPlexSans-Regular.ttf"] = "ttf", ["IBMPlexSans-SemiBold.ttf"] = "ttf", ["IBMPlexMono-Regular.ttf"] = "ttf", ["IBMPlex-OFL.txt"] = "OFL",

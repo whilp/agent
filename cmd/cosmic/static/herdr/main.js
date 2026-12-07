@@ -15,9 +15,9 @@
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
-import { v_flex, h_flex, Popup, ScrollHandle, TextareaState, Textarea, TextView, Editor } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
-  commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles,
+  commands, settings, terminals, setAgentOrder, exec, themes, knownAgents,
   layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
@@ -25,13 +25,14 @@ let frame = null;
 const agents = () => (frame ? (frame.agents ??= hostAgents()) : hostAgents());
 const spaces = () => (frame ? (frame.spaces ??= hostSpaces()) : hostSpaces());
 const focused = () => (frame ? (frame.focused === undefined ? (frame.focused = hostFocused()) : frame.focused) : hostFocused());
-import { Reader, PIN, NOTE_W, DOC_WAIT, READER_EVERY_MS, utf8Bytes } from "./reader.js";
+import { Reader, DOC_WAIT, READER_EVERY_MS } from "./reader.js";
 import { MONO, SANS, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected, slashed } from "./ui.js";
 import { Sky, WORD_DRIFT } from "./sky.js";
 import { Shell, SHELL_EVERY_MS } from "./shell.js";
 import { Bar, Pad, VIEW_STACK, VIEW_BACK, VIEW_COMMAND } from "./bar.js";
 import { Line } from "./line.js";
 import { Form } from "./form.js";
+import { Draft } from "./draft.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -188,39 +189,12 @@ const baseName = (p) => String(p).slice(String(p).lastIndexOf("/") + 1);
 // A chat on another machine has the address `<machine>/t3`; its files are on that machine, named by `t3`.
 const machineOf = (terminal) => terminal.includes("/") ? terminal.slice(0, terminal.indexOf("/")) : null;
 const localOf = (terminal) => terminal.includes("/") ? terminal.slice(terminal.indexOf("/") + 1) : terminal;
-// A file's path as the chat reads it: an attached file's copy on the chat's machine (`line`), else its own.
-const sentPath = (file) => file.line ?? file.path;
-// Comments as the prompt's lines (doc/guides/internal/herdr-contract.md, what the mod types): on an image, a file's words or
-// the chat's own words; cosmic tells the model what each is on (Attach.expand). One line each: its words end at the
-// line's end.
-// A note's words go only up to NOTE_WORDS_MOST bytes (else none: cosmic reads the bytes), a quote's up to QUOTE_MOST
-// characters (all the model is shown).
-const NOTE_WORDS_MOST = 4096;
-const QUOTE_MOST = 300;
-const pointLines = (points) => points.map((pt) => pt.kind === "chat"
-  ? `[quote ${pt.who} ${JSON.stringify(Array.from(pt.words).slice(0, QUOTE_MOST).join(""))}] ${pt.text}\n`
-  : pt.kind === "text"
-  ? `[note ${sentPath(pt.file)} ${pt.start} ${pt.stop} ${JSON.stringify(pt.stop - pt.start > NOTE_WORDS_MOST ? "" : pt.words)}] ${pt.text}\n`
-  : `[point ${sentPath(pt.file)} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
 // What a comment is on, for its chip's tooltip: the image and pixel, the file's lines and words, or whose words.
 const describe = (pt, name) => pt.kind === "chat" ? `${whose(pt.who)}, on "${pt.quote}"`
   : pt.kind === "text" ? `${name}${pt.line > 0 ? ` line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}` : ""}, on "${pt.quote}"`
   : `${name} at ${pt.x}, ${pt.y}`;
-// Why comments kept for one chat are not sent to (or added to from) another.
-const OTHER_CHATS = "these comments are another chat's: send them there or take them off";
-// `words` on one line and cut, for a chip.
-const chipWords = (words) => words.replace(/\s+/g, " ").trim().slice(0, 120);
 // What a comment on the chat's own words names: whose words they are.
 const whose = (who) => who === "prompt" ? "your prompt" : "reply";
-// Where `words` are in `text` nearest the index `near` (UTF-16); -1 where they are not there.
-const nearestIndex = (text, words, near) => {
-  let best = -1;
-  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
-    if (best < 0 || Math.abs(at - near) < Math.abs(best - near)) best = at;
-    if (at >= near) break;
-  }
-  return best;
-};
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 // Send-ring glyphs (RING_GLYPHS): send (idle, words typed), steer (a turn running, words typed), stop (a turn
 // running, nothing typed). c is the ring's centre.
@@ -313,22 +287,31 @@ export default class Cosmic extends View {
     this.toRule = false; // the next draw shows the rule, not the end
     this.fetched = {}; // machine:path -> where herdr finds a copy here of an image of a chat there; null while asked, "" for none
     this.toFetch = new Set(); // machine:path of the images to fetch at the next draw
-    this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
     this.popped = null; // the file shown over the chat (a chip clicked): an image {path, width, height, asset}, or text
-    this.points = []; // comments for the next prompt, chips in the line: {n, file, x, y, text} on an image, {kind
-    // "text", file, start, stop, from, to, words, quote} on a file's words, {kind "chat", who, key, from, to, words, quote}
-    this.marking = null; // the comment box open: {x, y, kind?, n?} (n: a kept comment's, to edit it; ask: not yet asked for)
+    // What the next prompt carries besides its words: files and comments, and the comment box (draft.js).
+    this.draft = new Draft({
+      target: () => this.target(),
+      chat: () => this.mode === "chat" ? this.target() : null,
+      program: (on) => this.program(on),
+      say: (note) => { this.note = note; },
+      focusLine: () => this.line.focus(),
+      focusRoot: () => this.handle.focus(),
+      popped: () => this.popped,
+      textPoint: (file, mark, text) => this.reader.textPoint(file, mark, text),
+      send: (terminal, text) => this.sendTo(terminal, text),
+      sending: (cx) => { this.showFile(null, cx); this.toEnd(); },
+    });
     // What shows a popped file (this.popped) over the chat: the reader, which keeps its own zoom, words and code view.
     this.reader = new Reader({
       size: () => this.size,
-      points: () => this.points,
-      marking: () => this.marking,
-      mark: (at, text, cx) => this.mark(at, text, cx),
-      unmark: (cx) => { this.marking = null; this.handle.focus(); cx.notify(); },
+      points: () => this.draft.points,
+      marking: () => this.draft.marking,
+      mark: (at, text, cx) => this.draft.mark(at, text, cx),
+      unmark: (cx) => { this.draft.unmark(); this.handle.focus(); cx.notify(); },
       close: (cx) => this.showFile(null, cx),
-      noteAt: (t, mark, zm, vw, vh) => this.noteAt(t, mark, zm, vw, vh),
+      noteAt: (t, mark, zm, vw, vh) => this.draft.noteAt(t, mark, zm, vw, vh),
       readDoc: (path, since) => this.readDoc(path, since),
-      moved: (path, text) => this.followWords(path, text),
+      moved: (path, text) => this.draft.followWords(path, text),
     });
     this.pick = 0; // the row Enter and Tab take
     this.mode = "chat"; // what the log shows: the chat, the agents of the shown space ("agents"), or the spaces
@@ -363,11 +346,6 @@ export default class Cosmic extends View {
       secretAsked: () => this.form.secretAsked(),
       onKey: (name, cx) => this.lineKey(name, cx),
     }, keys);
-    // A comment on the popped image: Enter keeps it for the next prompt (a chip in the line), cmd-Enter sends it now.
-    this.noteBox = TextareaState.new({ placeholder: "", rows: 1 });
-    this.noteBox.set_auto_grow(1, 4);
-    this.noteBox.on("change", (_e, cx) => cx.notify());
-    this.noteBox.on("submit", (e, cx) => { if (!e?.shift) this.keepPoint(!!e?.secondary, cx); });
     // Typing anywhere in the pane types in the line: a click elsewhere leaves the keys with the root, which hands
     // the first printable key to the line. The root's handler also sees the keys the line takes (they bubble up),
     // so it acts only while the root itself holds them: InputState sends no focus or blur events (herdr-app 0.1.20),
@@ -490,7 +468,7 @@ export default class Cosmic extends View {
     const terminal = this.target();
     const running = this.mode === "chat" && !!v && (v.state === "working" || v.state === "blocked" ||
       this.pendingFor(terminal, v).length > 0);
-    const nothing = !this.line.typed.trim() && this.files.length === 0 && this.points.length === 0;
+    const nothing = !this.line.typed.trim() && this.draft.empty();
     if (running) return nothing ? "stop" : "steer";
     return this.plusing(v) ? "plus" : "send";
   }
@@ -498,7 +476,7 @@ export default class Cosmic extends View {
   // The send ring is a + (the file picker) while there is nothing to send: no words and no files.
   plusing(v) {
     // Only a chat takes files: a list shows send, as Enter opens its row.
-    return this.mode === "chat" && !v?.ask && !this.line.typed.trim() && this.files.length === 0 && this.points.length === 0;
+    return this.mode === "chat" && !v?.ask && !this.line.typed.trim() && this.draft.empty();
   }
 
   // The transcript column's left and right edges, px.
@@ -817,28 +795,14 @@ export default class Cosmic extends View {
     if (!terminal) return this.start(text, cx);
     // A chat that asks (bridge mode) reports blocked, which hc send refuses to type into lest it answer a dialog on
     // the screen; a cosmic chat has no screen dialog, and what is typed is its answer.
-    const sent = this.attached(terminal, text);
+    const taken = this.draft.take(terminal, text);
     // Refused (its files or comments are another chat's): what was typed goes back into the line.
-    if (sent === null) { if (text && !this.line.value()) this.setLine(text); return cx.notify(); }
-    // The files go with this prompt at once, so a second Enter while hc sends cannot send them again; a failed send
-    // gives them back.
-    const files = sent !== text ? this.files : [];
-    if (files.length > 0) this.files = [];
-    const points = sent !== text ? this.points : [];
-    if (points.length > 0) { this.points = []; this.marking = null; }
+    if (taken === null) { if (text && !this.line.value()) this.setLine(text); return cx.notify(); }
     // What the person sends, they want to see answered: the log goes to its end, wherever they had scrolled.
     // While the chat asks, a line typed answers it (cosmic says what it does): it is no prompt to show.
     const shown = text.startsWith("/") || this.views[terminal]?.ask ? null : this.pend(terminal, text);
     if (shown) { this.toEnd(); cx.notify(); }
-    // One hc send at a time to a terminal, in the order given: an Esc right after Enter types /stop after the prompt.
-    const before = this.sends[terminal] ?? Promise.resolve();
-    let done = () => {};
-    const mine = new Promise((resolve) => { done = resolve; });
-    this.sends[terminal] = mine;
-    await before;
-    const r = await hc(["send", "--force", terminal, sent]).catch((e) => ({ code: 1, stderr: String(e), stdout: "" }));
-    done();
-    if (this.sends[terminal] === mine) delete this.sends[terminal];
+    const r = await this.sendTo(terminal, taken.text);
     if (shown) shown.sent = Date.now();
     this.note = r.code === 0 ? "" : (r.stderr || r.stdout || "the send failed").trim();
     if (r.code !== 0 && shown) {
@@ -846,62 +810,24 @@ export default class Cosmic extends View {
       this.pending = this.pending.filter((p) => p !== shown);
       if (!this.line.typed) this.setLine(text.replace(/\n$/, ""));
     }
-    if (r.code !== 0 && files.length > 0) this.files = [...files, ...this.files];
-    if (r.code !== 0 && points.length > 0) this.renumber([...points, ...this.points]);
+    // A failed send gives back the files and comments it took.
+    if (r.code !== 0) this.draft.giveBack(taken);
     cx.notify();
   }
 
-  // `text` with the files to attach as `[attach /path]` lines before it: cosmic reads each where the chat runs
-  // (Attach.expand), so only paths go, never bytes. Null, with a note, where the chat cannot read them: the picker and
-  // a drop give this machine's paths, and a chat on another machine reads its own.
-  attached(terminal, text) {
-    // A function (an ask's /allow) takes no files: they wait for the next prompt.
-    if ((this.files.length === 0 && this.points.length === 0) || text.startsWith("/")) return text;
-    // Files go to the chat they were attached for (cosmic sent them to its machine); another chat on another
-    // machine cannot read them.
-    if (this.files.length > 0 && this.filesFor !== terminal && (machineOf(this.filesFor ?? "") || machineOf(terminal ?? ""))) {
-      this.note = "these files were attached for another chat: take them off and attach them again";
-      return null;
-    }
-    // Comments are on one chat's words and files: they go to that chat alone.
-    if (!this.pointsHere()) { this.note = OTHER_CHATS; return null; }
-    return this.files.map((f) => `[attach ${sentPath(f)}]\n`).join("") + pointLines(this.points) + text;
-  }
-
-  // Adds `paths` (absolute, from the picker or a drop) to the files the next prompt attaches, for the chat on
-  // screen. cosmic copies each first (`cosmic agent herdr attach --to`) where that chat can read it: into its data
-  // folder, held in its sandbox or not, and on its machine where that is another. The chips are this machine's
-  // copies; the prompt names each as `paths` gives it (`line`). A file it could not copy for a chat here keeps its
-  // own path, and the chat says why it cannot read it.
-  attach(paths, cx) {
-    const given = (paths ?? []).filter((p) => typeof p === "string" && p.startsWith("/") && !p.includes("\n"));
-    if (given.length === 0) return;
-    const to = this.mode === "chat" ? this.target() : null;
-    if (this.files.length > 0 && this.filesFor !== to) { this.note = "the files attached are another chat's: send or take them off first"; return cx.notify(); }
-    this.line.focus();
-    cx.spawn(async (cx) => {
-      let copies = machineOf(to ?? "") ? [] : given.map((path) => ({ path }));
-      try {
-        const r = await exec(this.program(null), ["agent", "herdr", "attach", ...(to ? ["--to", to] : []), ...given]);
-        const out = r.code === 0 ? JSON.parse(r.stdout) : null;
-        const got = out?.files ?? out?.paths?.map((path) => ({ path }));
-        if (Array.isArray(got) && got.length === given.length) copies = got.map((f, i) => ({ ...f, line: out.paths?.[i] ?? f.path }));
-        else this.note = (r.stderr || "cosmic could not copy the files").trim().split("\n").pop();
-      } catch (e) {
-        this.note = `cosmic could not copy the files: ${e}`;
-      }
-      if (copies.length > 0) this.filesFor = to;
-      for (const f of copies) if (!this.files.some((had) => had.path === f.path)) this.files.push(f);
-      cx.notify();
-    });
-  }
-
-  // The + glyph: herdr's file picker, several at once.
-  pickFiles(cx) {
-    cx.spawn(async (cx) => {
-      const got = await pickFiles({ prompt: "Attach to the prompt", multiple: true }).catch(() => null);
-      if (got) this.attach(got, cx);
-    });
+  // `text` sent to `terminal` with `hc send` (a bracketed paste the chat reads as one prompt): a promise of its
+  // result, {code, stdout, stderr}. One hc send at a time to a terminal, in the order given: an Esc right after Enter
+  // types /stop after the prompt, and comments sent alone go after it too.
+  async sendTo(terminal, text) {
+    const before = this.sends[terminal] ?? Promise.resolve();
+    let done = () => {};
+    const mine = new Promise((resolve) => { done = resolve; });
+    this.sends[terminal] = mine;
+    await before;
+    const r = await hc(["send", "--force", terminal, text]).catch((e) => ({ code: 1, stderr: String(e), stdout: "" }));
+    done();
+    if (this.sends[terminal] === mine) delete this.sends[terminal];
+    return r;
   }
 
   // The tab of the chat on screen where it is empty (cosmic says so) and alone in its tab, else null: an empty chat
@@ -1071,15 +997,15 @@ export default class Cosmic extends View {
     }
     // The words alone show at once, as they will in the chat: the files go as lines cosmic reads and shows as chips.
     const words = task;
-    if (this.files.length > 0) {
+    if (this.draft.files.length > 0) {
       // A new chat on another machine has no address yet to send the files to: they go with a prompt to it later.
       if (spaces().find((sp) => sp.active)?.machine) {
         this.note = "files go to a chat on another machine once it has started: send them with its next prompt";
         return cx.notify();
       }
-      task = this.attached(null, task ?? "");
-      if (task === null) return cx.notify();
-      this.files = [];
+      const taken = this.draft.take(null, task ?? "");
+      if (taken === null) return cx.notify();
+      task = taken.text;
     }
     let using = argv ?? this.argv;
     if (!using) { this.note = "this layout names nothing to start: run cosmic agent herdr to install it"; return cx.notify(); }
@@ -1401,7 +1327,7 @@ export default class Cosmic extends View {
       cx.spawn(async (cx) => this.send(asking.choices[0].call, cx));
       return;
     }
-    if (!text.trim() && this.files.length === 0 && this.points.length === 0) return;
+    if (!text.trim() && this.draft.empty()) return;
     if (!text.trim()) {
       cx.spawn(async (cx) => this.send("", cx));
       return;
@@ -2094,7 +2020,7 @@ export default class Cosmic extends View {
       })
       .track_focus(this.handle)
       // Files dropped anywhere on the window are attached to the next prompt.
-      .on_drop((e, cx) => this.attach(e.paths, cx))
+      .on_drop((e, cx) => this.draft.attach(e.paths, cx))
       .on_mouse_down("left", () => { if (!this.handle.is_focused()) this.handle.focus(); })
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
@@ -2102,7 +2028,7 @@ export default class Cosmic extends View {
         // The shell takes every key it can (shell.js).
         if (shell && this.shell.forward(e, cx)) return;
         // The comment box keeps its keys; only Esc, which closes it, goes on.
-        if (this.marking && !this.marking.ask && e.key !== "escape") return;
+        if (this.draft.marking && !this.draft.marking.ask && e.key !== "escape") return;
         if (atRoot && e.key.length === 1 && !m.control && !m.platform && !m.alt) {
           this.setLine(this.line.typed + (e.key_char ?? e.key));
           this.line.focus();
@@ -2117,16 +2043,13 @@ export default class Cosmic extends View {
           return;
         }
         const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
-        if (e.key === "escape" && this.marking) {
+        if (e.key === "escape" && this.draft.marking) {
           // Esc in a comment's box drops a new comment (its pin goes) and leaves a kept one as it was.
-          this.marking = null;
+          this.draft.unmark();
           if (this.popped) this.handle.focus(); else this.line.focus();
-        } else if (e.key === "backspace" && !this.line.typed && this.points.length > 0 && this.mode === "chat" && !this.popped) {
-          // Backspace on an empty line takes back the last comment, then the files, as it would a character.
-          this.points.pop();
-        } else if (e.key === "backspace" && !this.line.typed && this.files.length > 0 && this.mode === "chat") {
-          // Backspace on an empty line takes back the last file, as it would a character.
-          this.files.pop();
+        } else if (e.key === "backspace" && !this.line.typed && this.mode === "chat" && this.draft.droppable(!this.popped)) {
+          // Backspace on an empty line takes back the last comment (not while a file pops out), then the files.
+          this.draft.dropLast(!this.popped);
         } else if (e.key === "escape" && this.note && this.dir) {
           // Esc puts a note away first.
           this.note = "";
@@ -2187,7 +2110,7 @@ export default class Cosmic extends View {
           .when(this.mode === "chat" && !shell && !!this.unseen, (el) => el.child(this.newBelow(t))))
         .child(this.foot(t, view, terminal, rows)))
       .when(!!this.popped, (el) => el.child(this.reader.render(t)))
-      .when(!this.popped && this.marking?.kind === "chat", (el) => el.child(this.noteAt(t, this.marking, null, this.size.w, this.size.h)));
+      .when(!this.popped && this.draft.marking?.kind === "chat", (el) => el.child(this.draft.noteAt(t, this.draft.marking, null, this.size.w, this.size.h)));
     count(this.perf.render, now() - started);
     return tree;
   }
@@ -2460,14 +2383,14 @@ export default class Cosmic extends View {
     const view = TextView.markdown(key, kept).selectable(true).text_size(16).line_height(LEADING);
     if (!who) return view;
     const t = theme();
-    return (this.pointsHere() ? this.points : []).filter((pt) => pt.kind === "chat" && pt.key === key && pt.from !== undefined)
+    return (this.draft.pointsHere() ? this.draft.points : []).filter((pt) => pt.kind === "chat" && pt.key === key && pt.from !== undefined)
       .reduce((el, pt) => el.highlight_range(pt.from, pt.to, t.selected), view)
       .on_selection_change((sel, cx) => {
         const words = (sel?.text ?? "").trim();
         if (this.popped) return;
         // A selection cleared takes its "Comment" button with it.
-        if (!words) { if (this.marking?.ask) { this.marking = null; cx.notify(); } return; }
-        this.mark(selected(sel, "chat", { who, key, words, ask: true }), "", cx);
+        if (!words) { if (this.draft.marking?.ask) { this.draft.unmark(); cx.notify(); } return; }
+        this.draft.mark(selected(sel, "chat", { who, key, words, ask: true }), "", cx);
       });
   }
 
@@ -2781,8 +2704,8 @@ export default class Cosmic extends View {
           .when(this.sky.fading(), (el) => el.transition("opacity", { duration: 700, delay: 250, easing: "ease-out" }))
           .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.form.confirm ? t.blocked : t.input)
           .child(this.asked(t, v))
-          .when(this.files.length > 0, (el) => el.child(this.chips(t, this.files, true).pl(this.hang() - 1).pr(16).pt(8)))
-          .when(this.points.length > 0, (el) => el.child(this.pointChips(t).pl(this.hang() - 1).pr(16).pt(8)))
+          .when(this.draft.files.length > 0, (el) => el.child(this.chips(t, this.draft.files, true).pl(this.hang() - 1).pr(16).pt(8)))
+          .when(this.draft.points.length > 0, (el) => el.child(this.pointChips(t).pl(this.hang() - 1).pr(16).pt(8)))
           // The ring and the choices stay at the box's foot as it grows.
           .child(h_flex().px(this.hang() - 1).py(6).gap(8).items_end()
             // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
@@ -2908,111 +2831,18 @@ export default class Cosmic extends View {
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             if (popped) this.popped = null;
-            this.files.splice(i, 1);
+            this.draft.unfile(i);
             cx.notify();
           })
           .child("×")));
     }));
   }
 
-  // Opens the comment box at `at` (n: a kept comment's, to change it), with `text` in it; `at.ask` shows only a
-  // "Comment" button, so words selected to copy keep the keys.
-  mark(at, text, cx) {
-    this.marking = at;
-    this.noteBox.set_value(text);
-    if (!at.ask) this.noteBox.focus();
-    cx.notify();
-  }
-
-  // Whether the next prompt's comments are for the chat on screen (or there are none): comments are on one chat's
-  // words and files, and go to that chat alone.
-  pointsHere() {
-    return this.points.length === 0 || this.pointsFor === this.target();
-  }
-
-  // `points` as the next prompt's comments, numbered from 1 in order.
-  renumber(points) {
-    if (this.points.length === 0 && points.length > 0) this.pointsFor = this.target();
-    this.points = points.map((pt, k) => ({ ...pt, n: k + 1 }));
-  }
-
-  // The comment box, beside its pin, inside the view: what is typed, and what Enter does.
-  noteAt(t, mark, zm, vw, vh) {
-    // On an image the box stands by its pin; on words, where the selection ended (in the window), or, with no place
-    // known (a chip clicked), at the top right.
-    const text = mark.kind === "text" || mark.kind === "chat";
-    const x = text ? (mark.x ?? vw - NOTE_W - 40) : zm.ox + mark.x * zm.z;
-    const y = text ? (mark.y ?? 60) + (mark.x === undefined ? 0 : 12) : zm.oy + mark.y * zm.z;
-    const w = Math.min(NOTE_W, vw - 16);
-    const left = Math.max(8, Math.min(vw - w - 8, text ? x - 20 : x + PIN));
-    const top = Math.max(8, Math.min(vh - 96, text ? y : y - PIN / 2));
-    const kept = mark.n !== undefined;
-    const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => cx.stop_propagation());
-    // Words selected in the chat may be for copying: a button asks first, and the keys stay where they were.
-    // In a Popup's layer, above the window: drawn in the log's, the text painted over it and took its clicks (t4z).
-    // A press opens the box: the selection it clears on the way may drop the ask before a click would come.
-    if (mark.ask) {
-      const button = stop(div().id("noteask").h(24).px(8).flex().items_center().text_size(12).line_height("16px")
-        .rounded(RADIUS).border(1).border_color(t.accent).bg(t.surface).shadow_xl().cursor_pointer()
-        .hover((s) => s.bg(t.hover)))
-        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.mark({ ...mark, ask: false }, "", cx); })
-        .child("Comment");
-      return Popup.new("noteask-at", div().size(1)).absolute().left(Math.round(left)).top(Math.round(top))
-        .anchor("top_left").content(button);
-    }
-    // Over words, in a Popup's layer as the ask is: the text would paint over it.
-    const over = (box) => text ? Popup.new("notebox-at", div().size(1)).absolute().left(Math.round(left)).top(Math.round(top))
-      .anchor("top_left").content(box) : box.absolute().left(Math.round(left)).top(Math.round(top));
-    return over(stop(v_flex().id("notebox").w(w).gap(4).p(8)
-      .rounded(RADIUS).border(1).border_color(t.accent).bg(t.surface).shadow_xl())
-      .child(div().relative().text_size(14)
-        .when(!this.noteBox.value(), (el) => el.child(div().absolute().top(0).left(0).size_full().text_color(t.muted)
-          .child("What about here?")))
-        .child(Textarea.new(this.noteBox)))
-      .child(h_flex().gap(8).text_size(12).text_color(t.dim)
-        .child(div().child(kept ? "Enter keeps · ⌘Enter sends · empty deletes" : "Enter adds to the line · ⌘Enter sends now"))));
-  }
-
-  // The comment in the box, kept: changed where it was kept, else added to the next prompt's (a chip in the line);
-  // with `now`, sent at once alone. An empty kept one goes.
-  keepPoint(now, cx) {
-    const mark = this.marking;
-    const p = this.popped;
-    if (!mark || (!p && mark.kind !== "chat")) return;
-    const text = this.noteBox.value().replace(/\s+/g, " ").trim();
-    this.marking = null;
-    if (p) this.handle.focus(); else this.line.focus();
-    // A kept comment (mark.n), or one added to them, is the kept ones' chat's; one sent now alone goes anywhere.
-    const elsewhere = () => { this.note = OTHER_CHATS; cx.notify(); };
-    if (mark.n !== undefined) {
-      if (!this.pointsHere()) return elsewhere();
-      const i = this.points.findIndex((pt) => pt.n === mark.n);
-      if (i < 0) return cx.notify();
-      const rest = this.points.filter((_pt, k) => k !== i);
-      if (!text) { this.renumber(rest); return cx.notify(); }
-      const one = { ...this.points[i], text };
-      if (now) { this.renumber(rest); return this.sendPoints([one], cx); }
-      this.points[i] = one;
-      return cx.notify();
-    }
-    if (!text) return cx.notify();
-    const point = mark.kind === "chat" ? { kind: "chat", who: mark.who, key: mark.key, from: mark.from, to: mark.to,
-        words: mark.words, quote: chipWords(mark.words), text }
-      : mark.kind === "text" ? this.reader.textPoint(p, mark, text) : { file: p, x: mark.x, y: mark.y, text };
-    if (!point) return cx.notify();
-    if (now) return this.sendPoints([{ ...point, n: 1 }], cx);
-    if (!this.pointsHere()) return elsewhere();
-    this.renumber([...this.points, point]);
-    cx.notify();
-  }
-
   // Shows `file` over the chat (an image, or a text file in the reader), or nothing: every way in or out goes here.
   // (Not `show`: that shows a mode, and a second method of one name replaces the first.)
   showFile(file, cx) {
     this.popped = file;
-    this.marking = null;
+    this.draft.unmark();
     this.reader.show(file, cx);
     if (!file) this.line.focus();
     cx.notify();
@@ -3036,35 +2866,6 @@ export default class Cosmic extends View {
       error = String(e.message ?? e);
     }
     return { data, error };
-  }
-
-  // The next prompt's comments on the file at `path`, moved to where `text` (it changed) now holds their words (the
-  // place nearest the old one), so their paint follows them; cosmic finds the words again too, so one whose words
-  // went stays as it was.
-  followWords(path, text) {
-    this.points = this.points.map((pt) => {
-      if (pt.kind !== "text" || pt.file.path !== path || text.slice(pt.from, pt.to) === pt.words) return pt;
-      const from = nearestIndex(text, pt.words, pt.from);
-      if (from < 0) return pt;
-      const start = utf8Bytes(text.slice(0, from));
-      return { ...pt, from, to: from + pt.words.length, start, stop: start + utf8Bytes(pt.words) };
-    });
-  }
-
-  // Sends comments now, alone, to the chat on screen; what popped out goes away, so the answer shows.
-  sendPoints(points, cx) {
-    const terminal = this.target();
-    if (!terminal) { this.note = "open a chat first"; return cx.notify(); }
-    this.showFile(null, cx);
-    this.toEnd();
-    cx.spawn(async (cx) => {
-      const r = await hc(["send", "--force", terminal, pointLines(points).replace(/\n$/, "")]);
-      if (r.code !== 0) {
-        this.note = (r.stderr || r.stdout || "the send failed").trim();
-        this.renumber([...points, ...this.points]);
-      }
-      cx.notify();
-    });
   }
 
   // One comment's chip: its number, what it is on, its words; what it is on, whole, on hover. `open` (a click) and
@@ -3101,13 +2902,13 @@ export default class Cosmic extends View {
 
   // The comments for the next prompt, as chips in the line: a click opens the box again where it is, × takes it back.
   pointChips(t) {
-    return h_flex().flex_wrap().gap(6).children(this.points.map((pt, i) => {
+    return h_flex().flex_wrap().gap(6).children(this.draft.points.map((pt, i) => {
       const name = pt.kind === "chat" ? whose(pt.who) : pt.file.name ?? baseName(pt.file.path);
       const open = (cx) => {
         if (pt.kind !== "chat") this.showFile(pt.file, cx);
-        this.mark(pt.kind ? { kind: pt.kind, n: pt.n } : { x: pt.x, y: pt.y, n: pt.n }, pt.text, cx);
+        this.draft.mark(pt.kind ? { kind: pt.kind, n: pt.n } : { x: pt.x, y: pt.y, n: pt.n }, pt.text, cx);
       };
-      const remove = (cx) => { this.renumber(this.points.filter((_p, k) => k !== i)); cx.notify(); };
+      const remove = (cx) => { this.draft.unpoint(i); cx.notify(); };
       return this.commentChip(t, pt, `point-${i}`, name, open, remove);
     }));
   }
@@ -3137,7 +2938,7 @@ export default class Cosmic extends View {
       // What it does and how full the context is show in the line under the box while it is hovered ([`foot`]).
       .on_hover((over, cx) => { this.overSend = over; cx.notify(); })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => kind === "plus" ? this.pickFiles(cx) : kind === "stop" ? this.interrupt(cx) : this.submit(cx))
+      .on_click((_e, cx) => kind === "plus" ? this.draft.pickFiles(cx) : kind === "stop" ? this.interrupt(cx) : this.submit(cx))
       .child(layer(circle, t.input))
       .when(!!fill, (el) => el.child(layer(fill, share >= 1 ? t.blocked : t.accent)))
       .children(glyphs.map((glyph) => layer(glyph, this.overSend ? t.foreground : t.muted)));
