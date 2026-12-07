@@ -91,6 +91,34 @@ const CODE_LINES = 30;
 const RING_LEAST = 0.05; // the least context share the send ring draws
 const CODE_ADVANCE = CODE_SIZE * 0.6; // Plex Mono's advance is 600 of 1000 units
 
+// Prose cut where Markdown tables start and end -> [{table, text}], or null with no table in it. A table is a line
+// with a | over a rule of dashes (|---|:--:|), and the lines with a | under it; nothing in a fence counts.
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+function tablePieces(text) {
+  const lines = (text ?? "").split("\n");
+  const pieces = [];
+  let rest = [], fence = false, found = false;
+  const flush = () => { if (rest.some((l) => l.trim())) pieces.push({ table: false, text: rest.join("\n") }); rest = []; };
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(```|~~~)/.test(lines[i])) fence = !fence;
+    const under = lines[i + 1] ?? "";
+    if (fence || !lines[i].includes("|") || !under.includes("|") || !TABLE_RULE.test(under)) { rest.push(lines[i]); continue; }
+    flush();
+    const table = [lines[i], under];
+    for (i += 2; i < lines.length && lines[i].includes("|") && lines[i].trim(); i++) table.push(lines[i]);
+    i--;
+    pieces.push({ table: true, text: table.join("\n") });
+    found = true;
+  }
+  flush();
+  return found ? pieces : null;
+}
+
+// A line break written is a line break shown (markdown would join the lines).
+function keptBreaks(text) {
+  return (text ?? "").replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
+}
+
 // How many lines `line` takes wrapped at `cols` columns, as the editor wraps: at spaces where it can.
 function wrapped(line, cols) {
   if (line.length <= cols) return 1;
@@ -344,6 +372,13 @@ export default class Cosmic extends View {
     this.restored = null; // {end, fresh}: the chat just opened draws at its kept place
     this.settling = 0; // when a chat opened anew began: its log is hidden until it shows its end or rule (scroll
     // requests land a frame after the draw, so its first frame would show its top)
+    // Sticky table heads (Will): herdr has no sticky style, so the head of a table scrolled past the log's top is
+    // drawn again over it. Where a table is comes from sizes: each log row's, and each part's before it in a reply.
+    this.sizes = new Map(); // element id -> height (script px), from on_size_change
+    this.logIds = []; // the log's row ids, top to bottom
+    this.tables = []; // tables in replies drawn: { row, before: [part ids], id, head, md }
+    this.drawingRow = null; // the reply row parts() draws, while log() draws it
+    this.pinned = null; // the table whose head is drawn at the log's top
     // The line as a form, and its OK? (form.js).
     this.form = new Form({
       run: (fn, rest, text, cx) => this.runFn(fn, rest, text, cx),
@@ -2169,6 +2204,7 @@ export default class Cosmic extends View {
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar. The
           // shell has none: nothing scrolls under them, and they would darken its box (Will).
           .when(!shell, (el) => el.child(this.edge(t, "top")).child(this.edge(t, "bottom")))
+          .when(!shell && this.mode === "chat", (el) => el.children([this.stickyHead(t)].filter(Boolean)))
           .when(this.mode === "chat" && !shell && !!this.unseen, (el) => el.child(this.newBelow(t))))
         .child(this.foot(t, view, terminal, rows)))
       .when(!!this.popped, (el) => el.child(this.reader.render(t)))
@@ -2227,6 +2263,7 @@ export default class Cosmic extends View {
   log(t, v, terminal, cx) {
     // [block, element]: hovering a block (a prompt, a reply) shows its own line of time and Copy, nothing else's.
     const rows = [];
+    this.tables = [];
     // Another chat starts again from its newest entries, and from where the person last read it (Will): the rule.
     // A chat drawn before opens where it was (its rule after the place read, if newer entries came), at once.
     if (this.shown.terminal !== terminal) {
@@ -2292,7 +2329,9 @@ export default class Cosmic extends View {
       const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${key}` : null;
       // Each row keyed by its entry, so rows keep their ids as earlier entries come in above them.
       if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${key}`), `s:${key}`, e.id]);
+      if (e.kind === "said") this.drawingRow = `rowe:${key}`;
       rows.push([block, this.entry(t, e, terminal), `e:${key}`, e.id]);
+      this.drawingRow = null;
       if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`), `x:${e.id}`, e.id]);
       if (e.id === ruleAfter) rows.push([null, this.readRule(t), `rule:${terminal}`, "rule"]);
     }
@@ -2327,7 +2366,7 @@ export default class Cosmic extends View {
     // A row left clears only where it is still the row hovered: the pointer may be on the next one already.
     const children = rows.map(([n, row, key], i) => {
       const id = key ? `row${key}` : `row${i}`;
-      return this.measure().id(id).child(row).on_hover((over, cx) => {
+      return this.measure().id(id).child(row).on_size_change(this.sized(id)).on_hover((over, cx) => {
         if (over) {
           this.hoveredRow = id;
           if (this.hovered !== n) { this.hovered = n; cx.notify(); }
@@ -2337,6 +2376,7 @@ export default class Cosmic extends View {
         }
       });
     });
+    this.logIds = rows.map(([, , key], i) => key ? `row${key}` : `row${i}`);
     // Under the end, the log's gap and its shade alone: more room left a hole above the box (t4z).
     children.push(div().h(0));
     if (this.end) {
@@ -2413,6 +2453,8 @@ export default class Cosmic extends View {
         this.drawEarlier(v, cx);
         this.drawLater(v, cx);
         if (this.following && this.unseen) { this.unseen = false; cx.notify(); }
+        // A table's head pins at the top, or lets go, only by a draw.
+        if ((this.stickyNow()?.id ?? null) !== this.pinned) cx.notify();
       }))
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
       .items_center().px(this.side()).pt(SHADE + this.topBar()).pb(SHADE).gap(16).children(children);
@@ -2491,8 +2533,7 @@ export default class Cosmic extends View {
   // Words selected in a reply or a prompt (`who`) open the comment box where the selection ended; the comments on
   // them not yet sent are painted.
   prose(key, text, who = null) {
-    const kept = (text ?? "").replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
-    const view = TextView.markdown(key, kept).selectable(true).text_size(16).line_height(LEADING);
+    const view = TextView.markdown(key, keptBreaks(text)).selectable(true).text_size(16).line_height(LEADING);
     if (!who) return view;
     const t = theme();
     return (this.draft.pointsHere() ? this.draft.points : []).filter((pt) => pt.kind === "chat" && pt.key === key && pt.from !== undefined)
@@ -2566,11 +2607,69 @@ export default class Cosmic extends View {
   // An entry's parts: prose as Markdown, code in a code view.
   parts(t, e, key) {
     const who = e.id === "live" ? null : e.kind === "said" ? "reply" : e.kind === "you" ? "prompt" : null;
-    return v_flex().gap(12).children((e.parts ?? []).map((p, j) => {
-      if (p.kind !== "code") return this.prose(`${e.kind}${key}:${j}`, p.text, who);
-      const state = this.editors.get(`${key}:${j}`)?.state;
-      return state ? this.code(t, `${key}:${j}`, state, p.text) : this.prose(`${e.kind}${key}:${j}`, "```\n" + p.text + "\n```");
-    }));
+    // In a reply's row, prose with tables is cut at them, so each table is a part whose place can be known.
+    const row = this.drawingRow;
+    this.drawingRow = null;
+    const items = [];
+    (e.parts ?? []).forEach((p, j) => {
+      if (p.kind === "code") {
+        const state = this.editors.get(`${key}:${j}`)?.state;
+        items.push([state ? this.code(t, `${key}:${j}`, state, p.text) : this.prose(`${e.kind}${key}:${j}`, "```\n" + p.text + "\n```")]);
+        return;
+      }
+      const pieces = row ? tablePieces(p.text) : null;
+      if (!pieces) { items.push([this.prose(`${e.kind}${key}:${j}`, p.text, who)]); return; }
+      pieces.forEach((piece, n) => {
+        const k = `${e.kind}${key}:${j}.${n}`;
+        items.push(piece.table ? [this.tablePart(k, piece.text, who), k, piece.text] : [this.prose(k, piece.text, who)]);
+      });
+    });
+    if (!items.some(([, k]) => k)) return v_flex().gap(12).children(items.map(([el]) => el));
+    const ids = items.map((_, i) => `${row}/${i}`);
+    items.forEach(([, k, md], i) => { if (k) this.tables.push({ row, before: ids.slice(0, i), id: ids[i], head: `${k}:head`, md }); });
+    return v_flex().gap(12).children(items.map(([el], i) => div().id(ids[i]).on_size_change(this.sized(ids[i])).child(el)));
+  }
+
+  // Keeps an element's height by its id, in the scroll's px; nothing is drawn again for it.
+  sized(id) {
+    return (size) => this.sizes.set(id, size.height / (Number(settings()?.zoom) || 1));
+  }
+
+  // A table in a reply, and under it, taking no room, its head alone, measured: how much of it a sticky head shows.
+  tablePart(k, md, who) {
+    const head = md.split("\n").slice(0, 2).join("\n");
+    return div().child(this.prose(k, md, who))
+      .child(div().h(0).overflow_hidden().child(div().id(`${k}:head`).on_size_change(this.sized(`${k}:head`))
+        .child(TextView.markdown(`${k}:headonly`, keptBreaks(head)).text_size(16).line_height(LEADING))));
+  }
+
+  // The table whose head has scrolled past the log's top while its last rows still show, or null.
+  stickyNow() {
+    if (this.mode !== "chat" || this.tables.length === 0) return null;
+    // The head pins under the top strip, where the log's padding puts its first row's top.
+    const y = this.scroll.offset().y + this.topBar();
+    const tops = new Map();
+    let top = SHADE + this.topBar();
+    for (const id of this.logIds) { tops.set(id, top); top += (this.sizes.get(id) ?? 0) + 16; }
+    for (const tb of this.tables) {
+      let at = tops.get(tb.row);
+      if (at === undefined) continue;
+      for (const b of tb.before) at += (this.sizes.get(b) ?? 0) + 12;
+      const tall = this.sizes.get(tb.id), head = this.sizes.get(tb.head);
+      if (!tall || !head) continue;
+      if (at < y && at + tall - 2 * head > y) return { ...tb, height: head };
+    }
+    return null;
+  }
+
+  // That table's head, drawn again at the log's top, over the rows scrolling under it.
+  stickyHead(t) {
+    const s = this.stickyNow();
+    this.pinned = s?.id ?? null;
+    if (!s) return null;
+    return h_flex().absolute().top(this.topBar()).left(0).w_full().justify_center().px(this.side())
+      .child(this.measure().h(s.height).overflow_hidden().bg(t.canvas)
+        .child(TextView.markdown(`${s.id}:pin`, keptBreaks(s.md)).text_size(16).line_height(LEADING)));
   }
 
   // A code view on the surface color, as tall as its lines (up to CODE_LINES).
