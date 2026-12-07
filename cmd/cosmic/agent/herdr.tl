@@ -128,7 +128,7 @@ end
 Herdr.TITLE_MOST = 60
 Herdr.SESSION_LABEL = "cosmic.session"
 
-Herdr.KIT_VERSION = 87
+Herdr.KIT_VERSION = 88
 Herdr.HELP_BRIEF = [[
 # Your role: help with cosmic in herdr
 
@@ -675,8 +675,8 @@ end
 local KIT <const>: {Herdr.File} = {
   { text = "main.js", path = "mods/cosmic/main.js" },
   -- Its parts: the reader (a file popped out over the chat), the sky, the chat's shell, the layout's bar and pads,
-  -- the line and the form it asks, the next prompt's files and comments, the views it reads, and what the parts
-  -- share.
+  -- the line and the form it asks, the next prompt's files and comments, the views it reads, herdr's spaces and
+  -- agents as rows, and what the parts share.
   { text = "reader.js", path = "mods/cosmic/reader.js" },
   { text = "ui.js", path = "mods/cosmic/ui.js" },
   { text = "sky.js", path = "mods/cosmic/sky.js" },
@@ -686,6 +686,7 @@ local KIT <const>: {Herdr.File} = {
   { text = "form.js", path = "mods/cosmic/form.js" },
   { text = "draft.js", path = "mods/cosmic/draft.js" },
   { text = "feed.js", path = "mods/cosmic/feed.js" },
+  { text = "lists.js", path = "mods/cosmic/lists.js" },
   { text = "mod.json", path = "mods/cosmic/mod.json" },
   { text = "icon.svg", path = "mods/cosmic/icon.svg" },
   -- The layout's notifications go to the mod's line ("toast": "cosmic-toast").

@@ -380,7 +380,7 @@ for _, side in ipairs({ "below-left", "below-right" }) do
 end
 -- The mod is main.js and the parts it imports, read as one.
 local main = ""
-for _, name in ipairs({ "main.js", "reader.js", "ui.js", "sky.js", "shell.js", "bar.js", "line.js", "form.js", "draft.js", "feed.js" }) do
+for _, name in ipairs({ "main.js", "reader.js", "ui.js", "sky.js", "shell.js", "bar.js", "line.js", "form.js", "draft.js", "feed.js", "lists.js" }) do
   main = main .. assert(Fs.read(kit .. "/" .. name))
 end
 for _, below in ipairs({ "/agent/", ".local/share", "hc read" }) do

@@ -16,8 +16,8 @@
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
-import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, checking, nextCommand,
-  commands, settings, terminals, setAgentOrder, exec, themes, knownAgents,
+import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, checking, nextCommand,
+  commands, settings, setAgentOrder, exec, themes, knownAgents,
   layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
@@ -34,6 +34,7 @@ import { Line } from "./line.js";
 import { Form } from "./form.js";
 import { Draft } from "./draft.js";
 import { Feed, PERF_EVERY_MS, baseName, machineOf } from "./feed.js";
+import { Lists, GROUPS, KEPT_EVERY_MS } from "./lists.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -60,8 +61,6 @@ const FOOT_LINE = 18;
 const VIEW_TERMINAL = "term";
 const VIEW_BELOW = "below";
 const VIEW_BELOW_BODY = "below-body";
-// How often /agent asks cosmic again for the sessions services keep (cosmic agent herdr sessions).
-const KEPT_EVERY_MS = 15000;
 // The measure: 600 px holds about 75 characters of 16 px Plex Sans, inside the 45 to 90 a line that reads well;
 // lines that long want a line height near 1.45.
 const MEASURE = 600;
@@ -145,29 +144,16 @@ const START = [{ call: "/tab new", act: "new", about: "Start an agent; the rest 
 // A name as one word of the line: "Open Code" -> "open-code".
 const slug = (name) => String(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-// The lists' groups, most done first, by herdr's status: finished and not looked at, waiting for the next prompt,
-// waiting on an answer mid-turn, working, and no status yet (nothing reported, or no agent). One word each (Will).
-const GROUPS = [{ status: "done", name: "Ready" }, { status: "idle", name: "Idle" },
-  { status: "blocked", name: "Asking" }, { status: "working", name: "Working" },
-  { status: null, name: "New" }];
 // A window narrower than this (a phone, a split) is narrow: the column keeps room at its sides for the rule and the
 // input box that hang left of the text.
 const NARROW = 560;
 
-// The lists' order (Will): grouped by status as GROUPS lists them, and in a group by when last active, newest first
-// (a working row is active now, so it goes first).
-const lastActive = (r) => r.done ?? (r.status === "working" ? Date.now() : r.since ?? 0);
-const ordered = (rows) => [...GROUPS.map((g) => g.status), undefined].flatMap((status) => rows
-  .filter((r) => status === undefined ? !GROUPS.some((g) => g.status === r.status) : r.status === status)
-  .sort((x, y) => lastActive(y) - lastActive(x)));
 // How long ago ms-since-1970 `at` was (Will: every time shown is relative): "now", "4m ago", "2h ago", "3d ago".
 const ago = (at) => {
   const s = Math.max(0, (Date.now() - at) / 1000);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago`
     : `${Math.floor(s / 86400)}d ago`;
 };
-// How many rows a list group shows at first, and how many more each "Show more" adds (Will: up to about 5).
-const LIST_PAGE = 5;
 // How often the time a chat was last seen is written down, at most.
 const SEEN_KEEP_MS = 5000;
 // The lists' short form of [`ago`] (Will): "now", "4m", "2h", "3d".
@@ -274,8 +260,7 @@ export default class Cosmic extends View {
     this.sends = {}; // terminal -> the hc send to it going on, which the next waits for
 
     this.renamed = {}; // tab id -> "" once looked at (unnameTabs)
-    this.open = {}; // terminal:entry id -> a run group or run shown open; also folds in the lists
-    this.paged = {}; // a list group's key -> how many of its rows show (LIST_PAGE more at each "Show more")
+    this.open = {}; // terminal:entry id -> a run group or run shown open
     this.hovered = null; // the block under the pointer (a prompt, a reply), whose time and Copy show
     this.hoveredRow = null; // the id of the row under the pointer: leaving it, and no other, clears `hovered`
     this.overTime = null; // the time under the pointer, which shows its whole date
@@ -331,7 +316,25 @@ export default class Cosmic extends View {
     });
     this.pick = 0; // the row Enter and Tab take
     this.mode = "chat"; // what the log shows: the chat, the agents of the shown space ("agents"), or the spaces
-    this.at = 0; // the list row Enter opens
+    // The lists: herdr's spaces and the shown space's agents, as rows (lists.js).
+    this.lists = new Lists({
+      agents: () => agents(),
+      spaces: () => spaces(),
+      mine: (a) => this.feed.mine(a),
+      title: (a) => this.title(a),
+      viewOf: (a) => this.feed.views[a.address],
+      target: () => this.target(),
+      program: (on) => this.feed.program(on),
+      mode: () => this.mode,
+      words: () => this.line.typed.startsWith("/") || this.form.open ? "" : this.line.typed.trim().toLowerCase(),
+      say: (note) => { this.note = note; },
+      later: (ms) => this.later?.(ms),
+      setLine: (text) => this.setLine(text),
+      refocus: (cx) => this.refocus(cx),
+      start: (task, cx, argv, closing) => this.start(task, cx, argv, closing),
+      show: (mode, cx) => this.show(mode, cx),
+      leave: (go, cx) => this.leave(go, cx),
+    });
     this.size = { w: 0, h: 0 };
     // The sky behind it all, the shooting stars and the intro (sky.js); props.sky draws every sky at that share.
     this.sky = new Sky({
@@ -414,7 +417,7 @@ export default class Cosmic extends View {
     this.handedAt = shared(VIEW_COMMAND)?.at ?? 0;
     this.backAt = shared(VIEW_BACK);
     // The sessions services keep (/agent's Not open), asked for while /agent shows ([`keptRows`]).
-    cx.timer.every(KEPT_EVERY_MS, (cx) => { if (this.mode === "agents") this.fetchKept(cx); });
+    cx.timer.every(KEPT_EVERY_MS, (cx) => { if (this.mode === "agents") this.lists.fetchKept(cx); });
     cx.timer.every(PERF_EVERY_MS, (cx) => cx.spawn(async () => this.feed.writePerf()));
     // The reader's file, again: a change (the model edited it) shows.
     cx.timer.every(READER_EVERY_MS, (cx) => {
@@ -554,38 +557,6 @@ export default class Cosmic extends View {
   // The chats cosmic writes views of, in herdr's agent order.
   chats() {
     return agents().filter((a) => this.feed.mine(a));
-  }
-
-  // The space this is in: the shown chat's, else the one herdr has active.
-  space() {
-    const id = agents().find((a) => a.address === this.target())?.space;
-    return spaces().find((sp) => sp.id === id) ?? spaces().find((sp) => sp.active) ?? spaces()[0];
-  }
-
-  // What /go picks from (Will): the agents of this space only, in the lists' order, those of settled tabs last;
-  // a row each as /agents makes them ({name, about, status, open}).
-  goRows() {
-    // Kept a moment: the line under the box and the picker both ask on each draw, and each row asks herdr for its
-    // terminals, which a space of many tabs makes slow.
-    const now = Date.now();
-    if (this.goKept && now - this.goKept.at < 500) return this.goKept.rows;
-    const tabs = this.space()?.tabs ?? [];
-    // In the lists' order (Will), so /go N is the Nth row /agents shows; settled tabs last.
-    const rows = [...ordered(tabs.filter((tab) => !tab.settled).flatMap((tab) => this.agentRows(tab))),
-      ...ordered(tabs.filter((tab) => tab.settled).flatMap((tab) => this.agentRows(tab)))];
-    this.goKept = { at: now, rows };
-    return rows;
-  }
-
-  // This space's agents in tab order, settled tabs last: what /agent N counts.
-  numbered() {
-    // Kept a moment, as goRows is: each draw asks.
-    const now = Date.now();
-    if (this.numberedKept && now - this.numberedKept.at < 500) return this.numberedKept.rows;
-    const tabs = this.space()?.tabs ?? [];
-    const rows = [...tabs.filter((tab) => !tab.settled), ...tabs.filter((tab) => tab.settled)].flatMap((tab) => this.agentRows(tab));
-    this.numberedKept = { at: now, rows };
-    return rows;
   }
 
   // The chat shown: the agent herdr shows (agent.focus, agent.next), where it is cosmic's; else the first chat.
@@ -1115,8 +1086,8 @@ export default class Cosmic extends View {
       return;
     }
     if (this.mode !== "chat" && !text.startsWith("/")) {
-      const row = this.listRows()[this.at];
-      if (row) return this.openRow(row, cx);
+      const row = this.lists.rows()[this.lists.at];
+      if (row) return this.lists.openRow(row, cx);
       // Nothing the filter keeps: the typed words stay as typed (no new line), and the line says why nothing opened.
       this.setLine(text);
       this.note = `nothing here matches "${text.trim()}"`;
@@ -1155,7 +1126,7 @@ export default class Cosmic extends View {
     const view = this.feed.views[this.target()] ?? null;
     if (fn.call === "/rename" && this.mode !== "chat") {
       // In a list, /rename names a space (Will): the one picked in the spaces, else the space whose agents show.
-      const row = this.mode === "spaces" ? this.listRows()[this.at] : null;
+      const row = this.mode === "spaces" ? this.lists.rows()[this.lists.at] : null;
       const id = row?.open?.space ?? spaces().find((sp) => sp.active)?.id;
       if (!rest) this.note = "name it: /rename and the name";
       else if (id) run("space.rename", { id, name: rest });
@@ -1192,16 +1163,12 @@ export default class Cosmic extends View {
       this.start(rest || fn.first, cx, fn.argv, this.emptyTab());
     } else if (fn.act === "agents" && rest) {
       // /agent login, /agent 2: the agent of this space it names, by its title or its number in the list.
-      const rows = this.goRows();
-      const n = Number(rest);
-      const words = rest.toLowerCase();
-      const chosen = Number.isInteger(n) && n >= 1 ? this.numbered()[n - 1] : rows.find((r) => r.name.toLowerCase().includes(words)) ??
-        rows.find((r) => words.split(/\s+/).every((w) => r.name.toLowerCase().includes(w)));
+      const chosen = this.lists.named(rest);
       if (chosen?.open.agent) { this.leave(() => run("agent.focus", { terminal: chosen.open.agent }), cx); this.show("chat", cx); }
-      else if (chosen) this.openRow(chosen, cx);
+      else if (chosen) this.lists.openRow(chosen, cx);
       else this.note = `no agent here is called ${rest}`;
     } else if (fn.act === "spaces" && rest) {
-      this.goSpace(rest, cx);
+      this.lists.goSpace(rest, cx);
     } else if (fn.act === "agents" || fn.act === "tabs" || fn.act === "spaces") {
       // "tabs": a chat started before /tabs became /agents.
       this.show(fn.act === "tabs" ? "agents" : fn.act, cx);
@@ -1229,16 +1196,7 @@ export default class Cosmic extends View {
   step(key, rows, list) {
     if (rows.length > 0) {
       this.pick = (this.pick + (key === "down" ? 1 : rows.length - 1)) % rows.length;
-    } else if (list && list.length > 0) {
-      const step = key === "down" ? 1 : list.length - 1;
-      let at = this.at;
-      // Headings are passed over, but the one that folds the settled tabs.
-      for (let i = 0; i < list.length; i++) {
-        at = (at + step) % list.length;
-        if (!list[at].heading || list[at].fold) break;
-      }
-      this.at = at;
-    }
+    } else if (list) this.lists.step(key, list);
   }
 
   // A key of the line's that is the view's (line.js): Tab completes, alt-[ and alt-] go back and forward; Up and Down
@@ -1249,7 +1207,7 @@ export default class Cosmic extends View {
     if (name === "back" || name === "forward") { this.travel(name === "back" ? -1 : 1, cx); return true; }
     const key = name === "previous-history" ? "up" : name === "next-history" ? "down" : name;
     const rows = this.rows(this.feed.views[this.target()] ?? null);
-    const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
+    const list = this.mode !== "chat" && rows.length === 0 ? this.lists.rows() : null;
     if (key === name && rows.length === 0 && !list) return false;
     this.step(key, rows, list);
     cx.notify();
@@ -1305,182 +1263,19 @@ export default class Cosmic extends View {
   setLine(given) {
     this.line.set(given);
     this.pick = 0;
-    this.at = 0;
+    this.lists.at = 0;
   }
 
   // Shows `mode`: "chat", "agents" (of the shown space) or "spaces". The line stays, and in a list filters it.
   show(mode, cx) {
     if (this.shell.on) this.shell.off(cx);
-    if (mode === "agents") this.fetchKept(cx);
+    if (mode === "agents") this.lists.fetchKept(cx);
     // Leaving the chat for a list: coming back opens it anew (its rule, its window), as another chat would.
     if (mode !== "chat") this.shown = {};
     this.mode = mode;
-    this.at = Math.max(0, mode === "chat" ? 0 : this.listRows().findIndex((r) => r.active));
+    this.lists.at = Math.max(0, mode === "chat" ? 0 : this.lists.rows().findIndex((r) => r.active));
     this.line.focus();
     cx.notify();
-  }
-
-  // The list shown, filtered by what is typed (not a function): for "spaces", each space (grouped by its most done
-  // tab, its line that of its latest tab); for "agents", each agent of
-  // the shown space (a piece of work), its agents folded into its one row. Rows come in groups by herdr's status,
-  // most done first (GROUPS), each under a heading; settled tabs fold at the end.
-  // A row: {key, name, about (the line under it), since (ms), agents (addresses), active, open: what Enter does},
-  // or a heading {key, heading, name, fold?: the key it folds}.
-  listRows() {
-    const words = this.line.typed.startsWith("/") || this.form.open ? "" : this.line.typed.trim().toLowerCase();
-    const space = spaces().find((sp) => sp.active) ?? spaces()[0];
-    let rows = [];
-    let settled = [];
-    if (this.mode === "spaces") {
-      rows = this.spaceRows();
-    } else if (this.mode === "agents") {
-      // One row per agent (Will): herdr's tabs and panes are layout, an agent is the work. A tab with no agent (a
-      // shell) is herdr's tab bar's to show; a settled tab's agents fold at the end.
-      const tabs = space?.tabs ?? [];
-      const rowsOf = (tab) => this.agentRows(tab);
-      rows = tabs.filter((tab) => !tab.settled).flatMap(rowsOf);
-      settled = tabs.filter((tab) => tab.settled).flatMap(rowsOf);
-    }
-    const match = (r) => !words || [r.name, r.about].join(" ").toLowerCase().includes(words);
-    const out = [];
-    // Lists hold what is there, no "New" rows (Will): /tab new and /space new start one, from the palette.
-    // Each group (Will): "Name / count" and its fold mark, which folds or unfolds it; open, it shows LIST_PAGE rows,
-    // then a row that shows LIST_PAGE more. Settled tabs start folded. Typing to filter shows every match.
-    const group = (key, name, these, open) => {
-      if (these.length === 0) return;
-      const unfolded = !!words || (this.open[key] ?? open);
-      out.push({ key, heading: true, name, count: these.length, fold: key, unfolded });
-      if (!unfolded) return;
-      const most = words ? these.length : this.paged[key] ?? LIST_PAGE;
-      out.push(...these.slice(0, most));
-      const left = these.length - most;
-      // Then the page's toggle (Will): "Show N more ▸", and once more than a page shows and none is left, "Show less ▾".
-      if (left > 0) out.push({ key: `more:${key}`, more: key, name: `Show ${Math.min(left, LIST_PAGE)} more`, agents: [] });
-      else if (most > LIST_PAGE) out.push({ key: `more:${key}`, more: key, less: true, name: "Show less", agents: [] });
-    };
-    // Pinned rows first (herdr's pin, terminal.pin: every client shows it), then the rest by status.
-    group("group:pinned", "Pinned", ordered(rows.filter((r) => r.pinned && match(r))), true);
-    for (const g of GROUPS) group(`group:${g.status}`, g.name, ordered(rows.filter((r) => !r.pinned && r.status === g.status && match(r))), true);
-    // Sessions a kind's service keeps that no pane holds (cosmic agent herdr sessions): herdr knows only its panes.
-    if (this.mode === "agents") group("group:kept", "Not open", this.keptRows().filter(match), true);
-    group(`settled:${space?.id}`, "Settled", ordered(settled.filter(match)), false);
-    return out;
-  }
-
-  // The rows of the kept sessions no terminal holds (cosmic's, Claude Code's, a service's): a terminal holds one where
-  // its label names it (cosmic.session, which the chat sets once its agent names the session) or its command line
-  // resumes it. Read
-  // with `cosmic agent herdr sessions` now and then, never in a draw.
-  keptRows() {
-    const held = new Set();
-    for (const x of terminals()) {
-      if (x.state === "finished") continue;
-      if (x.labels?.["cosmic.session"]) held.add(x.labels["cosmic.session"]);
-      const argv = x.argv ?? [];
-      for (const flag of ["--resume", "--session"]) {
-        const at = argv.indexOf(flag);
-        if (at >= 0 && argv[at + 1]) held.add(argv[at + 1]);
-      }
-    }
-    // The sessions the shown space's machine knows for its folder (its cosmic, its service): asked for again when
-    // the space changes.
-    const space = spaces().find((sp) => sp.active);
-    const on = space?.machine ?? null;
-    const where = `${on ?? ""}|${space?.folder ?? ""}`;
-    if ((this.keptOn ?? null) !== where) { this.kept = []; this.keptOn = where; this.keptWanted = true; this.later?.(0); }
-    return (this.kept ?? []).filter((k) => !held.has(k.id)).map((k) => ({ key: `kept:${on ?? ""}:${k.kind}:${k.id}`,
-      name: k.title || "Untitled", about: `${k.kind} · ${k.state}`, status: null, since: k.at, done: k.at,
-      unseen: false, agents: [], active: false, open: { argv: k.argv } }));
-  }
-
-  // Asks cosmic on the shown space's machine for the sessions services keep (`cosmic agent herdr sessions`), one
-  // ask at a time; the list draws again with them. Their argv is that machine's, as a new tab there starts it. A
-  // kind that could not say shows in the line's note.
-  fetchKept(cx) {
-    if (this.keptAsking || !this.feed.argv || checking()) return;
-    this.keptAsking = true;
-    const space = spaces().find((sp) => sp.active);
-    const on = space?.machine ?? null;
-    // The space's folder: cosmic's and Claude Code's sessions are kept by the folder they began in.
-    const folder = space?.folder ? ["--folder", space.folder] : [];
-    cx.spawn(async (cx) => {
-      try {
-        const r = await exec(this.feed.program(on), ["agent", "herdr", "sessions", ...folder], { on, timeout: 20000 });
-        const out = JSON.parse(r.stdout || "{}");
-        // An answer for a machine no longer shown is dropped.
-        const now = spaces().find((sp) => sp.active);
-        const where = `${on ?? ""}|${space?.folder ?? ""}`;
-        if (`${now?.machine ?? ""}|${now?.folder ?? ""}` === where) { this.kept = out.sessions ?? []; this.keptOn = where; }
-        const trouble = (out.errors ?? [])[0];
-        if (trouble && this.mode === "agents") this.note = `${trouble.kind} sessions: ${trouble.error}`;
-      } catch (e) {
-        console.log(`cosmic: sessions: ${e}`);
-      } finally {
-        this.keptAsking = false;
-        cx.notify();
-      }
-    });
-  }
-
-  // A tab's one row: its name (else its agents' names), how long it has been in its status, and what its latest
-  // agent works on: a cosmic chat's last prompt (the view's `about`), another agent's title.
-  tabRow(tab, only) {
-    const all = terminals();
-    const helped = new Set(all.filter((x) => x.parent).map((x) => x.address));
-    const mine = only ? [only] : agents().filter((a) => a.tab === tab.id && !helped.has(a.address));
-    const pane = panes().find((p) => p.tab === tab.id && p.terminal);
-    const named = (a) => this.feed.mine(a) ? this.title(a) : a.pane_name ?? a.program?.name ?? a.title;
-    // When a terminal last changed: its status, else when it ended or began (herdr's own times start only at the
-    // app's start, or at an agent's first report).
-    const changed = (address) => {
-      const x = all.find((y) => y.address === address);
-      return x ? x.status_ms ?? x.finished_ms ?? x.created_ms ?? null : null;
-    };
-    const lead = mine.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
-    const about = (a) => this.feed.mine(a) ? this.feed.views[a.address]?.about ?? "" :
-      a.title && a.title !== named(a) ? a.title : a.program?.name ?? "";
-    const folder = (cwd) => (cwd ?? "").replace(/\/+$/, "").split("/").pop() || "~";
-    // An agent's own name first (a cosmic chat's title): a tab's name may lag behind it, or be another's.
-    const name = mine.length === 1 && this.feed.mine(mine[0]) ? named(mine[0]) : tab.named && !only ? tab.name : mine.length > 0 ? mine.map(named).join(" / ") : pane?.program?.name ?? tab.name;
-    // The time the list shows (Will): since the last action finished. A cosmic chat writes when its last turn ended
-    // (view.done); another agent's is herdr's, when its status last changed. Working, it is "now" (null).
-    const status = (only ? only.status : null) ?? tab.status ?? null;
-    const doneOf = (a) => this.feed.mine(a) && this.feed.views[a.address]?.done ? this.feed.views[a.address].done * 1000 : null;
-    const done = status === "working" ? null : (lead ? doneOf(lead) : null) ??
-      (lead ? lead.since ?? changed(lead.address) : tab.changed_at ?? changed(pane?.terminal)) ?? null;
-    const since = tab.status === "working" ? tab.working_since ?? lead?.since :
-      lead ? lead.since ?? changed(lead.address) : tab.changed_at ?? changed(pane?.terminal);
-    const open = mine.length === 1 && this.feed.mine(mine[0]) ? { tab: tab.id, agent: mine[0].address } :
-      mine.length === 1 ? { tab: tab.id, terminal: mine[0].address } :
-      mine.length === 0 ? { tab: tab.id, terminal: pane?.terminal ?? null } : { tab: tab.id };
-    // Unseen: herdr's "done", which every client shares (herdr.seen).
-    const unseen = mine.some((a) => this.feed.mine(a) && ((only ? only.status : null) ?? a.status ?? status) === "done");
-    const pinned = mine.some((a) => a.pinned);
-    return { key: tab.id, name, status, since: since ?? null, done, unseen, pinned, agents: mine.map((a) => a.address),
-      active: mine.some((a) => a.address === this.target()), open,
-      about: lead ? about(lead) : [pane?.program?.name, folder(pane?.cwd)].filter(Boolean).join(" / ") };
-  }
-
-  // Each space's row: grouped by its most done tab, its line that of its latest tab.
-  spaceRows() {
-    return spaces().map((sp) => {
-      const tabs = sp.tabs.filter((tab) => !tab.settled).map((tab) => this.tabRow(tab));
-      const latest = tabs.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
-      const status = GROUPS.find((g) => tabs.some((r) => r.status === g.status))?.status ?? null;
-      const working = tabs.some((r) => r.status === "working");
-      const done = working ? null : tabs.reduce((x, y) => Math.max(x, y.done ?? 0), 0) || null;
-      return { key: sp.id, name: sp.name, status, active: sp.active, since: latest?.since ?? null, done,
-        unseen: tabs.some((r) => r.unseen),
-        about: latest?.about || latest?.name || "", agents: [], open: { space: sp.id } };
-    });
-  }
-
-  // A tab's agents, a row each, as tabRow makes them: helpers stay folded into the agent that started them.
-  agentRows(tab) {
-    const helped = new Set(terminals().filter((x) => x.parent).map((x) => x.address));
-    const mine = agents().filter((a) => a.tab === tab.id && !helped.has(a.address));
-    if (mine.length <= 1) return mine.length === 1 ? [this.tabRow(tab)] : [];
-    return mine.map((a) => ({ ...this.tabRow(tab, a), key: a.address }));
   }
 
   // herdr's tab bar names an unnamed tab after its agent's live title, which a chat writes (OSC 2), so the mod names
@@ -1495,45 +1290,6 @@ export default class Cosmic extends View {
       this.renamed[tab.id] = "";
       if (tab.name === title) run("tab.rename", { id: tab.id, name: "" });
     }
-  }
-
-  // Folds or unfolds what `row` folds (the settled tabs).
-  toggle(row, cx) {
-    if (!row?.fold) return;
-    this.open[row.fold] = !row.unfolded;
-    // The picked row stays the one it was, as rows come and go above or below it.
-    const at = this.listRows().findIndex((r) => r.key === this.pickedKey);
-    if (at >= 0) this.at = at;
-    cx.notify();
-  }
-
-  // A list row opened: a space shows its agents; a tab with a cosmic chat shows the chat; another tab is peeked at.
-  openRow(row, cx) {
-    if (!row) return;
-    if (row.heading) return this.toggle(row, cx);
-    // "Show N more": the group's next page; the pick stays on the row that took this one's place.
-    if (row.more) {
-      this.paged[row.more] = row.less ? LIST_PAGE : (this.paged[row.more] ?? LIST_PAGE) + LIST_PAGE;
-      return cx.notify();
-    }
-    this.setLine("");
-    if (row.open.space) {
-      run("space.select", { id: row.open.space });
-      this.show("agents", cx);
-      this.refocus(cx);
-    } else if (row.open.argv) {
-      // A session no pane holds: a new tab resumes it, and the chat shows it.
-      this.start("", cx, row.open.argv, null);
-      this.show("chat", cx);
-    } else if (row.open.agent) {
-      this.leave(() => run("agent.focus", { terminal: row.open.agent }), cx);
-      this.show("chat", cx);
-    } else if (row.open.terminal) {
-      run("terminal.peek", { terminal: row.open.terminal });
-    } else {
-      run("tab.select", { id: row.open.tab });
-    }
-    cx.notify();
   }
 
   // Runs herdr command `name`: its first argument is `rest`, or all of them where `rest` is a JSON object.
@@ -1583,7 +1339,7 @@ export default class Cosmic extends View {
         if (this.feed.mine(a)) this.feed.want(a.address)?.then(() => this.later?.(0));
       }
       // The agents first, so the first row, the one picked, is the one active last (t4z).
-      return [...this.goRows().map((r, i) => ({ call: `/agent ${i + 1}`, about: r.name, status: r.status,
+      return [...this.lists.goRows().map((r, i) => ({ call: `/agent ${i + 1}`, about: r.name, status: r.status,
         go: r.open.agent ?? null, open: r.open, row: r }))
         .filter((r) => !words || r.about.toLowerCase().includes(words) || r.call === `/agent ${words}`), ...under];
     }
@@ -1624,7 +1380,7 @@ export default class Cosmic extends View {
   picks(act) {
     if (act === "spaces") {
       // Each space by its name, with what its latest agent works on, as the space list shows them.
-      const rows = this.spaceRows();
+      const rows = this.lists.spaceRows();
       return rows.map((r) => ({ call: `/space ${r.name}`, label: r.name, act, pick: true, value: r.key, current: r.active,
         about: r.about, status: r.status }));
     }
@@ -1634,25 +1390,6 @@ export default class Cosmic extends View {
     return themes().map((th) => ({ call: `/theme ${th.name}`, label: th.name, act, pick: true, value: th.name, current: th.name === now,
       about: [th.light ? "light" : "dark", th.name === now ? "in use" : "",
         th.light === dark ? `shows while the system is ${th.light ? "light" : "dark"}` : ""].filter(Boolean).join(" / ") }));
-  }
-
-  // The space `rest` names (all of its name, else a part): its latest chat shows; a space with none lists its agents.
-  goSpace(rest, cx) {
-    const words = rest.toLowerCase();
-    const rows = this.spaceRows();
-    const chosen = rows.find((r) => r.name.toLowerCase() === words) ?? rows.find((r) => r.name.toLowerCase().includes(words));
-    if (!chosen) { this.note = `no space ${rest}: /space new makes one`; return; }
-    const tabs = spaces().find((sp) => sp.id === chosen.key)?.tabs ?? [];
-    const chats = tabs.filter((tab) => !tab.settled).flatMap((tab) => this.agentRows(tab)).filter((r) => r.open.agent);
-    const latest = chats.reduce((x, y) => ((y.since ?? 0) > (x?.since ?? 0) ? y : x), null);
-    run("space.select", { id: chosen.key });
-    if (latest) {
-      run("agent.focus", { terminal: latest.open.agent });
-      this.show("chat", cx);
-    } else this.show("agents", cx);
-    this.goKept = null;
-    this.numberedKept = null;
-    this.refocus(cx);
   }
 
   // A function's act on what follows its call: run, rename, close, theme, zoom, settings. False where it is none of
@@ -1724,14 +1461,14 @@ export default class Cosmic extends View {
       return this.form.begin(row, [], true, cx);
     } else if (row.pick) {
       this.setLine("");
-      if (row.act === "spaces") this.goSpace(row.label, cx);
+      if (row.act === "spaces") this.lists.goSpace(row.label, cx);
       else this.act({ act: row.act }, row.call.slice(row.call.indexOf(" ") + 1), cx);
     } else if (row.go) {
       this.setLine("");
       this.leave(() => run("agent.focus", { terminal: row.go }), cx);
     } else if (row.open) {
       // Another program's agent in this space: herdr peeks at it, as /agents opens it.
-      return this.openRow(row, cx);
+      return this.lists.openRow(row, cx);
     } else if (row.herdr && !row.herdr.args.some((a) => a.required)) {
       this.setLine("");
       run(row.herdr.name, {});
@@ -1771,7 +1508,7 @@ export default class Cosmic extends View {
     const box = this.size.w > 0 ? this.boxRect().width : 0;
     if (box > 0 && box !== this.belowWide) { this.belowWide = box; run("layout.resize", { id: VIEW_BELOW_BODY, px: box }); }
     // /agent shows another machine's space: its sessions are asked for after this draw.
-    if (this.keptWanted) { this.keptWanted = false; this.fetchKept(cx); }
+    this.lists.fetchKeptIfWanted(cx);
     // A command the bar handed on: done here once.
     const handed = shared(VIEW_COMMAND);
     if (handed?.at && handed.at !== this.handedAt) { this.handedAt = handed.at; cx.spawn(async (cx) => this.layoutCommand(handed.c, cx)); }
@@ -1846,7 +1583,7 @@ export default class Cosmic extends View {
           cx.stop_propagation();
           return;
         }
-        const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
+        const list = this.mode !== "chat" && rows.length === 0 ? this.lists.rows() : null;
         if (e.key === "escape" && this.draft.marking) {
           // Esc in a comment's box drops a new comment (its pin goes) and leaves a kept one as it was.
           this.draft.unmark();
@@ -1873,9 +1610,9 @@ export default class Cosmic extends View {
           if (this.line.typed) this.setLine("");
           // Through show, so the list opens on the tab in use.
           else this.show(this.mode === "agents" ? "chat" : "agents", cx);
-        } else if ((e.key === "right" || e.key === "left") && list && list[this.at]?.fold && !this.line.typed
-          && !!this.open[list[this.at].fold] === (e.key === "left")) {
-          this.toggle(list[this.at], cx);
+        } else if ((e.key === "right" || e.key === "left") && list && list[this.lists.at]?.fold && !this.line.typed
+          && !!this.lists.folds[list[this.lists.at].fold] === (e.key === "left")) {
+          this.lists.toggle(list[this.lists.at], cx);
         } else if ((e.key === "down" || e.key === "up") && list && list.length > 0) {
           this.step(e.key, rows, list);
         } else if (e.key === "escape" && this.line.typed && this.mode === "chat") {
@@ -2917,30 +2654,27 @@ export default class Cosmic extends View {
     for (const a of agents()) {
       if (this.feed.mine(a)) this.feed.want(a.address)?.then(() => this.later?.(0));
     }
-    const rows = this.listRows();
-    this.at = Math.min(this.at, Math.max(0, rows.length - 1));
-    // A heading that folds nothing is never the picked row.
-    while (rows[this.at]?.heading && !rows[this.at].fold && this.at < rows.length - 1) this.at++;
-    this.pickedKey = rows[this.at]?.key;
+    const rows = this.lists.rows();
+    this.lists.pickIn(rows);
     // agent.next and agent.prev follow the list, as herdr asks of a mod that lists agents.
     if (this.mode === "agents") setAgentOrder(rows.flatMap((r) => r.agents ?? []));
     // No line above the rows (Will): the line's placeholder says what typing does, the footer where the list is.
     return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(this.side()).pt(SHADE).pb(SHADE)
       .child(this.measure()
         // While the line offers rows of its own (a form, "/"), the pick is there: the list shows none.
-        .children(rows.map((row, i) => this.listRow(t, row, i === this.at && !this.form.open && !this.line.typed.startsWith("/")))));
+        .children(rows.map((row, i) => this.listRow(t, row, i === this.lists.at && !this.form.open && !this.line.typed.startsWith("/")))));
   }
 
   // One list row (Will): how long since its last action finished ("now", "3m"), a tab, the title; under the title,
   // lined up with it, one lighter line of what it works on, cut with an ellipsis. A heading is a small dim line; the
   // settled one folds (▸/▾). `open` is what a click does (the list opens the row; /go's picker takes it), `key` its id.
-  listRow(t, row, picked, open = (cx) => this.openRow(row, cx), key = `list-${row.key}`) {
+  listRow(t, row, picked, open = (cx) => this.lists.openRow(row, cx), key = `list-${row.key}`) {
     if (row.heading) {
       // A group's name stands out a little from the rows' dim times (Will): muted, not dim, and 600; then its count
       // and the mark that folds it (Will: "Ready / 6 ▾").
       return h_flex().id(key).mx(-PAD).mt(12).py(4).px(PAD).gap(6).items_center().text_size(12).text_color(t.muted)
         .rounded(RADIUS).cursor_pointer().hover((s) => s.text_color(t.foreground)).when(picked, (e) => e.bg(t.selected))
-        .on_click((_e, cx) => this.toggle(row, cx))
+        .on_click((_e, cx) => this.lists.toggle(row, cx))
         .children(slashed([div().font_weight(600).child(row.name), div().child(String(row.count))]))
         .child(foldMark(t, row.unfolded));
     }
