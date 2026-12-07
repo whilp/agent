@@ -107,8 +107,12 @@ function ExecState.take(s: State, e: Object): string
       is_error = Json.boolean_of(e["is_error"]) == true } }) }, at)
     return "view"
   elseif k == "approval_request" then
-    ChatState.asking(s, text_of(e, "approval_id") or "", text_of(e, "tool") or "tool",
-      Json.object_of(e["input"]) or {}, text_of(e, "call_id"))
+    -- A new link's program tells of the asks still open again: one already open is the same ask.
+    local id = text_of(e, "approval_id") or ""
+    for _, ask in ipairs(s.asks) do
+      if ask.id == id then return "" end
+    end
+    ChatState.asking(s, id, text_of(e, "tool") or "tool", Json.object_of(e["input"]) or {}, text_of(e, "call_id"))
     return "view"
   elseif k == "approval_resolved" then
     -- Answered here, by another client, by a policy, or by the turn's stop: the event says which.

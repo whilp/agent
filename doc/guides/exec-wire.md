@@ -128,6 +128,8 @@ where it is there, is when it happened (Unix milliseconds).
   `{"questions":[{"question","options":[{"label"}]}]}`, is a question.
   The person answers it with an option or with words, and cosmic
   answers it with `decision` `answer`.
+- An `approval_request` with the `approval_id` of an ask still open is
+  that ask: a program on a new link may tell of its open asks again.
 - `approval_resolved` comes for each answer, from this chat or another
   client: the ask waits in the view until it comes. `by` names who
   answered where it was not this chat (`interrupt`: the turn's stop).

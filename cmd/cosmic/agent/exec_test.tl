@@ -85,6 +85,12 @@ local function test_a_question_is_answered_with_the_answer_decision()
   assert(#s.asks == 0)
 end
 
+local function test_an_ask_told_again_is_the_same_ask()
+  local s = ExecState.new("s1")
+  ExecState.take(s, event(QUESTION))
+  assert(ExecState.take(s, event(QUESTION)) == "" and #s.asks == 1, tostring(#s.asks))
+end
+
 local function test_a_denial_says_why_and_stop_interrupts()
   local s = ExecState.new("s1")
   ExecState.take(s, event('{"kind":"approval_request","approval_id":"a1","call_id":"k1","tool":"Bash",' ..
