@@ -336,6 +336,8 @@ export default class Cosmic extends View {
       textPoint: (file, mark, text) => this.reader.textPoint(file, mark, text),
       send: (terminal, text) => this.sendTo(terminal, text),
       sending: (cx) => { this.showFile(null, cx); this.toEnd(); },
+      textRight: () => this.textRight(),
+      rootTop: () => this.rootTop(),
     });
     // What shows a popped file (this.popped) over the chat: the reader, which keeps its own zoom, words and code view.
     this.reader = new Reader({
@@ -528,6 +530,19 @@ export default class Cosmic extends View {
   plusing(v) {
     // Only a chat takes files: a list shows send, as Enter opens its row.
     return this.mode === "chat" && !v?.ask && !this.line.typed.trim() && this.draft.empty();
+  }
+
+  // The right edge of the transcript's words, px: where the margin beside them starts.
+  textRight() {
+    return Math.round((this.size.w + Math.min(MEASURE, this.size.w - 2 * this.side())) / 2);
+  }
+
+  // How far below the window's top this view starts (px): positions given in window pixels (a selection's end)
+  // are this much lower than in the view.
+  rootTop() {
+    const zoom = Number(settings()?.zoom) || 1;
+    const h = window.viewport_size?.()?.height;
+    return h > 0 && this.size.h > 0 ? Math.max(0, h / zoom - this.size.h) : 0;
   }
 
   // The transcript column's left and right edges, px.
