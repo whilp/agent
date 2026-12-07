@@ -9,7 +9,8 @@
 // cosmic in stars. It keeps what it shows and asks the view that holds it (`host`) for the rest:
 //   size(): the window's {w, h}; column(): the column's left and right edges; later(ms): draws again ms from now;
 //   visible(): whether the window shows; chat(): whether a chat shows (not a list); quiet(): whether the intro
-//   gives way (a list shows, or something is typed).
+//   gives way (a list shows, or something is typed); above(): px of the window's strip above the view, which the sky
+//   runs up into.
 
 import { PathBuilder, div, Background } from "gpui-kit";
 
@@ -232,6 +233,28 @@ const BOX_CENTER_FROM_FOOT = 80; // px from the window's foot to the middle of t
 
 const layer = (path, color) => window.paint_path(path, color).absolute().top(0).left(0).size_full();
 const full = () => div().absolute().top(0).left(0).size_full();
+
+// The sky's stars: each twinkle group's paths in a box that pulses natively (a path itself takes no motion), then
+// the waves. A wave is a strip that slides across the window and back (a native loop on `left` or `top`) and clips
+// the stars' glow; the glow inside slides the other way on the same clock, so the stars stay put and only the
+// light moves. Nested strips of different widths make the band's edges soft.
+export function starsOf(layers, w, h) {
+  const twinkles = layers.map(([path, color, group]) => full().loop("opacity", { ...TWINKLE[group], to: 1 })
+    .child(layer(path, color)));
+  const waves = layers.glow.length === 0 ? [] : WAVES.map((wave) => {
+    const x = wave.axis === "x", span = x ? w : h;
+    const strips = BANDS.map((band) => {
+      const move = { from: -band, to: span, period: wave.period, easing: "linear" };
+      const back = { from: band, to: -span, period: wave.period, easing: "linear" };
+      const strip = div().absolute().top(0).left(0).overflow_hidden().opacity(1 / BANDS.length);
+      const inner = div().absolute().top(0).left(0).w(w).h(h).children(layers.glow.map(([p, c]) => layer(p, c)));
+      return x ? strip.w(band).h(h).loop("left", move).child(inner.loop("left", back))
+        : strip.w(w).h(band).loop("top", move).child(inner.loop("top", back));
+    });
+    return full().loop("opacity", { from: wave.from, to: wave.to, period: wave.swell }).children(strips);
+  });
+  return [...twinkles, ...waves];
+}
 const clear = (color) => color.slice(0, 7) + "00";
 
 export class Sky {
@@ -299,7 +322,11 @@ export class Sky {
   // The layers behind the screen: its sky at `share` (seeded by `id`, each screen its own), a shooting star, and
   // the intro (its stars seeded by `seedId`, the chat's).
   render(t, share, id, seedId) {
-    const { w, h } = this.size;
+    const { w } = this.size;
+    // The sky runs up past the view's top into the layout's strip above it (host.above()), which draws its top part
+    // from what `drawn` says (bar.js Strip); here it is drawn whole and the part above is cut off.
+    const above = this.host.above();
+    const h = this.size.h + above;
     share = this.fixed ?? share;
     const later = (ms) => this.host.later(ms);
     // A new screen's stars fade in.
@@ -324,13 +351,14 @@ export class Sky {
     const flaring = !!fade && since >= 30 && since < fade.burst;
     const faded = !!fade && since >= fade.burst + 30;
     const column = this.host.column();
-    const skyEl = div().id(`sky${id}`).absolute().top(0).left(0).size_full().opacity(shown ? 1 : 0)
+    this.drawn = { id, share, column, w, h, above };
+    const skyEl = div().id(`sky${id}`).absolute().top(-above).left(0).w(w).h(h).opacity(shown ? 1 : 0)
       .transition("opacity", { duration: SKY_IN, easing: "ease-out" })
       .when(!!fade, (el) => {
         const old = sky(w, h, fade.share, t, column, seedOf(id));
         return el.child(div().id(`skyold${fade.at}`).absolute().top(0).left(0).size_full()
           .opacity(faded ? 0 : 1).transition("opacity", { duration: SKY_FADE, easing: "ease-in-out" })
-          .children(this.stars(old))
+          .children(starsOf(old, w, h))
           // The burst: every star lit at once, in fast, then out with the rest.
           .when(fade.burst > 0, (el) => el.child(div().id(`skyburst${fade.at}`).absolute().top(0).left(0).size_full()
             .opacity(flaring ? 1 : 0).transition("opacity", flaring ? { duration: fade.burst, easing: "ease-out" }
@@ -339,31 +367,8 @@ export class Sky {
       })
       .child(div().id(`skynew${this.fade?.at ?? 0}`).absolute().top(0).left(0).size_full()
         .opacity(fade && !faded ? 0 : 1).transition("opacity", { duration: SKY_FADE, easing: "ease-in-out" })
-        .children(this.stars(sky(w, h, share, t, column, seedOf(id)))));
+        .children(starsOf(sky(w, h, share, t, column, seedOf(id)), w, h)));
     return [skyEl, ...(this.meteor ? [this.shooting(t)] : []), ...this.word(t, seedId)];
-  }
-
-  // The sky's stars: each twinkle group's paths in a box that pulses natively (a path itself takes no motion), then
-  // the waves. A wave is a strip that slides across the window and back (a native loop on `left` or `top`) and clips
-  // the stars' glow; the glow inside slides the other way on the same clock, so the stars stay put and only the
-  // light moves. Nested strips of different widths make the band's edges soft.
-  stars(layers) {
-    const { w, h } = this.size;
-    const twinkles = layers.map(([path, color, group]) => full().loop("opacity", { ...TWINKLE[group], to: 1 })
-      .child(layer(path, color)));
-    const waves = layers.glow.length === 0 ? [] : WAVES.map((wave) => {
-      const x = wave.axis === "x", span = x ? w : h;
-      const strips = BANDS.map((band) => {
-        const move = { from: -band, to: span, period: wave.period, easing: "linear" };
-        const back = { from: band, to: -span, period: wave.period, easing: "linear" };
-        const strip = div().absolute().top(0).left(0).overflow_hidden().opacity(1 / BANDS.length);
-        const inner = div().absolute().top(0).left(0).w(w).h(h).children(layers.glow.map(([p, c]) => layer(p, c)));
-        return x ? strip.w(band).h(h).loop("left", move).child(inner.loop("left", back))
-          : strip.w(w).h(band).loop("top", move).child(inner.loop("top", back));
-      });
-      return full().loop("opacity", { from: wave.from, to: wave.to, period: wave.swell }).children(strips);
-    });
-    return [...twinkles, ...waves];
   }
 
   // The shooting star: a streak whose head leads, sliding from its start to its end and fading as it goes.

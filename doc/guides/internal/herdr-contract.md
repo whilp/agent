@@ -340,8 +340,9 @@ the contract's. `below` is a row, hidden at first: the chat's terminal
 under the chat's line (`below-body`, another agent block), 634 px at first; the mod resizes
 it (`layout.resize`) to the width of the chat's box as the window changes, between two margins (copies of the mod with
 props `{"role": "pad"}`, which draw only the background). The strip over
-the chat (`chat-top`, a pad with `"pin": true`) also draws the top of a
-pinned table head, which the chat shares as `cosmic.pin`. cmd-j (ctrl-shift-j, `/terminal`)
+the chat (`chat-top`, props `{"role": "top"}`) drags the window and draws
+the top of the chat's sky (shared as `cosmic.view.sky`) and of a pinned
+table head (shared as `cosmic.pin`). cmd-j (ctrl-shift-j, `/terminal`)
 shows the terminal where the layout's option `terminal` says: `below`
 (the default) shows or hides the block under the line; `switch` shows
 the stack's other child, and cmd-j there comes back (the shown copy
@@ -370,6 +371,7 @@ local function inside(id: string): {string: Json.Value} return (assert(Json.obje
 assert(block("main")["type"] == "stack" and block("main")["active"] == "chat")
 -- The chat is a column: a strip that drags the window over the block the mod draws, so a press on the chat stays the chat's.
 assert(block("chat")["type"] == "column" and block("chat-top")["window_drag"] == true)
+assert(assert(Json.object_of(inside("chat-top")["props"]))["role"] == "top")
 assert(block("chat-body")["window_drag"] == nil)
 local content = inside("chat-body")
 assert(content["mod"] == "cosmic")

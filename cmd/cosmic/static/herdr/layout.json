@@ -19,7 +19,7 @@
       "children": [
         { "id": "chat", "type": "column", "size": { "weight": 1 }, "children": [
           { "id": "chat-top", "type": "block", "size": { "px": 36 }, "window_drag": true,
-            "content": { "mod": "cosmic", "props": { "role": "pad", "pin": true } } },
+            "content": { "mod": "cosmic", "props": { "role": "top" } } },
           { "id": "chat-body", "type": "block", "size": { "weight": 1 },
             "content": { "mod": "cosmic", "props": { "dir": "@VIEWS@", "perf": "@PERF@", "app": "@APP@", "apps": "@APPS@",
               "argv": ["@PROGRAM@", "agent", "new"],

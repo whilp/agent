@@ -29,7 +29,7 @@ import { Reader, NOTE_W, DOC_WAIT, READER_EVERY_MS } from "./reader.js";
 import { MONO, SANS, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected, slashed } from "./ui.js";
 import { Sky, WORD_DRIFT } from "./sky.js";
 import { Shell, SHELL_EVERY_MS } from "./shell.js";
-import { Bar, Pad, PIN, VIEW_STACK, VIEW_BACK, VIEW_COMMAND } from "./bar.js";
+import { Bar, Pad, Strip, PIN, VIEW_STACK, VIEW_BACK, VIEW_COMMAND, VIEW_SKY, STRIP } from "./bar.js";
 import { Line } from "./line.js";
 import { Form } from "./form.js";
 import { Draft } from "./draft.js";
@@ -70,8 +70,6 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
-// The layout's drag strip over the chat's block (layout.json chat-top).
-const STRIP = 36;
 // A list's sky, as a share of a chat's context (a chat's grows with it).
 const LIST_SKY = 0.35;
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
@@ -238,8 +236,8 @@ export default class Cosmic extends View {
     const p = props() ?? {};
     // The layout's other views (bar.js): the bar under the chat's own terminal, the margins beside the one under
     // the line. This view only hands itself to them.
-    if (p.role === "bar" || p.role === "pad") {
-      this.part = p.role === "bar" ? new Bar() : new Pad();
+    if (p.role === "bar" || p.role === "pad" || p.role === "top") {
+      this.part = p.role === "bar" ? new Bar() : p.role === "top" ? new Strip() : new Pad();
       return this.part.start(cx);
     }
     // The layout's props are all the mod knows of cosmic (doc/guides/internal/herdr-contract.md): `cosmic agent herdr`
@@ -350,6 +348,7 @@ export default class Cosmic extends View {
       visible: () => !!shown_window()?.visible,
       chat: () => this.mode === "chat",
       quiet: () => this.mode !== "chat" || !!this.line.typed,
+      above: () => STRIP,
     }, Number(p.sky) || null);
     // Each chat keeps its own scroll handle, so a chat opened again draws where it was at its first frame, with no
     // scroll to see (Will): spots holds terminal -> {scroll, first, drawn, newest, count, used}, the oldest giving
@@ -1524,11 +1523,22 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
+  // The sky as last drawn, for the strip above to draw its top part (bar.js Strip): set only when it changed, as
+  // setting re-renders every view, and after the render, which may not change shared state.
+  shareSky(cx) {
+    const d = this.sky.drawn;
+    if (!d) return;
+    const key = JSON.stringify(d);
+    if (key === this.skyShared) return;
+    this.skyShared = key;
+    cx.spawn(async () => setShared(VIEW_SKY, d));
+  }
+
   render(cx) {
     if (this.part) return this.part.render();
     frame = {};
     // The images the draw asked for go after it ([`asset`]).
-    try { return this.drawn(cx); } finally { frame = null; this.fetchAssets(cx); }
+    try { return this.drawn(cx); } finally { frame = null; this.fetchAssets(cx); this.shareSky(cx); }
   }
 
   drawn(cx) {
