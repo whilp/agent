@@ -80,7 +80,7 @@ The command does three things and leaves the rest to
    stop. Keep these steps apart from the process ([`BridgeState`],
    [`CloudState`]), so that a test drives them with plain lines.
 3. **Give a `ChatLoop.Backend`** and call `ChatLoop.run(r, backend,
-   chat, again, first_words)`. The backend has the kind, the state, and
+   chat, again, { first = first_words })`. The backend has the kind, the state, and
    `connect(io)`: start one link to the agent (a child, a stream), or
    nil and why. A link has `typed(line)` (send what the line asks),
    `pump()` (run in a task of its own: take the agent's events into the
@@ -90,6 +90,16 @@ The command does three things and leaves the rest to
    `helper(name, system, words)` for [`Kinds.HELPERS`], `save()` for
    what must outlive the process, `ended(by_person)`, and
    `rename(title)` where the agent itself takes a title.
+
+Cosmic's own agent runs on the loop too, where a frontend draws its chat
+([`cmd/cosmic/agent/cosmic_link.tl`]). Its link is a task that runs each
+prompt as a turn of the session open in this process: a line typed
+during a turn steers it, and the idle task keeps the prompt cache warm.
+A held chat upgrades through the process outside the sandbox
+(`Options.handoff`), and the loop leaves the restart to the caller
+(`Options.defer_restart`), which closes the session first. With no
+frontend, `cosmic agent chat` keeps its own terminal line and plain
+print mode.
 
 The loop does the rest the same for every kind: the input (pastes, or
 keys where the chat draws in its own terminal), the view and status
@@ -140,6 +150,7 @@ icon, if herdr should offer the kind there.
 [`cmd/cosmic/agent/chat_entries.tl`]: ../../cmd/cosmic/agent/chat_entries.tl
 [`cmd/cosmic/agent/chat_kinds.tl`]: ../../cmd/cosmic/agent/chat_kinds.tl
 [`cmd/cosmic/agent/cosmic_chat.tl`]: ../../cmd/cosmic/agent/cosmic_chat.tl
+[`cmd/cosmic/agent/cosmic_link.tl`]: ../../cmd/cosmic/agent/cosmic_link.tl
 [`cmd/cosmic/agent/herdr.tl`]: ../../cmd/cosmic/agent/herdr.tl
 [`cmd/cosmic/agent/init.tl`]: ../../cmd/cosmic/agent/init.tl
 [`Defaults.line`]: ../../cmd/cosmic/agent/defaults.tl
