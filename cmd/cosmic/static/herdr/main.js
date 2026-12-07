@@ -240,7 +240,7 @@ const pointLines = (points) => points.map((pt) => pt.kind === "chat"
   : pt.kind === "text"
   ? `[note ${sentPath(pt.file)} ${pt.start} ${pt.stop} ${JSON.stringify(pt.stop - pt.start > NOTE_WORDS_MOST ? "" : pt.words)}] ${pt.text}\n`
   : `[point ${sentPath(pt.file)} ${pt.x} ${pt.y}] ${pt.text}\n`).join("");
-// What a comment is on, for its chip's tooltip: the image and pixel, the file's lines and words, or whose words.
+// What a comment is on, for its box shown whole: the image and pixel, the file's lines and words, or whose words.
 const describe = (pt, name) => pt.kind === "chat" ? `${whose(pt.who)}, on "${pt.quote}"`
   : pt.kind === "text" ? `${name}${pt.line > 0 ? ` line ${pt.line}${pt.last_line > pt.line ? `-${pt.last_line}` : ""}` : ""}, on "${pt.quote}"`
   : `${name} at ${pt.x}, ${pt.y}`;
@@ -406,6 +406,7 @@ export default class Cosmic extends View {
     this.popped = null; // the file shown over the chat (a chip clicked): an image {path, width, height, asset}, or text
     this.points = []; // comments for the next prompt, chips in the line: {n, file, x, y, text} on an image, {kind
     // "text", file, start, stop, from, to, words, quote} on a file's words, {kind "chat", who, key, from, to, words, quote}
+    this.sentOpen = null; // the sent comment shown whole under its prompt's chips: its chip's id
     this.marking = null; // the comment box open: {x, y, kind?, n?} (n: a kept comment's, to edit it; ask: not yet asked for)
     // What shows a popped file (this.popped) over the chat: the reader, which keeps its own zoom, words and code view.
     this.reader = new Reader({
@@ -3583,11 +3584,11 @@ export default class Cosmic extends View {
     });
   }
 
-  // One comment's chip: its number, what it is on, its words; what it is on, whole, on hover. `open` (a click) and
-  // `remove` (its ×) where given.
-  commentChip(t, pt, id, name, open, remove) {
+  // One comment's chip: its number, what it is on, its words. `open` (a click), `remove` (its ×) and `shown` (its
+  // box open) where given.
+  commentChip(t, pt, id, name, open, remove, shown = false) {
     return h_flex().id(id).h(24).px(6).gap(6).items_center().rounded(RADIUS).border(1)
-      .border_color(t.input).text_size(14).max_w(360).tooltip(`${describe(pt, name)}: ${pt.text}`)
+      .border_color(shown ? t.accent : t.input).text_size(14).max_w(360)
       .when(!!open, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => open(cx)))
@@ -3602,17 +3603,37 @@ export default class Cosmic extends View {
         .child("×")));
   }
 
-  // A sent prompt's comments, as chips: a click opens the file they are on (an image with that prompt's pins).
+  // A sent prompt's comments, as chips: a click shows the comment box again, whole and not to edit, under them (a
+  // second click shuts it); a comment on a file has a link there that opens the file (an image with that prompt's
+  // pins).
   sentPoints(t, points, key) {
-    return h_flex().flex_wrap().gap(6).children(points.map((pt, i) => {
-      const asset = pt.kind === undefined ? this.asset(pt) : null;
-      const open = pt.kind === "text" ? (cx) => this.showFile({ path: pt.path, name: pt.name, kind: "text" }, cx)
-        : pt.kind !== "chat" && asset && pt.width > 0 && pt.height > 0 ? (cx) => this.showFile({ path: pt.path,
-          name: pt.name, kind: "image", width: pt.width, height: pt.height, asset,
-          pins: points.filter((o) => o.kind === undefined && o.path === pt.path) }, cx)
-        : null;
-      return this.commentChip(t, pt, `sent-${key}-${i}`, pt.kind === "chat" ? whose(pt.who) : pt.name, open, null);
-    }));
+    const ids = points.map((_pt, i) => `sent-${key}-${i}`);
+    const at = ids.indexOf(this.sentOpen);
+    const nameOf = (pt) => pt.kind === "chat" ? whose(pt.who) : pt.name;
+    const chips = h_flex().flex_wrap().gap(6).children(points.map((pt, i) =>
+      this.commentChip(t, pt, ids[i], nameOf(pt), (cx) => {
+        this.sentOpen = this.sentOpen === ids[i] ? null : ids[i];
+        cx.notify();
+      }, null, at === i)));
+    if (at < 0) return chips;
+    const pt = points[at];
+    const asset = pt.kind === undefined ? this.asset(pt) : null;
+    const opens = pt.kind === "text" ? (cx) => this.showFile({ path: pt.path, name: pt.name, kind: "text" }, cx)
+      : pt.kind !== "chat" && asset && pt.width > 0 && pt.height > 0 ? (cx) => this.showFile({ path: pt.path,
+        name: pt.name, kind: "image", width: pt.width, height: pt.height, asset,
+        pins: points.filter((o) => o.kind === undefined && o.path === pt.path) }, cx)
+      : null;
+    return v_flex().gap(6).child(chips)
+      .child(v_flex().id(`${ids[at]}-box`).max_w(NOTE_W).gap(4).p(8).rounded(RADIUS).border(1).border_color(t.accent)
+        .bg(t.surface)
+        .child(div().text_size(14).child(pt.text))
+        .child(h_flex().gap(8).text_size(12).text_color(t.dim)
+          .child(div().min_w(0).child(describe(pt, nameOf(pt))))
+          .when(!!opens, (el) => el.child(div().id(`${ids[at]}-open`).flex_none().text_color(t.accent).cursor_pointer()
+            .hover((s) => s.text_color(t.foreground))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => opens(cx))
+            .child("Open")))));
   }
 
   // The comments for the next prompt, as chips in the line: a click opens the box again where it is, × takes it back.
