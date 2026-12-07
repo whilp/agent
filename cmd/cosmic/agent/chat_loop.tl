@@ -6,6 +6,7 @@
 --- agent, and its hooks; the link sends typed lines and pumps what the agent says into the state.
 
 local Agent = require("cosmic.agent")
+local Attach = require("cmd.cosmic.agent.attach")
 local Base = require("cmd.cosmic.agent.base")
 local ChatFiles = require("cmd.cosmic.agent.chat_files")
 local ChatState = require("cmd.cosmic.agent.chat_state")
@@ -141,7 +142,9 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
       -- upgrade or a restart) goes first, so its terminal holds the chat once. Elsewhere, and for a new chat, the
       -- screen and its scrollback are the person's.
       local herdr_terminal = r.io.env("HC_TERMINAL_ID")
-      if herdr_terminal ~= nil and herdr_terminal ~= "" and #s.messages > 0 then io.write("\27[H\27[2J\27[3J") end
+      if herdr_terminal ~= nil and herdr_terminal ~= "" and #s.messages > 0 then
+        io.write("\27[H\27[2J\27[3J")
+      end
       tty = ChatTerm.new(Term.new(io, Term.prompts(s.messages)), kind)
     end
   end
@@ -204,7 +207,7 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   show(true)
   -- The lines typed in the terminal and not yet taken.
   local queued: mut {string} = {}
-  local function next_input(still: function(): boolean): string?
+  local function read_input(still: function(): boolean): string?
     if typed_in ~= nil then return typed_in(still) end
     local c = tty
     if c == nil then return TermInput.next(term, still) end
@@ -219,6 +222,12 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
       end
       Term.tick(c.term)
     end
+  end
+  -- A line that is only a file's path (herdr pastes a dropped file so, and its phone a photo) attaches the file.
+  local function next_input(still: function(): boolean): string?
+    local line = read_input(still)
+    if line == nil or line == "" or line == "\27" then return line end
+    return Attach.pasted(line, Attach.is_file)
   end
   -- Whether the person is typing a line not yet sent: an upgrade waits, as it would lose it.
   local function typing(): boolean

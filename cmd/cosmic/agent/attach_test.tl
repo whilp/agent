@@ -23,6 +23,24 @@ local function test_split_takes_the_attach_lines_first()
   assert(#none == 0 and same == "[attach relative]\nhi")
 end
 
+-- herdr pastes a dropped file as its path, and its phone types a photo's: a line of only such paths attaches them.
+local function test_a_pasted_path_attaches_its_file()
+  local there: {string: boolean} = { ["/p/shot.png"] = true, ["/p/my notes.txt"] = true, ["/q/a b.png"] = true }
+  local function is_file(path: string): boolean return there[path] == true end
+  assert(Attach.pasted("/p/shot.png\nwhat is this?", is_file) == "[attach /p/shot.png]\nwhat is this?")
+  -- Quoted, escaped, a file:// URL, several on one line, and after the words.
+  local got = Attach.pasted("look at these\n'/p/my notes.txt' /q/a\\ b.png\nfile:///p/shot.png", is_file)
+  assert(got == "[attach /p/my notes.txt]\n[attach /q/a b.png]\n[attach /p/shot.png]\nlook at these", got)
+  -- Lines already attached stay first; a line with one word not a file, or a missing file, stays words.
+  assert(Attach.pasted("[attach /x.png]\n\"/p/shot.png\"", is_file) == "[attach /x.png]\n[attach /p/shot.png]")
+  assert(Attach.pasted("/p/shot.png is broken", is_file) == "/p/shot.png is broken")
+  assert(Attach.pasted("/p/gone.png", is_file) == "/p/gone.png")
+  assert(Attach.pasted("/stop", is_file) == "/stop")
+  -- The prompt the model gets carries the file.
+  local text, images = Attach.expand(Attach.pasted("/p/shot.png\nwhat?", is_file), reader({ ["/p/shot.png"] = PNG }))
+  assert(#images == 1 and text:find("[attached image /p/shot.png", 1, true) ~= nil and text:find("what?", 1, true) ~= nil)
+end
+
 local function test_a_line_without_files_is_as_it_was()
   local text, images = Attach.expand("hello", reader({}))
   assert(text == "hello" and #images == 0)
@@ -192,18 +210,18 @@ local function test_comments_on_a_text_file_name_its_lines_and_words()
       "ship it 'soon'. Then more" and points[2].text == "why so long?")
   local gone, _ = Attach.expand('[note /d/gone.md 1 5 "We s"] hm\n[quote reply "x"] and', read)
   assert(gone == "[comments on file /d/gone.md (not readable: /d/gone.md: No such file or directory)]\n" ..
-    "1. bytes 1-5, on \"We s\": hm\n[comments on this chat]\n2. on your reply, \"x\": and", gone)
+      "1. bytes 1-5, on \"We s\": hm\n[comments on this chat]\n2. on your reply, \"x\": and", gone)
   local _, rest, kept = Attach.shown(gone)
   assert(rest == "" and #kept == 2 and kept[1].line == 0 and kept[1].quote == "We s", rest)
   -- The words chosen are found where the file moved them, and named by bytes where it no longer holds them.
   local moved, _ = Attach.expand('[note /d/plan.md 0 4 "Then more"] a\n[note /d/plan.md 0 4 "gone words"] b', read)
   assert(moved == "[comments on file /d/plan.md (4 lines)]\n1. line 4, on \"Then more\": a\n" ..
-    "2. bytes 0-4, on \"gone words\": b", moved)
+      "2. bytes 0-4, on \"gone words\": b", moved)
   -- Words the file holds twice are found at the place nearest their old one.
   local twice = reader({ ["/d/two.md"] = "go\nstop\ngo\nstop\n" })
   local near, _ = Attach.expand('[note /d/two.md 12 16 "go"] a', twice)
   assert(near == "[comments on file /d/two.md (4 lines)]\n1. line 3, on \"go\": a", near)
   assert(Attach.carries('[note /d/plan.md 0 4 "x"] a') and Attach.carries('[quote prompt "x"] a') and
-    Attach.carries("[point /d/shot.png 1 2] a") and not Attach.carries("[note] a"))
+      Attach.carries("[point /d/shot.png 1 2] a") and not Attach.carries("[note] a"))
   assert(#Attach.named_files("see /d/plan.md and /d/x.tl and /d/a.png", 8) == 3)
 end

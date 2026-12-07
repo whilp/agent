@@ -165,7 +165,8 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
       if tty ~= nil then Term.note(tty, said) else r.complain("chat: " .. said) end
     end
     -- A line typed while the model works.
-    local function steer(line: string)
+    local function steer(typed: string)
+      local line = Attach.pasted(typed, Attach.is_file)
       local name = Name.rename(line)
       if name ~= nil then
         rename(name)
@@ -338,6 +339,7 @@ function CosmicChat.run(r: Run, got: Flags.Parsed): integer
         end
         return OK
       end
+      line = Attach.pasted(line, Attach.is_file)
       local name = Name.rename(line)
       if name ~= nil then
         rename(name)

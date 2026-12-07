@@ -90,6 +90,13 @@ local record Attach
 
   --- The paths of the `[attach /path]` lines that start `line`, and the rest of it.
   split: function(line: string): {string}, string
+  --- `line` with each of its lines that is only paths of files that exist (`is_file`) made `[attach /path]` lines,
+  --- after any it starts with: herdr pastes a file dropped or pasted on a terminal as its path, and its phone app
+  --- types a photo's path, so a chat takes them as the mod's + does. A path may be quoted ('...' or "..."), have
+  --- its spaces escaped (`\ `), or be a file:// URL; several go on one line, split by spaces.
+  pasted: function(line: string, is_file: function(path: string): boolean): string
+  --- Whether a regular file is at `path` on this machine.
+  is_file: function(path: string): boolean
   --- The comments that start `line` (after its `[attach]` lines, which [`split`] took), numbered in order, and the
   --- rest of it: `[point /path x y] words` on an image; `[note /path start stop "words"] words` on a text file's
   --- bytes from `start` to `stop`, which held the quoted words (a JSON string); and
@@ -229,6 +236,108 @@ function Attach.split(line: string): {string}, string
     rest = after
   end
   return paths, rest
+end
+
+-- The words of `line` as a shell splits them (quotes, backslashes), or nil where a quote is left open.
+local function shell_words(line: string): {string}?
+  local words: mut {string} = {}
+  local word: mut {string} = {}
+  local started = false
+  local i = 1
+  local n = #line
+  while i <= n do
+    local c = line:sub(i, i)
+    if c == " " or c == "\t" then
+      if started then words[#words + 1] = table.concat(word) end
+      word, started = {}, false
+      i = i + 1
+    elseif c == "'" then
+      local close = line:find("'", i + 1, true)
+      if close == nil then return nil end
+      local quoted = line:sub(i + 1, close - 1)
+      word[#word + 1] = quoted
+      started = true
+      i = close + 1
+    elseif c == "\"" then
+      i = i + 1
+      while true do
+        if i > n then return nil end
+        local d = line:sub(i, i)
+        if d == "\"" then break end
+        if d == "\\" and i < n then
+          i = i + 1
+          d = line:sub(i, i)
+        end
+        word[#word + 1] = d
+        i = i + 1
+      end
+      started = true
+      i = i + 1
+    elseif c == "\\" and i < n then
+      local escaped = line:sub(i + 1, i + 1)
+      word[#word + 1] = escaped
+      started = true
+      i = i + 2
+    else
+      word[#word + 1] = c
+      started = true
+      i = i + 1
+    end
+  end
+  if started then words[#words + 1] = table.concat(word) end
+  return words
+end
+
+-- The path a pasted word names: itself where absolute, a file:// URL's path (%XX decoded), else nil.
+local function path_of(word: string): string?
+  if word:sub(1, 1) == "/" then return word end
+  local url = word:match("^file://[^/]*(/.*)$")
+  if url == nil then return nil end
+  return (url:gsub("%%(%x%x)", function(hex: string): string
+    return string.char(tonumber(hex, 16) or 63)
+  end))
+end
+
+function Attach.pasted(line: string, is_file: function(path: string): boolean): string
+  local paths, rest = Attach.split(line)
+  local found: mut {string} = {}
+  local kept: mut {string} = {}
+  for text in (rest .. "\n"):gmatch("([^\n]*)\n") do
+    local words = if text:match("^%s*$") == nil and #text <= 4096 then shell_words(text) else nil end
+    local named: mut {string} = {}
+    for _, word in ipairs(words or {}) do
+      local path = path_of(word)
+      -- A path with "]" or a line break cannot stand in an [attach] line.
+      if path == nil or path:find("[%]\n]") ~= nil or not is_file(path) then
+        named = {}
+        break
+      end
+      named[#named + 1] = path
+    end
+    if #named > 0 then
+      for _, path in ipairs(named) do
+        found[#found + 1] = path
+      end
+    else
+      kept[#kept + 1] = text
+    end
+  end
+  if #found == 0 then return line end
+  local out: mut {string} = {}
+  for _, path in ipairs(paths) do
+    out[#out + 1] = "[attach " .. path .. "]"
+  end
+  for _, path in ipairs(found) do
+    out[#out + 1] = "[attach " .. path .. "]"
+  end
+  local words = table.concat(kept, "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+  if words ~= "" then out[#out + 1] = words end
+  return table.concat(out, "\n")
+end
+
+function Attach.is_file(path: string): boolean
+  local st, _ = Fs.status(path)
+  return st ~= nil and st.exists and not st.is_dir
 end
 
 -- The marks around a text file's words in the prompt.
@@ -700,7 +809,7 @@ end
 local SEEN_MOST <const> = 512
 
 function Attach.pictures(dir: string, read: Attach.Read, write: function(path: string, data: string): boolean,
-    look?: function(path: string): string?): Attach.Pictures
+                         look?: function(path: string): string?): Attach.Pictures
   -- What each block (by a hash of its base64) and each path came to: a file, or false for a block that holds none. A
   -- path that gave none is asked again, unless `look` says it is unchanged. Past SEEN_MOST answers, all are forgotten.
   local seen: mut {string: Attach.File | boolean} = {}
