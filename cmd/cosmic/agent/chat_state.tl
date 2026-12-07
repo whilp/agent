@@ -46,6 +46,8 @@ local record ChatState
     content: Json.Value
     at: integer
     key?: string
+    --- The id the backend sent it under, where its agent drops a prompt it has under that id (Claude Code's uuid).
+    mut uuid?: string
   end
 
   --- One chat, as every backend holds it. A backend's own state is a record of this with its own fields too.
@@ -268,14 +270,14 @@ function ChatState.delta(c: Chat, text: string)
   c.live[#c.live + 1] = text
 end
 
---- A prompt the agent took (`message`, at `at`): the waiting prompt sent under `key` (else the oldest) joins the
---- conversation, at the time it was typed, and a turn runs.
-function ChatState.taken(c: Chat, message: {string: Json.Value}, at: integer, key?: string)
+--- A prompt the agent took (`message`, at `at`): the waiting prompt sent under `key` or `uuid` (else the oldest)
+--- joins the conversation, at the time it was typed, and a turn runs.
+function ChatState.taken(c: Chat, message: {string: Json.Value}, at: integer, key?: string, uuid?: string)
   local place = if #c.waiting > 0 then 1 else 0 end
-  if key ~= nil then
+  if key ~= nil or uuid ~= nil then
     place = 0
     for i, sent in ipairs(c.waiting) do
-      if sent.key == key then
+      if (key ~= nil and sent.key == key) or (uuid ~= nil and sent.uuid == uuid) then
         place = i
         break
       end
@@ -511,11 +513,17 @@ function ChatState.typed(c: Chat, kind: Kinds.Kind, line: string, at?: integer, 
   end
   local word, rest = line:match("^(/%a+)%s*(.-)%s*$")
   if word == "/allow" or word == "/always" or word == "/deny" or word == "/answer" then
-    local number, more = (rest or ""):match("^(%d*)%s*(.-)$")
+    -- A choice's call names its ask by number and id (`/allow 2@req-7`): the number alone may be another ask's
+    -- once the chat starts again (numbers start at 1 in each process), so the id must match too.
+    local number, guard, more = (rest or ""):match("^(%d+)@([%w_.:-]+)%s*(.-)$")
+    if number == nil then
+      number, more = (rest or ""):match("^(%d*)%s*(.-)$")
+    end
     local i = ask_at(c, math.tointeger(tonumber(number or "")))
     local ask = c.asks[i]
+    if ask ~= nil and guard ~= nil and ask.id ~= guard then ask = nil end
     if ask == nil then
-      c.note = "nothing waits for " .. word
+      c.note = if guard ~= nil then "that ask is gone: answer the one shown" else "nothing waits for " .. word end
       return NONE
     end
     if word == "/deny" then
@@ -620,13 +628,43 @@ function ChatState.shown(c: Chat): {Json.Value}, {integer}
   return messages, ats
 end
 
---- What the view shows of the oldest ask, as `kind` draws it ([`Kinds.Kind`] `ask`); nil where none waits.
+--- What the view shows of the oldest ask, as `kind` draws it ([`Kinds.Kind`] `ask`); nil where none waits. Each
+--- choice's call names the ask by its number and its id (`/allow 2@req-7`), so a choice of an ask that is gone never
+--- answers another that took its number.
+---
+---     local c = ChatState.new()
+---     ChatState.asking(c, "req-7", "Bash", { command = "ls" })
+---     local choices = Json.array_of((Json.object_of(ChatState.ask_view(c, Kinds.BRIDGE)) or {})["choices"]) or {}
+---     assert((Json.object_of(choices[1]) or {})["call"] == "/allow 1@req-7")
 function ChatState.ask_view(c: Chat, kind: Kinds.Kind): Json.Value?
   local ask = c.asks[1]
   if ask == nil then return nil end
   local ask_of = kind.ask
   if ask_of == nil then return nil end
-  return ask_of(ask.tool, ask.input, ask.n, #(Json.array_of(ask.suggestions) or {}) > 0, #c.asks)
+  local view = ask_of(ask.tool, ask.input, ask.n, #(Json.array_of(ask.suggestions) or {}) > 0, #c.asks)
+  local o = Json.object_of(view)
+  if o == nil or ask.id:match("^[%w_.:-]+$") == nil then return view end
+  local guarded: mut {string: Json.Value} = {}
+  for k, value in pairs(o) do
+    guarded[k] = value
+  end
+  local choices: mut {Json.Value} = {}
+  for _, one in ipairs(Json.array_of(o["choices"]) or {}) do
+    local choice = Json.object_of(one)
+    local call = if choice ~= nil then Json.string_of(choice["call"]) else nil end
+    if choice ~= nil and call ~= nil then
+      local named: mut {string: Json.Value} = {}
+      for k, value in pairs(choice) do
+        named[k] = value
+      end
+      named["call"] = (call:gsub("^(/%a+ %d+)", "%1@" .. ask.id:gsub("%%", "%%%%"), 1))
+      choices[#choices + 1] = named
+    else
+      choices[#choices + 1] = one
+    end
+  end
+  guarded["choices"] = Json.array(choices)
+  return guarded
 end
 
 return ChatState

@@ -165,6 +165,35 @@ local function test_a_prompt_sent_during_a_turn_steers_it()
   assert(s.state == "idle")
 end
 
+-- A choice names its ask by number and id: after a restart numbers start at 1 again, and a choice of the ask that
+-- was 1 never answers the new ask 1.
+local function test_a_choice_of_an_ask_that_is_gone_answers_nothing()
+  local s = BridgeState.new(ID)
+  local _ = BridgeState.typed(s, "write it")
+  local _, _ = BridgeState.take(s, line({ type = "control_request", request_id = "req-new", request = {
+    subtype = "can_use_tool", tool_name = "Bash", input = { command = "rm -rf build" } } }))
+  assert(#BridgeState.typed(s, "/allow 1@req-old") == 0 and #s.asks == 1 and s.note ~= nil)
+  local out = BridgeState.typed(s, "/allow 1@req-new")
+  assert(#out == 1 and #s.asks == 0)
+end
+
+-- Claude Code drops a prompt it has under the same uuid, echoing it: the echo starts no turn here. A new Claude Code
+-- is sent only the prompts its session's transcript lacks.
+local function test_a_prompt_claude_code_took_already_is_never_sent_again()
+  local s = BridgeState.new(ID)
+  local out = BridgeState.typed(s, "one")
+  local uuid = Json.string_of(decoded(out[1])["uuid"]) or ""
+  assert(uuid ~= "" and s.waiting[1]!.uuid == uuid)
+  local _ = BridgeState.typed(s, "two")
+  local again = BridgeState.again(s, '{"type":"user","uuid":"' .. uuid .. '","message":{}}')
+  assert(#again == 1 and Json.string_of(decoded(again[1])["uuid"]) == s.waiting[1]!.uuid)
+  assert(#s.messages == 1 and #s.waiting == 1)
+  -- An echo of a uuid nothing waits under (a prompt sent again that Claude Code had) changes nothing.
+  local _, changed = BridgeState.take(s, line({ type = "user", isReplay = true, uuid = uuid,
+    message = { role = "user", content = "one" } }))
+  assert(changed == "" and #s.waiting == 1 and #s.messages == 1)
+end
+
 local function test_a_permission_waits_and_the_person_answers_it()
   local s = BridgeState.new(ID)
   local _ = BridgeState.typed(s, "write it")
@@ -175,7 +204,7 @@ local function test_a_permission_waits_and_the_person_answers_it()
   local ask = Json.object_of(ChatState.ask_view(s, Kinds.BRIDGE)) or {}
   assert(ask["summary"] == "Write f.txt" and ask["n"] == 1)
   local choices = Json.array_of(ask["choices"]) or {}
-  assert(#choices == 3 and (Json.object_of(choices[2]) or {})["call"] == "/always 1")
+  assert(#choices == 3 and (Json.object_of(choices[2]) or {})["call"] == "/always 1@req-1")
   local out = BridgeState.typed(s, "/always")
   assert(#out == 1 and #s.asks == 0 and s.state == "working")
   local response = decoded(out[1])

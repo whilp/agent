@@ -199,8 +199,9 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
         S.must("code", S.ref("code")),
         S.must("choices", S.list(S.object({
           S.must("label", S.text()),
-          S.must("call", S.text("^/(allow|always|deny|answer) [0-9]+( [0-9]+)?$",
-            "Typed into the chat as the answer: /allow N, /always N, /deny N, /answer N OPTION.")),
+          S.must("call", S.text("^/(allow|always|deny|answer) [0-9]+(@[A-Za-z0-9_.:-]+)?( [0-9]+)?$",
+            "Typed into the chat as the answer: /allow N@ID, /always N@ID, /deny N@ID, /answer N@ID OPTION " ..
+              "(ID the ask's own, so a choice of an ask that is gone answers nothing).")),
         }))),
         S.must("waiting", S.count(nil, "How many asks wait, this one first.")),
         S.must("typing", S.text(nil, "The line's placeholder while it waits.")),

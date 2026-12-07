@@ -91,7 +91,10 @@ beside them (herdr: the agents its + menu starts, its themes). A
 once given.
 
 A choice of an `ask` is typed into the chat as its `call`, as if the
-person had typed it.
+person had typed it. Its call names the ask by number and id
+(`/allow 2@req-7`): a number alone starts at 1 again when the chat
+starts again, so a choice of an ask that is gone answers nothing
+rather than the ask that took its number.
 
 ## what a frontend types
 
@@ -337,7 +340,7 @@ A bridge's view while Claude Code asks to run a command:
     "choices": [
       {
         "label": "Allow",
-        "call": "/allow 1"
+        "call": "/allow 1@req-1"
       },
       {
         "label": "Always",
@@ -345,7 +348,7 @@ A bridge's view while Claude Code asks to run a command:
       },
       {
         "label": "Deny",
-        "call": "/deny 1"
+        "call": "/deny 1@req-1"
       }
     ],
     "waiting": 1,

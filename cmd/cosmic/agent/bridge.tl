@@ -314,14 +314,16 @@ function Bridge.chat(r: Base.Run, got: Flags.Parsed): integer
         return send(BridgeState.typed(s, line, nil, Attach.read))
       end,
       -- The prompts an earlier Claude Code never took go to this one first.
+      -- Those it took are in the session's transcript by their uuids, and are not sent again.
       start = function()
-        local again: mut {string} = {}
-        for _, sent in ipairs(s.waiting) do
-          again[#again + 1] = BridgeState.prompt_line(s, sent.content)
-        end
+        local path = Bridge.transcript(r.io.env, here, session)
+        local had = if path ~= nil then Fs.read(path) else nil end
+        local again = BridgeState.again(s, had or "")
         if #again > 0 then
           s.state = "working"
           send(again)
+        elseif s.state == "working" and not s.running and #s.asks == 0 then
+          s.state = "idle"
         end
       end,
       pump = function(): string?

@@ -12,6 +12,7 @@ local ChatView = require("cmd.cosmic.agent.chat_view")
 local Clock = require("cosmic.clock")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Json = require("cosmic.json")
+local Rand = require("cosmic.rand")
 local Time = require("cosmic.time")
 local Attach = require("cmd.cosmic.agent.attach")
 
@@ -121,8 +122,12 @@ function BridgeState.take(s: State, line: string, at?: integer): {string}, strin
       return {}, "view"
     end
     if o["isReplay"] == true then
+      -- A prompt sent again under a uuid Claude Code has (a new Claude Code given the prompts an earlier one may
+      -- have taken): it echoes it and runs nothing, so nothing changes here either.
+      local uuid = Json.string_of(o["uuid"])
+      if uuid ~= nil and not BridgeState.waits(s, uuid) then return {}, "" end
       -- A prompt sent, as Claude Code takes it: here it joins the conversation, and a turn runs.
-      ChatState.taken(s, message, when)
+      ChatState.taken(s, message, when, nil, uuid)
       return {}, "view"
     end
     ChatState.add(s, message, when)
@@ -161,7 +166,12 @@ end
 function BridgeState.typed(s: State, line: string, at?: integer, read?: Attach.Read): {string}
   local intent = ChatState.typed(s, KIND, line, at, read)
   if intent.act == "prompt" then
-    return { BridgeState.prompt_line(s, (if intent.content == nil then "" else intent.content end)) }
+    -- Under a uuid of its own: Claude Code runs a prompt it has under that uuid only once, in this process or a new
+    -- one on the session.
+    local sent = s.waiting[#s.waiting]
+    local id, _ = Rand.uuid()
+    if sent ~= nil and id ~= nil then sent.uuid = id end
+    return { BridgeState.prompt_line(s, (if intent.content == nil then "" else intent.content end), id) }
   elseif intent.act == "answer" then
     local ask = assert(intent.ask)
     local decision = intent.decision or "deny"
@@ -195,8 +205,45 @@ function BridgeState.typed(s: State, line: string, at?: integer, read?: Attach.R
 end
 
 --- The line that gives Claude Code a prompt that says `content`.
-function BridgeState.prompt_line(s: State, content: Json.Value): string
-  return encoded({ type = "user", session_id = s.session, message = { role = "user", content = content } })
+function BridgeState.prompt_line(s: State, content: Json.Value, uuid?: string): string
+  local line: mut {string: Json.Value} = { type = "user", session_id = s.session, message = { role = "user",
+    content = content } }
+  if uuid ~= nil then line["uuid"] = uuid end
+  return encoded(line)
+end
+
+--- Whether a prompt waits under `uuid`.
+function BridgeState.waits(s: State, uuid: string): boolean
+  for _, sent in ipairs(s.waiting) do
+    if sent.uuid == uuid then return true end
+  end
+  return false
+end
+
+--- The prompts to send a new Claude Code (`transcript`: its session's JSONL as it is now): those waiting that the
+--- transcript lacks. One it holds, by its uuid, an earlier Claude Code took and the chat never heard of: it joins
+--- the conversation and is not sent again.
+---
+---     local s = BridgeState.new("s1")
+---     local _ = BridgeState.typed(s, "one")
+---     local _ = BridgeState.typed(s, "two")
+---     local taken = '{"type":"user","uuid":"' .. s.waiting[1]!.uuid .. '"}'
+---     local again = BridgeState.again(s, taken)
+---     assert(#again == 1 and #s.messages == 1 and #s.waiting == 1)
+function BridgeState.again(s: State, transcript: string): {string}
+  local out: mut {string} = {}
+  local left: mut {ChatState.Prompt} = {}
+  for _, sent in ipairs(s.waiting) do
+    local uuid = sent.uuid
+    if uuid ~= nil and transcript:find('"uuid":"' .. uuid .. '"', 1, true) ~= nil then
+      ChatState.add(s, { role = "user", content = sent.content }, sent.at)
+    else
+      left[#left + 1] = sent
+      out[#out + 1] = BridgeState.prompt_line(s, sent.content, uuid)
+    end
+  end
+  s.waiting = left
+  return out
 end
 
 --- Takes the conversation of a Claude Code transcript (its session JSONL) into `s`: its prompts and replies in order,
