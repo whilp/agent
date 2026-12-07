@@ -490,7 +490,7 @@ print(tostring(long))
   for _, t in ipairs(Tools.all()) do
     if t.name == "run" then run_tool = t end
   end
-  local example = assert(assert(run_tool).description:match("For example:\n(.*)$"))
+  local example = assert(assert(run_tool).description:match("For example:\n(.-)\n\n") or assert(run_tool).description:match("For example:\n(.*)$"))
   assert(Fs.write(dir .. "/one.tl", "x\n"))
   assert(Fs.write(dir .. "/notes.txt", "x\n"))
   local shown_example = tools_run("run", { code = example }, context)
