@@ -8,7 +8,7 @@ writes), [the herdr contract](herdr-contract.md) (what only the herdr kit
 reads), [adding an agent](chat-backends.md) and [cosmic in
 herdr](herdr.md) (for a person).
 
-Checked against `cosmic-agent/main` at da2af87b8 (kit 78) and herdr-app
+Checked against `cosmic-agent/main` at 564e8697a (kit 79) and herdr-app
 a5b0c75 (its `defaults/AGENTS.md` and `docs/labels.md`).
 
 ## the one rule
@@ -26,7 +26,14 @@ Four layers, top to bottom. `layers_test.tl` holds each to its rules.
 1. **Agent.** Who answers. Cosmic's own agent
    ([`cmd/cosmic/agent/session.tl`] and `cosmic/agent`), Claude Code (a
    `claude -p` child), or a remote service (the cloud kind). The agent
-   knows no frontend: no herdr module, no `HC_TERMINAL_ID`.
+   knows no frontend: no herdr module, no `HC_TERMINAL_ID`. That is a
+   rule about code, not about the environment. The herdr variables do
+   pass down: Claude Code inherits them, so its Bash can run `hc`, and
+   helpers it starts get the chat as their parent. A held cosmic chat
+   gets them too, but its sandbox cannot reach herdr-core's socket, so
+   its terminal calls go out through the process outside
+   (`host_calls.tl`). A sandbox policy that grants that socket would let
+   it call `hc` itself.
 2. **Kind.** One `Kind` record for each agent, in
    `cmd/cosmic/agent/chat_kinds.tl`: its name, its command, how its tool
    calls and asks show, what the line offers. Today: `cosmic` (`agent
@@ -74,6 +81,12 @@ long poll) and `readTextFile {on}`. Attachments go to a remote chat with
 
 Phone: connects to each machine's herdr-core over SSH. It reads no files.
 
+A remote service (the cloud kind, or any service behind an API) is not a
+herdr machine. Its chat is a local process, `cosmic agent cloud`, in a
+local terminal, which talks to the service. So it works like any other
+chat: status, title, resume and the phone all go through that local
+terminal. Only a host that runs its own herdr-core is a machine.
+
 ### space
 
 herdr: a place to work, on one machine. Unnamed, it is called after its
@@ -90,9 +103,10 @@ Phone: shows each space's name on its rows.
 herdr: a piece of work in a space. Unnamed, the tab bar shows its
 agent's live terminal title. The + menu opens agents in unnamed tabs.
 
-Cosmic: one chat per tab. `/agent new` and cmd-n call `tab.new` (or
-`space.new` with no space). The mod also renames a tab after its chat's
-title (`nameTabs` in `main.js`). See difference 2.
+Cosmic: one chat per tab. `/tab new` and cmd-n call `tab.new` (or
+`space.new` with no space). The mod names no tab: herdr's tab bar shows
+the chat's title, which the chat writes by OSC 2. A tab an older kit
+named after its chat goes back to herdr's name once (`unnameTabs`).
 
 Phone: has no tabs. It lists terminals.
 
@@ -115,7 +129,10 @@ herdr: a terminal is an agent once its program reports OSC 7501. States:
 working, blocked, idle, error. Idle after a turn shows as done until a
 person looks.
 
-Cosmic: every chat reports through [`Herdr.direct`]. Blocked says on what
+Cosmic: every chat reports through [`Herdr.direct`], with its kind's
+app ([`Kind.app`]): `cosmic` for cosmic's own and the cloud kind,
+`claude-code` for the bridge, as Claude Code reports itself. So herdr
+shows a bridge chat with Claude Code's name and icon. Blocked says on what
 (`kind=permission` or `question`) and what it asks (`msg`). An error says
 why. The chat clears its status when it ends.
 
@@ -136,11 +153,14 @@ herdr: the label `herdr.seen=<turn>` on the terminal. A client writes it
 when a person really looks at the agent. herdr-app writes it for
 terminals it draws, in an active window.
 
-Cosmic: the cosmic layout draws no terminal, so herdr-app never marks a
-chat seen there. The mod runs `cosmic agent herdr seen <terminal>` for
-the chat on screen when `agents()` says done. That raises the label with
-`hc get` and `hc label`, never lowers it. The unseen dot follows herdr's
-done and idle. See differences 3 and 4.
+Cosmic: in herdr's own layouts the chat is a terminal on screen, so
+herdr-app marks it seen itself. In the cosmic layout the mod is in
+front and the terminal is hidden, and herdr-app marks only terminals it
+draws. So the mod marks the chat on screen: when `agents()` says done,
+it runs `cosmic agent herdr seen <terminal>`, which raises the label
+with `hc get` and `hc label`, never lowers it. herdr has `terminal.pin`
+for pins but no command for seen, so this must go through `hc`. The
+unseen dot is herdr's done; the mod keeps no seen state of its own.
 
 Phone: reads and writes the same label (swipe right marks read).
 
@@ -161,7 +181,8 @@ herdr: mods publish the agent order with `setAgentOrder`, and
 
 Cosmic: `/agent` publishes its rows' order. herdr's keys walk it:
 alt-up and alt-down on Linux, cmd-[ and cmd-] on macOS. The cosmic
-layout takes cmd-[ and cmd-] for itself (difference 9).
+layout leaves both alone; alt-[ and alt-] go back and forward in the
+mod.
 
 ### helpers
 
@@ -182,9 +203,15 @@ gets a shell. The core refuses 7577 when it runs as root.
 Cosmic: [`Front.resume`] and [`Front.again`] send the command: `cosmic agent
 chat --session <n>` for cosmic's chats, `cosmic agent bridge --resume
 <uuid>` for Claude Code, `cosmic agent cloud --resume <id>` for the
-cloud. [`Front.forget`] clears it when the person ends the chat. Once an
-agent names its session, herdr's front also sets the label
-`cosmic.session=<id>`.
+cloud. [`Front.forget`] clears it when the person ends the chat.
+
+Once an agent names its session, herdr's front also sets the label
+`cosmic.session=<id>`. That is not a second resume: it is how `/agent`
+knows a session is open. herdr-core keeps a terminal's 7577 command
+private (`resume` is in its `PRIVATE` list in `terminals.rs`, and a test
+holds that it is never shown), so no client can read it back. Where a
+chat starts with `--resume <id>`, its command line already says it;
+the label covers a chat whose agent names the session later.
 
 ### upgrade
 
@@ -213,7 +240,7 @@ joins a paste into one prompt in every chat.
 
 Starting a chat.
 - Desktop: + menu (Cosmic, or Claude Code, which runs the bridge), cmd-n,
-  or `/agent new`.
+  or `/tab new`.
 - Phone: not from cosmic. A chat started on the desktop shows up.
 
 Reading a chat.
@@ -247,74 +274,71 @@ Seen and pins.
 Pictures.
 - Desktop: + or a drop. `cosmic agent herdr attach` copies the file to
   `<data>/agent/herdr-files` and sends `[attach <path>]`.
-- Phone: compose uploads a photo and types its path. See difference 7.
+- Phone: compose uploads a photo and types its path. See difference 4.
 
 ## where cosmic differs from herdr, and what to do
 
-1. **Claude Code chats say they are cosmic.** [`Herdr.direct`] reports
-   `app=cosmic` for every kind. herdr's program table takes an agent's
-   own report first, so a bridge chat shows as "Cosmic" in herdr's
-   sidebar, its toasts and the phone, not as Claude Code. The mod finds
-   its chats by that app name (`mine` in `main.js`). Recommend: add an
-   `app` field to each `Kind` (`claude-code` for the bridge, as Claude
-   Code reports itself) and report it. Let the mod find its chats by the
-   view file it already reads, or by a terminal label (`cosmic.chat=1`)
-   that the chat sets at start.
-2. **The mod names tabs.** `nameTabs` calls `tab.rename` with the chat's
-   title. That writes a name into herdr's shared layout document and
-   marks the tab named, so it stops following the live title. herdr's
-   tab bar already shows the agent's live title for an unnamed tab, and
-   the chat now writes that title by OSC 2. Recommend: remove
-   `nameTabs`. Let [`Front.title`] carry the name.
-3. **The mod keeps its own seen times.** `markSeen` writes
-   `chats.seen` (when the person last looked at each chat) beside the
-   views, and `unseenSince` uses it for a working chat. That is a second
-   copy of herdr's read state, and other clients never see it.
-   Recommend: drop `chats.seen`, and take unseen from herdr's status and
-   `herdr.seen` alone. Keep `chats.place` (where each chat was read to):
-   that is this screen's own state, which herdr says stays local.
-4. **Seen goes through a process.** herdr gives mods `terminal.pin` but
-   no command to mark an agent seen, so the mod runs `cosmic agent herdr
-   seen`, which runs `hc get` and `hc label`. Recommend: keep it, and ask
-   herdr for a `terminal.seen` command, as `terminal.pin` is for pins.
-5. **The views are files cosmic owns.** herdr has no place for a
+Fixed in 564e8697a (kit 79), after review:
+
+- Bridge chats report `claude-code`, so herdr shows Claude Code, not
+  "Cosmic". Layout props carry every kind's app (`apps`); the mod knows
+  a chat of another app by its view.
+- The mod names no tabs.
+- The mod keeps no seen times (`chats.seen` is gone). `chats.place`,
+  where each chat was read to, stays: it is this screen's own state.
+- `/agent new` is `/tab new`.
+- cmd-[ and cmd-] are herdr's again in the cosmic layout and the line.
+- The herdr guide says how to give the + menu's Claude Code entry back
+  to plain `claude`.
+
+Still open:
+
+1. **Seen goes through a process.** The mod runs `cosmic agent herdr
+   seen`, because herdr has no mod command for it. Recommend: ask herdr
+   for `terminal.seen`, as `terminal.pin` is for pins, or for herdr-app
+   to count a terminal as seen while the agent's mod view of it is on
+   screen.
+2. **The views are files cosmic owns.** herdr has no place for a
    transcript: labels are for small values, and `doc.get`/`doc.set` for
-   small app-wide state. So the views stay files, polled on remote
-   machines. Recommend: keep. This is the one big state cosmic must own,
-   and the phone does not need it because the terminal draws the chat.
-6. **Claude Code's + menu entry runs the bridge.** [`Herdr.programs`] adds
-   `claude = { run = cosmic agent bridge }` to `programs.json` where the
-   person has no `claude` entry. That changes herdr's Claude Code entry
-   in every layout, not only the cosmic one. Will chose this, and with
-   `ChatTerm` the bridge now draws in any layout. Recommend: keep, and
-   say it in the herdr guide, with how to undo it (a `claude` entry of
-   the person's own).
-7. **Phone pictures arrive as bare paths.** The chat takes files only
-   from `[attach <path>]` lines ([`Attach.split`]). A path the phone types
-   reaches the model as text, and a held chat's sandbox may not read it.
-   Not checked on a real phone. Recommend: try it on the phone, then let
-   [`Attach.split`] take a lone line that names an image file that exists.
-8. **Closed chats leave herdr.** herdr forgets a terminal that is
-   closed. `/agent`'s "Not open" group lists only sessions a service
-   keeps (`KEPT` in `init.tl`, the cloud kind today). A closed cosmic or
-   Claude Code chat can be reopened only by its command line. Recommend:
-   add `KEPT` hooks for cosmic's sessions (sessions.db) and Claude Code's
-   transcripts, each for the space's folder, so `/agent` can reopen
-   them. The phone still cannot reopen them; that needs herdr.
-9. **The cosmic layout rebinds herdr's keys.** The `layout:cosmic`
-   section points cmd-n, cmd-t, cmd-p, cmd-w, cmd-j and herdr's dialog
-   keys at the mod. It applies only in the cosmic layout, and only to a
-   `keys.json` that exists. One clash: on macOS herdr walks agents with
-   cmd-[ and cmd-], and the cosmic layout takes those for back and
-   forward. Recommend: keep the section, but give cmd-[ and cmd-] back
-   to herdr; alt-[ and alt-] already go back and forward.
+   small app-wide state. Recommend: keep. The phone does not need them,
+   because the terminal draws the chat.
+3. **Claude Code's + menu entry runs the bridge,** in every layout.
+   Will chose this. Recommend: keep.
+4. **Pictures arrive as paths.** herdr's own way: a file dropped or
+   pasted on a terminal is pasted as its path (`terminal.paste`); on
+   another machine herdr copies it there first (`terminal.paste_image`).
+   The phone's compose does the same with a photo. The program reads the
+   path itself, as Claude Code does. Cosmic takes files only from
+   `[attach <path>]` lines ([`Attach.split`]), so a bare path reaches the
+   model as text. Recommend: let [`Attach.split`] take a pasted line that
+   is only the path of a file that exists (shell-quoted or not), so the
+   terminal, herdr's drops and the phone all work as herdr means. The
+   mod's `[attach]` can stay for files it copies.
+5. **Closed chats leave herdr.** `/agent`'s "Not open" lists only
+   sessions a service keeps (`KEPT` in `init.tl`, the cloud kind
+   today). Recommend: add `KEPT` hooks for cosmic's sessions
+   (sessions.db) and Claude Code's transcripts, each for the space's
+   folder. The phone still cannot reopen them; that needs herdr.
+6. **The cosmic layout rebinds herdr's dialog keys** (cmd-n, cmd-t,
+   cmd-p, cmd-w, cmd-j and the rest). Only in the cosmic layout, and only
+   in a `keys.json` that exists. Recommend: keep.
 
-## not yet checked live
+## checked live
 
-- Cosmic's own chat drawing `ChatTerm` in a herdr terminal (since
-  1867ba869). Tests cover it. No one has looked at it in herdr.
-- Any of this on a real phone. The terminal faces were checked in a
-  46 by 40 pty with Claude Code and a mock API.
+In herdr-app with herdr-core as an unprivileged user, at 564e8697a with
+Haiku and Claude Code:
+
+- Cosmic's own chat in herdr's main layout draws `ChatTerm` in its
+  terminal. A prompt sent with `hc send`, and one typed in the terminal,
+  both ran. The tab bar showed the chat's title from OSC 2, on an
+  unnamed tab.
+- The same chat in the cosmic layout: the mod drew it.
+- `/tab new claude` started a bridge chat. herdr's tab bar and pane
+  header showed Claude Code's name and icon (`app=claude-code`). The mod
+  drew it, and marked it seen (`herdr.seen=1`).
+
+Not yet checked: any of this on a real phone. The terminal face was
+checked in a 46 by 40 pty with Claude Code and a mock API.
 
 [`Attach.split`]: ../../cmd/cosmic/agent/attach.tl
 [`ChatLoop.run`]: ../../cmd/cosmic/agent/chat_loop.tl
@@ -329,8 +353,8 @@ Pictures.
 [`Herdr.direct`]: ../../cmd/cosmic/agent/herdr.tl
 [`Herdr.install`]: ../../cmd/cosmic/agent/herdr.tl
 [`Herdr.KIT_VERSION`]: ../../cmd/cosmic/agent/herdr.tl
-[`Herdr.programs`]: ../../cmd/cosmic/agent/herdr.tl
 [`Herdr.TITLE_MOST`]: ../../cmd/cosmic/agent/herdr.tl
 [`Host.terminal_start`]: ../../cosmic/agent/host.tl
+[`Kind.app`]: ../../cmd/cosmic/agent/chat_kinds.tl
 [`Kinds.OFFERED`]: ../../cmd/cosmic/agent/chat_kinds.tl
 [`Proc.exec`]: ../../cosmic/proc.tl
