@@ -17,8 +17,8 @@
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Popup, ScrollHandle, TextareaState, Textarea, InputState, Input, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
-  commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles, openOverlay, closeOverlay,
-  terminalRows, setShared, layoutOptions, layout as hostLayout } from "herdr";
+  commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles,
+  setShared, layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
 let frame = null;
@@ -28,6 +28,7 @@ const focused = () => (frame ? (frame.focused === undefined ? (frame.focused = h
 import { Reader, PIN, NOTE_W, DOC_WAIT, READER_EVERY_MS, utf8Bytes } from "./reader.js";
 import { MONO, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected } from "./ui.js";
 import { Sky, WORD_DRIFT } from "./sky.js";
+import { Shell, SHELL_EVERY_MS } from "./shell.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -191,16 +192,6 @@ const shade = (angle, from, to) => window.paint_path(RECT(), Background.linear_g
 
 // A terminal's view file name, as Herdr.file_name makes it.
 const fileOf = (terminal) => terminal.replace(/[^A-Za-z0-9_-]/g, "_");
-// The chat's shell (/shell, ctrl-`): the lines it holds (history and screen) that fill its sky as a chat's context
-// target fills a chat's, and how often this counts them.
-const SHELL_TARGET = 2000;
-const SHELL_EVERY_MS = 500;
-// The window that holds the shell, kept in shared state by this name, so a reload of this mod can take away the one
-// the last load left. herdr keeps a named window where it was, so its name carries where it stands: a resize opens
-// a new one in its place.
-const SHELL_WINDOW = "cosmic.shell.window";
-// How far in from the box's border the shell's terminal starts, past its rounded corners.
-const SHELL_INSET = 6;
 // The last name of path `p`: "/usr/bin/cosmic" -> "cosmic".
 const baseName = (p) => String(p).slice(String(p).lastIndexOf("/") + 1);
 // A chat on another machine has the address `<machine>/t3`; its files are on that machine, named by `t3`.
@@ -406,14 +397,18 @@ export default class Cosmic extends View {
     this.places = []; // what the mod showed, in order ("chat:<terminal>", "agents", "spaces"), for back and forward
     this.placeAt = -1;
     this.going = null; // the place back or forward goes to, until it shows: {place, at}
-    this.shell = null; // the chat's shell on screen: {chat, address, lines, since, window}
+    // The chat's shell (/shell, ctrl-`), in a window over the column (shell.js).
+    this.shell = new Shell({
+      chat: () => this.mode === "chat" ? this.target() : null,
+      program: (on) => this.program(on),
+      rect: () => this.size.w > 0 ? this.boxRect() : null,
+      say: (note) => { this.note = note; },
+      clearLine: () => this.setLine(""),
+      focusLine: () => this.focusLine(),
+      focusRoot: () => this.handle.focus(),
+    });
     if (checking()) return;
-    // A shell window a reload of this mod left behind goes.
-    const left = shared(SHELL_WINDOW);
-    if (typeof left === "string") {
-      try { closeOverlay(left); } catch (_e) { /* gone already */ }
-      setShared(SHELL_WINDOW, null);
-    }
+    this.shell.dropLeft();
     try {
       cx.bind_keys([...Object.entries(keys).map(([keystroke, edit]) => ({ keystroke, action: `cosmic-line.${edit}`, context: LINE_CONTEXT })),
         // Tab completes the row picked (the input's own Tab indents).
@@ -450,80 +445,17 @@ export default class Cosmic extends View {
       this.reader.again(cx);
     });
     cx.timer.every(AGE_EVERY_MS, (cx) => { if (this.mode !== "chat" || this.hovered !== null) cx.notify(); });
-    // The shell's sky: the most lines it has held. A shell that ended goes, and the chat shows again.
-    cx.timer.every(SHELL_EVERY_MS, (cx) => {
-      const sh = this.shell;
-      if (!sh?.address) return;
-      if (Date.now() - sh.since > 2000 && !terminals().some((x) => x.address === sh.address && x.state !== "finished")) {
-        this.shellOff(cx);
-        return;
-      }
-      const total = terminalRows(sh.address, 0, 1)?.total ?? 0;
-      if (total - sh.lines >= SHELL_TARGET * 0.02) { sh.lines = total; cx.notify(); }
-    });
+    cx.timer.every(SHELL_EVERY_MS, (cx) => this.shell.tick(cx));
   }
 
-  // The chat's shell, in the column (/shell, ctrl-`): on where it is off, else off.
-  toggleShell(cx) {
-    if (this.shell) return this.shellOff(cx);
-    const chat = this.mode === "chat" ? this.target() : null;
-    if (!chat) { this.note = "open a chat first: /shell is the chat's own"; cx.notify(); return; }
-    const on = machineOf(chat);
-    this.shell = { chat, address: null, lines: 0, since: Date.now() };
-    this.setLine("");
-    cx.notify();
-    cx.spawn(async (cx) => {
-      try {
-        // cosmic finds the chat's shell, or starts one in its folder (doc/guides/internal/herdr-contract.md, shell).
-        const r = await exec(this.program(on), ["agent", "herdr", "shell", on ? chat.slice(on.length + 1) : chat], { on });
-        const out = JSON.parse(r.stdout || "{}");
-        if (!out.shell) throw new Error(out.error ?? (r.stderr || "no shell").trim());
-        if (this.shell?.chat !== chat) return;
-        this.shell.address = on ? `${on}/${out.shell}` : out.shell;
-        this.placeShell();
-        this.handle.focus();
-      } catch (e) {
-        if (this.shell?.chat === chat) this.shell = null;
-        this.note = `cosmic could not start the shell: ${e.message ?? e}`;
-      }
-      cx.notify();
-    });
-  }
-
-  shellOff(cx) {
-    if (this.shell?.window) closeOverlay(this.shell.window);
-    setShared(SHELL_WINDOW, null);
-    this.shell = null;
-    this.focusLine();
-    cx.notify();
-  }
-
-  // Where the shell stands: the line's box, grown up to the top of the column (window-relative px).
-  shellRect() {
+  // Where the line's box stands, grown up to the top of the column (window-relative px): the shell's place, and
+  // the width of the terminal under the line.
+  boxRect() {
     const w = Math.min(MEASURE, this.size.w - 2 * this.side());
     const left = Math.round((this.size.w - w) / 2 - this.hang());
     // The box's bottom: above the line under it (FOOT_LINE), the gap over it and the bar's padding.
     // As wide as the box, which hangs out as much on each side.
     return { left, top: 24, width: w + 2 * this.hang(), bottom: this.size.h - 14 - FOOT_LINE - 6 };
-  }
-
-  // The shell's terminal in a window over the box: a mod cannot hold a terminal, a window's layout can. It has no
-  // bar to drag it by, so it stays where it is put.
-  placeShell() {
-    const sh = this.shell;
-    if (!sh?.address || this.size.w === 0) return;
-    const r = this.shellRect();
-    const at = { x: r.left + SHELL_INSET, y: r.top + SHELL_INSET };
-    const width = r.width - 2 * SHELL_INSET, height = r.bottom - r.top - 2 * SHELL_INSET;
-    const key = `cosmic-shell:${at.x},${at.y},${width},${height}`;
-    if (sh.window && sh.key === key) return;
-    const id = openOverlay({ kind: "window", key, frame: "none", at, width, height,
-      layout: { id: "cosmic-shell", type: "column", children: [{ id: "cosmic-shell-terminal", type: "block",
-        content: { terminal: sh.address } }] } });
-    if (sh.window && sh.window !== id) closeOverlay(sh.window);
-    sh.window = id;
-    sh.key = key;
-    setShared(SHELL_WINDOW, id);
   }
 
   // A readonly code view of `text` in `lang`, colored from the theme: made once per key and text (an EditorState
@@ -1082,7 +1014,7 @@ export default class Cosmic extends View {
     if (c === "agents" || c === "spaces") { this.show(this.mode === c ? "chat" : c, cx); return; }
     if (c === "back" || c === "forward") { this.travel(c === "back" ? -1 : 1, cx); return; }
     // ctrl-`: the chat's shell, and back.
-    if (c === "shell") { this.toggleShell(cx); return; }
+    if (c === "shell") { this.shell.toggle(cx); return; }
     // cmd-j: the chat's own terminal, under the line or in place of the chat, and back.
     if (c === "view") { this.toTerminal(cx); return; }
     // cmd-shift-i: the empty chat's intro once more, to look at it.
@@ -1844,7 +1776,7 @@ export default class Cosmic extends View {
 
   // Shows `mode`: "chat", "agents" (of the shown space) or "spaces". The line stays, and in a list filters it.
   show(mode, cx) {
-    if (this.shell) this.shellOff(cx);
+    if (this.shell.on) this.shell.off(cx);
     if (mode === "agents") this.fetchKept(cx);
     // Leaving the chat for a list: coming back opens it anew (its rule, its window), as another chat would.
     if (mode !== "chat") this.shown = {};
@@ -2240,7 +2172,7 @@ export default class Cosmic extends View {
     } else if (fn.act === "settings") {
       run("app.settings", {});
     } else if (fn.act === "shell") {
-      this.toggleShell(cx);
+      this.shell.toggle(cx);
     } else {
       return false;
     }
@@ -2302,7 +2234,7 @@ export default class Cosmic extends View {
     if (back && back !== this.backAt) { this.backAt = back; this.refocus(cx); }
     // The terminal under the line is as wide as the line's box, centered (layout.json's pads share what it leaves):
     // a layout cannot say "at most 634, else the window less margins", so the mod sizes it as the window changes.
-    const box = this.size.w > 0 ? this.shellRect().width : 0;
+    const box = this.size.w > 0 ? this.boxRect().width : 0;
     if (box > 0 && box !== this.belowWide) { this.belowWide = box; run("layout.resize", { id: VIEW_BELOW_BODY, px: box }); }
     // /agent shows another machine's space: its sessions are asked for after this draw.
     if (this.keptWanted) { this.keptWanted = false; this.fetchKept(cx); }
@@ -2326,8 +2258,9 @@ export default class Cosmic extends View {
     }
     this.unnameTabs();
     // The shell is the chat's: another chat, or a list, takes the column back.
-    if (this.shell && (this.mode !== "chat" || terminal !== this.shell.chat)) cx.spawn(async (cx) => this.shellOff(cx));
-    const shell = this.shell && this.mode === "chat" && terminal === this.shell.chat ? this.shell : null;
+    const sh = this.shell.on;
+    if (sh && (this.mode !== "chat" || terminal !== sh.chat)) cx.spawn(async (cx) => this.shell.off(cx));
+    const shell = sh && this.mode === "chat" && terminal === sh.chat ? sh : null;
     const rows = shell ? [] : this.rows(view);
     // New rows start on the first, or on the one in use (the theme now).
     if (this.typed !== this.pickedFor) {
@@ -2341,7 +2274,7 @@ export default class Cosmic extends View {
     // A few stars from the start, so an empty chat has its sky too.
     // A chat's sky shows how much of its context it uses; a list's is a quiet one of its own (Will).
     // The shell's sky fills as it prints, as a chat's does as its context fills (Will).
-    const share = shell ? Math.max(SKY_FLOOR, shell.lines / SHELL_TARGET)
+    const share = shell ? Math.max(SKY_FLOOR, this.shell.share())
       : this.mode === "chat" ? Math.max(SKY_FLOOR, view?.context?.share ?? 0) : LIST_SKY;
     // Each screen its own sky (Will): a chat's seeded by its session, else its terminal; a space's agents by the
     // space; the spaces by their own.
@@ -2351,7 +2284,7 @@ export default class Cosmic extends View {
       .on_size_change((size, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
         const w = size.width / zoom, h = size.height / zoom;
-        if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; this.placeShell(); cx.notify(); }
+        if (w !== this.size.w || h !== this.size.h) { this.size = { w, h }; this.shell.place(); cx.notify(); }
       })
       .track_focus(this.handle)
       // Files dropped anywhere on the window are attached to the next prompt.
@@ -2360,14 +2293,8 @@ export default class Cosmic extends View {
       .on_key_down((e, cx) => {
         const m = e.modifiers ?? {};
         const atRoot = this.handle.is_focused();
-        // The shell takes every key (Esc and Ctrl-C too) until a click gives its terminal the keyboard itself: herdr
-        // has no command that focuses a window's terminal. ctrl-` (keys.json) comes back to the chat.
-        if (shell?.address) {
-          const mods = ["control", "alt", "shift", "platform"].filter((k) => m[k]).map((k) => ({ control: "ctrl", platform: "cmd" })[k] ?? k);
-          run("terminal.send_key", { keys: [...mods, e.key].join("-"), terminal: shell.address });
-          cx.stop_propagation();
-          return;
-        }
+        // The shell takes every key it can (shell.js).
+        if (shell && this.shell.forward(e, cx)) return;
         // The comment box keeps its keys; only Esc, which closes it, goes on.
         if (this.marking && !this.marking.ask && e.key !== "escape") return;
         if (atRoot && e.key.length === 1 && !m.control && !m.platform && !m.alt) {
@@ -2446,7 +2373,7 @@ export default class Cosmic extends View {
       })
       .children(this.sky.render(t, share, skyId, view?.session ?? terminal ?? "cosmic"))
       // The shell's box, the line's grown to the column's top, under the window that holds the terminal.
-      .when(!!shell, (el) => el.child(this.shellBox(t)))
+      .when(!!shell, (el) => el.child(this.shell.box(t)))
       .child(v_flex().absolute().top(0).left(0).size_full()
         .child(v_flex().relative().flex_1().min_h(0)
           // Through the intro the chat waits unseen, and fades in with the box.
@@ -2467,14 +2394,6 @@ export default class Cosmic extends View {
       .when(!this.popped && this.marking?.kind === "chat", (el) => el.child(this.noteAt(t, this.marking, null, this.size.w, this.size.h)));
     count(this.perf.render, now() - started);
     return tree;
-  }
-
-  // The shell's box: the line's own, grown up the column, in the terminal's ground so the two are one. The terminal
-  // fills it; there is no line (Will: the user types right into the terminal).
-  shellBox(t) {
-    const r = this.shellRect();
-    return div().absolute().left(r.left).top(r.top).w(r.width).h(r.bottom - r.top)
-      .rounded(RADIUS_BOX).border(1).border_color(t.input).bg(t.background);
   }
 
   // "↓ new" at the log's foot while words came in below what the person reads; a click goes to the end.
@@ -3029,13 +2948,13 @@ export default class Cosmic extends View {
         .child(crumb("crumb-spaces", "cosmic", "spaces", t.dim).flex_none())
         .when(!!space, (el) => el.child(div().child("/")).child(crumb("crumb-agents", space, "agents", t.dim)))
         // The chat's own crumb names it: a click starts "/rename " in the line (t4z).
-        .when(!!v && this.mode === "chat" && !this.shell, (el) => el.child(div().child("/")).child(div().id("crumb-chat").min_w(0)
+        .when(!!v && this.mode === "chat" && !this.shell.on, (el) => el.child(div().child("/")).child(div().id("crumb-chat").min_w(0)
           .truncate().cursor_pointer().text_color(t.foreground).hover((s) => s.text_color(t.muted))
           .on_click((_e, cx) => this.seed("/rename ", cx)).child(name)))
         // On the shell: the chat's crumb goes back to it, and the shell is where you are.
-        .when(!!v && this.mode === "chat" && !!this.shell, (el) => el.child(div().child("/"))
+        .when(!!v && this.mode === "chat" && !!this.shell.on, (el) => el.child(div().child("/"))
           .child(div().id("crumb-chat").min_w(0).truncate().cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
-            .on_click((_e, cx) => this.shellOff(cx)).child(name))
+            .on_click((_e, cx) => this.shell.off(cx)).child(name))
           .child(div().child("/")).child(div().flex_none().text_color(t.foreground).child("shell"))))
       // Which agent answers (Will): cosmic or Claude Code, then its model and effort; at the right, with how the chat
       // stands and which chat it is after it (Will: right aligned).
@@ -3061,7 +2980,7 @@ export default class Cosmic extends View {
         .child(v_flex().id("box").mx(-this.hang())
           // Hidden while the word stands where it is; it fades in as the word's stars drift apart. The shell's box
           // stands in its place.
-          .opacity(this.sky.boxHidden() || this.shell ? 0 : 1)
+          .opacity(this.sky.boxHidden() || this.shell.on ? 0 : 1)
           // Gone at once when a new chat opens; back slowly as the word's stars drift apart.
           .when(this.sky.fading(), (el) => el.transition("opacity", { duration: 700, delay: 250, easing: "ease-out" }))
           .rounded(RADIUS_BOX).border(1).border_color(v?.ask || this.confirm ? t.blocked : t.input)
