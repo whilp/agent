@@ -15,7 +15,7 @@
 // Written by `cosmic agent herdr`; a copy you edit stays yours (cosmic stops updating it).
 
 import { View, div, PathBuilder, Background } from "gpui-kit";
-import { v_flex, h_flex, Popup, ScrollHandle, TextareaState, Textarea, InputState, Input, TextView, Editor } from "gpui-base";
+import { v_flex, h_flex, Popup, ScrollHandle, TextareaState, Textarea, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles,
   layoutOptions, layout as hostLayout } from "herdr";
@@ -30,6 +30,7 @@ import { MONO, SANS, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected
 import { Sky, WORD_DRIFT } from "./sky.js";
 import { Shell, SHELL_EVERY_MS } from "./shell.js";
 import { Bar, Pad, VIEW_STACK, VIEW_BACK, VIEW_COMMAND } from "./bar.js";
+import { Line } from "./line.js";
 
 // One left edge holds all text; what has a ground (a code view, a picked row) hangs out by its padding, PAD, so its
 // text still starts there. Rules hang in the margin left of it; fold marks (▸/▾) stand at the right, after a line's words (Will).
@@ -67,8 +68,6 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
-// The most rows the line's box grows to before it scrolls.
-const LINE_ROWS = 10;
 // A list's sky, as a share of a chat's context (a chat's grows with it).
 const LIST_SKY = 0.35;
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
@@ -102,9 +101,6 @@ function wrapped(line, cols) {
 const PERF_EVERY_MS = 10000;
 // The most rows "/" shows at once.
 const MOST_ROWS = 8;
-// The key context of the line's box: the line's keys (props.line_keys) are bound in it, over the input's own.
-const LINE_BOX = "CosmicLine";
-const LINE_CONTEXT = `${LINE_BOX} > Input`;
 // The most places back and forward keep.
 const MOST_PLACES = 50;
 // Before any chat, where no view says what the line offers and the layout names nothing (a layout copied by hand):
@@ -314,7 +310,6 @@ export default class Cosmic extends View {
     }).catch(() => {});
     this.rule = null; // {terminal, entry}: the place the chat on screen was read to when it opened
     this.toRule = false; // the next draw shows the rule, not the end
-    this.typed = "";
     this.fetched = {}; // machine:path -> where herdr finds a copy here of an image of a chat there; null while asked, "" for none
     this.toFetch = new Set(); // machine:path of the images to fetch at the next draw
     this.files = []; // what the next prompt attaches (the + glyph, a drop): {path, kind, width, height}, chips in the line
@@ -345,33 +340,20 @@ export default class Cosmic extends View {
       later: (ms) => this.later?.(ms),
       visible: () => !!shown_window()?.visible,
       chat: () => this.mode === "chat",
-      quiet: () => this.mode !== "chat" || !!this.typed,
+      quiet: () => this.mode !== "chat" || !!this.line.typed,
     }, Number(p.sky) || null);
     this.perf = { since: now(), read: tally(), parse: tally(), lag: tally(), render: tally(), written: {} };
     this.scroll = ScrollHandle.new();
-    // The line draws its own placeholder ([`hint`]), which says what Enter does here.
-    // A box that grows with what is written (Will), up to LINE_ROWS rows, then scrolls; long lines wrap.
-    this.line = TextareaState.new({ placeholder: "", rows: 1 });
-    this.line.set_auto_grow(1, LINE_ROWS);
-    this.line.on("change", (_e, cx) => {
-      const value = this.line.value();
+    // The line (line.js), which edits as readline does by cosmic's table of keys (props.line_keys).
+    const keys = p.line_keys && typeof p.line_keys === "object" ? p.line_keys : {};
+    this.line = new Line({
       // A note answers what was last done: typing something else ends it (Will: it stayed).
-      if (value !== this.typed && this.dir) this.note = "";
-      this.typed = value;
-      cx.notify();
-    });
-    // Enter sends; shift-Enter starts a new line in the box (the box adds it, and tells of it as a shifted submit).
-    this.line.on("submit", (e, cx) => { if (!e?.shift) this.submit(cx); });
-    // Where a form asks for a secret (an API key), a one-line box that draws dots takes the line's place (a
-    // textarea cannot mask): what is typed never shows.
-    this.secret = InputState.new({ placeholder: "" });
-    this.secret.set_masked(true);
-    this.secret.on("change", (_e, cx) => { this.typed = this.secret.value(); cx.notify(); });
-    this.secret.on("submit", (_e, cx) => {
-      const value = this.secret.value();
-      this.secret.set_value("");
-      if (this.secretAsked()) this.answer(value, cx);
-    });
+      onTyped: () => { if (this.dir) this.note = ""; },
+      onSubmit: (cx) => this.submit(cx),
+      onSecret: (value, cx) => this.answer(value, cx),
+      secretAsked: () => this.secretAsked(),
+      onKey: (name, cx) => this.lineKey(name, cx),
+    }, keys);
     // A comment on the popped image: Enter keeps it for the next prompt (a chip in the line), cmd-Enter sends it now.
     this.noteBox = TextareaState.new({ placeholder: "", rows: 1 });
     this.noteBox.set_auto_grow(1, 4);
@@ -382,13 +364,6 @@ export default class Cosmic extends View {
     // so it acts only while the root itself holds them: InputState sends no focus or blur events (herdr-app 0.1.20),
     // so ask the root's handle.
     this.handle = cx.focus_handle();
-    // The keys that edit the line, as readline has them: cosmic's table (props.line_keys), which the terminal chat
-    // reads too. Bound in the line's own context, so they win over the input's defaults (ctrl-a selects all on
-    // Linux) and touch no other input of herdr's. alt-[ and alt-] there go back and forward, as they do elsewhere
-    // in the layout (keys.json), and not indent; cmd-[ and cmd-] stay herdr's (agent.prev, agent.next on macOS).
-    const keys = p.line_keys && typeof p.line_keys === "object" ? p.line_keys : {};
-    this.lineEdits = [...new Set(Object.values(keys))];
-    this.cut = ""; // what the line's last kill cut, for yank
     this.places = []; // what the mod showed, in order ("chat:<terminal>", "agents", "spaces"), for back and forward
     this.placeAt = -1;
     this.going = null; // the place back or forward goes to, until it shows: {place, at}
@@ -399,23 +374,12 @@ export default class Cosmic extends View {
       rect: () => this.size.w > 0 ? this.boxRect() : null,
       say: (note) => { this.note = note; },
       clearLine: () => this.setLine(""),
-      focusLine: () => this.focusLine(),
+      focusLine: () => this.line.focus(),
       focusRoot: () => this.handle.focus(),
     });
     if (checking()) return;
     this.shell.dropLeft();
-    try {
-      cx.bind_keys([...Object.entries(keys).map(([keystroke, edit]) => ({ keystroke, action: `cosmic-line.${edit}`, context: LINE_CONTEXT })),
-        // Tab completes the row picked (the input's own Tab indents).
-        { keystroke: "tab", action: "cosmic-line.complete", context: LINE_CONTEXT },
-        { keystroke: "alt-[", action: "cosmic-line.back", context: LINE_CONTEXT },
-        { keystroke: "alt-]", action: "cosmic-line.forward", context: LINE_CONTEXT },
-        // Up and Down move through the rows "/" lists, else from line to line in the box (the box keeps them).
-        { keystroke: "up", action: "cosmic-line.up", context: LINE_CONTEXT },
-        { keystroke: "down", action: "cosmic-line.down", context: LINE_CONTEXT }]);
-    } catch (e) {
-      console.log(`cosmic: the line's keys: ${e}`);
-    }
+    this.line.bind(cx);
     cx.spawn(async (cx) => this.follow(cx));
     // Draws again `ms` from now (a notification's end).
     this.later = (ms) => cx.spawn(async (cx) => { await cx.sleep(ms); cx.notify(); });
@@ -517,7 +481,7 @@ export default class Cosmic extends View {
     const terminal = this.target();
     const running = this.mode === "chat" && !!v && (v.state === "working" || v.state === "blocked" ||
       this.pendingFor(terminal, v).length > 0);
-    const nothing = !this.typed.trim() && this.files.length === 0 && this.points.length === 0;
+    const nothing = !this.line.typed.trim() && this.files.length === 0 && this.points.length === 0;
     if (running) return nothing ? "stop" : "steer";
     return this.plusing(v) ? "plus" : "send";
   }
@@ -525,7 +489,7 @@ export default class Cosmic extends View {
   // The send ring is a + (the file picker) while there is nothing to send: no words and no files.
   plusing(v) {
     // Only a chat takes files: a list shows send, as Enter opens its row.
-    return this.mode === "chat" && !v?.ask && !this.typed.trim() && this.files.length === 0 && this.points.length === 0;
+    return this.mode === "chat" && !v?.ask && !this.line.typed.trim() && this.files.length === 0 && this.points.length === 0;
   }
 
   // The transcript column's left and right edges, px.
@@ -538,7 +502,7 @@ export default class Cosmic extends View {
     this.closed = true;
     for (const kept of this.editors.values()) kept.state.release();
     this.editors.clear();
-    this.line.release?.();
+    this.line.release();
     this.watch?.cancel();
   }
 
@@ -871,7 +835,7 @@ export default class Cosmic extends View {
     if (r.code !== 0 && shown) {
       // It never went: its words come back to the line, where nothing else was typed meanwhile.
       this.pending = this.pending.filter((p) => p !== shown);
-      if (!this.typed) this.setLine(text.replace(/\n$/, ""));
+      if (!this.line.typed) this.setLine(text.replace(/\n$/, ""));
     }
     if (r.code !== 0 && files.length > 0) this.files = [...files, ...this.files];
     if (r.code !== 0 && points.length > 0) this.renumber([...points, ...this.points]);
@@ -905,7 +869,7 @@ export default class Cosmic extends View {
     if (given.length === 0) return;
     const to = this.mode === "chat" ? this.target() : null;
     if (this.files.length > 0 && this.filesFor !== to) { this.note = "the files attached are another chat's: send or take them off first"; return cx.notify(); }
-    this.focusLine();
+    this.line.focus();
     cx.spawn(async (cx) => {
       let copies = machineOf(to ?? "") ? [] : given.map((path) => ({ path }));
       try {
@@ -1019,7 +983,7 @@ export default class Cosmic extends View {
     if (c === "new") { const fn = this.functions(this.views[this.target()] ?? null).find((f) => f.act === "new"); if (fn) this.begin(fn, [], true, cx); }
     else if (at !== undefined) this.setLine(at);
     else if (c !== "focus") return; // focus: the line takes the keys
-    this.focusLine();
+    this.line.focus();
     cx.notify();
   }
 
@@ -1065,10 +1029,10 @@ export default class Cosmic extends View {
   refocus(cx) {
     cx?.spawn(async (cx) => {
       await cx.sleep(400);
-      this.focusLine();
+      this.line.focus();
       cx.notify();
       await cx.sleep(600);
-      this.focusLine();
+      this.line.focus();
       cx.notify();
     });
   }
@@ -1138,7 +1102,7 @@ export default class Cosmic extends View {
         if (this.startedFrom === starting) this.startedFrom = null;
         if (!came && !this.chats().some((a) => !starting.had.has(a.address))) {
           this.pending = this.pending.filter((p) => p !== first);
-          if (!this.typed) this.setLine(words);
+          if (!this.line.typed) this.setLine(words);
           this.note = "the new chat did not start";
         }
         cx.notify();
@@ -1337,7 +1301,7 @@ export default class Cosmic extends View {
     const words = [...waiting, ...pend.map((p) => p.text.trim())].filter((w, i, all) => w && all.indexOf(w) === i);
     if (state === "working" && words.length > 0) {
       this.pending = this.pending.filter((p) => !pend.includes(p));
-      if (!this.typed.trim()) this.setLine(words.join("\n"));
+      if (!this.line.typed.trim()) this.setLine(words.join("\n"));
     }
     cx.spawn(async (cx) => this.send("/stop", cx));
   }
@@ -1392,18 +1356,13 @@ export default class Cosmic extends View {
     }
     this.form = { fn, values: [...given], at: given.length };
     this.setLine("");
-    this.focusLine();
+    this.line.focus();
     cx.notify();
   }
 
   // Whether the form asks for a secret now, so the masked box stands in for the line.
   secretAsked() {
     return !!this.form?.fn.args[this.form.at]?.secret;
-  }
-
-  // The keys go to the line, or to the masked box while the form asks for a secret.
-  focusLine() {
-    if (this.secretAsked()) this.secret.focus(); else this.line.focus();
   }
 
   // The form's answer to the argument it asks (typed, or a choice picked): the next is asked, or after the last the
@@ -1421,12 +1380,12 @@ export default class Cosmic extends View {
     f.values[f.at] = v;
     f.at += 1;
     this.setLine("");
-    this.secret.set_value("");
+    this.line.clearSecret();
     if (f.at >= f.fn.args.length) {
       this.form = null;
       this.runFn(f.fn, f.values.filter(Boolean).join(" "), `${f.fn.call} ${f.values.join(" ")}`.trim(), cx);
     }
-    this.focusLine();
+    this.line.focus();
     cx.notify();
   }
 
@@ -1576,7 +1535,7 @@ export default class Cosmic extends View {
     if (this.form && row.choice) this.setLine(row.choice);
     else if (row.go || (row.herdr && !row.herdr.args.some((a) => a.required))) this.setLine(row.call);
     else this.setLine(`${row.call} `);
-    this.focusLine();
+    this.line.focus();
     cx.notify();
   }
 
@@ -1596,58 +1555,19 @@ export default class Cosmic extends View {
     }
   }
 
-  // An edit of the line by a key of cosmic's table (props.line_keys), made as the terminal chat makes it
-  // (cosmic agent chat): words end at spaces, and the last kill waits for yank. The line keeps no
-  // history: previous-history and next-history move through the rows or the list, as Up and Down do.
-  edit(name, cx) {
-    if (name === "previous-history" || name === "next-history") {
-      const rows = this.rows(this.views[this.target()] ?? null);
-      this.step(name === "previous-history" ? "up" : "down", rows, this.mode !== "chat" && rows.length === 0 ? this.listRows() : null);
-      cx.notify();
-      return;
-    }
-    const text = this.line.value();
-    const space = (c) => /\s/.test(c);
-    // Offsets are UTF-16, as JS strings and the input count: a character outside the BMP is two.
-    const back = (i) => (i >= 2 && /[\uDC00-\uDFFF]/.test(text[i - 1]) ? i - 2 : Math.max(0, i - 1));
-    const fwd = (i) => (i >= text.length ? i : /[\uD800-\uDBFF]/.test(text[i]) ? i + 2 : i + 1);
-    const wordBack = (i) => { while (i > 0 && space(text[i - 1])) i--; while (i > 0 && !space(text[i - 1])) i--; return i; };
-    const wordFwd = (i) => { while (i < text.length && space(text[i])) i++; while (i < text.length && !space(text[i])) i++; return i; };
-    let at = Math.min(this.line.selected_range().end, text.length);
-    let value = text;
-    const start = text.lastIndexOf("\n", at - 1) + 1;
-    const nl = text.indexOf("\n", at);
-    const end = nl < 0 ? text.length : nl;
-    const cut = (from, to, keep) => {
-      if (keep && to > from) this.cut = text.slice(from, to);
-      value = text.slice(0, from) + text.slice(to);
-      at = from;
-    };
-    if (name === "forward-char") at = fwd(at);
-    else if (name === "backward-char") at = back(at);
-    else if (name === "beginning-of-line") at = start;
-    else if (name === "end-of-line") at = end;
-    else if (name === "forward-word") at = wordFwd(at);
-    else if (name === "backward-word") at = wordBack(at);
-    else if (name === "delete-char") cut(at, fwd(at), false);
-    else if (name === "backward-delete-char") cut(back(at), at, false);
-    else if (name === "kill-line") cut(at, end === at && end < text.length ? end + 1 : end, true);
-    else if (name === "unix-line-discard") cut(start, at, true);
-    else if (name === "unix-word-rubout" || name === "backward-kill-word") cut(wordBack(at), at, true);
-    else if (name === "kill-word") cut(at, wordFwd(at), true);
-    else if (name === "yank") { value = text.slice(0, at) + this.cut + text.slice(at); at += this.cut.length; }
-    else if (name === "transpose-chars") {
-      // At the end it swaps the last two, as readline does; else the one before the cursor and the one at it.
-      const here = at >= text.length ? back(at) : at;
-      const from = back(here), to = fwd(here);
-      if (here > 0 && from < here && to > here) {
-        value = text.slice(0, from) + text.slice(here, to) + text.slice(from, here) + text.slice(to);
-        at = to;
-      }
-    }
-    if (value !== text) { this.line.set_value(value); this.typed = value; }
-    this.line.set_selected_range({ start: at, end: at });
+  // A key of the line's that is the view's (line.js): Tab completes, alt-[ and alt-] go back and forward; Up and Down
+  // (and previous-history, next-history, as the line keeps no history) move through the rows "/" lists or the list
+  // shown. True where it took the key: Up and Down it does not take move between the box's lines.
+  lineKey(name, cx) {
+    if (name === "complete") { this.complete(cx); return true; }
+    if (name === "back" || name === "forward") { this.travel(name === "back" ? -1 : 1, cx); return true; }
+    const key = name === "previous-history" ? "up" : name === "next-history" ? "down" : name;
+    const rows = this.rows(this.views[this.target()] ?? null);
+    const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
+    if (key === name && rows.length === 0 && !list) return false;
+    this.step(key, rows, list);
     cx.notify();
+    return true;
   }
 
   // Where the mod is: a chat ("chat:<terminal>") or a list ("agents", "spaces"). Each new place is kept in order,
@@ -1688,46 +1608,16 @@ export default class Cosmic extends View {
     cx.notify();
   }
 
-  // Up or Down in the box: through the rows "/" lists or the list shown, else to the line above or below, at the
-  // same column where it is long enough.
-  upDown(key, cx) {
-    const rows = this.rows(this.views[this.target()] ?? null);
-    const list = this.mode !== "chat" && rows.length === 0 ? this.listRows() : null;
-    if (rows.length > 0 || list) { this.step(key, rows, list); cx.notify(); return; }
-    const text = this.line.value();
-    const at = Math.min(this.line.selected_range().end, text.length);
-    const start = text.lastIndexOf("\n", at - 1) + 1;
-    const col = at - start;
-    let to = at;
-    if (key === "up" && start > 0) {
-      const prev = text.lastIndexOf("\n", start - 2) + 1;
-      to = Math.min(prev + col, start - 1);
-    } else if (key === "down") {
-      const nl = text.indexOf("\n", at);
-      if (nl >= 0) {
-        const next = text.indexOf("\n", nl + 1);
-        to = Math.min(nl + 1 + col, next < 0 ? text.length : next);
-      }
-    }
-    this.line.set_selected_range({ start: to, end: to });
-    cx.notify();
-  }
-
   // `text` in the line, to type on from its end, as a key that opens a function does.
   seed(text, cx) {
     this.setLine(text);
-    this.focusLine();
+    this.line.focus();
     cx.notify();
   }
 
+  // `given` in the line (line.js), the rows and the list picked from their first again.
   setLine(given) {
-    // Words put back (a prompt that did not go) come without the newline the box's value ends in, which would
-    // keep the box a line taller than its words.
-    const text = String(given ?? "").replace(/\n+$/, "");
-    this.line.set_value(text);
-    // The box leaves its cursor where it was; what is set is typed on from its end.
-    this.line.set_selected_range({ start: text.length, end: text.length });
-    this.typed = text;
+    this.line.set(given);
     this.pick = 0;
     this.at = 0;
   }
@@ -1740,7 +1630,7 @@ export default class Cosmic extends View {
     if (mode !== "chat") this.shown = {};
     this.mode = mode;
     this.at = Math.max(0, mode === "chat" ? 0 : this.listRows().findIndex((r) => r.active));
-    this.focusLine();
+    this.line.focus();
     cx.notify();
   }
 
@@ -1751,7 +1641,7 @@ export default class Cosmic extends View {
   // A row: {key, name, about (the line under it), since (ms), agents (addresses), active, open: what Enter does},
   // or a heading {key, heading, name, fold?: the key it folds}.
   listRows() {
-    const words = this.typed.startsWith("/") || this.form ? "" : this.typed.trim().toLowerCase();
+    const words = this.line.typed.startsWith("/") || this.form ? "" : this.line.typed.trim().toLowerCase();
     const space = spaces().find((sp) => sp.active) ?? spaces()[0];
     let rows = [];
     let settled = [];
@@ -1984,9 +1874,9 @@ export default class Cosmic extends View {
   rows(view) {
     if (this.form) {
       const a = this.form.fn.args[this.form.at];
-      return a?.choices || a?.more ? this.choiceRows(this.form.fn, a, this.typed.trim(), null) : [];
+      return a?.choices || a?.more ? this.choiceRows(this.form.fn, a, this.line.typed.trim(), null) : [];
     }
-    const typed = this.typed;
+    const typed = this.line.typed;
     if (!typed.startsWith("/")) return [];
     const [word, ...more] = typed.split(/\s+/);
     const words = more.join(" ").toLowerCase();
@@ -2168,7 +2058,7 @@ export default class Cosmic extends View {
       return this.submit(cx);
     } else {
       this.setLine(`${row.call} `);
-      this.focusLine();
+      this.line.focus();
     }
     cx.notify();
   }
@@ -2220,8 +2110,8 @@ export default class Cosmic extends View {
     const shell = sh && this.mode === "chat" && terminal === sh.chat ? sh : null;
     const rows = shell ? [] : this.rows(view);
     // New rows start on the first, or on the one in use (the theme now).
-    if (this.typed !== this.pickedFor) {
-      this.pickedFor = this.typed;
+    if (this.line.typed !== this.pickedFor) {
+      this.pickedFor = this.line.typed;
       this.rowTop = 0;
       this.pick = Math.max(0, rows.findIndex((r) => r.current));
       // /agent's top row is the agent active last; where that is the chat shown, start on the one below it (t4z).
@@ -2255,8 +2145,8 @@ export default class Cosmic extends View {
         // The comment box keeps its keys; only Esc, which closes it, goes on.
         if (this.marking && !this.marking.ask && e.key !== "escape") return;
         if (atRoot && e.key.length === 1 && !m.control && !m.platform && !m.alt) {
-          this.setLine(this.typed + (e.key_char ?? e.key));
-          this.focusLine();
+          this.setLine(this.line.typed + (e.key_char ?? e.key));
+          this.line.focus();
           cx.stop_propagation();
           cx.notify();
           return;
@@ -2271,11 +2161,11 @@ export default class Cosmic extends View {
         if (e.key === "escape" && this.marking) {
           // Esc in a comment's box drops a new comment (its pin goes) and leaves a kept one as it was.
           this.marking = null;
-          if (this.popped) this.handle.focus(); else this.focusLine();
-        } else if (e.key === "backspace" && !this.typed && this.points.length > 0 && this.mode === "chat" && !this.popped) {
+          if (this.popped) this.handle.focus(); else this.line.focus();
+        } else if (e.key === "backspace" && !this.line.typed && this.points.length > 0 && this.mode === "chat" && !this.popped) {
           // Backspace on an empty line takes back the last comment, then the files, as it would a character.
           this.points.pop();
-        } else if (e.key === "backspace" && !this.typed && this.files.length > 0 && this.mode === "chat") {
+        } else if (e.key === "backspace" && !this.line.typed && this.files.length > 0 && this.mode === "chat") {
           // Backspace on an empty line takes back the last file, as it would a character.
           this.files.pop();
         } else if (e.key === "escape" && this.note && this.dir) {
@@ -2290,9 +2180,9 @@ export default class Cosmic extends View {
         } else if (e.key === "escape" && this.form) {
           // Esc puts the form away, whatever it has asked so far.
           this.form = null;
-          this.secret.set_value("");
+          this.line.clearSecret();
           this.setLine("");
-        } else if (e.key === "backspace" && !this.typed && this.form) {
+        } else if (e.key === "backspace" && !this.line.typed && this.form) {
           // Backspace on an empty line goes back to the argument before (the first: the form goes).
           // A secret given before is asked again from empty: it never goes back into the line.
           if (this.form.at > 0) {
@@ -2304,15 +2194,15 @@ export default class Cosmic extends View {
         } else if (e.key === "escape" && rows.length > 0) {
           this.setLine("");
         } else if (e.key === "escape" && list) {
-          if (this.typed) this.setLine("");
+          if (this.line.typed) this.setLine("");
           // Through show, so the list opens on the tab in use.
           else this.show(this.mode === "agents" ? "chat" : "agents", cx);
-        } else if ((e.key === "right" || e.key === "left") && list && list[this.at]?.fold && !this.typed
+        } else if ((e.key === "right" || e.key === "left") && list && list[this.at]?.fold && !this.line.typed
           && !!this.open[list[this.at].fold] === (e.key === "left")) {
           this.toggle(list[this.at], cx);
         } else if ((e.key === "down" || e.key === "up") && list && list.length > 0) {
           this.step(e.key, rows, list);
-        } else if (e.key === "escape" && this.typed && this.mode === "chat") {
+        } else if (e.key === "escape" && this.line.typed && this.mode === "chat") {
           // Esc steps back one thing at a time: the rows, then what is typed, then the turn.
           this.setLine("");
         } else if (e.key === "escape" && (view?.state === "working" || view?.state === "blocked" ||
@@ -2946,21 +2836,9 @@ export default class Cosmic extends View {
           .when(this.points.length > 0, (el) => el.child(this.pointChips(t).pl(this.hang() - 1).pr(16).pt(8)))
           // The ring and the choices stay at the box's foot as it grows.
           .child(h_flex().px(this.hang() - 1).py(6).gap(8).items_end()
-            // A click on the line is the line's: the root's own click handler would take the keys back.
-            .child(this.lineEdits.reduce((el, name) => el.on_action(`cosmic-line.${name}`, (_e, cx) => this.edit(name, cx)),
-              div().relative().flex_1().text_size(16).key_context(LINE_BOX)
-                .on_action("cosmic-line.complete", (_e, cx) => this.complete(cx))
-                .on_action("cosmic-line.up", (_e, cx) => this.upDown("up", cx))
-                .on_action("cosmic-line.down", (_e, cx) => this.upDown("down", cx))
-                .on_action("cosmic-line.back", (_e, cx) => this.travel(-1, cx))
-                .on_action("cosmic-line.forward", (_e, cx) => this.travel(1, cx)))
-              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              // Under the line, so a click on it is the line's.
-              .when(!this.typed, (el) => el.child(div().absolute().top(0).left(0).size_full().flex().items_center()
-                // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
-                .text_color(t.muted).truncate().child(!this.overSend ? this.hint(v) : this.plusing(v) ? "Attach files"
-                  : this.ringKind(v) === "stop" ? this.functions(v).find((f) => f.act === "stop")?.about ?? this.hint(v) : this.hint(v))))
-              .child(this.secretAsked() ? Input.new(this.secret) : Textarea.new(this.line)))
+            // Hovering the + says what it does, in the box's own words (Will): no words under the bar.
+            .child(this.line.render(t, !this.overSend ? this.hint(v) : this.plusing(v) ? "Attach files"
+              : this.ringKind(v) === "stop" ? this.functions(v).find((f) => f.act === "stop")?.about ?? this.hint(v) : this.hint(v)))
             .child(this.confirm ? this.choices(t, { choices: [{ label: this.confirm.yes, call: "" }, { label: "Keep", call: null }] })
               : v?.ask ? this.choices(t, v.ask) : this.ring(t, v, this.ringKind(v)))))
         // The lines under the box come last: hidden through the intro, in once the box is in.
@@ -3175,7 +3053,7 @@ export default class Cosmic extends View {
     if (!mark || (!p && mark.kind !== "chat")) return;
     const text = this.noteBox.value().replace(/\s+/g, " ").trim();
     this.marking = null;
-    if (p) this.handle.focus(); else this.focusLine();
+    if (p) this.handle.focus(); else this.line.focus();
     // A kept comment (mark.n), or one added to them, is the kept ones' chat's; one sent now alone goes anywhere.
     const elsewhere = () => { this.note = OTHER_CHATS; cx.notify(); };
     if (mark.n !== undefined) {
@@ -3206,7 +3084,7 @@ export default class Cosmic extends View {
     this.popped = file;
     this.marking = null;
     this.reader.show(file, cx);
-    if (!file) this.focusLine();
+    if (!file) this.line.focus();
     cx.notify();
   }
 
@@ -3385,7 +3263,7 @@ export default class Cosmic extends View {
     return v_flex().id("list").flex_1().min_h(0).overflow_y_scrollbar().items_center().px(this.side()).pt(SHADE).pb(SHADE)
       .child(this.measure()
         // While the line offers rows of its own (a form, "/"), the pick is there: the list shows none.
-        .children(rows.map((row, i) => this.listRow(t, row, i === this.at && !this.form && !this.typed.startsWith("/")))));
+        .children(rows.map((row, i) => this.listRow(t, row, i === this.at && !this.form && !this.line.typed.startsWith("/")))));
   }
 
   // One list row (Will): how long since its last action finished ("now", "3m"), a tab, the title; under the title,
