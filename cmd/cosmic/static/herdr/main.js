@@ -86,7 +86,9 @@ const MOST_DRAWN = 480;
 // How many chats keep their scroll place (a handle each, made in init: none can be made while drawing).
 const SPOTS = 12;
 const SETTLE_MS = 400;
-const SETTLE_FRAMES = 2;
+// How long the chat left stays on screen while the one switched to is read (a new chat has nothing to read).
+const HOLD_MS = 250;
+const SETTLE_FRAMES = 3;
 const CODE_LINE = 23; // the editor's line height at CODE_SIZE (measured)
 const CODE_LINES = 30;
 const RING_LEAST = 0.05; // the least context share the send ring draws
@@ -357,6 +359,9 @@ export default class Cosmic extends View {
     this.scroll = this.scrolls[0];
     this.spots = new Map();
     this.restored = null; // {end, fresh}: the chat just opened draws at its kept place
+    this.lastLog = null; // {terminal, v, w, ruleAfter, scroll}: the chat on screen, as drawn, to hold over a switch
+    this.held = null; // the chat being left, drawn over the one landing ([`heldLog`])
+    this.holding = null; // {terminal, at}: since when a chat switched to waits for its view
     this.settleTo = null; // {scroll, first?, index}: the row a chat being opened lands on, asked again each frame
     this.settling = 0; // when the chat shown began to open: its log is hidden until it lands and holds still (scroll
     // requests land a frame after the draw, so its first frame would show its top)
@@ -987,10 +992,19 @@ export default class Cosmic extends View {
         const seen = `${this.scroll.offset().y}:${this.scroll.content_size().height}:${to?.index}:${n < 2 ? 0 : 1}`;
         same = this.feed.views[terminal] && seen === last && !this.feed.paging ? same + 1 : 0;
         last = seen;
-        if (same >= SETTLE_FRAMES || Date.now() - at > SETTLE_MS) { this.settling = 0; this.settleTo = null; }
+        if (same >= SETTLE_FRAMES || Date.now() - at > SETTLE_MS) { this.settling = 0; this.settleTo = null; this.held = null; }
         cx.notify();
       }
     });
+  }
+
+  // Whether the chat left still shows while `terminal`'s view is read: at most HOLD_MS.
+  waitHeld(terminal, cx) {
+    if (this.holding?.terminal !== terminal) {
+      const holding = this.holding = { terminal, at: Date.now() };
+      cx.spawn(async (cx) => { await cx.sleep(HOLD_MS); if (this.holding === holding) cx.notify(); });
+    }
+    return Date.now() - this.holding.at < HOLD_MS;
   }
 
   // Opens `terminal` at the place it was last drawn (its handle keeps the offset; the window starts at the same
@@ -1674,6 +1688,8 @@ export default class Cosmic extends View {
             .when(this.sky.fading(), (el) => el.transition("opacity", { duration: WORD_DRIFT, easing: "ease-out" }))
             .child(shell ? div() : this.mode !== "chat" ? this.list(t, cx) : this.starting(terminal) ? this.log(t, { entries: [], state: "idle" }, "starting", cx)
               : view && !view.empty ? this.log(t, view, terminal, cx)
+              // A chat switched to whose view is not read yet: the one left stays a moment, so nothing blinks.
+              : this.lastLog && this.lastLog.terminal !== terminal && !view && this.waitHeld(terminal, cx) ? this.heldLog(t, this.lastLog, cx)
               : this.pendingFor(terminal, view).length > 0 ? this.log(t, view ?? { entries: [], state: "idle" }, terminal, cx)
               // No chat here, or a new one with nothing yet: empty sky (the intro, Sky.word, spells cosmic in it); the line says
               // how to begin ([`hint`]).
@@ -1733,7 +1749,10 @@ export default class Cosmic extends View {
         this.toRule = !!this.rule;
         this.scroll = this.freshScroll(terminal);
         this.landing = terminal;
-      }
+      } else this.landing = null;
+      // The chat on screen stays drawn over this one until it lands (Will: draw it, get to the place, then switch).
+      this.held = this.lastLog && this.lastLog.terminal !== terminal ? this.lastLog : null;
+      this.holding = null;
       this.settle(terminal, cx);
     }
     const w = this.windowed(terminal, v);
@@ -1765,52 +1784,9 @@ export default class Cosmic extends View {
         cx.notify();
       });
     }
-    const earlier = w.from + w.unread;
-    const more = (key, words, act) => div().id(key).text_size(12).text_color(t.dim).cursor_pointer()
-      .hover((s) => s.text_color(t.muted)).on_click((_e, cx) => act(cx)).child(words);
-    if (earlier > 0) {
-      rows.push([null, more("earlier", `Show ${earlier} earlier ${earlier === 1 ? "entry" : "entries"}`,
-        (cx) => this.drawEarlier(v, cx, true))]);
-    } else if (w.lost) rows.push([null, this.small(t, "Earlier entries not shown")]);
-    // A prompt's rows are keyed by its key (the chat's, from the one sent with it), not its id: a prompt waiting has
-    // another id once the turn takes it, and its rows stay as they are.
-    for (const e of w.drawn) {
-      const key = e.kind === "you" && e.key ? `you:${e.key}` : e.id;
-      const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${key}` : null;
-      // Each row keyed by its entry, so rows keep their ids as earlier entries come in above them.
-      if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${key}`), `s:${key}`, e.id]);
-      if (e.kind === "said") this.drawingRow = `rowe:${key}`;
-      rows.push([block, this.entry(t, e, terminal), `e:${key}`, e.id]);
-      this.drawingRow = null;
-      if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`), `x:${e.id}`, e.id]);
-      if (e.id === ruleAfter) rows.push([null, this.readRule(t), `rule:${terminal}`, "rule"]);
-    }
-    const later = w.all.length - w.to;
-    if (later > 0) {
-      rows.push([null, more("later", `Show ${later} newer ${later === 1 ? "entry" : "entries"}`, (cx) => this.drawLater(v, cx, true))]);
-    }
-    // The newest words show only with the newest entries.
-    if (later > 0) v = { ...v, state: v.state === "working" ? "idle" : v.state, error: null, note: null };
-    // Sent, not yet in the view: the words at once, dim, their rule dashed as a prompt waiting is.
-    if (later === 0) {
-      // Dimmer while hc still types it, a little less once the terminal has it.
-      for (const p of this.pendingFor(terminal, v)) {
-        // The room a prompt's time line takes, so the prompt stays where it is when the view takes it over.
-        rows.push([null, div().h(16).mb(-10), `ps:${p.at}`]);
-        rows.push([null, div().opacity(p.sent === null ? 0.4 : 0.6).child(this.entry(t, { kind: "you", id: `pending${p.at}`,
-          waiting: true, parts: [{ kind: "text", text: p.text }] }, terminal)), `p:${p.at}`]);
-      }
-    }
-    // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
-    const live = this.feed.live(terminal, v);
-    if (live?.parts?.length) rows.push([null, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
-    if (live?.holding) rows.push([null, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
-    // Waiting on the model with nothing else moving: cosmic's word, breathing, and the seconds since it began.
-    if (!live && v.doing && v.state === "working" && later === 0) rows.push([null, this.doing(t, v.doing, terminal, cx), "doing"]);
-    if (v.state === "error" && v.error) rows.push([null, this.failed(t, v, terminal)]);
-    if (v.note) rows.push([null, this.small(t, v.note)]);
-    if (v.link) rows.push([null, this.small(t, v.link.said)]);
-    if (v.state === "ended") rows.push([null, this.small(t, "This chat ended.")]);
+    const { rows: built, live } = this.logRows(t, v, terminal, w, ruleAfter, cx);
+    rows.push(...built);
+    if (w.all.length > w.to) v = { ...v, state: v.state === "working" ? "idle" : v.state, error: null, note: null };
     this.follow_tail(terminal, v, live);
     // Hovering a block shows its time and Copy line; leaving its row (for a gap, the room under the end) hides them.
     // A row left clears only where it is still the row hovered: the pointer may be on the next one already.
@@ -1881,7 +1857,10 @@ export default class Cosmic extends View {
       this.grown = null;
       if (at >= 0) this.scroll.scroll_to_item(at);
     }
-    return v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).opacity(this.settling ? 0 : 1)
+    // What the next switch keeps on screen while it lands, as it is now.
+    if (!this.settling) this.lastLog = { terminal, v, w, ruleAfter, scroll: this.scroll };
+    const hidden = !!this.settling && (!!this.held || this.landing === terminal);
+    const log = v_flex().id("log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).opacity(hidden ? 0 : 1)
       // Scrolling down to the end reads what the mark pointed at.
       // The person scrolling decides whether the log follows: it does again once they reach the end. The offset moves
       // after the event, so it is read a moment later.
@@ -1897,6 +1876,73 @@ export default class Cosmic extends View {
       }))
       .on_hover((over, cx) => { if (!over && this.hovered !== null) { this.hovered = null; cx.notify(); } })
       .items_center().px(this.side()).pt(SHADE + this.topBar()).pb(SHADE).gap(16).children(children);
+    if (!this.settling || !this.held) return log;
+    return v_flex().relative().flex_1().min_h(0).child(log).child(this.heldLog(t, this.held, cx));
+  }
+
+  // The chat being left, drawn as it was (its rows, its handle's offset) over the one landing under it: nothing
+  // moves on screen until the new chat is in its place. Not a thing to touch: it shows for a few frames.
+  heldLog(t, h, cx) {
+    const tables = this.tables;
+    const { rows } = this.logRows(t, h.v, h.terminal, h.w, h.ruleAfter, cx);
+    this.tables = tables;
+    const children = rows.map(([, row, key], i) => this.measure().id(key ? `row${key}` : `row${i}`).child(row));
+    children.push(div().h(0));
+    return v_flex().id("held").absolute().top(0).left(0).size_full().overflow_y_scrollbar().track_scroll(h.scroll)
+      .bg(t.canvas).items_center().px(this.side()).pt(SHADE + this.topBar()).pb(SHADE).gap(16).children(children);
+  }
+
+  // The rows of `terminal`'s log for window `w` (the rule after `ruleAfter`): [block, element, key, entry id].
+  // Drawing only; log() keeps the state, and heldLog() draws a chat being left with it, as it was.
+  logRows(t, v, terminal, w, ruleAfter, cx) {
+    const rows = [];
+    const earlier = w.from + w.unread;
+    const more = (key, words, act) => div().id(key).text_size(12).text_color(t.dim).cursor_pointer()
+      .hover((s) => s.text_color(t.muted)).on_click((_e, cx) => act(cx)).child(words);
+    if (earlier > 0) {
+      rows.push([null, more("earlier", `Show ${earlier} earlier ${earlier === 1 ? "entry" : "entries"}`,
+        (cx) => this.drawEarlier(v, cx, true))]);
+    } else if (w.lost) rows.push([null, this.small(t, "Earlier entries not shown")]);
+    // A prompt's rows are keyed by its key (the chat's, from the one sent with it), not its id: a prompt waiting has
+    // another id once the turn takes it, and its rows stay as they are.
+    for (const e of w.drawn) {
+      const key = e.kind === "you" && e.key ? `you:${e.key}` : e.id;
+      const block = e.kind === "you" || e.kind === "said" ? `${terminal}:${key}` : null;
+      // Each row keyed by its entry, so rows keep their ids as earlier entries come in above them.
+      if (e.kind === "you") rows.push([block, this.stamp(t, e, block, `stamp${terminal}:${key}`), `s:${key}`, e.id]);
+      if (e.kind === "said") this.drawingRow = `rowe:${key}`;
+      rows.push([block, this.entry(t, e, terminal), `e:${key}`, e.id]);
+      this.drawingRow = null;
+      if (e.kind === "said") rows.push([block, this.saidEnd(t, e, block, `end${terminal}:${e.id}`), `x:${e.id}`, e.id]);
+      if (e.id === ruleAfter) rows.push([null, this.readRule(t), `rule:${terminal}`, "rule"]);
+    }
+    const later = w.all.length - w.to;
+    if (later > 0) {
+      rows.push([null, more("later", `Show ${later} newer ${later === 1 ? "entry" : "entries"}`, (cx) => this.drawLater(v, cx, true))]);
+    }
+    // The newest words show only with the newest entries.
+    if (later > 0) v = { ...v, state: v.state === "working" ? "idle" : v.state, error: null, note: null };
+    // Sent, not yet in the view: the words at once, dim, their rule dashed as a prompt waiting is.
+    if (later === 0) {
+      // Dimmer while hc still types it, a little less once the terminal has it.
+      for (const p of this.pendingFor(terminal, v)) {
+        // The room a prompt's time line takes, so the prompt stays where it is when the view takes it over.
+        rows.push([null, div().h(16).mb(-10), `ps:${p.at}`]);
+        rows.push([null, div().opacity(p.sent === null ? 0.4 : 0.6).child(this.entry(t, { kind: "you", id: `pending${p.at}`,
+          waiting: true, parts: [{ kind: "text", text: p.text }] }, terminal)), `p:${p.at}`]);
+      }
+    }
+    // Streaming words; a code block shows once it is whole, so it is highlighted from its first frame.
+    const live = this.feed.live(terminal, v);
+    if (live?.parts?.length) rows.push([null, this.parts(t, { kind: "said", id: "live", parts: live.parts }, `${terminal}:live`)]);
+    if (live?.holding) rows.push([null, this.small(t, `Writing code… ${live.holding} ${live.holding === 1 ? "line" : "lines"}`)]);
+    // Waiting on the model with nothing else moving: cosmic's word, breathing, and the seconds since it began.
+    if (!live && v.doing && v.state === "working" && later === 0) rows.push([null, this.doing(t, v.doing, terminal, cx), "doing"]);
+    if (v.state === "error" && v.error) rows.push([null, this.failed(t, v, terminal)]);
+    if (v.note) rows.push([null, this.small(t, v.note)]);
+    if (v.link) rows.push([null, this.small(t, v.link.said)]);
+    if (v.state === "ended") rows.push([null, this.small(t, "This chat ended.")]);
+    return { rows, live };
   }
 
   // The line where the person last stopped reading (Will): what follows is new to them.
