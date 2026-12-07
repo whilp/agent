@@ -18,7 +18,7 @@ import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Popup, ScrollHandle, TextareaState, Textarea, InputState, Input, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, panes, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, watchFolder, checking, nextCommand,
   commands, settings, terminals, setAgentOrder, exec, themes, knownAgents, pickFiles, openOverlay, closeOverlay,
-  terminalRows, setShared } from "herdr";
+  terminalRows, setShared, layoutOptions } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
 let frame = null;
@@ -55,6 +55,7 @@ const SANS = "IBM Plex Sans";
 const VIEW_STACK = "main";
 const VIEW_CHAT = "chat";
 const VIEW_TERMINAL = "term";
+const VIEW_BELOW = "below";
 const VIEW_BACK = "cosmic.view.back";
 // How often /agent asks cosmic again for the sessions services keep (cosmic agent herdr sessions).
 const KEPT_EVERY_MS = 15000;
@@ -507,7 +508,7 @@ export default class Cosmic extends View {
         // ctrl-`: the chat's shell, and back.
         if (c === "shell") { this.toggleShell(cx); continue; }
         // cmd-j: the chat's own terminal in place of the chat (the layout's stack), and back (the bar's copy).
-        if (c === "view") { this.toTerminal(); continue; }
+        if (c === "view") { this.toTerminal(cx); continue; }
         // cmd-shift-i: the empty chat's intro once more, to look at it.
         if (c === "intro") { this.replays += 1; this.replaying = true; cx.notify(); continue; }
         // Each key that would open a herdr dialog opens the line at the function that does its work (Herdr.KEYS).
@@ -1176,14 +1177,22 @@ export default class Cosmic extends View {
     return last !== null && last > (this.seen[address] ?? 0) + 1000;
   }
 
-  // The chat's own terminal in place of the chat: the layout's stack shows its other child, herdr's agent block,
-  // which shows the agent herdr focuses, the chat on screen. herdr counts that terminal seen and focused itself.
-  toTerminal() {
+  // The chat's own terminal (herdr's agent block, which shows the agent herdr focuses: the chat on screen), where
+  // the layout's option "terminal" puts it: under the chat's line (the block "below", shown or hidden; the line keeps
+  // the keys, a click gives them to the terminal), or in place of the chat (the stack's other child, with its bar).
+  // herdr counts that terminal seen and focused itself while it shows.
+  toTerminal(cx) {
     const terminal = this.target();
     if (!terminal || this.mode !== "chat") return;
     try {
       run("agent.focus", { terminal });
-      run("layout.select", { stack: VIEW_STACK, child: VIEW_TERMINAL });
+      if ((layoutOptions().terminal ?? "below") === "below") {
+        run("layout.toggle", { id: VIEW_BELOW });
+        this.refocus(cx);
+      } else {
+        run("layout.hide", { id: VIEW_BELOW });
+        run("layout.select", { stack: VIEW_STACK, child: VIEW_TERMINAL });
+      }
     } catch (e) { this.note = `cosmic could not show the terminal: ${e.message ?? e}`; }
   }
 
@@ -2239,7 +2248,7 @@ export default class Cosmic extends View {
         this.refocus(cx);
       });
     } else if (fn.act === "terminal") {
-      this.toTerminal();
+      this.toTerminal(cx);
     } else if (fn.act === "pin") {
       // herdr's pin (Will: use herdr's state): every herdr client shows it, the phone's list too.
       const terminal = this.target();
@@ -2319,6 +2328,10 @@ export default class Cosmic extends View {
 
   drawn(cx) {
     const started = now();
+    // The log's height changed (the terminal under the line shown or hidden, its edge dragged, the window resized):
+    // a log that showed its end shows it still, as the scroll keeps its offset from the top.
+    const tall = this.scroll?.viewport_size?.().height ?? 0;
+    if (tall !== this.logTall) { if (this.following && this.logTall) this.toEnd(); this.logTall = tall; }
     // Back from the chat's terminal (the bar): the line takes the keys again.
     const back = shared(VIEW_BACK);
     if (back && back !== this.backAt) { this.backAt = back; this.refocus(cx); }

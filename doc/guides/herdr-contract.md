@@ -323,14 +323,18 @@ for _, file in ipairs(names) do
 end
 ```
 
-The layout `cosmic agent herdr` installs is a stack (`main`) of two
-children: the chat (`chat`, the mod's block), shown first, and the chat's
-own terminal (`term`): herdr's agent block, which shows the agent herdr
-focuses, over a bar, a second copy of the mod with props `{"role":
-"bar"}` and none of the contract's. cmd-j (ctrl-shift-j) switches between
-them (`cosmic.view`): the shown copy takes the key, as herdr gives a hidden
-copy no commands. While the terminal shows, herdr counts it seen and
-focused itself. The layout gives the mod the contract's
+The layout `cosmic agent herdr` installs is a column: a stack (`main`)
+over a block (`below`). The stack has two children: the chat (`chat`,
+the mod's block), shown first, and the chat's own terminal in its place
+(`term`): herdr's agent block, which shows the agent herdr focuses, over
+a bar, a second copy of the mod with props `{"role": "bar"}` and none of
+the contract's. `below` is another agent block, hidden at first: the
+chat's terminal under the chat's line. cmd-j (ctrl-shift-j, `/terminal`)
+shows the terminal where the layout's option `terminal` says: `below`
+(the default) shows or hides the block under the line; `switch` shows
+the stack's other child, and cmd-j there comes back (the shown copy
+takes the key, as herdr gives a hidden copy no commands). While the
+terminal shows, herdr counts it seen and focused itself. The layout gives the mod the contract's
 props, and the mod's source names no path of cosmic's, no words herdr
 meant for the model, and no kind of agent:
 
@@ -358,6 +362,7 @@ holds("layout_props", content["props"]!, "the layout's props")
 assert(inside("term-body")["agent"] == "focused")
 local bar = inside("term-bar")
 assert(bar["mod"] == "cosmic" and assert(Json.object_of(bar["props"]))["role"] == "bar")
+assert(inside("below")["agent"] == "focused" and block("below")["hidden"] == true)
 -- The mod is main.js and the parts it imports, read as one.
 local main = ""
 for _, name in ipairs({ "main.js", "reader.js", "ui.js", "sky.js" }) do

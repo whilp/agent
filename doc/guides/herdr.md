@@ -360,11 +360,15 @@ string), and the chat turns them into:
 ## the chat's own terminal
 
 Every chat also draws itself in its own terminal, as text: what herdr's
-phone app and its other layouts show. cmd-j (ctrl-shift-j) shows that
-terminal in place of the chat, with a bar under it; cmd-j again, or
-"Chat" on the bar, comes back. Both are the same chat: type or answer an
-ask in either one and the other follows. While the terminal shows,
-herdr counts the chat read and focused, as it does for any terminal.
+phone app and its other layouts show. cmd-j (ctrl-shift-j, or
+`/terminal`) shows that terminal under the chat's line; cmd-j again
+hides it. The line keeps the keys; click the terminal to type in it.
+Drag its top edge to size it. In Settings > Look, "The chat's terminal"
+can show it in place of the chat instead, with a bar under it; there
+cmd-j, or "Chat" on the bar, comes back. Both are the same chat: type
+or answer an ask in either one and the other follows. While the
+terminal shows, herdr counts the chat read and focused, as it does for
+any terminal.
 
 ## the chat's shell
 
