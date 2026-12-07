@@ -3433,7 +3433,12 @@ export default class Cosmic extends View {
   mark(at, text, cx) {
     this.marking = at;
     this.noteBox.set_value(text);
-    if (!at.ask) this.noteBox.focus();
+    if (!at.ask) {
+      this.noteBox.focus();
+      // Focused again once the press that opened it is over and the box is drawn: the press (on the "Comment" button,
+      // over selected words) lands its focus after this.
+      cx.spawn(async (cx) => { await cx.sleep(50); if (this.marking === at) { this.noteBox.focus(); cx.notify(); } });
+    }
     cx.notify();
   }
 
