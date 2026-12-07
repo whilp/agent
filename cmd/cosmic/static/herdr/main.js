@@ -17,7 +17,7 @@
 import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView, Editor } from "gpui-base";
 import { shared, window as shown_window, agents as hostAgents, spaces as hostSpaces, focused as hostFocused, theme, props, run, hc, readTextFile, writeTextFile, checking, nextCommand,
-  commands, settings, setAgentOrder, exec, themes, knownAgents,
+  commands, settings, setShared, setAgentOrder, exec, themes, knownAgents,
   layoutOptions, layout as hostLayout } from "herdr";
 // herdr's state, asked once a draw: each call crosses into the host, and a draw asked it dozens of times (renders
 // near 70 ms, some interrupted). Outside a draw, each call asks afresh.
@@ -29,7 +29,7 @@ import { Reader, NOTE_W, DOC_WAIT, READER_EVERY_MS } from "./reader.js";
 import { MONO, SANS, RADIUS, RADIUS_BOX, LEADING, CODE_SIZE, codeState, selected, slashed } from "./ui.js";
 import { Sky, WORD_DRIFT } from "./sky.js";
 import { Shell, SHELL_EVERY_MS } from "./shell.js";
-import { Bar, Pad, VIEW_STACK, VIEW_BACK, VIEW_COMMAND } from "./bar.js";
+import { Bar, Pad, PIN, VIEW_STACK, VIEW_BACK, VIEW_COMMAND } from "./bar.js";
 import { Line } from "./line.js";
 import { Form } from "./form.js";
 import { Draft } from "./draft.js";
@@ -70,6 +70,8 @@ const STROKE = 2;
 // The shadows over the log's top and bottom, which text scrolls under; the stars fade out on their own as they
 // near the column (sky.js), so the column has no ground and the window's canvas shows through.
 const SHADE = 40;
+// The layout's drag strip over the chat's block (layout.json chat-top).
+const STRIP = 36;
 // A list's sky, as a share of a chat's context (a chat's grows with it).
 const LIST_SKY = 0.35;
 // The log draws only the newest LOG_TAIL entries, and LOG_TAIL more each time the person scrolls to its top: a render and a
@@ -369,6 +371,7 @@ export default class Cosmic extends View {
     this.tables = []; // tables in replies drawn: { row, before: [part ids], id, head, md }
     this.drawingRow = null; // the reply row parts() draws, while log() draws it
     this.pinned = null; // the table whose head is drawn at the log's top
+    this.pinShared = null; // the pinned head last shared with the strip (PIN), as JSON
     // The line as a form, and its OK? (form.js).
     this.form = new Form({
       run: (fn, rest, text, cx) => this.runFn(fn, rest, text, cx),
@@ -1685,7 +1688,8 @@ export default class Cosmic extends View {
           // Text scrolling up goes under a shadow from the top; text scrolling down, under one above the bar. The
           // shell has none: nothing scrolls under them, and they would darken its box (Will).
           .when(!shell, (el) => el.child(this.edge(t, "top")).child(this.edge(t, "bottom")))
-          .when(!shell && this.mode === "chat", (el) => el.children([this.stickyHead(t)].filter(Boolean)))
+          // Drawn every time, so the strip's part of a head goes as well when the log does.
+          .children([this.stickyHead(t, !shell && this.mode === "chat")].filter(Boolean))
           .when(this.mode === "chat" && !shell && !!this.unseen, (el) => el.child(this.newBelow(t))))
         .child(this.foot(t, view, terminal, rows)))
       .when(!!this.popped, (el) => el.child(this.reader.render(t)))
@@ -2143,13 +2147,22 @@ export default class Cosmic extends View {
   }
 
   // That table's head, drawn again at the log's top, over the rows scrolling under it.
-  stickyHead(t) {
-    const s = this.stickyNow();
+  // The strip above this block (layout.json chat-top, bar.js Pad) draws the head's top STRIP px, flush with the
+  // window's top (Will); this block draws the rest of it, under the strip. The strip learns of it by shared state,
+  // set only when the head pinned changes, after the draw.
+  stickyHead(t, shown) {
+    const s = shown ? this.stickyNow() : null;
     this.pinned = s?.id ?? null;
-    if (!s) return null;
+    const pin = s ? { id: s.id, md: keptBreaks(s.md), height: s.height, side: this.side(), width: MEASURE } : null;
+    const key = pin ? JSON.stringify(pin) : "";
+    if (key !== this.pinShared) {
+      this.pinShared = key;
+      setShared(PIN, pin);
+    }
+    if (!s || s.height <= STRIP) return null;
     return h_flex().absolute().top(0).left(0).w_full().justify_center().px(this.side())
-      .child(this.measure().h(s.height).overflow_hidden().bg(t.canvas)
-        .child(TextView.markdown(`${s.id}:pin`, keptBreaks(s.md)).text_size(16).line_height(LEADING)));
+      .child(this.measure().h(s.height - STRIP).overflow_hidden().bg(t.canvas)
+        .child(div().mt(-STRIP).child(TextView.markdown(`${s.id}:pin`, pin.md).text_size(16).line_height(LEADING))));
   }
 
   // A code view on the surface color, as tall as its lines (up to CODE_LINES).

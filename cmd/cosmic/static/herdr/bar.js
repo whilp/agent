@@ -4,9 +4,13 @@
 // talks to it through herdr's shared state (VIEW_BACK, VIEW_COMMAND), which the chat watches.
 
 import { div } from "gpui-kit";
-import { h_flex } from "gpui-base";
-import { window as shown_window, agents, focused, theme, run, checking, nextCommand, setShared } from "herdr";
-import { SANS, slashed } from "./ui.js";
+import { h_flex, TextView } from "gpui-base";
+import { window as shown_window, agents, focused, theme, run, checking, nextCommand, setShared, shared, props } from "herdr";
+import { SANS, LEADING, slashed } from "./ui.js";
+
+// The pinned table head the chat shares ({id, md, height, side, width}, or null): the strip over the chat (props.pin)
+// draws its top part, so the head sits flush with the window's top (Will); the chat draws what is left under it.
+export const PIN = "cosmic.pin";
 
 // The layout's stack that shows the chat or its own terminal (layout.json), and its chat child.
 export const VIEW_STACK = "main";
@@ -57,9 +61,16 @@ export class Bar {
 
 // The margins beside the terminal under the line, which keep it the width of the chat's box: the canvas alone.
 export class Pad {
-  start(_cx) {}
+  start(_cx) {
+    this.pins = !!props()?.pin;
+  }
 
   render() {
-    return div().size_full().bg(theme().canvas);
+    const t = theme();
+    const pin = this.pins ? shared(PIN) : null;
+    return div().size_full().relative().overflow_hidden().bg(t.canvas)
+      .when(!!pin?.md, (el) => el.child(h_flex().absolute().top(0).left(0).w_full().justify_center().px(pin.side)
+        .child(div().w_full().max_w(pin.width).h(pin.height).overflow_hidden().bg(t.canvas)
+          .child(TextView.markdown(`${pin.id}:pin`, pin.md).text_size(16).line_height(LEADING)))));
   }
 }
