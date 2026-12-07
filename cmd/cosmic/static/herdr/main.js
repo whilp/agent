@@ -56,6 +56,7 @@ const VIEW_STACK = "main";
 const VIEW_CHAT = "chat";
 const VIEW_TERMINAL = "term";
 const VIEW_BELOW = "below";
+const VIEW_BELOW_BODY = "below-body";
 const VIEW_BACK = "cosmic.view.back";
 const VIEW_COMMAND = "cosmic.view.command";
 // How often /agent asks cosmic again for the sessions services keep (cosmic agent herdr sessions).
@@ -336,6 +337,8 @@ export default class Cosmic extends View {
     // The terminal's bar (props.role "bar", under the chat's own terminal in the layout's stack): it draws one line
     // and takes the layout's commands while the terminal shows, as the chat's copy is hidden then.
     if (p.role === "bar") return this.initBar(cx);
+    // The margins beside the terminal under the line (props.role "pad"), which keep it the width of the chat's box.
+    if (p.role === "pad") { this.pad = true; return; }
     // The layout's props are all the mod knows of cosmic (doc/guides/herdr-contract.md): `cosmic agent herdr`
     // writes them. Without them there is nothing to read, and the line says how to get them.
     this.dir = typeof p.dir === "string" ? p.dir : null;
@@ -664,6 +667,7 @@ export default class Cosmic extends View {
 
   // How far the input box hangs out of the column on each side, so what is typed starts where the replies do and the
   // send ring ends where they do: its border and padding.
+  // layout.json's terminal under the line starts as wide as the box (MEASURE + 2 * 17 = 634); drawn() keeps it so.
   hang() {
     return 17;
   }
@@ -691,7 +695,7 @@ export default class Cosmic extends View {
   }
 
   close() {
-    if (this.bar) return;
+    if (this.bar || this.pad) return;
     this.closed = true;
     for (const kept of this.editors.values()) kept.state.release();
     this.editors.clear();
@@ -1208,6 +1212,13 @@ export default class Cosmic extends View {
         run("agent.focus", { terminal });
       }
     } catch (e) { this.note = `cosmic could not show the terminal: ${e.message ?? e}`; cx.notify(); }
+  }
+
+  // belowShown, asked once a draw.
+  belowShownNow() {
+    if (!frame) return this.belowShown();
+    if (frame.below === undefined) frame.below = this.belowShown();
+    return frame.below;
   }
 
   // Whether the terminal under the line shows (layout() has the layout as written, with the person's clicks).
@@ -1998,21 +2009,27 @@ export default class Cosmic extends View {
       const at = argv.indexOf("--resume");
       if (at >= 0 && argv[at + 1]) held.add(argv[at + 1]);
     }
-    return (this.kept ?? []).filter((k) => !held.has(k.id)).map((k) => ({ key: `kept:${k.kind}:${k.id}`,
+    // The sessions the shown space's machine knows (its cosmic, its service): asked for again when that changes.
+    const on = spaces().find((sp) => sp.active)?.machine ?? null;
+    if ((this.keptOn ?? null) !== on) { this.kept = []; this.keptOn = on; this.keptWanted = true; this.later?.(0); }
+    return (this.kept ?? []).filter((k) => !held.has(k.id)).map((k) => ({ key: `kept:${on ?? ""}:${k.kind}:${k.id}`,
       name: k.title || "Untitled", about: `${k.kind} · ${k.state}`, status: null, since: k.at, done: k.at,
       unseen: false, agents: [], active: false, open: { argv: k.argv } }));
   }
 
-  // Asks cosmic for the sessions services keep (`cosmic agent herdr sessions`), one ask at a time; the list draws
-  // again with them. A kind that could not say shows in the line's note.
+  // Asks cosmic on the shown space's machine for the sessions services keep (`cosmic agent herdr sessions`), one
+  // ask at a time; the list draws again with them. Their argv is that machine's, as a new tab there starts it. A
+  // kind that could not say shows in the line's note.
   fetchKept(cx) {
     if (this.keptAsking || !this.argv || checking()) return;
     this.keptAsking = true;
+    const on = spaces().find((sp) => sp.active)?.machine ?? null;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec(this.program(null), ["agent", "herdr", "sessions"], { timeout: 20000 });
+        const r = await exec(this.program(on), ["agent", "herdr", "sessions"], { on, timeout: 20000 });
         const out = JSON.parse(r.stdout || "{}");
-        this.kept = out.sessions ?? [];
+        // An answer for a machine no longer shown is dropped.
+        if ((spaces().find((sp) => sp.active)?.machine ?? null) === on) { this.kept = out.sessions ?? []; this.keptOn = on; }
         const trouble = (out.errors ?? [])[0];
         if (trouble && this.mode === "agents") this.note = `${trouble.kind} sessions: ${trouble.error}`;
       } catch (e) {
@@ -2363,6 +2380,7 @@ export default class Cosmic extends View {
 
   render(cx) {
     if (this.bar) return this.drawBar(cx);
+    if (this.pad) return div().size_full().bg(theme().canvas);
     frame = {};
     // The images the draw asked for go after it ([`asset`]).
     try { return this.drawn(cx); } finally { frame = null; this.fetchAssets(cx); }
@@ -2377,6 +2395,12 @@ export default class Cosmic extends View {
     // Back from the chat's terminal (the bar): the line takes the keys again.
     const back = shared(VIEW_BACK);
     if (back && back !== this.backAt) { this.backAt = back; this.refocus(cx); }
+    // The terminal under the line is as wide as the line's box, centered (layout.json's pads share what it leaves):
+    // a layout cannot say "at most 634, else the window less margins", so the mod sizes it as the window changes.
+    const box = this.size.w > 0 ? this.shellRect().width : 0;
+    if (box > 0 && box !== this.belowWide) { this.belowWide = box; run("layout.resize", { id: VIEW_BELOW_BODY, px: box }); }
+    // /agent shows another machine's space: its sessions are asked for after this draw.
+    if (this.keptWanted) { this.keptWanted = false; this.fetchKept(cx); }
     // A command the bar handed on: done here once.
     const handed = shared(VIEW_COMMAND);
     if (handed?.at && handed.at !== this.handedAt) { this.handedAt = handed.at; cx.spawn(async (cx) => this.layoutCommand(handed.c, cx)); }
@@ -3319,8 +3343,9 @@ export default class Cosmic extends View {
         .child(h_flex().min_w(0).gap(6).children(asked_words(summary).map(([text, path]) =>
           div().truncate().min_w(0).when(path, (el) => el.font_family(MONO)).child(text))))
         .when(!!more, (el) => el.child(div().ml_auto().flex_none().text_size(12).text_color(t.dim).child(more))))
-      // Code that only repeats the summary's path (Read /a/b) is left out.
-      .when(!!shown.trim() && !summary.endsWith(shown.trim()), (el) => el.child(div().font_family(MONO).text_size(12).text_color(t.muted)
+      // Code that only repeats the summary's path (Read /a/b) is left out, and so is all of it while the chat's
+      // terminal shows under the line: it shows the code right there, and the ask once is enough.
+      .when(!!shown.trim() && !summary.endsWith(shown.trim()) && !this.belowShownNow(), (el) => el.child(div().font_family(MONO).text_size(12).text_color(t.muted)
         .whitespace_normal().child(shown)));
   }
 

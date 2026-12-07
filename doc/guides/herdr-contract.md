@@ -328,8 +328,10 @@ over a block (`below`). The stack has two children: the chat (`chat`,
 the mod's block), shown first, and the chat's own terminal in its place
 (`term`): herdr's agent block, which shows the agent herdr focuses, over
 a bar, a second copy of the mod with props `{"role": "bar"}` and none of
-the contract's. `below` is another agent block, hidden at first: the
-chat's terminal under the chat's line. cmd-j (ctrl-shift-j, `/terminal`)
+the contract's. `below` is a row, hidden at first: the chat's terminal
+under the chat's line (`below-body`, another agent block), 634 px at first; the mod resizes
+it (`layout.resize`) to the width of the chat's box as the window changes, between two margins (copies of the mod with
+props `{"role": "pad"}`, which draw only the background). cmd-j (ctrl-shift-j, `/terminal`)
 shows the terminal where the layout's option `terminal` says: `below`
 (the default) shows or hides the block under the line; `switch` shows
 the stack's other child, and cmd-j there comes back (the shown copy
@@ -362,7 +364,12 @@ holds("layout_props", content["props"]!, "the layout's props")
 assert(inside("term-body")["agent"] == "focused")
 local bar = inside("term-bar")
 assert(bar["mod"] == "cosmic" and assert(Json.object_of(bar["props"]))["role"] == "bar")
-assert(inside("below")["agent"] == "focused" and block("below")["hidden"] == true)
+assert(inside("below-body")["agent"] == "focused" and block("below")["hidden"] == true)
+-- The terminal under the line starts at the width of the chat's box (the mod's MEASURE 600 and its hang, 17 a side), between two margins.
+assert(math.tointeger(assert(Json.object_of(block("below-body")["size"]))["px"]) == 634)
+for _, side in ipairs({ "below-left", "below-right" }) do
+  assert(assert(Json.object_of(inside(side)["props"]))["role"] == "pad")
+end
 -- The mod is main.js and the parts it imports, read as one.
 local main = ""
 for _, name in ipairs({ "main.js", "reader.js", "ui.js", "sky.js" }) do

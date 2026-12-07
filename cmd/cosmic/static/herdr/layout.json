@@ -24,6 +24,10 @@
           { "id": "term-bar", "type": "block", "size": { "px": 28 }, "content": { "mod": "cosmic", "props": { "role": "bar" } } }
         ] }
       ] },
-    { "id": "below", "type": "block", "hidden": true, "size": { "px": 280 }, "min": 120, "content": { "agent": "focused" } }
+    { "id": "below", "type": "row", "hidden": true, "size": { "px": 280 }, "min": 120, "children": [
+      { "id": "below-left", "type": "block", "size": { "weight": 1 }, "content": { "mod": "cosmic", "props": { "role": "pad" } } },
+      { "id": "below-body", "type": "block", "size": { "px": 634 }, "content": { "agent": "focused" } },
+      { "id": "below-right", "type": "block", "size": { "weight": 1 }, "content": { "mod": "cosmic", "props": { "role": "pad" } } }
+    ] }
   ]
 }
