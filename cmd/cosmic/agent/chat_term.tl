@@ -49,6 +49,8 @@ local record ChatTerm
     mut doc_drawn?: string
     --- Comments typed here and not sent yet (`N words`, `pN words`, other words): an empty Enter sends them.
     mut drafts: mut {string}
+    -- The terminal's columns when the doc was drawn: a resize draws it again.
+    mut doc_width?: integer
   end
 end
 
@@ -181,7 +183,8 @@ local function thread_lines(c: ChatTerm.Chat, th: DocThreads.Thread, width: inte
   local mark = if th.state == "asked" then sgr(c, "\27[33m", "?", PLAIN) else sgr(c, "\27[34m", "▸", PLAIN) end
   for i, e in ipairs(th.entries) do
     local who = if e.who == "agent" then sgr(c, "\27[34m", "agent", PLAIN) else sgr(c, DIM, "you", NORMAL) end
-    local wrapped = wrap(plain(e.text), math.max(10, width - 12))
+    -- The first line holds the mark, the number and who: every line wraps to fit after them.
+    local wrapped = wrap(plain(e.text), math.max(10, width - 15))
     local lead = if i == 1 then "    " .. mark .. " " .. sgr(c, "\27[1m", tostring(th.id), "\27[22m") .. " " else "      " end
     out[#out + 1] = lead .. who .. ": " .. wrapped[1]!
     for k = 2, #wrapped do
@@ -189,7 +192,9 @@ local function thread_lines(c: ChatTerm.Chat, th: DocThreads.Thread, width: inte
     end
   end
   if th.moved == true then
-    out[#out + 1] = sgr(c, DIM, "      (its words are gone: on this paragraph now)", NORMAL)
+    for _, l in ipairs(wrap("(its words are gone: on this paragraph now)", math.max(10, width - 6))) do
+      out[#out + 1] = sgr(c, DIM, "      " .. l, NORMAL)
+    end
   end
   return out
 end
@@ -205,6 +210,7 @@ local function draw_doc(c: ChatTerm.Chat)
   local text = d.text or ""
   local key = table.concat({ tostring(width), text, (Json.encode(DocThreads.view(d)) or ""),
     table.concat(c.drafts, "\n") }, "\0")
+  c.doc_width = columns
   if key == c.doc_drawn then return end
   c.doc_drawn = key
   local open = 0
@@ -245,11 +251,22 @@ local function draw_doc(c: ChatTerm.Chat)
     local label = draft:gsub("^%[re (%d+)%] ", "reply %1: "):gsub("^%[note [^\n]-%] ", "comment: ")
     lines[#lines + 1] = sgr(c, "\27[33m", "  not sent: ", PLAIN) .. Term.fit(plain(label), width - 14)
   end
-  lines[#lines + 1] = sgr(c, DIM, "N words: reply · pN words: comment · " ..
-      (if #c.drafts > 0 then "Enter: send " .. tostring(#c.drafts) else "words: on the whole doc" end), NORMAL)
+  local hint = "N words: reply · pN words: comment · " ..
+    (if #c.drafts > 0 then "Enter: send " .. tostring(#c.drafts) else "words: on the whole doc" end)
+  for _, l in ipairs(wrap(hint, width)) do
+    lines[#lines + 1] = sgr(c, DIM, l, NORMAL)
+  end
   t.io.write("\27[H\27[2J\27[3J")
   t.up = 0
   Term.print(t, lines)
+end
+
+--- Draws the doc again where the terminal changed size (herdr's phone, a split): a doc screen is drawn whole, not
+--- scrolled, so it does not reflow by itself.
+function ChatTerm.resized(c: ChatTerm.Chat)
+  if c.doc == nil or c.doc_width == nil then return end
+  local columns, _ = c.term.io.size()
+  if columns ~= c.doc_width then draw_doc(c) end
 end
 
 --- Prints the last run whole: its code and what it printed.
@@ -275,7 +292,8 @@ end
 
 --- What a line the person typed sends: while an ask is on screen, its number sends that choice. With a doc, a line
 --- is a comment kept until an empty Enter sends them all: `N words` replies in thread N, `pN words` comments on
---- paragraph N, other words on the whole doc; a function (/stop) goes at once. Else the line.
+--- paragraph N, other words on the whole doc; a function (/stop) or a protocol line ([key K]) goes at once. Else
+--- the line.
 function ChatTerm.typed(c: ChatTerm.Chat, line: string): string
   local n = math.tointeger(tonumber(line:match("^%s*(%d+)%s*$") or ""))
   local choice = if n ~= nil then c.choices[n] else nil end
@@ -283,7 +301,8 @@ function ChatTerm.typed(c: ChatTerm.Chat, line: string): string
   local d = c.doc
   if d == nil then return line end
   local trimmed = line:match("^%s*(.-)%s*$") or line
-  if trimmed:match("^/") then return line end
+  -- A protocol line ([key K], [note ...], [re N]) comes from a frontend that keeps its own drafts: send it as is.
+  if trimmed:match("^/") or trimmed:match("^%[") then return line end
   if trimmed == "" then
     if #c.drafts == 0 then return "" end
     local sent = table.concat(c.drafts, "\n")

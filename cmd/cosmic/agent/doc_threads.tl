@@ -329,7 +329,7 @@ function DocThreads.replied(d: DocThreads.Doc, text: string, at: integer): integ
     end
     if th ~= nil and body ~= "" and not held then
       th.entries[#th.entries + 1] = { who = "agent", text = body, at = at }
-      th.state = if (done or ""):match("done") then "done" elseif body:match("%?%s*$") then "asked" else "open" end
+      th.state = if (done or ""):match("done") then "done" elseif (body .. " "):match("%?[\"')]*%s") then "asked" else "open" end
       took = took + 1
     end
     pos = e + 1

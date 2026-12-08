@@ -36,6 +36,12 @@ local function test_answers_go_to_their_threads()
   assert(d.threads[1]!.state == "done" and d.threads[1]!.entries[2]!.text == "Done.")
   assert(d.threads[2]!.state == "asked" and d.threads[2]!.entries[2]!.text == "Which store do you want?")
   assert(DocThreads.asking(d) == d.threads[2])
+  -- A question in the middle of an answer asks too; a "?" inside a word or path does not.
+  local q = DocThreads.new("/q.md")
+  local _ = DocThreads.prompt(q, "a\n", "x\n", 1)
+  local _ = DocThreads.prompt(q, "b\n", "x\n", 2)
+  local _ = DocThreads.replied(q, "[re 1] Which expiry do you want? I left it.\n\n[re 2] See /x?y=1 now.", 3)
+  assert(q.threads[1]!.state == "asked" and q.threads[2]!.state == "open")
   -- A reply from the person opens it again, and the prompt quotes what the agent asked.
   local said = DocThreads.prompt(d, "[re 2] sqlite", "x\n", 4)
   assert(d.threads[2]!.state == "open" and DocThreads.asking(d) == nil)

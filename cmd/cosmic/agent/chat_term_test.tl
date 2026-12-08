@@ -9,14 +9,15 @@ local record Fake
   written: mut {string}
   typed: mut {string}
   mut clock: integer
+  mut columns: integer
 end
 
 local function chat(): ChatTerm.Chat, Fake
-  local f: Fake = { written = {}, typed = {}, clock = 0 }
+  local f: Fake = { written = {}, typed = {}, clock = 0, columns = 46 }
   local io: Term.Io = {
     write = function(text: string) f.written[#f.written + 1] = text end,
     read = function(_: integer): string? return table.remove(f.typed, 1) or "" end,
-    size = function(): integer, integer return 46, 30 end,
+    size = function(): integer, integer return f.columns, 30 end,
     now = function(): integer return f.clock end,
     color = false,
   }
@@ -110,4 +111,36 @@ local function test_a_doc_draws_in_place_of_the_log_and_lines_become_comments()
   local at = text:find("Which", 1, true)! - 1
   assert(sent == "[re 1] after the plan\n[note /p/plan.md " .. tostring(at) .. " " .. tostring((at + 12)) .. ' "Which store?"] sqlite', sent)
   assert(ChatTerm.typed(c, "") == "" and ChatTerm.typed(c, "/stop") == "/stop")
+  assert(ChatTerm.typed(c, "[key k1]\n[re 1] ok") == "[key k1]\n[re 1] ok", "a frontend's lines go as they are")
+end
+
+--- The widest line in what `f` wrote since `from`, in characters.
+local function widest(f: Fake, from: integer): integer
+  local most = 0
+  for i = from, #f.written do
+    local text = (f.written[i]!:gsub("\27%[[%d;?]*%a", ""))
+    for line in text:gmatch("[^\r\n]+") do
+      most = math.max(most, utf8.len(line) or #line)
+    end
+  end
+  return most
+end
+
+local function test_a_doc_fits_a_phone_and_draws_again_when_it_narrows()
+  local c, f = chat()
+  local text = "# Plan\n\nShould enterprise keys get a higher limit at launch, and how much higher?\n"
+  local d = DocThreads.new("/p/plan.md")
+  local _ = DocThreads.prompt(d, "[note /p/plan.md 8 20 \"Should enter\"] Propose an answer and ask me for the numbers.",
+    text, 1)
+  local _ = DocThreads.replied(d, "[re 1] I added a proposal. To set the numbers I need the contract limits. Can you send those?", 2)
+  d.threads[1]!.moved = true
+  ChatTerm.show(c, { terminal = "t1", cwd = "/p", state = "idle", messages = {} }, d)
+  local _ = ChatTerm.typed(c, "1 Contracts say 2,000 a minute and the top key peaks at 1,400.")
+  assert(widest(f, 1) <= 46, "every line fits 46 columns: " .. tostring(widest(f, 1)))
+  local before = #f.written
+  ChatTerm.resized(c)
+  assert(#f.written == before, "the same size draws nothing")
+  f.columns = 30
+  ChatTerm.resized(c)
+  assert(#f.written > before and widest(f, before + 1) <= 30, "narrower, drawn again to fit")
 end

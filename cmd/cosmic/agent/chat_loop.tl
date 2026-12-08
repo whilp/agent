@@ -323,6 +323,13 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
         local sent = ChatTerm.typed(c, line)
         queued[#queued + 1] = sent
       end
+      -- A doc edited while the chat waits (the person in an editor): its threads follow the words at once.
+      local d = doc
+      if d ~= nil and #lines == 0 then
+        local text = Fs.read(d.path)
+        if text ~= nil and text ~= d.text then show(true) end
+      end
+      ChatTerm.resized(c)
       Term.tick(c.term)
     end
   end
@@ -332,11 +339,12 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
     if line == nil or line == "" or line == "\27" then return line end
     return Attach.pasted(line, Attach.is_file)
   end
-  -- Whether the person is typing a line not yet sent: an upgrade waits, as it would lose it.
+  -- Whether the person is typing a line or doc comments not yet sent: an upgrade waits, as it would lose them.
   local function typing(): boolean
     if typed_in ~= nil then return false end
     local c = tty
-    if c ~= nil then return c.term.line.text ~= "" or #queued > 0 end
+    -- Doc comments not sent yet live only in this process, as a typed line does.
+    if c ~= nil then return c.term.line.text ~= "" or #queued > 0 or #c.drafts > 0 end
     return TermInput.typing(term)
   end
   -- Each turn of this loop runs one link. Only the person ends the chat for good (/exit, or the terminal's end):
