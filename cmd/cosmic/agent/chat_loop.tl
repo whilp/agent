@@ -11,7 +11,8 @@ local Base = require("cmd.cosmic.agent.base")
 local ChatFiles = require("cmd.cosmic.agent.chat_files")
 local ChatState = require("cmd.cosmic.agent.chat_state")
 local ChatTerm = require("cmd.cosmic.agent.chat_term")
-local type ChatView = require("cmd.cosmic.agent.chat_view")
+local ChatView = require("cmd.cosmic.agent.chat_view")
+local DocThreads = require("cmd.cosmic.agent.doc_threads")
 local Clock = require("cosmic.clock")
 local Front = require("cmd.cosmic.agent.front")
 local Fs = require("cosmic.fs")
@@ -149,6 +150,12 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
   -- prompt sent again under one still runs once.
   local view_path = chat.path
   if view_path ~= nil then ChatLoop.keep_keys(s, (Fs.read(view_path))) end
+  -- The chat's doc and its threads (/doc), as the earlier run's view had them; the file's words when the agent last
+  -- saw them are kept beside the view, for what changed since.
+  local doc: DocThreads.Doc? = if view_path ~= nil then DocThreads.kept((Fs.read(view_path))) else nil end
+  local base_path = if view_path ~= nil then view_path .. ".doc-base" else nil end
+  -- The messages (counting those let go) whose answers to comments the threads hold already.
+  local answered_upto = s.dropped + #s.messages
   local kind = b.kind
   local here = Base.cwd(r)
   local program = Base.tool_program()
@@ -187,8 +194,17 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
       dropped = s.dropped, title = s.title, summary = s.summary, context = s.context, target = b.target,
       ask = ChatState.ask_view(s, kind), program = program, kind = kind, keys = s.keys,
       places = ChatState.places(s) }
+    local d = doc
+    if d ~= nil then
+      -- The file may have changed (the person, the agent): the threads follow their words.
+      if now then
+        local text = Fs.read(d.path)
+        if text ~= nil and text ~= d.text then DocThreads.refind(d, text) end
+      end
+      shown.doc = DocThreads.view(d)
+    end
     chat.show(shown, now)
-    if now and c ~= nil then ChatTerm.show(c, shown) end
+    if now and c ~= nil then ChatTerm.show(c, shown, d) end
   end
   local reported = ""
   local function status()
@@ -200,12 +216,76 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
     local asked = if state == "blocked" and ask ~= nil then Json.string_of(ask["summary"]) else nil end
     local waits: Front.Waits? = if asked == nil then nil elseif ask ~= nil and ask["tool"] == "AskUserQuestion" then
       "question" else "permission" end
+    -- An answer in the doc's threads that asks the person something: the chat waits on them, as for a question.
+    local d = doc
+    local doc_ask = if d ~= nil and state == "idle" then DocThreads.asking(d) else nil end
+    if doc_ask ~= nil then
+      local last = doc_ask.entries[#doc_ask.entries]
+      state, waits = "blocked", "question"
+      asked = "comment " .. tostring(doc_ask.id) .. ": " .. (if last ~= nil then last.text:sub(1, 200) else "" end)
+    end
     local msg = if state == "error" then s.error else asked end
     local said = state .. "\0" .. (msg or "")
     if said ~= reported then
       reported = said
       chat.front.status(state, msg, waits)
     end
+  end
+  -- The agent's answers to comments ([re N]) in the replies of the turn that ended go to their threads.
+  local function doc_answers(): boolean
+    local d = doc
+    if d == nil or s.running then return false end
+    local total = s.dropped + #s.messages
+    if total <= answered_upto then return false end
+    local took = 0
+    for i = math.max(1, answered_upto - s.dropped + 1), #s.messages do
+      local m = Json.object_of(s.messages[i]) or {}
+      if m["role"] == "assistant" then
+        local content = m["content"]
+        local text = Json.string_of(content)
+        if text == nil then
+          local said: mut {string} = {}
+          for _, block in ipairs(Json.array_of(content) or {}) do
+            local part = Json.object_of(block) or {}
+            if part["type"] == "text" then said[#said + 1] = Json.string_of(part["text"]) or "" end
+          end
+          text = table.concat(said, "\n")
+        end
+        took = took + DocThreads.replied(d, text, Clock.now_ns() // Clock.seconds(1))
+      end
+    end
+    answered_upto = total
+    return took > 0
+  end
+  -- /doc PATH: the chat's doc, made where missing (a title line), relative to the chat's folder; no path:
+  -- notes/<title>.md.
+  local function open_doc(given: string)
+    local rel = given
+    if rel == "" then
+      local slug = (s.title or "doc"):lower():gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+      rel = "notes/" .. (if slug == "" then "doc" else slug end) .. ".md"
+    end
+    local path = rel
+    if rel:sub(1, 2) == "~/" then
+      path = (r.io.env("HOME") or "") .. rel:sub(2)
+    elseif rel:sub(1, 1) ~= "/" then
+      path = here .. "/" .. rel
+    end
+    if Fs.read(path) == nil then
+      local dir = path:match("^(.*)/[^/]*$")
+      if dir ~= nil and dir ~= "" then local _, _ = Fs.mkdirs(dir) end
+      local wrote, why = Fs.write(path, "# " .. (s.title or "Notes") .. "\n\n")
+      if wrote == nil then
+        s.note = "could not make " .. rel .. ": " .. tostring(why)
+        show(true)
+        return
+      end
+    end
+    local d = doc
+    if d == nil or d.path ~= path then doc = DocThreads.new(path) end
+    s.note = "doc: " .. rel
+    status()
+    show(true)
   end
   chat.front.resume(b.session or 0)
   -- Drawn in the terminal, the chat reads keys itself (Term.read); else lines, as a frontend pastes them.
@@ -307,6 +387,23 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
           first = line
           return
         end
+        -- With a doc, a prompt's comments go to its threads, and the agent reads them with what changed.
+        local d = doc
+        if d ~= nil and #s.asks == 0 then
+          local key = ChatView.key_of(line)
+          local body = if key ~= nil then ChatView.unkeyed(line) else line end
+          local repeated = false
+          for _, k in ipairs(s.keys or {}) do
+            if k == key then repeated = true end
+          end
+          if not repeated and body:match("%S") ~= nil and ChatState.bare(body):match("^/") == nil then
+            local now_text = Fs.read(d.path) or d.text or ""
+            local base: string? = if base_path ~= nil then Fs.read(base_path) else nil end
+            local said = DocThreads.prompt(d, body, now_text, Clock.now_ns() // Clock.seconds(1), base)
+            if base_path ~= nil then local _, _ = Fs.write(base_path, now_text) end
+            line = (if key ~= nil then "[key " .. key .. "]\n" else "" end) .. said
+          end
+        end
         local before = #s.waiting
         local named_before = s.title
         if not here_link.typed(line) then
@@ -393,6 +490,10 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
         io.changed = function(what: string)
           changed(what)
           helpers_due()
+          if doc_answers() then
+            status()
+            show(true)
+          end
         end
         local pump = Poll.spawn(function()
           local why = here_link.pump()
@@ -444,6 +545,10 @@ function ChatLoop.run(r: Base.Run, b: Backend, chat: ChatFiles.Chat, again: {str
           elseif input == nil or ChatState.bare(input) == "/exit" then
             by_person = term.lost == nil
             break
+          elseif ChatState.bare(ChatView.unkeyed(input)):match("^/doc%f[%s%z]") ~= nil then
+            local key = ChatView.key_of(input)
+            if key ~= nil then local _ = ChatState.seen(s, key) end
+            open_doc(ChatState.bare(ChatView.unkeyed(input)):match("^/doc%s*(.-)%s*$") or "")
           elseif ChatState.bare(input) == Upgrade.LINE then
             if handoff ~= nil then
               handoff_wanted = true

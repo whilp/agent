@@ -21,6 +21,32 @@ end
 ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for a frontend",
   "The chat protocol between the cosmic bridge and any frontend: see doc/guides/internal/chat-protocol.md.", {
     S.part("argv", S.list(S.text(), 1)),
+    S.part("chat_doc", S.doc(
+      "The chat's doc (/doc): one Markdown file the person writes in and comments on, and the comment threads " ..
+        "on it. path is the file, rev how many times comments were sent. A frontend draws the file (it reads " ..
+        "it itself) with each open thread on its words, and sends new comments as [note] lines, replies as " ..
+        "[re N] lines and other words as a comment on the whole doc.",
+      S.object({
+        S.must("path", S.text()),
+        S.must("rev", S.count()),
+        S.must("threads", S.list(S.object({
+          S.must("id", S.count(1)),
+          S.must("state", S.word({ "open", "asked", "done" },
+            "open; asked where the agent's last word asks the person something (herdr shows the chat blocked); " ..
+              "done once the agent resolved it.")),
+          S.may("quote", S.text(nil, "The words it is on; absent for a comment on the whole doc.")),
+          S.may("start", S.count(nil, "Where the words are in the file now, bytes from 0.")),
+          S.may("stop", S.count(nil, "Where they end, bytes from 0, not included.")),
+          S.may("line", S.count(1, "The line they start on.")),
+          S.may("moved", S.is(true,
+            "The words are gone from the file: start to stop is the paragraph nearest where they were.")),
+          S.must("entries", S.list(S.object({
+            S.must("who", S.word({ "you", "agent" })),
+            S.must("text", S.text()),
+            S.must("at", S.count(nil, "Seconds since 1970.")),
+          }))),
+        }))),
+      }))),
     S.part("choice", S.doc(
       "One value an argument takes: value what the line types for it, about what it is for a person. A " ..
         "choice of /tab new's agent also carries argv, what it starts, and reuse where the chat on screen " ..
@@ -142,6 +168,7 @@ ChatSchema.SCHEMA = S.schema("cosmic-chat/1", "What the cosmic bridge writes for
             "a frontend draws word at the log's end, softly breathing, with the seconds since at counting " ..
             "up.")),
         S.may("ask", S.ref("ask")),
+        S.may("doc", S.ref("chat_doc")),
         S.may("keys", S.list(S.text("^[A-Za-z0-9_-]{1,64}$"), nil,
           "The keys of the prompts typed lately, oldest first, at most 32: a frontend's prompt has come to " ..
             "the chat (it shows as an entry, or ran as a function or an ask's answer) once its key is here.")),

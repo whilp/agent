@@ -130,6 +130,13 @@ line for each comment they make, in this order:
 - `[quote WHO "WORDS"] WORDS`: a comment on words of the chat's own
   (WHO is `reply` or `prompt`; the quoted words a JSON string, at most
   300 characters, as the model is shown no more).
+- `[re N] WORDS`: a reply in thread N of the chat's doc (`/doc`). With a
+  doc, a `[note]` on the doc's file opens a thread, and other words are a
+  comment on the whole doc. The chat numbers the threads, sends the agent
+  what changed in the file since its last look, and puts the agent's
+  `[re N]` answers in the threads: the view's `doc` holds them. A thread
+  whose answer asks something is `asked`, and the chat reports itself
+  blocked.
 
 A function typed alone (`/allow 1`) carries no such lines, but a key. The chat
 reads them, whatever kind of agent answers ([`ChatView.input`] says

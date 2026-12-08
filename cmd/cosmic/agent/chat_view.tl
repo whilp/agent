@@ -70,6 +70,8 @@ local record ChatView
     keys?: {string}
     --- The key of each prompt, by its message's number (counting those let go): its entry's `key`.
     places?: {integer: string}
+    --- The chat's doc and its comment threads, as DocThreads.view gives them (doc_threads.tl); nil where it has none.
+    mut doc?: Json.Value
   end
 
   --- A chat's link to its agent where it is not up: "reconnecting" (cosmic tries again) or "down" (it waits for
@@ -179,6 +181,8 @@ ChatView.FUNCTIONS = {
       { name = "prompt", ask = "Its first prompt, or Enter for none", rest = true } } },
   { call = "/stop", act = "stop", about = "Stop the turn" },
   { call = "/exit", act = "send", about = "End this chat" },
+  { call = "/doc", act = "send", about = "Give this chat a doc to write in and comment on: /doc notes/plan.md (made where missing)", word = "may",
+    args = { { name = "path", ask = "Which file? Enter: notes/<title>.md", rest = true } } },
   { call = "/upgrade", act = "send", about = "Start this chat again on the newest cosmic, keeping its conversation (chats do it by themselves between turns)" },
   { call = "/login", act = "send", about = "Keep an API key for every chat: /login anthropic <key> (or openrouter, anthropic-admin, github)", word = "must",
     args = { { name = "service", ask = "Which service?", required = true, choices = service_choices() },
@@ -532,6 +536,8 @@ function ChatView.view(v: ChatView.View, time: integer, perf?: {string: Json.Val
     out["link"] = o
   end
   if ask ~= nil then out["ask"] = ask end
+  local doc = v.doc
+  if doc ~= nil then out["doc"] = doc end
   local keys = v.keys
   if keys ~= nil and #keys > 0 then out["keys"] = Json.array(keys) end
   local context, target = v.context, v.target

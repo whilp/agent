@@ -14,6 +14,7 @@
 ---     assert(table.concat(out):find("Hello.", 1, true) ~= nil)
 
 local ChatView = require("cmd.cosmic.agent.chat_view")
+local DocThreads = require("cmd.cosmic.agent.doc_threads")
 local Clock = require("cosmic.clock")
 local Entries = require("cmd.cosmic.agent.chat_entries")
 local Json = require("cosmic.json")
@@ -41,6 +42,13 @@ local record ChatTerm
     mut labels: mut {string}
     --- The last run whole, for /more.
     mut last?: {string: Json.Value}
+    --- The chat's doc, where it has one: the terminal draws it in place of the log (doc mode), each paragraph
+    --- numbered and each thread under its paragraph.
+    mut doc?: DocThreads.Doc
+    --- What the doc's screen last drew, so a view that changes nothing in it draws nothing.
+    mut doc_drawn?: string
+    --- Comments typed here and not sent yet (`N words`, `pN words`, other words): an empty Enter sends them.
+    mut drafts: mut {string}
   end
 end
 
@@ -118,7 +126,7 @@ end
 --- last run whole.
 function ChatTerm.new(term: Term.Chat, kind: Kinds.Kind): ChatTerm.Chat
   local c: ChatTerm.Chat = { term = term, kind = kind, printed = {}, drawn = false, state = "idle", began = 0,
-    choices = {}, labels = {} }
+    choices = {}, labels = {}, drafts = {} }
   local own: mut {Term.Function} = {}
   for _, f in ipairs(Json.array_of(ChatView.functions("cosmic", kind)) or {}) do
     local o = Json.object_of(f) or {}
@@ -144,6 +152,106 @@ function ChatTerm.new(term: Term.Chat, kind: Kinds.Kind): ChatTerm.Chat
   return c
 end
 
+-- The words of `text` in lines of at most `width` characters.
+local function wrap(text: string, width: integer): {string}
+  local lines: mut {string} = {}
+  local line = ""
+  for word in text:gmatch("%S+") do
+    local n = utf8.len(line) or #line
+    if line ~= "" and n + 1 + (utf8.len(word) or #word) > width then
+      lines[#lines + 1] = line
+      line = word
+    else
+      line = if line == "" then word else line .. " " .. word end
+    end
+  end
+  if line ~= "" or #lines == 0 then lines[#lines + 1] = line end
+  return lines
+end
+
+-- A thread's lines under its paragraph: open ones whole, done ones as one dim line.
+local function thread_lines(c: ChatTerm.Chat, th: DocThreads.Thread, width: integer): {string}
+  local out: mut {string} = {}
+  local first = th.entries[1]
+  if th.state == "done" then
+    local words = Term.fit(plain(if first ~= nil then first.text else "" end), math.max(10, width - 16))
+    out[1] = sgr(c, DIM, "    ✓ " .. tostring(th.id) .. " " .. words, NORMAL)
+    return out
+  end
+  local mark = if th.state == "asked" then sgr(c, "\27[33m", "?", PLAIN) else sgr(c, "\27[34m", "▸", PLAIN) end
+  for i, e in ipairs(th.entries) do
+    local who = if e.who == "agent" then sgr(c, "\27[34m", "agent", PLAIN) else sgr(c, DIM, "you", NORMAL) end
+    local wrapped = wrap(plain(e.text), math.max(10, width - 12))
+    local lead = if i == 1 then "    " .. mark .. " " .. sgr(c, "\27[1m", tostring(th.id), "\27[22m") .. " " else "      " end
+    out[#out + 1] = lead .. who .. ": " .. wrapped[1]!
+    for k = 2, #wrapped do
+      out[#out + 1] = "        " .. wrapped[k]!
+    end
+  end
+  if th.moved == true then
+    out[#out + 1] = sgr(c, DIM, "      (its words are gone: on this paragraph now)", NORMAL)
+  end
+  return out
+end
+
+-- Draws the doc's screen where it changed: the file's paragraphs numbered, each thread under its paragraph, the
+-- comments not sent yet, and how to comment.
+local function draw_doc(c: ChatTerm.Chat)
+  local d = c.doc
+  if d == nil then return end
+  local t = c.term
+  local columns, _ = t.io.size()
+  local width = math.max(20, math.min(if columns > 0 then columns else 80 end, 72))
+  local text = d.text or ""
+  local key = table.concat({ tostring(width), text, (Json.encode(DocThreads.view(d)) or ""),
+    table.concat(c.drafts, "\n") }, "\0")
+  if key == c.doc_drawn then return end
+  c.doc_drawn = key
+  local open = 0
+  for _, th in ipairs(d.threads) do
+    if th.state ~= "done" then open = open + 1 end
+  end
+  local lines: mut {string} = { sgr(c, "\27[1m", d.path:match("([^/]+)$") or d.path, "\27[22m") ..
+      sgr(c, DIM, " · r" .. tostring(d.rev) .. " · " .. tostring(open) .. " open", NORMAL), "" }
+  local placed: mut {integer: boolean} = {}
+  local paragraphs = DocThreads.paragraphs(text)
+  for n, p in ipairs(paragraphs) do
+    local heading = p.text:match("^#") ~= nil
+    local words = plain((p.text:gsub("^#+%s*", ""):gsub("%*%*", "")))
+    local tag = sgr(c, DIM, string.format("¶%-2d", n), NORMAL) .. " "
+    for i, l in ipairs(wrap(words, width - 4)) do
+      lines[#lines + 1] = (if i == 1 then tag else "    " end) .. (if heading then sgr(c, "\27[1m", l, "\27[22m") else l end)
+    end
+    for _, th in ipairs(d.threads) do
+      local at = th.start
+      local next_p = paragraphs[n + 1]
+      if th.quote ~= nil and at ~= nil and placed[th.id] == nil and at >= p.start and (next_p == nil or at < next_p.start) then
+        placed[th.id] = true
+        for _, l in ipairs(thread_lines(c, th, width)) do
+          lines[#lines + 1] = l
+        end
+      end
+    end
+    lines[#lines + 1] = ""
+  end
+  for _, th in ipairs(d.threads) do
+    if placed[th.id] == nil then
+      for _, l in ipairs(thread_lines(c, th, width)) do
+        lines[#lines + 1] = l
+      end
+    end
+  end
+  for _, draft in ipairs(c.drafts) do
+    local label = draft:gsub("^%[re (%d+)%] ", "reply %1: "):gsub("^%[note [^\n]-%] ", "comment: ")
+    lines[#lines + 1] = sgr(c, "\27[33m", "  not sent: ", PLAIN) .. Term.fit(plain(label), width - 14)
+  end
+  lines[#lines + 1] = sgr(c, DIM, "N words: reply · pN words: comment · " ..
+      (if #c.drafts > 0 then "Enter: send " .. tostring(#c.drafts) else "words: on the whole doc" end), NORMAL)
+  t.io.write("\27[H\27[2J\27[3J")
+  t.up = 0
+  Term.print(t, lines)
+end
+
 --- Prints the last run whole: its code and what it printed.
 function ChatTerm.more(c: ChatTerm.Chat)
   local run = c.last
@@ -165,11 +273,45 @@ function ChatTerm.more(c: ChatTerm.Chat)
   Term.print(c.term, lines)
 end
 
---- What a line the person typed sends: while an ask is on screen, its number sends that choice; else the line.
+--- What a line the person typed sends: while an ask is on screen, its number sends that choice. With a doc, a line
+--- is a comment kept until an empty Enter sends them all: `N words` replies in thread N, `pN words` comments on
+--- paragraph N, other words on the whole doc; a function (/stop) goes at once. Else the line.
 function ChatTerm.typed(c: ChatTerm.Chat, line: string): string
   local n = math.tointeger(tonumber(line:match("^%s*(%d+)%s*$") or ""))
   local choice = if n ~= nil then c.choices[n] else nil end
-  return choice or line
+  if choice ~= nil then return choice end
+  local d = c.doc
+  if d == nil then return line end
+  local trimmed = line:match("^%s*(.-)%s*$") or line
+  if trimmed:match("^/") then return line end
+  if trimmed == "" then
+    if #c.drafts == 0 then return "" end
+    local sent = table.concat(c.drafts, "\n")
+    c.drafts = {}
+    draw_doc(c)
+    return sent
+  end
+  local tn, words = trimmed:match("^(%d+)%s+(.+)$")
+  local pn, pwords = trimmed:match("^[pP](%d+)%s+(.+)$")
+  local id = math.tointeger(tonumber(tn or ""))
+  local known = false
+  for _, th in ipairs(d.threads) do
+    if th.id == id then known = true end
+  end
+  local para = DocThreads.paragraphs(d.text or "")[math.tointeger(tonumber(pn or "")) or 0]
+  if known and words ~= nil then
+    local reply = "[re " .. tostring(id) .. "] " .. words
+    c.drafts[#c.drafts + 1] = reply
+  elseif para ~= nil and pwords ~= nil then
+    local quote = (d.text or ""):sub(para.start + 1, para.stop)
+    local note = "[note " .. d.path .. " " .. tostring(para.start) .. " " .. tostring(para.stop) .. " " ..
+      Json.quote(quote) .. "] " .. pwords
+    c.drafts[#c.drafts + 1] = note
+  else
+    c.drafts[#c.drafts + 1] = trimmed
+  end
+  draw_doc(c)
+  return ""
 end
 
 --- The live area's lines for `ask`: what Claude Code asks, and its choices numbered.
@@ -219,8 +361,9 @@ end
 
 --- Draws view `v` (what the bridge gives its frontend): prints the entries that are whole and not printed yet, and
 --- draws the live area again: the line streaming in, what the turn does, the ask.
-function ChatTerm.show(c: ChatTerm.Chat, v: ChatView.View)
+function ChatTerm.show(c: ChatTerm.Chat, v: ChatView.View, doc?: DocThreads.Doc)
   local t = c.term
+  c.doc = doc
   local entries = Entries.entries(v.messages, v.ats, v.asked, v.dropped, v.state ~= "working" and v.state ~= "blocked",
     nil, c.kind.call, v.cwd)
   local out: mut {string} = {}
@@ -243,7 +386,15 @@ function ChatTerm.show(c: ChatTerm.Chat, v: ChatView.View)
     local entry = Json.object_of(e) or {}
     local id = Json.string_of(entry["id"]) or ""
     local kind = entry["kind"]
-    if kind == "runs" then
+    if doc ~= nil then
+      -- Doc mode: the doc's screen shows the chat; the log is the herdr mod's, folded.
+      c.printed[id] = true
+      for _, r in ipairs(Json.array_of(entry["runs"]) or {}) do
+        local run = Json.object_of(r) or {}
+        if run["status"] == "running" then running = plain(Json.string_of(run["summary"]) or "") end
+        c.printed[Json.string_of(run["id"]) or ""] = true
+      end
+    elseif kind == "runs" then
       for _, r in ipairs(Json.array_of(entry["runs"]) or {}) do
         print_run(Json.object_of(r) or {})
       end
@@ -287,7 +438,7 @@ function ChatTerm.show(c: ChatTerm.Chat, v: ChatView.View)
   local link_said = if link ~= nil then link.said else nil end
   if link_said ~= nil and link_said ~= c.link then add(sgr(c, DIM, plain(link_said), NORMAL)) end
   c.link = link_said
-  if ended then
+  if ended and doc == nil then
     local seconds = (t.io.now() - c.began) // Clock.seconds(1)
     add(sgr(c, DIM, Term.after(v.model, v.effort, v.context or 0, v.target or 0, seconds), NORMAL))
     add("")
@@ -312,6 +463,11 @@ function ChatTerm.show(c: ChatTerm.Chat, v: ChatView.View)
   end
   if doing ~= nil and t.doing == nil then t.since = c.began end
   t.doing = doing
+  if doc ~= nil then
+    draw_doc(c)
+    if #out > 0 then Term.print(t, out) else Term.draw(t) end
+    return
+  end
   if #out > 0 then Term.print(t, out) else Term.draw(t) end
 end
 

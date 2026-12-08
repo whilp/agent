@@ -7,6 +7,7 @@ local ChatLoop = require("cmd.cosmic.agent.chat_loop")
 local ChatState = require("cmd.cosmic.agent.chat_state")
 local type ChatView = require("cmd.cosmic.agent.chat_view")
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local type SnippetWorker = require("cmd.cosmic.agent.worker")
@@ -85,6 +86,8 @@ local record Fake
   helped: mut {string}
   --- How many of the namer's first calls give nothing.
   mut name_fails: integer
+  --- What the agent answers each prompt, where not "you said: <words>".
+  mut answer?: string
 end
 
 local function backend_of(f: Fake): ChatLoop.Backend
@@ -123,7 +126,8 @@ local function backend_of(f: Fake): ChatLoop.Backend
             ChatState.taken(s, { role = "user", content = words }, 1, key)
             -- Taken, then the agent dies mid-turn.
             if words == "die" then return "the agent died" end
-            ChatState.add(s, { role = "assistant", content = Json.array({ { type = "text", text = "you said: " .. words } }) }, 2)
+            local reply = f.answer or ("you said: " .. words)
+            ChatState.add(s, { role = "assistant", content = Json.array({ { type = "text", text = reply } }) }, 2)
             ChatState.turn_ended(s)
             io.changed("view")
           else
@@ -330,4 +334,24 @@ local function test_a_namer_that_gives_nothing_is_asked_again_after_the_next_tur
     end) })
   assert(names == 2, tostring(names))
   assert(s.title == "Fake chat title", tostring(s.title))
+end
+
+-- /doc gives the chat a doc: a prompt's words become a thread the agent reads with the file, its [re N] answer goes
+-- in the thread, and an answer that asks makes the chat wait on the person.
+local function test_a_doc_takes_comments_and_the_answers_to_them(tmp: string)
+  local f = fake()
+  f.answer = "I looked.\n\n[re 1] Which section should it follow?"
+  local seen: Seen = { views = {}, states = {}, forgot = false }
+  local path = tmp .. "/notes/plan.md"
+  local code = ChatLoop.run(run_of(), backend_of(f), chat_of(seen), { "cosmic", "agent", "fake" },
+    { input = typing({ "/doc " .. path, "add a rollback section" }, idle(f.state)), process = false })
+  assert(code == Base.OK)
+  assert(Fs.read(path) == "# Notes\n\n", "the doc is made where missing")
+  local prompt = f.log[2] or ""
+  assert(prompt:find("[doc " .. path .. " r0 r1]", 1, true) ~= nil, prompt)
+  assert(prompt:find("comment 1, on the whole doc: add a rollback section", 1, true) ~= nil, prompt)
+  assert(seen.states[#seen.states - 1] == "blocked", table.concat(seen.states, ","))
+  local doc = Json.object_of(last_view(seen).doc) or {}
+  local th = Json.object_of((Json.array_of(doc["threads"]) or {})[1]) or {}
+  assert(th["state"] == "asked" and #(Json.array_of(th["entries"]) or {}) == 2)
 end

@@ -1,4 +1,5 @@
 local ChatTerm = require("cmd.cosmic.agent.chat_term")
+local DocThreads = require("cmd.cosmic.agent.doc_threads")
 local Json = require("cosmic.json")
 local Kinds = require("cmd.cosmic.agent.chat_kinds")
 local Term = require("cmd.cosmic.agent.term")
@@ -89,4 +90,24 @@ local function test_the_lines_typed_go_through_the_line_editor()
   f.typed[1] = "hi\127\127yo\r"
   local sent = Term.read(c.term, 0)
   assert(sent ~= nil and sent[1] == "yo", "backspace edits the line, as a phone's keyboard sends it")
+end
+
+local function test_a_doc_draws_in_place_of_the_log_and_lines_become_comments()
+  local c, f = chat()
+  local text = "# Plan\n\nShip the cache first.\n\nWhich store?\n"
+  local d = DocThreads.new("/p/plan.md")
+  local _ = DocThreads.prompt(d, "add a rollback section", text, 1)
+  local _ = DocThreads.replied(d, "[re 1] Where should it go?", 2)
+  ChatTerm.show(c, { terminal = "t1", cwd = "/p", state = "idle", messages = { PROMPT,
+    { role = "assistant", content = { { type = "text", text = "log words" } } } } }, d)
+  assert(count(f, "¶2  Ship the cache first.") == 1 and count(f, "¶3  Which store?") == 1)
+  assert(count(f, "agent: Where should it go?") == 1 and count(f, "log words") == 0, "the doc, not the log")
+  -- A thread's number replies, pN comments on a paragraph, and an empty Enter sends both as one prompt.
+  assert(ChatTerm.typed(c, "1 after the plan") == "")
+  assert(ChatTerm.typed(c, "p3 sqlite") == "")
+  assert(count(f, "not sent: reply 1: after the plan") == 2, "drawn after each comment")
+  local sent = ChatTerm.typed(c, "")
+  local at = text:find("Which", 1, true)! - 1
+  assert(sent == "[re 1] after the plan\n[note /p/plan.md " .. tostring(at) .. " " .. tostring((at + 12)) .. ' "Which store?"] sqlite', sent)
+  assert(ChatTerm.typed(c, "") == "" and ChatTerm.typed(c, "/stop") == "/stop")
 end
