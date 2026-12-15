@@ -123,3 +123,13 @@ local function test_a_viewport_reads_as_one_line()
   assert(Live.viewport_line({ w = 1440.5, h = 900 }) == "1440x900 css px, landscape")
   assert(Live.viewport_line({ w = 0, h = 900 }) == nil and Live.viewport_line({ h = 900 }) == nil)
 end
+
+local function test_a_view_picture_is_two_screens_tall()
+  local w, h = Live.shot_size("390x844 css px, portrait, touch, dpr 3")
+  assert(w == 390 and h == 1688)
+  w, h = Live.shot_size("2560x1440 css px, landscape")
+  assert(w == 2560 and h == 2400)
+  w, h = Live.shot_size("")
+  assert(w == 1024 and h == 1536)
+  assert(Live.browser("none") == nil and Live.browser("/x/chrome") == "/x/chrome")
+end

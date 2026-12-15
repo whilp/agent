@@ -21,6 +21,7 @@ local LiveAudio = require("cmd.cosmic.agent.live_audio")
 local Markup = require("cosmic.template.html")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
 local Time = require("cosmic.time")
 local Url = require("cosmic.url")
 local Session = require("cmd.cosmic.agent.session")
@@ -58,6 +59,9 @@ local record Live
     mut frame_sent_ms: integer
     --- How many turns ran.
     mut turns: integer
+    --- A picture of the view as the person's screen would show it (PNG bytes), made after a turn changed the view,
+    --- and not yet shown to the session.
+    mut shot?: string
     --- The page's viewport as the page last told it ([`Live.viewport_line`]), and as the session was last told it.
     mut viewport: string
     mut viewport_sent: string
@@ -118,6 +122,10 @@ A prompt may start `[viewport] 390x844 css px, portrait, touch`: the size of the
 page reports when it changes. Fit the view to it: one column and short lines on a phone, columns and wider tables
 on a large screen; the bar at the bottom takes about 53 px.
 
+After a turn that changed the view, the next prompt brings a picture of it as the person's screen shows it
+(`[view] ...`, two screens tall). Look at it: fix what is cut off, crowded, unreadable or too long, but only when
+it matters; never redraw just to redraw.
+
 Styles the page gives: h1, h2, h3, p, ul, ol, table, code, pre, blockquote, and classes `card`, `grid` (cards in
 columns), `row` (items in a line), `big` (a large number or word), `muted`, `ok`, `bad`, `tag`. Inline `style`
 attributes work; keep to the page's colors (CSS variables --fg, --muted, --bg, --panel, --border, --accent,
@@ -165,6 +173,26 @@ function Live.viewport_line(v: {string: Json.Value}): string?
   local touch = if v["touch"] == true then ", touch" else "" end
   local ratio = if dpr is number then string.format(", dpr %g", dpr) else "" end
   return string.format("%dx%d css px, %s%s%s", math.floor(w), math.floor(h), shape, touch, ratio)
+end
+
+--- The browser that pictures the view: `given` where named, else Chrome or Chromium where found; nil for none.
+function Live.browser(given?: string): string?
+  if given ~= nil then return if given == "" or given == "none" then nil else given end end
+  for _, name in ipairs({ "google-chrome", "chromium", "chromium-browser" }) do
+    local found, _ = Proc.find(name)
+    if found ~= nil then return found end
+  end
+  local mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+  if Fs.status(mac) ~= nil then return mac end
+  return nil
+end
+
+--- The size a picture of the view is taken at, for a viewport line's "WxH": the width, and two screens of height
+--- (at most 2400), so the agent sees below the fold too. 1024x768 where the page told none.
+function Live.shot_size(viewport: string): (integer, integer)
+  local w, h = viewport:match("^(%d+)x(%d+)")
+  local width, height = math.tointeger(tonumber(w)) or 1024, math.tointeger(tonumber(h)) or 768
+  return width, math.min(height * 2, 2400)
 end
 
 --- The prompt for the lines heard from `first` to `last`, a line each.
@@ -293,6 +321,28 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         look()
       end
     end
+    -- A picture of the view at the person's viewport, by a headless browser, for the next turn: the agent sees its
+    -- layout as the person does (what wraps, what is cut, what runs below the fold).
+    local browser = Live.browser(got.values["--browser"])
+    local function picture()
+      local b = browser
+      if b == nil then return end
+      local _ = Poll.spawn(function()
+        local w, h = Live.shot_size(st.viewport)
+        local path = cwd .. "/.view-shot.png"
+        local _, _ = Fs.remove(path)
+        local done, why = Child.run({ b, "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+          "--force-device-scale-factor=1", "--window-size=" .. tostring(w) .. "," .. tostring(h),
+          "--virtual-time-budget=2000", "--screenshot=" .. path, "http://127.0.0.1:" .. tostring(port) .. "/live/shot" },
+          { stdout = "null", stderr = "null", timeout_ns = Clock.seconds(30) })
+        local png, _ = Fs.read(path)
+        if png ~= nil and #png > 0 then
+          st.shot = png
+        else
+          log("status", "view picture: " .. (if done == nil then tostring(why) else "no picture" end))
+        end
+      end)
+    end
     local function turn()
       local first, last = st.sent + 1, #st.heard
       st.sent, st.running = last, true
@@ -303,19 +353,31 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         text = "[viewport] " .. st.viewport .. "\n" .. text
         st.viewport_sent = st.viewport
       end
-      local images: {Image.Picture}? = nil
+      local images: mut {Image.Picture} = {}
       local frame = st.frame
       if frame ~= nil and st.frame_ms > st.frame_sent_ms then
         local pic, _ = Image.new(frame)
         if pic ~= nil then
-          images = { pic }
+          images[#images + 1] = pic
           st.frame_sent_ms = st.frame_ms
         end
       end
+      -- The agent sees what it drew last time, as the person's screen shows it.
+      local shot = st.shot
+      if shot ~= nil then
+        local pic, _ = Image.new(shot)
+        if pic ~= nil then
+          images[#images + 1] = pic
+          text = "[view] a picture of the view as the person's screen shows it now comes with this prompt\n" .. text
+        end
+        st.shot = nil
+      end
       status()
       local started = ms_now()
-      local ok, why = Session.turn(r, s, on, Session.prompting(text, images), nil, nil)
+      local before = shown
+      local ok, why = Session.turn(r, s, on, Session.prompting(text, if #images > 0 then images else nil end), nil, nil)
       look()
+      if shown ~= before and browser ~= nil then picture() end
       st.running = false
       status()
       log("status", if ok then "turn " .. tostring(st.turns) .. ": " .. tostring(ms_now() - started) .. " ms"
@@ -416,6 +478,12 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
           return Web.html(Html.trust(page), { headers = headers })
         end),
         Web.get("/live/events", events),
+        -- The view alone, as a headless browser pictures it for the agent.
+        Web.get("/live/shot", function(_: Web.Request): Web.Response
+          return Web.html(Markup.html('<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" \z
+            href="/static/live.css"></head><body class="shot drawn"><main id="view">{{.}}</main></body></html>',
+            Html.trust(shown)), { headers = headers })
+        end),
         Web.post("/live/heard", heard),
         Web.post("/live/audio", audio),
         Web.post("/live/frame", frame),

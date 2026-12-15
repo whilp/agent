@@ -71,3 +71,4 @@ body.drawn #empty { display: none; }
 #log .heard { color: var(--fg); }
 #log .tool, #log .said, #log .status { color: var(--muted); font-family: var(--mono); }
 #log .tool { max-height: 6.5em; overflow: hidden; }
+body.shot { padding-bottom: 0; min-height: 0; }
