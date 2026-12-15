@@ -18,6 +18,7 @@ local Image = require("cosmic.agent.image")
 local Htmx = require("cosmic.web.htmx")
 local Json = require("cosmic.json")
 local LiveAudio = require("cmd.cosmic.agent.live_audio")
+local LiveParts = require("cmd.cosmic.agent.live_parts")
 local Markup = require("cosmic.template.html")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -62,6 +63,8 @@ local record Live
     --- A picture of the view as the person's screen would show it (PNG bytes), made after a turn changed the view,
     --- and not yet shown to the session.
     mut shot?: string
+    --- The component library's index as the session was last told it.
+    mut parts_sent: string
     --- The page's viewport as the page last told it ([`Live.viewport_line`]), and as the session was last told it.
     mut viewport: string
     mut viewport_sent: string
@@ -121,6 +124,20 @@ What to draw:
 A prompt may start `[viewport] 390x844 css px, portrait, touch`: the size of the person's screen, which the
 page reports when it changes. Fit the view to it: one column and short lines on a phone, columns and wider tables
 on a large screen; the bar at the bottom takes about 53 px.
+
+Components: keep the patterns you draw more than once as templates in `components/` (Host.write
+"components/stat.html"), and use them in the view as tags, which the page expands: `<c-stat value="17k"
+label="users"></c-stat>`. A template's first line is a comment that says what it is and names its slots; then its
+markup, where `{{value}}` takes the tag's attribute and `{{body}}` what the tag holds:
+
+    <!-- a big number and what it counts; slots: value, label -->
+    <div class="card"><div class="big">{{value}}</div><div class="muted">{{label}}</div></div>
+
+An optional `components/stat.css` styles it (scope its rules by a class of its own). Components may hold others.
+The library outlives this conversation and grows with use: a prompt starts `[components]` with its index when it
+changed. Prefer a component that exists; add one when a pattern repeats or will (a card, a stat, an answer box,
+a comparison, a timeline row); improve one in place rather than adding a near copy. view.html stays short:
+mostly tags.
 
 After a turn that changed the view, the next prompt brings a picture of it as the person's screen shows it
 (`[view] ...`, two screens tall). Look at it: fix what is cut off, crowded, unreadable or too long, but only when
@@ -208,7 +225,7 @@ end
 --- A new state, nothing heard.
 function Live.state(): Live.State
   return { heard = {}, sent = 0, running = false, speaking = false, transcribing = 0, frame_ms = 0, frame_sent_ms = 0,
-    turns = 0, viewport = "", viewport_sent = "" }
+    turns = 0, viewport = "", viewport_sent = "", parts_sent = "" }
 end
 
 -- The page's files in a checkout, and where the tool carries them (cosmic's static files are cmd/cosmic/static/).
@@ -298,11 +315,20 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         elseif st.transcribing > 0 then "writing" else "idle" end
       publish("status", Markup.html('<span id="dot" class="{{.state}}" title="{{.state}}"></span>', { state = state }))
     end
+    -- The components the view's tags stand for ([`LiveParts`]); the page shows the view expanded.
+    local parts_dir = got.values["--components"] or cwd .. "/components"
+    local lib = LiveParts.load(parts_dir)
+    local drawn = LiveParts.expand(shown, lib)
     local function look()
       local now, _ = Fs.read(view_path)
-      if now ~= nil and now ~= shown then
+      lib = LiveParts.load(parts_dir)
+      if now ~= nil then
+        local expanded = LiveParts.expand(now, lib)
         shown = now
-        publish("view", Html.trust(now))
+        if expanded ~= drawn then
+          drawn = expanded
+          publish("view", Html.trust(expanded))
+        end
       end
     end
     local function add(text: string, typed: boolean)
@@ -348,6 +374,12 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       st.sent, st.running = last, true
       st.turns = st.turns + 1
       local text = Live.prompt(st.heard, first, last)
+      -- The component library, where it changed since the session was last told.
+      local index = LiveParts.index(lib)
+      if index ~= st.parts_sent then
+        text = "[components]\n" .. (if index == "" then "(none yet)" else index end) .. "\n" .. text
+        st.parts_sent = index
+      end
       -- The page's size, where it changed since the session was last told.
       if st.viewport ~= "" and st.viewport ~= st.viewport_sent then
         text = "[viewport] " .. st.viewport .. "\n" .. text
@@ -374,10 +406,10 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       end
       status()
       local started = ms_now()
-      local before = shown
+      local before = drawn
       local ok, why = Session.turn(r, s, on, Session.prompting(text, if #images > 0 then images else nil end), nil, nil)
       look()
-      if shown ~= before and browser ~= nil then picture() end
+      if drawn ~= before and browser ~= nil then picture() end
       st.running = false
       status()
       log("status", if ok then "turn " .. tostring(st.turns) .. ": " .. tostring(ms_now() - started) .. " ms"
@@ -461,7 +493,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       -- A page that (re)connects gets the view and the state at once.
       local _ = Poll.spawn(function()
         local _, _ = Clock.sleep(Clock.ms(50))
-        publish("view", Html.trust(shown))
+        publish("view", Html.trust(drawn))
         status()
       end)
       return Sse.EventStream(req, sub, { retry_ms = 1000 })
@@ -473,7 +505,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       hubs = { hub },
       routes = {
         Web.get("/", function(_: Web.Request): Web.Response
-          local page, why = page_of(files, shown, recent)
+          local page, why = page_of(files, drawn, recent)
           if page == nil then return Web.problem(500, why) end
           return Web.html(Html.trust(page), { headers = headers })
         end),
@@ -482,7 +514,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         Web.get("/live/shot", function(_: Web.Request): Web.Response
           return Web.html(Markup.html('<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" \z
             href="/static/live.css"></head><body class="shot drawn"><main id="view">{{.}}</main></body></html>',
-            Html.trust(shown)), { headers = headers })
+            Html.trust(drawn)), { headers = headers })
         end),
         Web.post("/live/heard", heard),
         Web.post("/live/audio", audio),

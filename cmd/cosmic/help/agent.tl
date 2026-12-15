@@ -335,6 +335,7 @@ live_spec["--bind"] = { value = "address", about = "the address the port is boun
 live_spec["--speech"] = { value = "url", about = "the local speech model: a whisper.cpp whisper-server's /inference URL (http://127.0.0.1:8178/inference); without it only typed lines are heard" }
 live_spec["--helper-model"] = { value = "model", about = "the model of the helpers the live session starts for harder work (default opus); the live session's own is --model (default haiku)" }
 live_spec["--browser"] = { value = "path", about = "the headless Chrome or Chromium that pictures the view for the agent after each change (default: google-chrome, chromium or Chrome.app where found; none for no pictures)" }
+live_spec["--components"] = { value = "dir", about = "the components the view's <c-name> tags stand for, which the agent keeps and grows (default: components/ in this directory)" }
 live_spec["--assets"] = { value = "dir", about = "read the page's files from this directory (cmd/cosmic/static/live in a checkout), so an edit shows at a reload" }
 
 local subcommands: mut {string: Flags.Command} = {
