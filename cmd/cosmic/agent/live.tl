@@ -18,8 +18,10 @@ local Image = require("cosmic.agent.image")
 local Htmx = require("cosmic.web.htmx")
 local Json = require("cosmic.json")
 local LiveAudio = require("cmd.cosmic.agent.live_audio")
+local LiveMcp = require("cmd.cosmic.agent.live_mcp")
 local LiveParts = require("cmd.cosmic.agent.live_parts")
 local Markup = require("cosmic.template.html")
+local McpServer = require("cosmic.mcp.server")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -41,6 +43,8 @@ local record Live
     at_ms: integer
     --- Whether it was typed, not spoken: a typed line goes at once, with no wait for a pause.
     typed: boolean
+    --- The agent that said it, for a line from another agent (live_say); nil for the person's.
+    from?: string
   end
 
   --- What the live page keeps between requests and turns.
@@ -67,6 +71,10 @@ local record Live
     --- [`Live.PICTURE_WAIT_MS`] gets one from the headless browser, where the page sent none.
     mut drawn_ms: integer
     mut shot_ms: integer
+    --- Moves each time a line is heard, the view changes or a turn starts or ends ([`LiveMcp.Room`] `moved`).
+    mut moved: integer
+    --- The newest picture of the view, kept after the session saw it, for other agents.
+    mut last_picture?: string
     --- The component library's index as the session was last told it.
     mut parts_sent: string
     --- The page's viewport as the page last told it ([`Live.viewport_line`]), and as the session was last told it.
@@ -128,6 +136,9 @@ What to draw:
 - Prefer structure (headings, lists, tables, small SVG charts) over prose. Never echo the transcript.
 - Give each top-level section an id (`<section id="answer">`): the page highlights only what changed.
 
+Other agents may join: a line `[from <name>] ...` is theirs, said to you or the person. Treat it as a request
+from a colleague; they may also own a section of the view.
+
 A prompt may start `[viewport] 390x844 css px, portrait, touch`: the size of the person's screen, which the
 page reports when it changes. Fit the view to it: one column and short lines on a phone, columns and wider tables
 on a large screen; the bar at the bottom takes about 53 px.
@@ -183,9 +194,18 @@ function Live.noise(text: string): boolean
   return bare == "" or bare:lower() == "you"
 end
 
+--- How a prompt marks a line: who or how it came.
+function Live.label(h: Live.Heard): string
+  local from = h.from
+  if from ~= nil then return "[from " .. from .. "] " end
+  return if h.typed then "[typed] " else "[" .. h.clock .. "] " end
+end
+
 --- A line of the raw transcript (transcript.md): its time, whether it was typed, and its words.
 function Live.transcript_line(h: Live.Heard): string
-  return "- " .. h.clock .. (if h.typed then " typed: " else ": " end) .. h.text:gsub("%s*\n%s*", " ") .. "\n"
+  local from = h.from
+  local how = if from ~= nil then " from " .. from .. ": " elseif h.typed then " typed: " else ": " end
+  return "- " .. h.clock .. how .. h.text:gsub("%s*\n%s*", " ") .. "\n"
 end
 
 --- The viewport a page reports, as the prompt tells it: "390x844 css px, portrait, touch, dpr 3". Nil where the
@@ -224,7 +244,7 @@ function Live.prompt(heard: {Live.Heard}, first: integer, last: integer): string
   local lines: mut {string} = {}
   for i = first, last do
     local h = heard[i]!
-    lines[#lines + 1] = (if h.typed then "[typed] " else "[" .. h.clock .. "] " end) .. h.text
+    lines[#lines + 1] = Live.label(h) .. h.text
   end
   return table.concat(lines, "\n")
 end
@@ -232,7 +252,7 @@ end
 --- A new state, nothing heard.
 function Live.state(): Live.State
   return { heard = {}, sent = 0, running = false, speaking = false, transcribing = 0, frame_ms = 0, frame_sent_ms = 0,
-    turns = 0, viewport = "", viewport_sent = "", parts_sent = "", drawn_ms = 0, shot_ms = 0 }
+    turns = 0, viewport = "", viewport_sent = "", parts_sent = "", drawn_ms = 0, shot_ms = 0, moved = 0 }
 end
 
 -- The page's files in a checkout, and where the tool carries them (cosmic's static files are cmd/cosmic/static/).
@@ -334,16 +354,18 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         shown = now
         if expanded ~= drawn then
           drawn = expanded
-          st.drawn_ms = ms_now()
+          st.drawn_ms, st.moved = ms_now(), st.moved + 1
           publish("view", Html.trust(expanded))
         end
       end
     end
-    local function add(text: string, typed: boolean)
-      local h: Live.Heard = { text = text, clock = clock_now(), at_ms = ms_now(), typed = typed }
+    local function add(text: string, typed: boolean, from?: string)
+      local h: Live.Heard = { text = text, clock = clock_now(), at_ms = ms_now(), typed = typed or from ~= nil,
+        from = from }
       st.heard[#st.heard + 1] = h
+      st.moved = st.moved + 1
       local _, _ = Fs.append(transcript_path, Live.transcript_line(h))
-      log("heard", (if typed then "[typed] " else "[" .. h.clock .. "] " end) .. text)
+      log("heard", Live.label(h) .. text)
     end
     local function on(e: Agent.Event)
       if e.kind == "text" then
@@ -371,7 +393,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
           { stdout = "null", stderr = "null", timeout_ns = Clock.seconds(30) })
         local png, _ = Fs.read(path)
         if png ~= nil and #png > 0 then
-          st.shot, st.shot_ms = png, ms_now()
+          st.shot, st.shot_ms, st.last_picture = png, ms_now(), png
         else
           log("status", "view picture: " .. (if done == nil then tostring(why) else "no picture" end))
         end
@@ -380,7 +402,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
     local function turn()
       local first, last = st.sent + 1, #st.heard
       st.sent, st.running = last, true
-      st.turns = st.turns + 1
+      st.turns, st.moved = st.turns + 1, st.moved + 1
       local text = Live.prompt(st.heard, first, last)
       -- The component library, where it changed since the session was last told.
       local index = LiveParts.index(lib)
@@ -416,7 +438,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       local started = ms_now()
       local ok, why = Session.turn(r, s, on, Session.prompting(text, if #images > 0 then images else nil end), nil, nil)
       look()
-      st.running = false
+      st.running, st.moved = false, st.moved + 1
       status()
       log("status", if ok then "turn " .. tostring(st.turns) .. ": " .. tostring(ms_now() - started) .. " ms"
         else "turn failed: " .. why end)
@@ -491,7 +513,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       if bytes == nil or #bytes == 0 or #bytes > 5 * 1024 * 1024 then
         return Web.problem(400, "a PNG under 5 MiB")
       end
-      st.shot, st.shot_ms = bytes, ms_now()
+      st.shot, st.shot_ms, st.last_picture = bytes, ms_now(), bytes
       local _, _ = Fs.write(cwd .. "/.view-shot.png", bytes)
       return Web.empty(204)
     end
@@ -514,6 +536,45 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       end)
       return Sse.EventStream(req, sub, { retry_ms = 1000 })
     end
+    -- Other agents join through MCP ([`LiveMcp`]).
+    local room: LiveMcp.Room = {
+      read = function(since: integer): {string: Json.Value}
+        local lines: mut {Json.Value} = {}
+        for i = math.max(since, 1), #st.heard do
+          local h = st.heard[i]!
+          local line: mut {string: Json.Value} = { n = i, clock = h.clock, text = h.text, typed = h.typed }
+          local from = h.from
+          if from ~= nil then line["from"] = from end
+          lines[#lines + 1] = line
+        end
+        local state = if st.running then "working" elseif st.speaking then "hearing" else "idle" end
+        return { lines = lines, next = #st.heard + 1, view = shown, components = LiveParts.index(lib),
+          viewport = st.viewport, state = state, turns = st.turns }
+      end,
+      moved = function(): integer return st.moved end,
+      say = function(text: string, from: string) add(text, true, from) end,
+      write = function(html: string): (boolean, string)
+        local ok, why = Fs.write(view_path, html)
+        if not ok then return false, tostring(why) end
+        look()
+        return true, ""
+      end,
+      edit = function(old: string, new: string): (boolean, string)
+        local now, why = Fs.read(view_path)
+        if now == nil then return false, tostring(why) end
+        local s1, e1 = now:find(old, 1, true)
+        if s1 == nil or e1 == nil then return false, "live_edit_view: old is not in the view" end
+        if now:find(old, e1 + 1, true) ~= nil then
+          return false, "live_edit_view: old is in the view more than once"
+        end
+        local wrote, bad = Fs.write(view_path, now:sub(1, s1 - 1) .. new .. now:sub(e1 + 1))
+        if not wrote then return false, tostring(bad) end
+        look()
+        return true, ""
+      end,
+      picture = function(): string? return st.last_picture end,
+    }
+    local mcp = LiveMcp.server(room):handler({ authorize = McpServer.anyone, path = "/mcp" })
     local files = assets(dir, "live/", DIRECTORY)
     local fonts = assets(nil, "agent/", AGENT_DIRECTORY)
     local headers = { ["Content-Security-Policy"] = CSP, ["Cache-Control"] = "no-cache" }
@@ -536,6 +597,9 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         Web.post("/live/audio", audio),
         Web.post("/live/frame", frame),
         Web.post("/live/picture", page_picture),
+        Web.route({ "GET", "POST", "DELETE" }, "/mcp", function(req: Web.Request): Web.Response
+          return mcp(req.raw)
+        end),
         Web.post("/live/viewport", viewport),
         Web.get("/live/speech", function(_: Web.Request): Web.Response
           return Web.json({ speech = speech ~= nil })
@@ -548,7 +612,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
     local served, trouble = Web.serve(app, {
       listeners = { Net.tcp(bind, port) },
       on_ready = function(_: {Net.Address}, _: Net.Server)
-        r.io.err("cosmic: agent live: http://" .. bind .. ":" .. tostring(port) .. "/ (view: " .. view_path ..
+        r.io.err("cosmic: agent live: http://" .. bind .. ":" .. tostring(port) .. "/ (MCP at /mcp; view: " .. view_path ..
             (if speech ~= nil then ", speech: " .. speech else ", no speech model: typed lines only" end) .. ")\n")
         -- The turns: one at a time, as what was heard falls due.
         local _ = Poll.spawn(function()

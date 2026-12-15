@@ -133,3 +133,9 @@ local function test_a_view_picture_is_two_screens_tall()
   assert(w == 1024 and h == 1536)
   assert(Live.browser("none") == nil and Live.browser("/x/chrome") == "/x/chrome")
 end
+
+local function test_a_line_from_another_agent_says_whose()
+  local h: Live.Heard = { text = "check the build", clock = "15:32:06", at_ms = 0, typed = true, from = "claude-code" }
+  assert(Live.label(h) == "[from claude-code] ")
+  assert(Live.transcript_line(h) == "- 15:32:06 from claude-code: check the build\n")
+end
