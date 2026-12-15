@@ -112,3 +112,8 @@ local function test_speech_under_way_holds_the_turn()
   assert(not Live.due(st, 1000 + Live.QUIET_MS))
   assert(Live.due(st, 1000 + Live.MOST_MS))
 end
+
+local function test_a_transcript_line_is_one_line()
+  assert(Live.transcript_line({ text = "two\n lines", clock = "15:32:04", at_ms = 0, typed = false }) == "- 15:32:04: two lines\n")
+  assert(Live.transcript_line({ text = "go", clock = "15:32:05", at_ms = 0, typed = true }) == "- 15:32:05 typed: go\n")
+end

@@ -83,7 +83,10 @@ You are the live view of a person who talks to you continuously, through speech 
 web page that you alone draw. You and the person never take turns, and you never answer in words: the page is your
 only voice. Words you reply are never shown to anyone.
 
-Each prompt holds what the person said since the last one, a line each: `[15:32:04] words`. Speech recognition
+Each prompt holds what the person said since the last one, a line each: `[15:32:04] words`. Every line also
+goes into `transcript.md` in the working directory, the raw transcript, kept whole: when the conversation grows
+long, older turns are summed up, so read or search the transcript (Host.read, Host.bash with grep) when you need
+the person's exact words from earlier. Speech recognition
 makes mistakes, drops punctuation and cuts sentences in odd places: read for what they mean. A line that starts
 `[typed]` was typed. A prompt may carry a picture from their camera.
 
@@ -139,6 +142,11 @@ end
 function Live.noise(text: string): boolean
   local bare = text:gsub("%b[]", ""):gsub("%b()", ""):gsub("%b**", ""):gsub("[%s%p]", "")
   return bare == "" or bare:lower() == "you"
+end
+
+--- A line of the raw transcript (transcript.md): its time, whether it was typed, and its words.
+function Live.transcript_line(h: Live.Heard): string
+  return "- " .. h.clock .. (if h.typed then " typed: " else ": " end) .. h.text:gsub("%s*\n%s*", " ") .. "\n"
 end
 
 --- The prompt for the lines heard from `first` to `last`, a line each.
@@ -223,6 +231,9 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       view = ""
     end
     local shown: string = view
+    -- The raw transcript: every line heard, kept whole on disk however the session's context is compacted.
+    local transcript_path = cwd .. "/transcript.md"
+    local _, _ = Fs.append(transcript_path, "\n# " .. clock_now() .. ", session " .. tostring(s.id or 0) .. "\n\n")
     local over = false
     local function publish(name: string, html: Html.SafeHtml)
       hub:publish("live", Sse.html(name, html))
@@ -251,6 +262,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
     local function add(text: string, typed: boolean)
       local h: Live.Heard = { text = text, clock = clock_now(), at_ms = ms_now(), typed = typed }
       st.heard[#st.heard + 1] = h
+      local _, _ = Fs.append(transcript_path, Live.transcript_line(h))
       log("heard", (if typed then "[typed] " else "[" .. h.clock .. "] " end) .. text)
     end
     local function on(e: Agent.Event)
