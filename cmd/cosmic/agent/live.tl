@@ -63,6 +63,10 @@ local record Live
     --- A picture of the view as the person's screen would show it (PNG bytes), made after a turn changed the view,
     --- and not yet shown to the session.
     mut shot?: string
+    --- When the view last changed, and when the newest picture of it came (ms): a view newer than its picture by
+    --- [`Live.PICTURE_WAIT_MS`] gets one from the headless browser, where the page sent none.
+    mut drawn_ms: integer
+    mut shot_ms: integer
     --- The component library's index as the session was last told it.
     mut parts_sent: string
     --- The page's viewport as the page last told it ([`Live.viewport_line`]), and as the session was last told it.
@@ -74,6 +78,8 @@ local record Live
   QUIET_MS: integer
   --- The longest the oldest unsent line waits while the person keeps talking (ms).
   MOST_MS: integer
+  --- How long cosmic waits for the page's own picture of a changed view before its headless browser makes one.
+  PICTURE_WAIT_MS: integer
   --- The brief that follows the system prompt for role `live`.
   BRIEF: string
   --- The role's name.
@@ -85,6 +91,7 @@ end
 Live.QUIET_MS = 1200
 Live.MOST_MS = 6000
 Live.ROLE = "live"
+Live.PICTURE_WAIT_MS = 4000
 
 Live.BRIEF = [[
 # Live view
@@ -225,7 +232,7 @@ end
 --- A new state, nothing heard.
 function Live.state(): Live.State
   return { heard = {}, sent = 0, running = false, speaking = false, transcribing = 0, frame_ms = 0, frame_sent_ms = 0,
-    turns = 0, viewport = "", viewport_sent = "", parts_sent = "" }
+    turns = 0, viewport = "", viewport_sent = "", parts_sent = "", drawn_ms = 0, shot_ms = 0 }
 end
 
 -- The page's files in a checkout, and where the tool carries them (cosmic's static files are cmd/cosmic/static/).
@@ -327,6 +334,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         shown = now
         if expanded ~= drawn then
           drawn = expanded
+          st.drawn_ms = ms_now()
           publish("view", Html.trust(expanded))
         end
       end
@@ -363,7 +371,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
           { stdout = "null", stderr = "null", timeout_ns = Clock.seconds(30) })
         local png, _ = Fs.read(path)
         if png ~= nil and #png > 0 then
-          st.shot = png
+          st.shot, st.shot_ms = png, ms_now()
         else
           log("status", "view picture: " .. (if done == nil then tostring(why) else "no picture" end))
         end
@@ -406,10 +414,8 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       end
       status()
       local started = ms_now()
-      local before = drawn
       local ok, why = Session.turn(r, s, on, Session.prompting(text, if #images > 0 then images else nil end), nil, nil)
       look()
-      if drawn ~= before and browser ~= nil then picture() end
       st.running = false
       status()
       log("status", if ok then "turn " .. tostring(st.turns) .. ": " .. tostring(ms_now() - started) .. " ms"
@@ -479,6 +485,16 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       end
       return Web.empty(204)
     end
+    -- The page's own picture of the view, as the person's screen shows it.
+    local function page_picture(req: Web.Request): Web.Response
+      local bytes, _ = req:bytes()
+      if bytes == nil or #bytes == 0 or #bytes > 5 * 1024 * 1024 then
+        return Web.problem(400, "a PNG under 5 MiB")
+      end
+      st.shot, st.shot_ms = bytes, ms_now()
+      local _, _ = Fs.write(cwd .. "/.view-shot.png", bytes)
+      return Web.empty(204)
+    end
     local function frame(req: Web.Request): Web.Response
       local bytes, _ = req:bytes()
       if bytes == nil or #bytes == 0 or #bytes > 3 * 1024 * 1024 then
@@ -519,6 +535,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         Web.post("/live/heard", heard),
         Web.post("/live/audio", audio),
         Web.post("/live/frame", frame),
+        Web.post("/live/picture", page_picture),
         Web.post("/live/viewport", viewport),
         Web.get("/live/speech", function(_: Web.Request): Web.Response
           return Web.json({ speech = speech ~= nil })
@@ -537,6 +554,12 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         local _ = Poll.spawn(function()
           while not over do
             if Live.due(st, ms_now()) then turn() end
+            -- No picture from the page in time: the headless browser makes one, where there is one.
+            local now = ms_now()
+            if browser ~= nil and st.drawn_ms > st.shot_ms and now - st.drawn_ms >= Live.PICTURE_WAIT_MS then
+              st.shot_ms = now
+              picture()
+            end
             if not st.running then look() end
             local _, _ = Clock.sleep(Clock.ms(100))
           end

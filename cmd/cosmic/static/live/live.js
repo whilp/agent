@@ -22,6 +22,7 @@
       setTimeout(() => n.classList.remove("fresh"), 60);
     });
     document.body.classList.toggle("drawn", view.children.length > 0);
+    if (view.children.length > 0) picture();
   });
   document.body.classList.toggle("drawn", view.children.length > 0);
   document.body.addEventListener("htmx:afterRequest", (e) => { if (e.target === say) say.reset(); });
@@ -33,6 +34,42 @@
       touch: matchMedia("(pointer: coarse)").matches }) });
   window.addEventListener("resize", () => { clearTimeout(sized); sized = setTimeout(size, 500); });
   size();
+
+  // The view as this screen shows it, drawn by the page itself (SVG foreignObject on a canvas) and sent to cosmic,
+  // so the agent sees its layout on the person's real device. Where the browser refuses (a tainted canvas), cosmic
+  // falls back to its headless browser.
+  let css = null;
+  const styles = async () => {
+    if (css) return css;
+    let text = await (await fetch("/static/live.css")).text();
+    for (const url of new Set(text.match(/\/fonts\/[\w.-]+\.woff2/g) || [])) {
+      const blob = await (await fetch(url)).blob();
+      const data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
+      text = text.split(url).join(data);
+    }
+    return (css = text);
+  };
+  let picturing = null;
+  const picture = () => { clearTimeout(picturing); picturing = setTimeout(sendPicture, 800); };
+  const sendPicture = async () => {
+    try {
+      const w = view.clientWidth, h = Math.min(view.scrollHeight, window.innerHeight * 2);
+      if (!w || !h) return;
+      const markup = new XMLSerializer().serializeToString(view.cloneNode(true));
+      const bg = getComputedStyle(document.body).backgroundColor;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">` +
+        `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${w}px;height:${h}px;overflow:hidden;background:${bg};color:#e6edf3;font:400 16px/1.5 'IBM Plex Sans',system-ui,sans-serif">` +
+        `<style>${(await styles()).replace(/<\//g, "<\\/")}</style>${markup}</div></foreignObject></svg>`;
+      const img = new Image();
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      canvas.getContext("2d").drawImage(img, 0, 0);
+      const blob = await new Promise((ok, no) => { try { canvas.toBlob(ok, "image/png"); } catch (err) { no(err); } });
+      if (blob) await fetch("/live/picture", { method: "POST", headers: { "content-type": "image/png" }, body: blob });
+    } catch (err) { console.warn("view picture:", err); }
+  };
 
   const toggleLog = () => { log.hidden = !log.hidden; log.scrollTop = log.scrollHeight; };
   $("logbtn").addEventListener("click", toggleLog);
