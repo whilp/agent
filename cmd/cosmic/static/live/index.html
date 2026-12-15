@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>cosmic live</title>
+<link rel="stylesheet" href="/static/live.css">
+<!--htmx-->
+<script src="/static/live.js" defer></script>
+</head>
+<body hx-ext="sse" sse-connect="/live/events">
+<main id="view" sse-swap="view" aria-live="polite"><!--view--></main>
+<div id="empty">Talk or type. The page fills as the agent listens.</div>
+<aside id="log" sse-swap="log" hx-swap="beforeend" hidden><!--log--></aside>
+<footer id="bar">
+  <span id="state" sse-swap="status"><span id="dot" class="idle" title="idle"></span></span>
+  <button id="mic" type="button" title="Listen (m)" aria-pressed="false"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 1a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 8 1Zm-4.5 6.25a.75.75 0 0 0-1.5 0A6 6 0 0 0 7.25 13v1.25a.75.75 0 0 0 1.5 0V13A6 6 0 0 0 14 7.25a.75.75 0 0 0-1.5 0 4.5 4.5 0 0 1-9 0Z" fill="currentColor"/></svg></button>
+  <button id="cam" type="button" title="Camera (c)" aria-pressed="false"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M1.5 4A1.5 1.5 0 0 0 0 5.5v6A1.5 1.5 0 0 0 1.5 13h8a1.5 1.5 0 0 0 1.5-1.5v-1.2l3.4 2.1a.75.75 0 0 0 1.1-.6V4.2a.75.75 0 0 0-1.1-.6L11 5.7V5.5A1.5 1.5 0 0 0 9.5 4Z" fill="currentColor"/></svg></button>
+  <form id="say" hx-post="/live/heard" hx-swap="none"><input id="line" name="text" autocomplete="off" placeholder="Type, or press the mic and talk."></form>
+  <button id="logbtn" type="button" title="Transcript (`)"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 3.75A.75.75 0 0 1 2.75 3h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 3.75Zm0 4A.75.75 0 0 1 2.75 7h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 7.75Zm0 4a.75.75 0 0 1 .75-.75h6.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1-.75-.75Z" fill="currentColor"/></svg></button>
+</footer>
+<video id="video" playsinline muted hidden></video>
+</body>
+</html>

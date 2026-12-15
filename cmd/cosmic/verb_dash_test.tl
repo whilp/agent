@@ -10,6 +10,7 @@ local Flags = require("cosmic.flags")
 local no_dash <const>: {string:string} = {
   ["agent ask --mcp"] = "the agent reads its prompt from standard input",
   ["agent chat --mcp"] = "chat reads its prompts from standard input",
+  ["agent live --mcp"] = "live reads the page, not standard input",
   ["agent exec --program"] = "a program to run, not a file to read; the chat reads its prompts from standard input",
   ["agent resume --mcp"] = "the agent reads its prompt from standard input",
   ["agent rpc --mcp"] = "rpc speaks over standard input and output",

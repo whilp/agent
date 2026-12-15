@@ -1,0 +1,73 @@
+/* cosmic live: the agent's view fills the page; a thin bar at the bottom listens. GitHub Dark Colorblind. */
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; font-display: swap; src: url("/fonts/plex-sans-400.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; font-display: swap; src: url("/fonts/plex-sans-600.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url("/fonts/plex-mono-400.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 600; font-display: swap; src: url("/fonts/plex-mono-600.woff2") format("woff2"); }
+:root {
+  color-scheme: dark;
+  --bg: #0d1117; --panel: #161b22; --inset: #010409; --fg: #e6edf3; --muted: #8d96a0;
+  --border: #30363d; --accent: #4493f8; --ok: #6f93c2; --bad: #f0883e; --warn: #d29922;
+  --fresh: rgba(68, 147, 248, .14);
+  --sans: "IBM Plex Sans", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 400 16px/1.5 var(--sans); }
+body { min-height: 100dvh; padding-bottom: 64px; }
+#view { max-width: 72ch; margin: 0 auto; padding: 32px 20px; }
+#empty { position: fixed; inset: 0 0 64px; display: grid; place-items: center; color: var(--muted); font-size: 14px; pointer-events: none; }
+body.drawn #empty { display: none; }
+
+/* What the agent draws with. */
+#view h1 { font-size: 28px; line-height: 1.2; font-weight: 600; margin: 0 0 16px; }
+#view h2 { font-size: 20px; font-weight: 600; margin: 24px 0 8px; }
+#view h3 { font-size: 16px; font-weight: 600; margin: 16px 0 4px; }
+#view p { margin: 0 0 12px; }
+#view ul, #view ol { margin: 0 0 12px; padding-left: 22px; }
+#view li { margin: 2px 0; }
+#view code, #view pre { font-family: var(--mono); font-size: 14px; }
+#view code { background: var(--panel); border-radius: 4px; padding: 1px 4px; }
+#view pre { background: var(--inset); border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow-x: auto; }
+#view pre code { background: none; padding: 0; }
+#view blockquote { margin: 0 0 12px; padding: 4px 12px; border-left: 3px solid var(--border); color: var(--muted); }
+#view table { border-collapse: collapse; margin: 0 0 12px; font-size: 14px; width: 100%; }
+#view th, #view td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: left; vertical-align: top; }
+#view th { font-weight: 600; color: var(--muted); }
+#view > * { border-radius: 6px; transition: background-color 1.6s ease-out; }
+#view section { margin: 0 0 20px; }
+#view .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; margin: 0 0 12px; }
+#view .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 0 0 12px; }
+#view .grid > .card { margin: 0; }
+#view .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+#view .big { font-size: 40px; line-height: 1.1; font-weight: 600; }
+#view .muted { color: var(--muted); }
+#view .ok { color: var(--ok); }
+#view .bad { color: var(--bad); }
+#view .tag { display: inline-block; font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--border); color: var(--muted); }
+#view svg { max-width: 100%; height: auto; }
+#view img { max-width: 100%; border-radius: 8px; }
+#view .fresh { background-color: var(--fresh); transition: none; }
+
+/* The bar. */
+#bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: var(--bg); border-top: 1px solid var(--border); }
+#bar button { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--muted); cursor: pointer; padding: 0; }
+#bar button[aria-pressed="true"] { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+#say { flex: 1; min-width: 0; margin: 0; display: flex; }
+#line { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--inset); color: var(--fg); font: 400 14px var(--sans); padding: 0 10px; }
+#line::placeholder { color: var(--muted); }
+#mic[aria-pressed="true"] { box-shadow: 0 0 0 calc(var(--level, 0) * 6px) rgba(68, 147, 248, .35); }
+#state { display: grid; place-items: center; width: 12px; }
+#dot { width: 8px; height: 8px; border-radius: 4px; background: var(--border); flex: none; }
+#dot.working { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+#dot.hearing { background: var(--fg); }
+#dot.writing { background: var(--muted); animation: pulse 1s ease-in-out infinite; }
+#dot.failed { background: var(--bad); }
+@keyframes pulse { 50% { opacity: .35; } }
+
+/* The transcript and the agent's own notes, for the person who builds this. */
+#log { position: fixed; top: 0; right: 0; bottom: 53px; width: min(420px, 100vw); overflow-y: auto; background: var(--panel); border-left: 1px solid var(--border);
+  font-size: 12px; line-height: 1.4; padding: 8px 12px; }
+#log div { margin: 0 0 6px; white-space: pre-wrap; word-break: break-word; }
+#log .heard { color: var(--fg); }
+#log .tool, #log .said, #log .status { color: var(--muted); font-family: var(--mono); }
+#log .tool { max-height: 6.5em; overflow: hidden; }

@@ -122,6 +122,7 @@ local ServeCli = require("cmd.cosmic.agent.serve")
 local Session = require("cmd.cosmic.agent.session")
 local Sessions = require("cosmic.agent.sessions")
 local CosmicChat = require("cmd.cosmic.agent.cosmic_chat")
+local Live = require("cmd.cosmic.agent.live")
 local Verb = require("cmd.cosmic.help.agent")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
@@ -535,7 +536,7 @@ local CHATS <const>: {string: function(Run, Flags.Parsed): integer} = { cosmic =
 local SUBCOMMANDS <const>: mut {string: function(Run, Flags.Parsed): integer} = {
   -- claude: bridge's first name, which herdr may still start again; TODO remove with it in help/agent.tl.
   herdr = herdr, claude = Bridge.chat, ask = ask, resume = resume, rpc = rpc, sessions = sessions, show = show, prompt = prompt, policy = policy,
-  worker = worker, login = Login.cli, default = Defaults.cli,
+  worker = worker, login = Login.cli, default = Defaults.cli, live = Live.run,
 }
 for _, k in ipairs(Kinds.ALL) do
   SUBCOMMANDS[k.command] = assert(CHATS[k.name], "agent: kind " .. k.name .. " names no chat in CHATS")

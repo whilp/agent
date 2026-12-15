@@ -329,7 +329,17 @@ ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound
     "needs --provider openrouter; may be repeated, up to 5" }
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }
 
+local live_spec = waiting_spec()
+live_spec["--port"] = { value = "port", integer = { min = 1, max = 65535 }, about = "the port the page is served at (default 8790)" }
+live_spec["--bind"] = { value = "address", about = "the address the port is bound at (default 127.0.0.1)" }
+live_spec["--speech"] = { value = "url", about = "the local speech model: a whisper.cpp whisper-server's /inference URL (http://127.0.0.1:8178/inference); without it only typed lines are heard" }
+live_spec["--helper-model"] = { value = "model", about = "the model of the helpers the live session starts for harder work (default opus); the live session's own is --model (default haiku)" }
+live_spec["--assets"] = { value = "dir", about = "read the page's files from this directory (cmd/cosmic/static/live in a checkout), so an edit shows at a reload" }
+
 local subcommands: mut {string: Flags.Command} = {
+  live = { about = "a page the agent draws while you talk: speech (or typed lines) goes to the session as you pause, " ..
+      "and the agent answers only by changing view.html in this directory, which the page shows",
+    spec = live_spec },
   ask = { about = "run one prompt to the end: the words, where `-` is standard input, or with none, standard input",
     usage = "[options] [prompt...]", spec = ask_spec },
   chat = { about = "a conversation, a prompt a line, until /exit; words given are the first prompt",
