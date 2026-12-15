@@ -58,6 +58,9 @@ local record Live
     mut frame_sent_ms: integer
     --- How many turns ran.
     mut turns: integer
+    --- The page's viewport as the page last told it ([`Live.viewport_line`]), and as the session was last told it.
+    mut viewport: string
+    mut viewport_sent: string
   end
 
   --- How long a pause in speech is before what was heard goes (ms).
@@ -111,6 +114,10 @@ What to draw:
 - Prefer structure (headings, lists, tables, small SVG charts) over prose. Never echo the transcript.
 - Give each top-level section an id (`<section id="answer">`): the page highlights only what changed.
 
+A prompt may start `[viewport] 390x844 css px, portrait, touch`: the size of the person's screen, which the
+page reports when it changes. Fit the view to it: one column and short lines on a phone, columns and wider tables
+on a large screen; the bar at the bottom takes about 53 px.
+
 Styles the page gives: h1, h2, h3, p, ul, ol, table, code, pre, blockquote, and classes `card`, `grid` (cards in
 columns), `row` (items in a line), `big` (a large number or word), `muted`, `ok`, `bad`, `tag`. Inline `style`
 attributes work; keep to the page's colors (CSS variables --fg, --muted, --bg, --panel, --border, --accent,
@@ -149,6 +156,17 @@ function Live.transcript_line(h: Live.Heard): string
   return "- " .. h.clock .. (if h.typed then " typed: " else ": " end) .. h.text:gsub("%s*\n%s*", " ") .. "\n"
 end
 
+--- The viewport a page reports, as the prompt tells it: "390x844 css px, portrait, touch, dpr 3". Nil where the
+--- report is not one.
+function Live.viewport_line(v: {string: Json.Value}): string?
+  local w, h, dpr = v["w"], v["h"], v["dpr"]
+  if not w is number or not h is number or w <= 0 or h <= 0 then return nil end
+  local shape = if w > h then "landscape" else "portrait" end
+  local touch = if v["touch"] == true then ", touch" else "" end
+  local ratio = if dpr is number then string.format(", dpr %g", dpr) else "" end
+  return string.format("%dx%d css px, %s%s%s", math.floor(w), math.floor(h), shape, touch, ratio)
+end
+
 --- The prompt for the lines heard from `first` to `last`, a line each.
 function Live.prompt(heard: {Live.Heard}, first: integer, last: integer): string
   local lines: mut {string} = {}
@@ -162,7 +180,7 @@ end
 --- A new state, nothing heard.
 function Live.state(): Live.State
   return { heard = {}, sent = 0, running = false, speaking = false, transcribing = 0, frame_ms = 0, frame_sent_ms = 0,
-    turns = 0 }
+    turns = 0, viewport = "", viewport_sent = "" }
 end
 
 -- The page's files in a checkout, and where the tool carries them (cosmic's static files are cmd/cosmic/static/).
@@ -280,6 +298,11 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       st.sent, st.running = last, true
       st.turns = st.turns + 1
       local text = Live.prompt(st.heard, first, last)
+      -- The page's size, where it changed since the session was last told.
+      if st.viewport ~= "" and st.viewport ~= st.viewport_sent then
+        text = "[viewport] " .. st.viewport .. "\n" .. text
+        st.viewport_sent = st.viewport
+      end
       local images: {Image.Picture}? = nil
       local frame = st.frame
       if frame ~= nil and st.frame_ms > st.frame_sent_ms then
@@ -351,6 +374,17 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
       if was ~= speaking or #ended > 0 then status() end
       return Web.empty(204)
     end
+    local function viewport(req: Web.Request): Web.Response
+      local body, _ = req:text()
+      local got_json, _ = Json.decode_object(body or "")
+      local line = if got_json ~= nil then Live.viewport_line(got_json) else nil end
+      if line == nil then return Web.problem(400, "a JSON object of w, h, dpr and touch") end
+      if line ~= st.viewport then
+        st.viewport = line
+        log("status", "viewport: " .. line)
+      end
+      return Web.empty(204)
+    end
     local function frame(req: Web.Request): Web.Response
       local bytes, _ = req:bytes()
       if bytes == nil or #bytes == 0 or #bytes > 3 * 1024 * 1024 then
@@ -385,6 +419,7 @@ function Live.run(r: Base.Run, got: Flags.Parsed): integer
         Web.post("/live/heard", heard),
         Web.post("/live/audio", audio),
         Web.post("/live/frame", frame),
+        Web.post("/live/viewport", viewport),
         Web.get("/live/speech", function(_: Web.Request): Web.Response
           return Web.json({ speech = speech ~= nil })
         end),

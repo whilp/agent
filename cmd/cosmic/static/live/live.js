@@ -26,6 +26,14 @@
   document.body.classList.toggle("drawn", view.children.length > 0);
   document.body.addEventListener("htmx:afterRequest", (e) => { if (e.target === say) say.reset(); });
 
+  // The viewport, told to the server at the start and after each resize settles: the agent fits the view to it.
+  let sized = null;
+  const size = () => fetch("/live/viewport", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio,
+      touch: matchMedia("(pointer: coarse)").matches }) });
+  window.addEventListener("resize", () => { clearTimeout(sized); sized = setTimeout(size, 500); });
+  size();
+
   const toggleLog = () => { log.hidden = !log.hidden; log.scrollTop = log.scrollHeight; };
   $("logbtn").addEventListener("click", toggleLog);
   const hint = (text) => { line.placeholder = text; };

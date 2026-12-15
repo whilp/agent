@@ -117,3 +117,9 @@ local function test_a_transcript_line_is_one_line()
   assert(Live.transcript_line({ text = "two\n lines", clock = "15:32:04", at_ms = 0, typed = false }) == "- 15:32:04: two lines\n")
   assert(Live.transcript_line({ text = "go", clock = "15:32:05", at_ms = 0, typed = true }) == "- 15:32:05 typed: go\n")
 end
+
+local function test_a_viewport_reads_as_one_line()
+  assert(Live.viewport_line({ w = 390, h = 844, dpr = 3, touch = true }) == "390x844 css px, portrait, touch, dpr 3")
+  assert(Live.viewport_line({ w = 1440.5, h = 900 }) == "1440x900 css px, landscape")
+  assert(Live.viewport_line({ w = 0, h = 900 }) == nil and Live.viewport_line({ h = 900 }) == nil)
+end
